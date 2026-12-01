@@ -32,8 +32,22 @@ struct HookSink {
 	virtual void channel_char(int channel, int freq, char c) {}
 	virtual void channel_clear(int channel) {}
 	virtual void log(int level, const char *func, const char *msg) {}
-	// Transmit text: -3 is GET_TX_CHAR_ETX (nothing more to send).
-	virtual int  tx_char() { return -3; }
+	// Received pictures (MFSK, THOR): start, then rows of RGB (3 bytes a pixel), then end.
+	virtual void image_start(int width, int height) {}
+	virtual void image_row(int row, int width, const unsigned char *rgb) {}
+	virtual void image_end(int rows_received, int height) {}
+	virtual void cw_speed(double wpm) {}                                   // CW: measured receive speed
+	// RSID heard: fldigi mode number, audio Hz, whether it marks the end of a
+	// transmission, and whether fldigi would now switch to that mode.
+	virtual void rsid(int mode, int freq, bool eot, bool switch_requested) {}
+	// SigID: a signal identified in the passband.
+	virtual void sigid(int mode, const char *label, double freq, int confidence) {}
+	// Transmit text. The rule every sink must keep: the text, then
+	// GET_TX_CHAR_ETX (-3) ONCE, then GET_TX_CHAR_NODATA (-1) for ever. A sink
+	// that goes on answering ETX makes NAVTEX build a string without end.
+	// This default has no text: ETX once, then NODATA.
+	virtual int  tx_char() { if (tx_ended) return -1; tx_ended = true; return -3; }
+	bool tx_ended = false;   // a host clears it when a new transmission starts
 };
 
 extern HookSink *hook_sink;   // 0 = nobody listening

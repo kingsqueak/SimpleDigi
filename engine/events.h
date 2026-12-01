@@ -22,6 +22,9 @@ struct Event {
 		SCOPE,           // a = kind (1 phase, 2 trace, 3 video, 4 xy), flag, f = values
 		CHANNEL_TEXT,    // a = channel, x = audio Hz, s = text
 		CHANNEL_CLEAR,   // a = channel
+		IMAGE_START,     // a = image id, b = width, x = height
+		IMAGE_ROW,       // a = image id, b = row, bytes = RGB, 3 bytes a pixel
+		IMAGE_END,       // a = image id, b = rows received, x = height
 		// from the host
 		SPECTRUM,        // bytes = one byte per Hz from 0, 0.5 dB steps below 0 dBFS
 		STATE,           // s = event name (mode, rx, audio, audio.level, rig, tx, settings), json = fields
@@ -49,10 +52,20 @@ public:
 	// Called (from the pushing thread) after events were added.
 	void on_push(std::function<void()> fn) { std::lock_guard<std::mutex> l(m); wake = fn; }
 
+	// The queue has a limit: if the network thread stops taking events (it
+	// should not), the engine must not grow without end. Over the limit,
+	// bulk data goes first, then everything.
+	enum { SOFT_MAX = 20000, HARD_MAX = 200000 };
+	bool room_for(const Event &e) const
+	{
+		if (q.size() >= HARD_MAX) return false;
+		return q.size() < SOFT_MAX || !(e.type == Event::SPECTRUM || e.type == Event::SCOPE || e.type == Event::IMAGE_ROW);
+	}
+
 	void push(Event &&e)
 	{
 		std::function<void()> w;
-		{ std::lock_guard<std::mutex> l(m); q.push_back(std::move(e)); w = wake; }
+		{ std::lock_guard<std::mutex> l(m); if (room_for(e)) q.push_back(std::move(e)); w = wake; }
 		if (w) w();
 	}
 	void push_all(std::vector<Event> &batch)
@@ -61,7 +74,7 @@ public:
 		std::function<void()> w;
 		{
 			std::lock_guard<std::mutex> l(m);
-			for (Event &e : batch) q.push_back(std::move(e));
+			for (Event &e : batch) if (room_for(e)) q.push_back(std::move(e));
 			w = wake;
 		}
 		batch.clear();

@@ -1,0 +1,52 @@
+// registry.h -- the modes the engine can run.
+//
+// Each modem directory has a register.cxx that lists the modes its modem
+// class runs and adds them here with SIMPLEDIGI_REGISTER_MODES. Nothing else
+// lists modes: adding a modem needs no edit to a central table. fldigi's
+// global mode_info[] table, which the copied modem code still reads, is
+// filled from these entries (registry.cxx).
+#ifndef SIMPLEDIGI_REGISTRY_H
+#define SIMPLEDIGI_REGISTRY_H
+
+#include <vector>
+#include "globals.h"
+
+class modem;
+
+namespace simpledigi {
+
+struct mode_entry {
+	trx_mode    mode;          // fldigi mode number (globals.h)
+	const char *name;          // short name, e.g. "BPSK31", "OLIVIA-8/500" (fldigi's sname)
+	const char *long_name;     // fldigi's display name, e.g. "BPSK-31"
+	const char *log_name;      // fldigi's adif_name (what fldigi writes in its own log)
+	const char *adif_mode;     // ADIF MODE, e.g. "PSK"
+	const char *adif_submode;  // ADIF SUBMODE, e.g. "PSK31"; may be ""
+	const char *vid_name;      // short id used in the video (waterfall text) ID
+	double      bandwidth;     // Hz, as the modem reports it at default settings
+	modem    *(*make)(trx_mode);
+	double      flush_s;       // seconds of silence a recording needs after its end
+	                           // before the decoder has printed everything (long interleavers)
+};
+
+// Adds n entries; called from static initialisers (SIMPLEDIGI_REGISTER_MODES).
+void register_modes(const mode_entry *entries, int n);
+
+// All registered modes, sorted by mode number.
+const std::vector<const mode_entry *> &all_modes();
+
+// By name, ignoring case; '_' matches '/' so that corpus file names
+// ("OLIVIA-8_500") find "OLIVIA-8/500". 0 when not found.
+const mode_entry *find_mode(const char *name);
+const mode_entry *find_mode(trx_mode mode);
+
+struct registrar {
+	template <int N> registrar(const mode_entry (&e)[N]) { register_modes(e, N); }
+};
+
+} // namespace simpledigi
+
+#define SIMPLEDIGI_REGISTER_MODES(table) \
+	static const simpledigi::registrar simpledigi_registrar_##table(table)
+
+#endif

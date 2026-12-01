@@ -10,9 +10,11 @@ set(e2e
   --cli ${PROJECT_SOURCE_DIR}/clients/sdcli.py
   --fake ${CMAKE_CURRENT_SOURCE_DIR}/tci_fake.py
   --corpus ${PROJECT_SOURCE_DIR}/tests/corpus/clean
+  --decoder-tests ${PROJECT_SOURCE_DIR}/tests/image_check.py
   --work ${CMAKE_CURRENT_BINARY_DIR})
 
 add_test(NAME engine_protocol COMMAND ${e2e} protocol)
 add_test(NAME engine_wav COMMAND ${e2e} wav)
 add_test(NAME engine_tci COMMAND ${e2e} tci)
-set_tests_properties(engine_protocol engine_wav engine_tci PROPERTIES TIMEOUT 300)
+add_test(NAME engine_image COMMAND ${e2e} image)
+set_tests_properties(engine_protocol engine_wav engine_tci engine_image PROPERTIES TIMEOUT 300)

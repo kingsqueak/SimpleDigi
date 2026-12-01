@@ -3,7 +3,6 @@ add_executable(simpledigi-engine
   main.cxx
   server.cxx
   host.cxx
-  modes.cxx
   settings.cxx
   tci.cxx
   ws.cxx

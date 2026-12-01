@@ -31,13 +31,31 @@ MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
          "NAVTEX", "SITORB",
          "SCAMPFSK", "SCAMPOOK", "SCFSKFST", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL",
-         "RTTY"]
+         "RTTY",
+         "MFSK4", "MFSK8", "MFSK11", "MFSK16", "MFSK22", "MFSK31", "MFSK32", "MFSK64", "MFSK64L",
+         "MFSK128", "MFSK128L"]
+MODES += [
+        "OLIVIA-4/125", "OLIVIA-4/250", "OLIVIA-4/500", "OLIVIA-4/1K", "OLIVIA-4/2K",
+        "OLIVIA-8/125", "OLIVIA-8/250", "OLIVIA-8/500", "OLIVIA-8/1K", "OLIVIA-8/2K",
+        "OLIVIA-16/500", "OLIVIA-16/1K", "OLIVIA-16/2K", "OLIVIA-32/1K", "OLIVIA-32/2K",
+        "OLIVIA-64/500", "OLIVIA-64/1K", "OLIVIA-64/2K"
+]
+CONTESTIA = [
+        "Cont-4/125", "Cont-4/250", "Cont-4/500", "Cont-4/1K", "Cont-4/2K", "Cont-8/125",
+        "Cont-8/250", "Cont-8/500", "Cont-8/1K", "Cont-8/2K", "Cont-16/250", "Cont-16/500",
+        "Cont-16/1K", "Cont-16/2K", "Cont-32/1K", "Cont-32/2K", "Cont-64/500", "Cont-64/1K",
+        "Cont-64/2K"
+]
+MODES += CONTESTIA
+MODES += ["THORM", "THOR4", "THOR5", "THOR8", "THOR11", "THOR16", "THOR22", "THOR25", "THOR32",
+          "THOR44", "THOR56", "THOR25x4", "THOR50x1", "THOR50x2", "THOR100"]
+MODES += ["CW"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
 UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
               "NAVTEX", "SITORB", "RTTY", "SCAMPFSK", "SCAMPOOK", "SCFSKFST",
-              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"}
+              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL", "CW"} | set(CONTESTIA)
 
 MATCH_SLACK = 1.0       # points
 GOOD_SLACK = 0.01       # share of the baseline's good characters
@@ -50,8 +68,8 @@ def read_manifest(path):
         return {e["mode"]: e for e in map(json.loads, f)}
 
 
-def decode(decoder, mode, carrier, wav):
-    r = subprocess.run([decoder, "rx", mode, str(carrier), wav],
+def decode(decoder, mode, carrier, wav, extra=()):
+    r = subprocess.run([decoder, "rx", mode, str(carrier), wav] + list(extra),
                        capture_output=True, timeout=300)
     if r.returncode != 0:
         raise RuntimeError("decoder exit status %d: %s" % (
@@ -74,6 +92,8 @@ def main():
     ap.add_argument("--baseline", required=True)
     ap.add_argument("--corpus", default=os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus")
     ap.add_argument("--update", action="store_true")
+    ap.add_argument("--modes", help="comma-separated: only these modes (no baseline write)")
+    ap.add_argument("--args", default="", help="extra decoder options, e.g. '-tail 4' (no baseline write)")
     ap.add_argument("--subset", action="store_true",
                     help="the corpus is the committed subset: skip modes and levels it lacks")
     args = ap.parse_args()
@@ -95,7 +115,12 @@ def main():
     print("%-8s %-7s %6s %6s %7s %9s  %s" % (
         "mode", "channel", "chars", "good", "match", "baseline", "result"))
     scores, failures = {}, []
-    for mode in MODES:
+    modes = MODES
+    if args.modes:
+        modes = args.modes.split(",")
+    if (args.modes or args.args) and args.update:
+        ap.error("--update writes the whole baseline: not with --modes or --args")
+    for mode in modes:
         for chan in CHANNELS:
             where = "%s %s" % (mode, chan)
             try:
@@ -104,7 +129,7 @@ def main():
                     continue
                 e = man[mode]
                 got, out = decode(args.decoder, mode, e["carrier_hz"],
-                                  os.path.join(corpus, chan, e["file"]))
+                                  os.path.join(corpus, chan, e["file"]), args.args.split())
             except (OSError, KeyError, ValueError, RuntimeError, subprocess.TimeoutExpired) as ex:
                 failures.append("%s: %s: %s" % (where, type(ex).__name__, ex))
                 continue

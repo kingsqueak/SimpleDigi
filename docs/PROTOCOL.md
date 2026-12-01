@@ -24,7 +24,7 @@ Borrowed from what is already in use here:
 - No TLS, no compression, no authentication. Like TCI, it is meant for the
   same machine or a trusted LAN. Do not expose it to the internet.
 - **Text frames** are one JSON object each, UTF-8.
-- **Binary frames** are spectrum and scope data, server to client only.
+- **Binary frames** are spectrum, scope and picture data, server to client only.
   A client never sends a binary frame; the engine closes the connection if
   one arrives.
 - Several clients may be connected at once. All see the same events.
@@ -37,7 +37,7 @@ The engine sends two text frames as soon as the WebSocket opens:
 
 ```json
 {"event":"hello","protocol":"simpledigi","version":1,"engine":"0.1.0","clientId":3,
- "capabilities":["rx","spectrum","scope","audio.tci","audio.wav","settings"]}
+ "capabilities":["rx","spectrum","scope","images","rsid","sigid","audio.tci","audio.wav","settings"]}
 {"event":"state", ...}
 ```
 
@@ -105,7 +105,7 @@ word it does not know as `failed`.
 
 | Command | Fields | Does |
 |---|---|---|
-| `mode.list` | | Reply has `modes`: a list of `{"name"}`, with `bandwidthHz` and `sampleRate` for modes the engine has already run. **Clients take the list of modes from here and do not hard-code it.** Every entry will carry bandwidth, family, long name and ADIF names once the mode registry is merged. |
+| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. **Clients take the list of modes from here and do not hard-code it.** |
 | `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the current carrier. Event `mode`. |
 | `rx.set` | any of `carrierHz` (number, 0 to 4000), `afc` (bool), `squelch` (bool), `squelchLevel` (0 to 100), `reverse` (bool) | Sets the receive controls. Event `rx`. |
 | `rx.history` | `maxChars` (optional) | Reply has `text`, the most recent received text the engine kept (up to 64,000 bytes, channel `rx` only), and `offset`, the stream offset of its first character. For a client that connects after decoding began. |
@@ -123,7 +123,7 @@ word it does not know as `failed`.
 
 | Command | Fields | Does |
 |---|---|---|
-| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}`; reserved: `events`, `decoders` | Per client. Both streams are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000); `every` sends one row in N (default 1). The reply repeats the settings in force. |
+| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}`; `images`: `{"enabled"}`; reserved: `events`, `decoders` | Per client. Both streams are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000); `every` sends one row in N (default 1). The reply repeats the settings in force. |
 
 ### Settings
 
@@ -188,7 +188,11 @@ Every `rx.*` event also carries:
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting` | Rig state as the radio reports it. |
 | `tx` | `locked`, `state` (`rx`, `tx`, `tune`) | Transmit state. Until S2b always `locked: true`, `state: "rx"`. |
 | `settings` | `key`, `value` | A setting changed. |
-| `image.start`, `image.row`, `image.end` | reserved | Received pictures (Group B and C modems). |
+| `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`) | A modem began receiving a picture (MFSK, THOR). Its rows follow as binary frames of type 3, for clients that asked for them. |
+| `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
+| `rx.cwSpeed` | `wpm` | CW: the receive speed the decoder measured. |
+| `rx.rsid` | `mode`, `audioHz`, `endOfTransmission`, `switchRequested` | An RSID (a mode announcement) was heard. Only while the setting `modem.rsid` is on. `switchRequested` means fldigi would now change to that mode; the engine reports and changes nothing, the client decides. |
+| `rx.sigid` | `mode`, `label`, `audioHz`, `confidence` (percent) | Signal identification named a signal in the passband. Only while `modem.sigid` is on. |
 
 ### State
 
@@ -356,7 +360,7 @@ All numbers little-endian. Every frame starts with the same 16 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | u8 | `type`: 1 spectrum row, 2 scope. 3 is reserved for image rows. |
+| 0 | u8 | `type`: 1 spectrum row, 2 scope, 3 image row |
 | 1 | u8 | `flags`: 0 for now |
 | 2 | u16 | `headerLen`: bytes before the payload, counting these 16 |
 | 4 | u32 | `seq`: counts up by one for each frame of this type meant for this client (after `every`); a gap means frames were dropped because the client was reading too slowly. Starts at 0 for each connection and wraps at 2^32. |
@@ -394,6 +398,20 @@ This is the same spectrum the modems use for squelch and AFC.
 
 Payload: `count` f32 values; for `xy`, `count` pairs of f32 (real,
 imaginary). For `phase`, `count` is 2: phase in radians, then quality 0 to 1.
+
+### Type 3: image row (`headerLen` 28)
+
+| Offset | Type | Field |
+|---|---|---|
+| 16 | u32 | `imageId`: as in `image.start` |
+| 20 | u16 | `row`, from 0 at the top |
+| 22 | u16 | `width`: pixels in the row |
+| 24 | u8 | `format`: 1 = RGB, 3 bytes a pixel |
+| 25 | 3 bytes | reserved, 0 |
+
+Payload: `width` pixels. Rows arrive as the modem decodes them, a few a
+second, and a row may be sent again (THOR and MFSK can correct the slant of
+a picture afterwards).
 
 ## A session, start to finish
 

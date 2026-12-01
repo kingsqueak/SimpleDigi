@@ -17,10 +17,16 @@
 #include "threads.h"
 #include "fl_digi.h"
 #include "hooksink.h"
+#include "registry.h"
+#include "rsid.h"
+#include "sigid.h"
+#include "poc.h"
 
 #include "host.h"
-#include "modes.h"
 #include "settings.h"
+
+// RSID detector (fldigi: trx.cxx owns it; modem code refers to it by this name)
+cRsId *ReedSolomon = 0;
 
 double now_ms()
 {
@@ -71,7 +77,10 @@ double dbfs(double v) { return v > 1e-6 ? 20.0 * log10(v) : -120.0; }
 
 struct Host::Impl : simpledigi::HookSink {
 	Host &h;
-	const ModeInfo *cur = 0;
+	const simpledigi::mode_entry *cur = 0;
+	bool sigid_on = false;
+	int image_id = 0;
+	uint32_t noise_seed = 12345;
 	std::map<int, modem *> made;        // one modem object per mode, kept (as fldigi does)
 	SRC_STATE *in_src = 0;              // source rate -> 8 kHz
 	int in_rate = 0;
@@ -182,7 +191,64 @@ struct Host::Impl : simpledigi::HookSink {
 	{
 		if (h.verbose) fprintf(stderr, "modem log %d %s: %s\n", level, func, msg);
 	}
-	// tx_char(): the default (end of text). Transmit is session S2b.
+	void image_start(int width, int height) override
+	{
+		if (width < 1 || width > 4096 || height < 1 || height > 4096) return;
+		Event e(Event::IMAGE_START);
+		e.a = ++image_id; e.b = width; e.x = height;
+		h.batch.push_back(std::move(e));
+	}
+	void image_row(int row, int width, const unsigned char *rgb) override
+	{
+		if (row < 0 || row > 65535 || width < 1 || width > 4096 || !rgb) return;
+		Event e(Event::IMAGE_ROW);
+		e.a = image_id; e.b = row;
+		e.bytes.assign(rgb, rgb + (size_t)width * 3);
+		h.batch.push_back(std::move(e));
+	}
+	void image_end(int rows_received, int height) override
+	{
+		Event e(Event::IMAGE_END);
+		e.a = image_id; e.b = rows_received; e.x = height;
+		h.batch.push_back(std::move(e));
+	}
+	void cw_speed(double wpm) override
+	{
+		Json j = Json::object();
+		j["wpm"] = round(wpm * 10) / 10;
+		h.batch.push_back(Event::state("rx.cwSpeed", j));
+	}
+	void rsid(int mode, int freq, bool eot, bool switch_requested) override
+	{
+		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
+		// fldigi reports one RSID through two calls (heard; would switch): one event
+		if (!h.batch.empty() && h.batch.back().type == Event::STATE && h.batch.back().s == "rx.rsid") {
+			Json &l = h.batch.back().json;
+			if (l["mode"].str() == (m ? m->name : "") && l["audioHz"].num() == freq && l["endOfTransmission"].boolean() == eot) {
+				if (switch_requested) l["switchRequested"] = true;
+				return;
+			}
+		}
+		Json j = Json::object();
+		j["mode"] = m ? m->name : "";
+		j["audioHz"] = freq;
+		j["endOfTransmission"] = eot;
+		j["switchRequested"] = switch_requested;   // fldigi would change mode here; the engine only reports
+		h.batch.push_back(Event::state("rx.rsid", j));
+	}
+	void sigid(int mode, const char *label, double freq, int confidence) override
+	{
+		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
+		Json j = Json::object();
+		j["mode"] = m ? m->name : "";
+		j["label"] = label ? label : "";
+		j["audioHz"] = freq;
+		j["confidence"] = confidence;
+		h.batch.push_back(Event::state("rx.sigid", j));
+	}
+	// tx_char(): HookSink's default keeps the end-of-text rule (ETX once, then
+	// NODATA). The engine has no transmit text yet: session S2b overrides it,
+	// and must keep that rule and put a hard limit on the length of a transmission.
 };
 
 Host::Host(EventQueue &q, const std::string &settings_path, bool v)
@@ -339,6 +405,11 @@ void Host::run()
 	progStatus.txlevel = -6.0;
 	progStatus.VIEWER_psksquelch = 3.0;
 	progStatus.carrier = es.carrierHz;
+	fldigi_startup_defaults();   // what fldigi sets when it starts, not in the settings defaults (shim)
+	// The shim's own guards (poc::max_text, max_tx_samples) stop the process;
+	// they are for modem_decode. The engine collects no text there and never
+	// transmits, so they are not reached. S2b replaces the transmit one.
+	ReedSolomon = new cRsId;     // listens only while the setting modem.rsid is on
 	wf = new waterfall;
 	wf->Carrier(es.carrierHz);
 	wf->Reverse(es.reverse);
@@ -423,9 +494,19 @@ void Host::process(Chunk &c)
 		// silence this mode needs to print what is still in its interleaver.
 		if (!d->acc.empty()) block(d->acc.data(), (int)d->acc.size());
 		d->acc.clear();
+		// Very quiet noise (about -100 dBFS), not digital zero, and the same
+		// numbers modem_decode feeds: on exact zeros Olivia divides 0 by 0.
 		double tail = d->cur ? d->cur->flush_s : 0;
-		double zero[BLOCK] = { 0 };
-		for (long k = 0; k < (long)(tail * BASE_RATE / BLOCK); k++) block(zero, BLOCK);
+		if (tail > 600) tail = 600;
+		double q[BLOCK];
+		d->noise_seed = 12345;
+		for (long k = 0; k < (long)(tail * BASE_RATE / BLOCK); k++) {
+			for (int i = 0; i < BLOCK; i++) {
+				d->noise_seed = d->noise_seed * 1664525u + 1013904223u;
+				q[i] = ((d->noise_seed >> 8) / 16777216.0 - 0.5) * 2e-5;
+			}
+			block(q, BLOCK);
+		}
 		report_tracking(true);
 		push_batch();
 		std::string detail;
@@ -474,11 +555,27 @@ void Host::push_batch()
 	events.push_all(batch);
 }
 
+// RSID and SigID hear the same audio as the modem, as fldigi's receive loop
+// gives it to them, when their settings (modem.rsid, modem.sigid) are on.
+void Host::listen(const double *buf, int n)
+{
+	if (!progdefaults.rsid && !progdefaults.sigid) return;
+	float f[4096];
+	if (n > 4096) n = 4096;
+	for (int i = 0; i < n; i++) f[i] = (float)buf[i];
+	if (ReedSolomon && progdefaults.rsid) ReedSolomon->receive(f, n);
+	if (progdefaults.sigid) {
+		if (!d->sigid_on) { sigid_start(); d->sigid_on = true; }
+		sigid_receive(f, n, active_modem->get_samplerate());
+	}
+}
+
 // One block through the modem and the spectrum service: the receive loop.
 void Host::block(double *buf, int n)
 {
 	if (active_modem) {
 		if (!d->modem_src) {
+			listen(buf, n);
 			active_modem->rx_process(buf, n);
 		} else {
 			// the same conversion modem_decode does, so decodes match the corpus baseline
@@ -492,6 +589,7 @@ void Host::block(double *buf, int n)
 			sd.src_ratio = d->modem_ratio;
 			if (src_process(d->modem_src, &sd) == 0) {
 				for (long i = 0; i < sd.output_frames_gen; i++) dbl[i] = out[i];
+				listen(dbl, (int)sd.output_frames_gen);
 				active_modem->rx_process(dbl, (int)sd.output_frames_gen);
 			}
 		}
@@ -543,14 +641,15 @@ void Host::report_tracking(bool force)
 Json Host::mode_list()
 {
 	Json out = Json::array();
-	for (const ModeInfo &mi : all_modes()) {
+	for (const simpledigi::mode_entry *mi : simpledigi::all_modes()) {
 		Json j = Json::object();
-		j["name"] = mi.name;
-		auto it = d->made.find(mi.mode);
-		if (it != d->made.end()) {       // known once the modem has been made
-			j["bandwidthHz"] = it->second->get_bandwidth();
-			j["sampleRate"] = it->second->get_samplerate();
-		}
+		j["name"] = mi->name;
+		j["longName"] = mi->long_name;
+		j["bandwidthHz"] = mi->bandwidth;
+		j["adifMode"] = mi->adif_mode;
+		j["adifSubmode"] = mi->adif_submode;
+		auto it = d->made.find((int)mi->mode);
+		if (it != d->made.end()) j["sampleRate"] = it->second->get_samplerate();   // known once the modem has run
 		out.push(j);
 	}
 	return out;
@@ -558,16 +657,18 @@ Json Host::mode_list()
 
 bool Host::set_mode(const std::string &name, Err &err)
 {
-	const ModeInfo *mi = find_mode(name);
+	const simpledigi::mode_entry *mi = simpledigi::find_mode(name.c_str());
 	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
 	// As fldigi's trx loop changes modem: shut the old one down, init the new.
 	if (active_modem) active_modem->shutdown();
-	modem *&slot = d->made[mi->mode];
+	modem *&slot = d->made[(int)mi->mode];
 	if (!slot) slot = mi->make(mi->mode);
 	active_modem = slot;
 	trx_state = STATE_RX;
 	active_modem->init();
 	active_modem->set_freq(settings::engine.carrierHz);
+	active_modem->rx_init();   // fldigi's receive loop calls it each time it starts receiving
+	d->tx_ended = false;
 	d->cur = mi;
 	d->freq = active_modem->get_freq();
 	for (int i = 0; i < 4; i++) { d->last_status[i].clear(); d->last_timeout[i] = -1; }

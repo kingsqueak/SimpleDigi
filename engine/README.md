@@ -45,7 +45,6 @@ prints decodes.
 | `host.cxx` | the modem thread: receive loop, hook sink (fldigi UI calls to events), WAV source, level meter |
 | `tci.cxx` | TCI client thread: audio and rig state in |
 | `settings.cxx` | the settings file; the `modem.` keys come from fldigi's `CONFIG_LIST` |
-| `modes.cxx` | the mode table (to be replaced by the registry) |
 | `events.h` | the typed events and the queue between threads |
 | `ws.cxx`, `net.cxx` | WebSocket framing, sockets for three systems |
 | `json.h` | a small JSON value |

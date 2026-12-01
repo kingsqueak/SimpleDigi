@@ -46,29 +46,59 @@ configure_file(compat/config.h.in generated/config.h)
 
 # The modems, their DSP code and the headless stand-ins for the rest of fldigi.
 # No GUI toolkit belongs on any include or link line here.
-add_library(simpledigi_modems STATIC
+# OBJECT, not STATIC: each modems/<name>/register.cxx adds its modes to the
+# registry from a static initialiser that nothing references by name, and a
+# linker drops unreferenced members of a static archive.
+add_library(simpledigi_modems OBJECT
   modems/base/modem.cxx
+  modems/base/registry.cxx
+  modems/contestia/contestia.cxx
+  modems/contestia/register.cxx
+  modems/cw/cw.cxx
   modems/cw/morse.cxx
+  modems/cw/register.cxx
+  modems/cw/view_cw.cxx
+  modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx
   modems/mfsk/interleave.cxx
+  modems/mfsk/mfsk.cxx
+  modems/mfsk/register.cxx
   modems/mfsk/mfskvaricode.cxx
+  modems/mt63/register.cxx
   modems/mt63/dsp.cxx
   modems/mt63/mt63.cxx
   modems/mt63/mt63base.cxx
+  modems/navtex/register.cxx
   modems/navtex/navtex.cxx
+  modems/olivia/olivia.cxx
+  modems/olivia/register.cxx
+  modems/psk/register.cxx
   modems/psk/psk.cxx
   modems/psk/pskcoeff.cxx
   modems/psk/pskeval.cxx
   modems/psk/pskvaricode.cxx
   modems/psk/viewpsk.cxx
+  modems/rtty/register.cxx
+  modems/rsid/rsid.cxx
   modems/rtty/fsk.cxx
   modems/rtty/rtty.cxx
   modems/rtty/view_rtty.cxx
+  modems/scamp/register.cxx
   modems/scamp/scamp.cxx
   modems/scamp/scamp_protocol.cxx
   modems/scamp/view_scamp.cxx
+  modems/throb/register.cxx
+  modems/thor/register.cxx
+  modems/thor/thor.cxx
+  modems/thor/thorvaricode.cxx
   modems/throb/throb.cxx
+  sigid/features.cxx
+  sigid/segment.cxx
+  sigid/sigid.cxx
+  sigid/sigid_trx.cxx
+  sigid/signatures.cxx
+  sigid/verify.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx
   dsp/misc.cxx
@@ -81,6 +111,7 @@ add_library(simpledigi_modems STATIC
   compat/fldigi/synop.cxx
   compat/fldigi/threads.cxx
   compat/fldigi/timeops.cxx
+  compat/picture.cxx
   compat/shim.cxx
 )
 
@@ -91,15 +122,20 @@ target_include_directories(simpledigi_modems PUBLIC
   compat
   compat/fldigi
   modems/base
+  modems/contestia
   modems/cw
   modems/dominoex
   modems/mfsk
   modems/mt63
   modems/navtex
+  modems/olivia
   modems/psk
+  modems/rsid
   modems/rtty
   modems/scamp
+  modems/thor
   modems/throb
+  sigid
   dsp
 )
 target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI PKGDATADIR="data")
@@ -126,6 +162,10 @@ endif()
 
 add_executable(modem_decode tools/modem_decode.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
+
+# SigID over WAV files (TCIdigi's sigid-scan, unmodified): prints hits and candidates as JSON lines.
+add_executable(sigid_scan tools/sigid_scan.cxx)
+target_link_libraries(sigid_scan PRIVATE simpledigi_modems)
 
 include(CTest)
 add_subdirectory(engine)

@@ -24,6 +24,7 @@ public:
 	void   redraw_marker() {}   // repaint the carrier marker: nothing to paint
 	int    Carrier() { return carrier; }
 	void   Carrier(int f) { carrier = f; }
+	void   Bandwidth(int) {}   // the receive filter marker width (CW); nothing to draw
 	bool   USB() { return usb; }
 	void   USB(bool b) { usb = b; }
 	enum { WF_NOP, WF_AFC_BW, WF_SIGNAL_SEARCH, WF_SQUELCH, WF_CARRIER, WF_MODEM, WF_SCROLL };

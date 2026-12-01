@@ -5,10 +5,14 @@ toolkit in it. A separate Avalonia UI will talk to it over a socket. The
 modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
 TCIdigi; fldigi upstream is no longer tracked.
 
-Status: milestone 1, group A. PSK, MT63, DominoEX, Throb, NAVTEX/SITOR-B,
-SCAMP and RTTY build and decode with no FLTK and no Qt. There is no engine
-process yet, only the `modem_decode` tool. `compat/HOOKS.md` lists what each
-modem needs from the program around it. Packet was not brought in (same file).
+Status: milestone 1, groups A and B. PSK, MT63, DominoEX, Throb,
+NAVTEX/SITOR-B, SCAMP, RTTY, MFSK, Olivia, Contestia, THOR and CW build and
+decode with no FLTK and no Qt, and so do RSID and the SigID signal
+identifier. MFSK and THOR pictures come out row by row (`image-row`). Modes
+are listed in a registry each modem adds itself to. There is no engine
+process yet, only the `modem_decode` and `sigid_scan` tools.
+`compat/HOOKS.md` lists what each modem needs from the program around it,
+and every change made to copied fldigi code. Packet was not brought in (same file).
 
 Licence: GPL-3.0-or-later (see `COPYING`). `dsp/gfft.h` is LGPL-3.0-or-later
 and `compat/fldigi/ringbuffer.h` carries the PortAudio permissive licence;
@@ -18,18 +22,24 @@ each file's header says which applies.
 
 | Path | Holds |
 |---|---|
-| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, plus `base` (the modem base class), `mfsk` (interleaver and varicode, used by PSK) and `cw` (Morse table) |
+| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`; each has a `register.cxx`; `base` holds the modem base class and the mode registry |
+| `sigid/` | SigID, the signal identifier, and its receive-loop hook |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
 | `compat/shim.cxx` | global state, spectrum service and UI hooks the modems call |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
-| `tools/` | `modem_decode`, and `tci_rx.py` (records receive audio over TCI; receive only) |
-| `tests/` | `check.py`, its baseline, and a corpus subset |
+| `tools/` | `modem_decode`, `sigid_scan`, `hooks_report.sh`, and `tci_rx.py` (records receive audio over TCI; receive only) |
+| `tests/` | `check.py` and its baseline, `image_check.py`, `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
 
 `compat/include` comes first on the include path. Never copy a real fldigi
 header into the tree if a stand-in of the same name is in `compat/include`:
-a copy next to the file that includes it would take precedence.
+a copy next to the file that includes it would take precedence. The other
+way round, a header fldigi has and the tree lacks can be found on the system
+instead: `<FL/filename.H>` came from an FLTK in `/usr/local/include` and
+`"notify.h"` from macOS's SDK, and both built on the Mac only. After adding
+a modem, `ninja -C build -t deps | grep -v SimpleDigi` should show only
+system and library headers.
 
 ## Build
 
@@ -55,15 +65,25 @@ The default build type is `RelWithDebInfo` (`-O2`).
 modem_decode rx MODE CARRIER_HZ in.wav          decode an 8 kHz mono recording to stdout
 modem_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin
 modem_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission to a file
-modem_decode modes                              list the modes
+modem_decode --list                             list the modes, with ADIF mode, submode and bandwidth
+modem_decode modes                              list the mode names only
 ```
 
-`MODE` is a name from the SigID corpus (`modem_decode modes`). Options: `-v`
+`MODE` is a registered mode name (`modem_decode --list`); case does not
+matter, and `_` stands for `/`, so the SigID corpus names (`OLIVIA-8_500`) work. Options: `-v`
 shows status and log lines, `-nosql` turns squelch off, `-noafc` turns AFC
-off, `-tail S` feeds S seconds of silence after a recording (default 8 for
-MT63, whose long interleaver prints late, 0 for the rest). A modem that runs
+off, `-tail S` feeds S seconds of silence after a recording (default: the mode's
+`flush_s` in the registry, 8 for MT63, whose long interleaver prints late). A modem that runs
 at another sample rate than 8 kHz (DominoEX 5/11/22/44/88) gets the audio
-converted. `tx` only writes a file; nothing here can key a radio.
+converted. `-image FILE` writes the last picture received (MFSK, THOR) to a `.png`,
+`.pgm` (grey) or `.ppm` file with `rx`, and with `tx` sends the picture in a
+binary PPM or PGM file before the text (`-grey` sends it grey). `tx` writes
+8 kHz audio whatever rate the modem runs at. `-maxtx S` (default 300) and
+`-maxtext N` (default 4 MB) cap transmitted audio and received text; hitting a
+cap exits with status 3. `-rsid` listens for RSIDs (rx)
+or sends the mode's RSID first (tx); `-sigid` runs SigID on the received
+audio and prints each signal it identifies. `tx` only writes a file; nothing
+here can key a radio.
 
 ## Test
 
@@ -75,6 +95,10 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | `corpus_subset` | `tests/corpus/`: PSK (four modes, four levels) and one or two modes of each other modem at `clean` and `awgn3` |
 | `corpus_full` | every mode in `check.py` at `clean`, `awgn10`, `awgn3`, `awgn0` from the full SigID corpus in `$SIGID_CORPUS`, default `~/src/sigid-corpus`; reported as skipped when that directory does not exist |
+| `registry` | every registered mode builds and reports its registered bandwidth (`modem_decode --check-registry`) |
+| `image_mfsk`, `image_thor` (and `_grey`) | send a test card and receive it through the image-row hooks (`image_check.py`) |
+| `rsid_loop`, `rsid_loop_0db` | send twelve modes' RSIDs and check the detector names each (`rsid_check.py`) |
+| `sigid_subset`, `sigid_full` | SigID identification rate against `tests/sigid/baseline.json`; `sigid_full` takes about 5 minutes and is skipped without the corpus |
 
 `tests/check.py` decodes each recording and scores the output against the
 text that was transmitted. It fails when, compared with
@@ -105,12 +129,53 @@ yet a comparison with what TCIdigi decodes. At present all sixteen scores
 are the same with `-O0`, `-O3`, `-ffp-contract=off` and GCC 16 on the same
 Mac.
 
-To add a mode: put its sources under `modems/<name>/`, add them to
-`CMakeLists.txt` and the mode table in `tools/modem_decode.cxx`, add the mode
+## Comparison with TCIdigi
+
+`~/src/sigid-corpus/baseline-tcidigi.json` (session S0b) records what TCIdigi
+decoded from every corpus clip. `tests/compare_tcidigi.py --decoder
+build/modem_decode --nosql [--prefix MFSK,OLIVIA,...]` decodes the same clips
+the way that run was made (trailing input 45 s for the long-interleave
+families, 1 s of quiet input first, text counted to 1 s after the clip plus
+anything up to the last correct run) and scores both with TCIdigi's `run4`
+measure (characters in correct runs of 4 or more, case and spacing ignored).
+
+Use `--nosql`: TCIdigi ran at a fresh fldigi's squelch level 30, which sits on
+the sync threshold of Olivia and Contestia (30/5 + 3 = 9): at 30 small
+differences tip whole clips to nothing (Cont-8/2K at 3 dB: 0 correct
+characters at 30, 403 at 25; TCIdigi 19). Squelch only hides idle-band
+garbage, so the comparison runs with it off and counts correct characters.
+
+Result (2026-12-01): Group B (MFSK, Olivia, Contestia, THOR, CW), 256 clip and
+noise-level pairs: SimpleDigi 38,529 correct characters, TCIdigi 25,178; one
+pair lower, MFSK8 clean (39 vs 46), which ranges from 35 to 52 with the length
+of the quiet lead-in alone (start-up timing). Modes that TCIdigi itself
+decodes poorly are marked in `known_poor` only where SimpleDigi is poor as
+well (MFSK64L/128L, OLIVIA-4/125, 8/125, 64/500, 64/1K, Cont-64/500, THOR4:
+slow or long-interleave modes in a 20 s clip). Many other TCIdigi entries
+are zero only because of its squelch 30 (every Contestia mode but 4/125,
+4/500 and 4/1K; OLIVIA-16/500, 32/1K, 8/250 at some levels; MFSK11 and MFSK22
+clean) and are no reference for those modes: SimpleDigi decodes them. Group A, 332 pairs: 360,282
+against 247,849; lower: DOMEX4 clean/3 dB and DOMEXM 3/0 dB (DominoEX
+acquisition, see `known_poor`), SCFSKFST (decodes nothing, known-poor).
+
+## Mode registry
+
+Each modem directory has a `register.cxx` listing the modes its class runs:
+name, fldigi's long and log names, ADIF mode and submode, video-ID text,
+bandwidth, a factory function and the trailing silence a recording needs
+(`modems/base/registry.h`). `SIMPLEDIGI_REGISTER_MODES` adds them to the
+registry from a static initialiser, so there is no central mode table to
+edit. fldigi's `mode_info[]` table, which the copied modem code still reads,
+is filled from the registry (`modems/base/registry.cxx`). The modem library
+is a CMake OBJECT library, not a static archive: a linker would drop the
+`register.cxx` objects from an archive, since nothing calls them by name.
+
+To add a mode: put its sources under `modems/<name>/` with a `register.cxx`,
+add them to `CMakeLists.txt`, add the mode
 to `MODES` in `check.py`, copy a few recordings into the subset with
 `tests/add_subset.py MODE`, and run `--update`. Modes that decode poorly
 for a known reason go in the baseline's `known_poor` table. Scoring compares
-upper-case-only modes (Throb, NAVTEX, SCAMP, RTTY) without regard to case.
+upper-case-only modes (Throb, NAVTEX, SCAMP, RTTY, Contestia) without regard to case.
 
 ## Where the code came from
 

@@ -23,9 +23,10 @@ struct Client {
 	bool dead = false;
 	bool closing = false;   // drop once out is sent
 	ws::Parser parser{true, 1u << 20};
-	bool spectrum = false, scope = false;
+	bool spectrum = false, scope = false, images = false;
 	int lo = 0, hi = 4000, every = 1;
 	long rows = 0;
+	uint32_t seq_image = 0;
 	uint32_t seq_spectrum = 0, seq_scope = 0;   // count per client: a gap is a frame this client missed
 };
 
@@ -258,7 +259,7 @@ private:
 		h["engine"] = SIMPLEDIGI_ENGINE_VERSION;
 		h["clientId"] = c.id;
 		Json caps = Json::array();
-		for (const char *k : { "rx", "spectrum", "scope", "audio.tci", "audio.wav", "settings" }) caps.push(k);
+		for (const char *k : { "rx", "spectrum", "scope", "images", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		Json st = Json::object();
@@ -342,7 +343,39 @@ private:
 				j["channel"] = e.a;
 				broadcast(j);
 				break;
+			case Event::IMAGE_START:
+				from_decoder("image.start");
+				j["imageId"] = e.a;
+				j["width"] = e.b;
+				j["height"] = e.x;
+				j["format"] = "rgb8";
+				broadcast(j);
+				break;
+			case Event::IMAGE_END:
+				from_decoder("image.end");
+				j["imageId"] = e.a;
+				j["rows"] = e.b;
+				j["height"] = e.x;
+				broadcast(j);
+				break;
+			case Event::IMAGE_ROW:
+				for (Client &c : clients) {
+					if (!c.open || c.closing || !c.images) continue;
+					uint32_t seq = c.seq_image++;
+					if (c.out.size() > SOFT_LIMIT) continue;
+					std::string f;
+					binary_header(f, 3, 28, seq, e.time_ms);
+					put32(f, (uint32_t)e.a);                       // imageId
+					put16(f, (uint16_t)e.b);                       // row
+					put16(f, (uint16_t)(e.bytes.size() / 3));      // width
+					f += (char)1;                                  // format: rgb8
+					f += (char)0; f += (char)0; f += (char)0;
+					f.append((const char *)e.bytes.data(), e.bytes.size());
+					ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);
+				}
+				break;
 			case Event::STATE:
+				if (e.s.compare(0, 3, "rx.") == 0) from_decoder(e.s.c_str());   // from the decoder: rx.cwSpeed, rx.rsid, rx.sigid
 				j["event"] = e.s;
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
 				if (e.s == "mode" || e.s == "rx" || e.s == "audio" || e.s == "rig" || e.s == "tx") cache[e.s] = e.json;
@@ -557,6 +590,7 @@ private:
 				c.lo = lo; c.hi = hi; c.every = every;
 			}
 			if (sc.is_obj() && sc.has("enabled")) c.scope = sc["enabled"].boolean();
+			if (j["images"].is_obj() && j["images"].has("enabled")) c.images = j["images"]["enabled"].boolean();
 			update_wanted();
 			Json r = reply_ok(cmd, id);
 			Json a = Json::object();
@@ -565,6 +599,9 @@ private:
 			Json b = Json::object();
 			b["enabled"] = c.scope;
 			r["scope"] = b;
+			Json im = Json::object();
+			im["enabled"] = c.images;
+			r["images"] = im;
 			send_json(c, r);
 		} else if (cmd == "audio.open") {
 			std::string code, message;

@@ -115,7 +115,8 @@ def test_wav():
     try:
         # several modems one after another on the same engine: also checks
         # that changing mode leaves nothing of the previous modem behind
-        for mode in ["BPSK31", "RTTY", "MT63-1KL", "DOMX16", "THROB4", "QPSK31", "BPSK31"]:
+        for mode in ["BPSK31", "RTTY", "MT63-1KL", "DOMX16", "THROB4", "MFSK16", "OLIVIA-8/500", "Cont-16/500",
+                     "THOR22", "CW", "QPSK31", "BPSK31"]:
             if mode not in rows:
                 fail("no %s recording in %s" % (mode, A.corpus))
             wav = os.path.join(A.corpus, rows[mode]["file"])
@@ -237,7 +238,11 @@ def test_protocol():
         check(all(k in st for k in ("mode", "rx", "audio", "rig", "tx")) and st["tx"] == {"locked": True, "state": "rx"},
               "state has mode, rx, audio, rig, tx; transmit is locked")
         modes = [m["name"] for m in c.must("mode.list")["modes"]]
-        check("BPSK31" in modes and "RTTY" in modes and len(modes) >= 30, "mode.list: %d modes from the engine" % len(modes))
+        ml = c.must("mode.list")["modes"]
+        check("BPSK31" in modes and "RTTY" in modes and "OLIVIA-8/500" in modes and "CW" in modes and len(modes) >= 60,
+              "mode.list: %d modes from the registry" % len(modes))
+        b31 = [m for m in ml if m["name"] == "BPSK31"][0]
+        check(b31["bandwidthHz"] > 0 and b31["adifMode"] == "PSK" and b31["longName"], "mode.list gives bandwidth, long name and ADIF names")
 
         def err_of(cmd, **f):
             r = c.command(cmd, **f)
@@ -345,14 +350,89 @@ def test_protocol():
         eng.stop()
 
 
+def test_image():
+    """A picture sent by modem_decode (MFSK16) and received through the engine:
+    image.start, the rows as binary frames, image.end; the pixels must equal
+    what modem_decode itself receives from the same recording."""
+    sd = load_client_module()
+    spec = importlib.util.spec_from_file_location("image_check", A.decoder_tests)
+    ic = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ic)
+    work = os.path.join(A.work, "e2e-image")
+    os.makedirs(work, exist_ok=True)
+    card, wav, ref = os.path.join(work, "card.ppm"), os.path.join(work, "mfsk16.wav"), os.path.join(work, "ref.ppm")
+    with open(card, "wb") as f:
+        f.write(b"P6\n%d %d\n255\n" % (ic.W, ic.H) + ic.card())
+    r = subprocess.run([A.decoder, "tx", "MFSK16", "1500", wav, "test", "-image", card], capture_output=True)
+    check(r.returncode == 0, "modem_decode wrote an MFSK16 transmission with a picture")
+    r = subprocess.run([A.decoder, "rx", "MFSK16", "1500", wav, "-image", ref], capture_output=True)
+    w, h, want = ic.read_ppm(ref)
+    eng = Engine("image")
+    try:
+        c = sd.Client(eng.url, err=open(os.devnull, "w"))
+        c.pump(0.3)
+        check("images" in c.hello["capabilities"], "hello lists images")
+        c.must("mode.set", mode="MFSK16")
+        c.must("rx.set", carrierHz=1500)
+        check(c.must("stream.set", images={"enabled": True})["images"] == {"enabled": True}, "stream.set images")
+        c.must("audio.open", source="wav", path=wav, pace="fast")
+        start, end_ev, rows, ended = None, None, {}, False
+        t_end = time.time() + 120
+        while time.time() < t_end and not ended:
+            m = c.ws.recv(0.5)
+            if not m:
+                continue
+            if m[0] == "binary":
+                b = sd.parse_binary(m[1])
+                if b and b["type"] == 3:
+                    rows[b["row"]] = b
+            elif m[0] == "text":
+                j = json.loads(m[1])
+                if j.get("event") == "image.start":
+                    start = j
+                elif j.get("event") == "image.end":
+                    end_ev = j
+                ended = j.get("event") == "audio" and j.get("state") == "ended"
+        check(start and start["width"] == w and start["height"] == h and start["format"] == "rgb8" and start["decoder"] == 0,
+              "image.start: %dx%d rgb8" % (w, h))
+        check(end_ev and end_ev["imageId"] == start["imageId"] and end_ev["rows"] == h, "image.end: all %d rows" % h)
+        check(sorted(rows) == list(range(h)) and all(r["imageId"] == start["imageId"] and r["width"] == w and len(r["data"]) == 3 * w
+              for r in rows.values()), "one binary frame per row")
+        got = b"".join(rows[i]["data"] for i in range(h))
+        check(got == want, "the pixels equal what modem_decode receives")
+
+        # RSID: off until the setting is on; then one event naming the mode
+        rwav = os.path.join(work, "rsid.wav")
+        r = subprocess.run([A.decoder, "tx", "MFSK16", "1500", rwav, "CQ test", "-rsid"], capture_output=True)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1500)
+        c.must("settings.set", key="modem.rsid", value=True)
+        c.must("audio.open", source="wav", path=rwav, pace="fast")
+        heard, ended = [], False
+        t_end = time.time() + 60
+        while time.time() < t_end and not ended:
+            m = c.ws.recv(0.5)
+            if m and m[0] == "text":
+                j = json.loads(m[1])
+                if j.get("event") == "rx.rsid":
+                    heard.append(j)
+                ended = j.get("event") == "audio" and j.get("state") == "ended"
+        check(len(heard) == 1 and heard[0]["mode"] == "MFSK16" and abs(heard[0]["audioHz"] - 1500) <= 3 and heard[0]["switchRequested"],
+              "rx.rsid: MFSK16 heard at 1500 Hz while decoding BPSK31; the engine reports, it does not switch")
+        check(c.must("state.get")["state"]["mode"]["mode"] == "BPSK31", "the mode is still BPSK31")
+    finally:
+        eng.stop()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
     for name in ("engine", "decoder", "cli", "fake", "corpus", "work"):
         ap.add_argument("--" + name, required=True)
-    ap.add_argument("test", choices=["protocol", "wav", "tci"])
+    ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image"])
     A = ap.parse_args()
-    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci}[A.test]()
+    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image}[A.test]()
     log("PASS")
 
 

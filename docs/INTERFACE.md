@@ -124,16 +124,37 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `set_phase(phase, quality, highlight)` | `scope`, kind `phase` |
 | `set_scope(data, n)`, `set_video(data, n)`, `set_zdata(data, n)` | `scope`, kind `trace`, `video`, `xy` |
 | `viewaddchr(ch, freq, c)`, `viewclearchannel(ch)` | `channel-text`, `channel-clear` |
-| `get_tx_char()` | transmit text source (S2b; returns "end" until then) |
+| `get_tx_char()` | transmit text source (S2b). The rule for every source: the text, then "end of transmission" once, then "nothing waiting" for ever. A source that keeps answering "end" makes NAVTEX build a string without end. |
+| `put_image_start`, `put_image_row`, `put_image_end` (MFSK, THOR pictures) | `image-row` with its start and end |
+| `put_cwRcvWPM(wpm)` | a `status`-like event of its own (`rx.cwSpeed` on the wire) |
+| `notify_rsid`, `notify_rsid_eot`, `init_modem`, `init_modem_squelch` (RSID heard; fldigi would switch mode) | `message` (`rx.rsid` on the wire). The host reports; it does not switch. |
+| `note_sigid` | `message` (`rx.sigid` on the wire) |
 | `TXscard->Write()` | transmit audio sink (S2b) |
 | `wf->...` | spectrum service (the shim's `waterfall` class is the service) |
 | `debug::log()` | engine log |
 | `start_tx()` | a request from the modem to the host to start transmitting (S2b; ignored now) |
 | `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |
-| `put_MODEstatus("text", ...)` (Olivia, Contestia; arrives with Group B) | `status`, slot `mode` |
+| `put_MODEstatus("text", ...)` (Olivia, Contestia) | `status`, slot `mode` |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
 | `QsoHelper` (NAVTEX, SYNOP log records), KML output | dropped for now; later a `message` event with fields |
 | `pskmail_notify_s2n`, `start_deadman`, `stop_deadman`, `MilliSleep`, FSK keying outputs, `Cserial` | host business; no-ops until transmit (S2b) |
+
+**Hooks that do not reach the engine yet** (the shim has them; they do
+nothing or only count):
+
+- Transmit, for S2b: `start_tx`, `start_deadman`, `stop_deadman`,
+  `MilliSleep`, `TXscard->Write`, and every keying output (`Cserial`, the
+  FLRIG, nanoIO, Navigator, WinKeyer, and the KY, ICOM and Yaesu CW keyers,
+  `set_CWwpm`).
+- Records for a log: `QsoHelper` (NAVTEX bulletins, SYNOP weather reports),
+  `note_qrg` (the frequency before an RSID switch).
+- PSKmail and KISS: `pskmail_notify_s2n`, `pskmail_notify_rsid`,
+  `bcast_rsid_kiss_frame`.
+- `rsid_eot_squelch` (fldigi closes the squelch at an end-of-transmission
+  RSID; the engine reports the RSID with `endOfTransmission` instead).
+- Drawing only, dropped for good: `set_scope_mode`, `set_scope_xaxis_1`,
+  `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, the
+  `set_..._tab_widgets` calls and the "send picture" menu items.
 
 **Threads and `REQ()`.** In fldigi a modem runs on the receive thread and
 uses `REQ(function, args)` to queue a call for the UI thread. In the engine
@@ -151,11 +172,23 @@ fldigi name with no table written by hand. The receive controls in
 `progStatus` (squelch, AFC, reverse) are set by the host from client
 commands.
 
-**Modes.** The host asks a mode table for the list of modes and for a new
-modem object (`engine/modes.cxx`). On branch `engine-host` this is a copy of
-the table in `tools/modem_decode.cxx`; once session S1b's registry
-(`modems/base/registry.h`) is merged, `modes.cxx` becomes a thin wrapper
-around it.
+**Modes.** The host takes the list of modes, and a new modem object for
+one, from the mode registry (`modems/base/registry.h`), which each modem
+adds itself to. The engine has no mode table of its own.
+
+**RSID and SigID** run in the host's receive loop on the same audio as the
+modem, as in fldigi, while their settings (`modem.rsid`, `modem.sigid`)
+are on.
+
+**Bounds.** The engine runs unattended, so nothing in it may grow without
+limit: received text kept for late clients (64,000 bytes); audio waiting
+for the decoder (5 s of a live source, then the oldest is dropped; a file
+waits); events waiting for the network thread (20,000, then spectrum,
+scope and picture rows are dropped; 200,000, then everything); data waiting
+for one client (1 MB, then bulk frames are skipped; 8 MB, then the client
+is dropped); 32 clients. The shim collects no text, RSIDs, SigID marks or
+pictures while an engine is listening. Transmit will need the same: a hard
+limit on the length of a transmission and on queued text (S2b).
 
 **Limits of the adapter**, all because of the globals:
 
@@ -165,7 +198,7 @@ around it.
 - A setting changed while a modem runs takes effect when the modem next
   reads it, which for some settings is only at restart. The host restarts
   the modem after a settings change to be sure.
-- `image-row` and `message` have no producer.
+- `message` has no producer of the slot-based kind yet.
 - The audio clock is kept by the host (`engine/host.cxx`, `clock_ms`) and
   stamps the spectrum rows, but no unmodified modem can be handed it.
 - While an engine is listening, the shim does not collect text in its own

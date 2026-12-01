@@ -162,6 +162,9 @@ def parse_binary(data):
     if typ == 1 and hlen >= 36:
         fmt, _, bins, start, per, ref, step = struct.unpack_from("<BBHffff", data, 16)
         out.update(format=fmt, bins=bins, startHz=start, hzPerBin=per, refDb=ref, dbPerStep=step)
+    elif typ == 3 and hlen >= 28:
+        image, row, width, fmt = struct.unpack_from("<IHHB", data, 16)
+        out.update(imageId=image, row=row, width=width, format=fmt)
     elif typ == 2 and hlen >= 24:
         kind, f2, count, _ = struct.unpack_from("<BBHI", data, 16)
         out.update(kind=kind, scopeFlags=f2, count=count)

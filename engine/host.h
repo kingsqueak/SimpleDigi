@@ -73,6 +73,7 @@ private:
 	void block(double *buf, int n);   // 512 samples at 8 kHz (fewer only at the end of a recording)
 	void measure(const std::vector<float> &s, int rate);
 	void report_tracking(bool force);
+	void listen(const double *buf, int n);
 	void push_batch();
 
 	EventQueue &events;

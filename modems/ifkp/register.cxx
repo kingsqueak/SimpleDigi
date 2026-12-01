@@ -11,6 +11,6 @@ static modem *make(trx_mode m) { ifkp_modem = new ifkp(m); return ifkp_modem; }
 
 static const simpledigi::mode_entry modes[] = {
 //	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, factory
-	{ MODE_IFKP, "IFKP", "IFKP", "IFKP", "IFKP", "", "IFKP", 387, make },
+	{ MODE_IFKP, "IFKP", "IFKP", "IFKP", "IFKP", "", "IFKP", 386, make },
 };
 SIMPLEDIGI_REGISTER_MODES(modes);

@@ -139,6 +139,21 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `QsoHelper` (NAVTEX, SYNOP log records), KML output | dropped for now; later a `message` event with fields |
 | `pskmail_notify_s2n`, `start_deadman`, `stop_deadman`, `MilliSleep`, FSK keying outputs, `Cserial` | host business; no-ops until transmit (S2b) |
 
+Group C (Hell, FSQ, IFKP, WEFAX; `compat/shim_c.cxx`, details in
+`compat/HOOKS.md`) added three sink functions, each with a default body:
+
+| Sink function | Comes from | Default | Becomes |
+|---|---|---|---|
+| `image_start_kind(kind, width, height)` | Hell's raster (`IMAGE_HELL`, height 0: rows keep coming), WEFAX lines (`IMAGE_FAX`, height 0 until the fax ends) | calls `image_start` | `image-start` with `kind` |
+| `image_row_grey(row, width, grey)` | the same | converts to RGB, calls `image_row` | `image-row`, format `gray8` |
+| `message(kind, text, fields, n)` | FSQ (`fsq.rx`, `fsq.reply`, `fsq.alert`, `fsq.file`, `fsq.fileRequest`, `fsq.imageSend`), FSQ and IFKP (`heard`, `heardAged`, `heardClear`), WEFAX (`wefax.image`, `wefax.log`) | nothing | `message` with `fields` |
+
+`engine/host.cxx` does not override `message` yet, so the engine drops those
+events; Hell and fax rows reach clients as ordinary pictures (height 0).
+`fsq.reply` is a request: the modem never transmits by itself, and the host
+decides, behind its transmit lock, whether to send the answer FSQ's
+protocol asks for.
+
 **Hooks that do not reach the engine yet** (the shim has them; they do
 nothing or only count):
 

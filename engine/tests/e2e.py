@@ -474,7 +474,8 @@ def start_fake(pace="realtime"):
 
 def make_client(sd, url):
     """A client that keeps every JSON message it receives in c.events."""
-    c = sd.Client(url, out=open(os.devnull, "w"), err=open(os.devnull, "w"))
+    # utf-8: Windows' default console encoding cannot take everything a decoder prints
+    c = sd.Client(url, out=open(os.devnull, "w", encoding="utf-8", errors="replace"), err=open(os.devnull, "w", encoding="utf-8", errors="replace"))
     c.events = []
     plain = c.handle
 
@@ -822,6 +823,38 @@ def test_watchdog():
         wait_ptt(fake, False, 1, "PTT off")
         fake.chrono_enabled = True
         check(ev["reason"] == "radio" and 2.5 < took < 6, "the radio took no audio for 3 s: unkeyed after %.1f s, reason radio" % took)
+
+        # ---- 2b. the same while the modem idles and writes nothing (CW waiting for text)
+        c.must("mode.set", mode="CW")
+        n = len(c.events)
+        c.must("tx.start", stopWhenEmpty=False)
+        wait_ptt(fake, True, 5, "PTT on")
+        time.sleep(1.0)
+        fake.chrono_enabled = False
+        t0 = time.monotonic()
+        ev = wait_tx_end(c, 10, "the end after the radio stopped taking audio from an idle modem", n)
+        took = time.monotonic() - t0
+        wait_ptt(fake, False, 1, "PTT off")
+        fake.chrono_enabled = True
+        check(ev["reason"] == "radio" and 2.5 < took < 6, "the same with a modem that idles and writes nothing (CW): unkeyed after %.1f s, reason radio" % took)
+        c.must("mode.set", mode="BPSK31")
+
+        # ---- 2c. tx.stop sent right behind tx.start, before the start has begun
+        keys = sum(1 for e in fake.ptt_log if e[1])
+        def frame(obj):                              # one masked WebSocket text frame
+            payload, mask = json.dumps(obj).encode(), os.urandom(4)
+            return bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        n = len(c.events)
+        c.ws.sock.sendall(frame({"cmd": "tx.start", "stopWhenEmpty": False, "id": 9001})
+                          + frame({"cmd": "tx.stop", "id": 9002}))   # both commands in one write
+        wait_for(c, lambda j: j.get("id") == 9001, 5, "the reply to tx.start", n)
+        wait_for(c, lambda j: j.get("id") == 9002, 5, "the reply to tx.stop", n)
+        end = time.monotonic() + 6
+        while time.monotonic() < end and (fake.tx_on or c.tx.get("state") != "rx"):
+            c.pump(0.1)
+        check(not fake.tx_on and c.tx.get("state") == "rx",
+              "tx.stop in the same write as tx.start (which would idle for ever): the radio is not left keyed (keyed %d time(s))"
+              % (sum(1 for e in fake.ptt_log if e[1]) - keys))
 
         # ---- 3. the TCI connection breaks while keyed
         n = len(c.events)

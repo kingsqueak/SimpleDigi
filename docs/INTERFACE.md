@@ -242,8 +242,11 @@ each of the radio's requests for audio from the ring.
 
 1. `tx.start`: the host checks lock, radio and state, sets the state to
    `tx`, calls `tx_init()` and starts calling `tx_process()`.
-2. The TCI thread sees the state and sends `trx:R,true,tci;` (transmit, with
-   audio from this connection and not the microphone). The radio starts
+2. The TCI thread sees the state and, once an eighth of a second of audio
+   is waiting in the ring (or all the modem has), sends `trx:R,true,tci;`
+   (transmit, with audio from this connection and not the microphone).
+   Audio first, key second: the first block the radio asks for is then
+   whole. A modem that hangs before it has produced anything is never keyed. The radio starts
    sending `TX_CHRONO` frames; each is answered with one `TX_AUDIO` frame of
    exactly the length asked for.
 3. The modem's audio passes `tx_audio()`, which resamples it and puts it in
@@ -261,15 +264,16 @@ each of the radio's requests for audio from the ring.
 Tune is the same with a sine wave from the host in place of the modem.
 
 **Stopping at once.** `TxControl::abort` is an atomic flag any thread may
-set. The TCI thread unkeys on its next turn (at most 20 ms later) and stops
-sending audio. `tx_audio()` stops waiting and throws samples away, so the
+set. The TCI thread unkeys on its next turn (at most 20 ms later, and
+between any two messages from the radio) and sends no further audio block. `tx_audio()` stops waiting and throws samples away, so the
 modem thread is free within one `tx_process()` call. Nothing waits for
 anything else.
 
 **The lock** is `TxControl::locked`, true when the engine starts and not
 stored anywhere. The TCI thread looks at it itself before every key
-command, and unkeys when it closes: a mistake elsewhere in the engine
-cannot key a locked engine.
+command, again straight after it (the lock may close between the check and
+the send), and before every block of audio; it unkeys when the lock
+closes. A mistake elsewhere in the engine cannot key a locked engine.
 
 **What cannot grow or run on** (each of these is enforced where the data
 is, not by trusting the caller):
@@ -283,7 +287,7 @@ is, not by trusting the caller):
 | The audio ring | 2 s (the writer waits at 0.25 s; over 2 s is dropped) | `TxControl::put_audio` |
 | One write from a modem | cut into pieces of 512 samples, each waiting for room | `Host::Impl::tx_audio` |
 | One audio frame to the radio | 65,536 samples | `TciClient` |
-| Waiting for the radio to take audio | 3 s without any being taken, then abort | `Host::Impl::tx_audio`, drain |
+| Waiting for the radio to take audio | 3 s without any being taken, then abort | `TxControl::put_audio` and `drain` (the writer); `TciClient` (3 s without a request for audio, also when the modem idles and writes nothing) |
 | Commands waiting for the TCI thread | 16 | `TciClient::request` |
 
 The time limit is `engine.txMaxSeconds` (default 300), cut to 1,800 at
@@ -297,7 +301,12 @@ that asked for it goes). The engine is told to stop: abort, then the TCI
 thread unkeys before it closes the connection. The engine crashes: a signal
 handler (`engine/main.cxx`) writes a ready-made unkey frame to the TCI
 socket and shuts the socket down, using only calls that are safe in a
-signal handler, then lets the crash proceed. Code calls `exit()` (fldigi's
+signal handler, then lets the crash proceed. If a frame was part sent, it
+is first filled up with zeros so that the unkey frame is read as a frame.
+The handler gives itself 300 ms in all; the shutdown follows whatever was
+sent, and a TCI server stops transmitting for a client that is gone. This
+is best effort: a crash at the wrong instruction can still garble the
+stream, and then the closed connection is what unkeys. Code calls `exit()` (fldigi's
 WEFAX does in one place): the same function runs from `atexit`. The engine
 is killed with
 SIGKILL or the machine loses power: nothing can run; the radio's own

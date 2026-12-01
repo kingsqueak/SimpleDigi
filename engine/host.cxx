@@ -254,6 +254,7 @@ struct Host::Impl : simpledigi::HookSink {
 	bool stop_seen = false;
 	bool tx_wrote = false;              // the last tx_process() call produced audio
 	long after_end = 0;                 // calls for text after the end of it
+	int quiet_steps = 0;                // tx_process() calls in a row that wrote no audio
 	double tx_seconds = 0;              // audio produced in this transmission
 	SRC_STATE *tx_src = 0;              // modem rate -> the radio's rate
 	int tx_src_from = 0, tx_src_to = 0;
@@ -912,6 +913,7 @@ bool Host::tx_begin(int state, int client, unsigned abort_seq, bool stop_when_em
 	if (rate < 8000 || rate > 384000) rate = 48000;
 	d->tx_seconds = 0;
 	d->after_end = 0;
+	d->quiet_steps = 0;
 	d->stop_seen = false;
 	d->tx_ended = false;
 	d->tune_phase = d->tune_gain = 0;
@@ -964,7 +966,8 @@ void Host::tx_step()
 	// Test only (engine/tests/e2e.py, watchdog): act as a modem that hangs in
 	// the middle of a transmission, to show the TCI thread unkeys without us.
 	static const bool hang = getenv("SIMPLEDIGI_TEST_FAULT") && !strcmp(getenv("SIMPLEDIGI_TEST_FAULT"), "hang_tx");
-	if (hang) for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+	static int steps = 0;
+	if (hang && ++steps > 1) for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));   // after the first step: audio is waiting, the radio gets keyed
 
 	if (tx.abort) { tx_finish("aborted"); return; }
 	if (tx.seconds_keyed() > tx.limit_s) { tx.abort_with("timeout"); tx_finish("timeout"); return; }   // time passed, whatever was produced
@@ -991,6 +994,7 @@ void Host::tx_step()
 		if (!tx.put_audio(buf.data(), buf.size(), rate)) { tx.abort_with("radio"); tx_finish("radio"); return; }
 		if (stopping && d->tune_gain <= 0) {
 			tx.producing = false;
+			tx.ready = true;
 			if (!tx.drain((unsigned long long)rate / 10) && !tx.abort) tx.abort_with("radio");
 			tx_finish("stopped");
 		}
@@ -1005,6 +1009,12 @@ void Host::tx_step()
 	d->tx_wrote = false;
 	int r = active_modem->tx_process();
 	if (tx.abort) { tx_finish("aborted"); return; }
+	// Several modems write nothing on most calls (a multi-carrier PSK collects
+	// symbols, an interleaver fills). Idle is many such calls in a row: CW
+	// waiting for text.
+	d->quiet_steps = d->tx_wrote ? 0 : d->quiet_steps + 1;
+	tx.idle = d->quiet_steps > 64 && r >= 0;
+	tx.ready = true;   // whatever the first step made is all there is to wait for
 	if (r < 0) {
 		// The modem has sent its ending. As fldigi: CW ID and a closing RSID if
 		// the settings ask for them; then wait until the radio has played it all.
@@ -1014,12 +1024,13 @@ void Host::tx_step()
 		std::vector<double> tail((size_t)active_modem->get_samplerate() / 20, 0.0);   // pushes the last samples out of the resampler
 		d->write_tx(tail.data(), tail.size(), active_modem->get_samplerate());
 		tx.producing = false;
+		tx.ready = true;
 		if (!tx.abort && !tx.drain((unsigned long long)rate / 10) && !tx.abort) tx.abort_with("radio");
 		tx_finish(tx.stop != TxControl::STOP_NONE ? "stopped" : "done");
 		return;
 	}
-	// A modem that returns without writing (CW waiting for text) must not spin.
-	if (!d->tx_wrote) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	// An idle modem (CW waiting for text) must not spin.
+	if (tx.idle) std::this_thread::sleep_for(std::chrono::milliseconds(5));
 }
 
 void Host::tx_finish(const char *why)

@@ -222,8 +222,12 @@ private:
 	// TCP knows but says nothing: see HOLDER_SILENCE_S.
 	void watch_holder()
 	{
-		if (host.tx.state == TxControl::RX) return;
 		const int holder = host.tx.holder;
+		// A holder that is leaving (it sent CLOSE, or broke the protocol) is
+		// gone now, not when the last of its output has been written.
+		for (Client &c : clients)
+			if (holder != 0 && c.id == holder && (c.closing || c.dead)) { host.tx.lock("client_gone"); break; }
+		if (host.tx.state == TxControl::RX) return;
 		const auto now = std::chrono::steady_clock::now();
 		for (Client &c : clients) {
 			if (c.id != holder || !c.open || c.dead) continue;
@@ -745,6 +749,7 @@ private:
 			} else if (cmd == "tx.stop") {
 				if (j.has("afterQueue") && !j["afterQueue"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "afterQueue must be true or false")); return; }
 				if (t.state != TxControl::RX) t.stop = j["afterQueue"].boolean(false) ? TxControl::STOP_AFTER_QUEUE : TxControl::STOP_NOW;
+				else t.cancel_pending();   // a tx.start sent just before and not yet begun: it must not begin now
 				send_json(c, reply_ok(cmd, id));
 			} else if (cmd == "tx.set") {
 				if (!j["levelDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "levelDb must be a number")); return; }
@@ -760,6 +765,7 @@ private:
 				if (tune && !j["on"].boolean()) {
 					if (t.state == TxControl::TX) { send_json(c, reply_fail(cmd, id, "busy", "transmitting text, not tuning: tx.stop or tx.abort")); return; }
 					if (t.state == TxControl::TUNE) t.stop = TxControl::STOP_NOW;
+					else t.cancel_pending();   // a tune on that has not begun yet
 					send_json(c, reply_ok(cmd, id));
 					return;
 				}

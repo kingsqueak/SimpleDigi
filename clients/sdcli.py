@@ -190,7 +190,8 @@ class Client:
         self.spectrum_rows = 0
         self.at_line_start = True
         self.tx = {}            # the engine's transmit state: locked, holder, state, queued, reason
-        self.tx_events = []     # every "tx" event seen, in order
+        self.tx_events = []     # the latest "tx" events, in order (at most 200)
+        self.tx_count = 0       # how many there have been
         self.unlocked = False   # this client opened the lock
 
     def note(self, text):
@@ -227,6 +228,8 @@ class Client:
         elif ev == "tx":
             self.tx = {k: v for k, v in j.items() if k != "event"}
             self.tx_events.append(self.tx)
+            self.tx_count += 1
+            del self.tx_events[:-200]
         elif ev == "audio":
             self.audio_state = j.get("state")
         if self.as_json:
@@ -294,7 +297,7 @@ def transmit(c, text=None, tune_seconds=None, hold=False):
     """Send text (or a tune carrier for some seconds) and wait until the engine
     is back on receive. Returns the reason the transmission ended with. The
     lock must be open (c.must("tx.unlock"))."""
-    seen = len(c.tx_events)
+    seen = c.tx_count
     if text is not None:
         c.must("tx.send", text=text)
         c.must("tx.start", stopWhenEmpty=not hold)
@@ -305,7 +308,8 @@ def transmit(c, text=None, tune_seconds=None, hold=False):
     while True:
         if not c.pump(0.05):
             raise ConnectionError("the engine closed the connection while transmitting")
-        for ev in c.tx_events[seen:]:
+        new = c.tx_count - seen
+        for ev in (c.tx_events[-new:] if new > 0 else []):
             seen += 1
             if ev.get("state") in ("tx", "tune"):
                 started = True

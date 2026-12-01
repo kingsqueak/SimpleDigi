@@ -164,7 +164,7 @@ not key the radio.
 | `tx.lock` | | | Forbids transmitting. A transmission in progress is aborted. Any client may send it. Event `tx`. |
 | `tx.send` | `text` (1 to 16,000 bytes of UTF-8) | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
 | `tx.start` | `stopWhenEmpty` (bool, default true) | | Keys the radio and sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. |
-| `tx.stop` | `afterQueue` (bool, default false) | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. |
+| `tx.stop` | `afterQueue` (bool, default false) | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. Sent right behind a `tx.start` that has not begun yet, it cancels that start (which then answers `failed`). |
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
 | `tx.tune` | `on` (bool) | | A steady carrier at the audio carrier frequency, for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
 | `tx.set` | `levelDb` (-60 to 0) | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
@@ -214,7 +214,7 @@ Every transmission ends in an `tx` event with `state` `rx` and a `reason`:
 | `locked` | `tx.lock`. |
 | `client_gone` | The holder's connection ended, or nothing came from the holder for 10 seconds. The engine unkeys, empties the queue and locks. |
 | `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Both are read when a transmission starts. |
-| `radio` | The TCI connection was lost or closed, the radio stopped asking for audio for 3 seconds, or it asked at a sample rate the transmission was not made for. |
+| `radio` | The TCI connection was lost or closed, the radio asked for no audio for 3 seconds while keyed, or it asked at a sample rate the transmission was not made for. |
 | `engine_exit` | The engine is stopping. |
 
 These limits are hard and no command lifts them:
@@ -233,7 +233,7 @@ transmission has run a few seconds past the limit; it does not wait for the
 modem. When the engine stops (also on SIGINT and SIGTERM) it unkeys before
 closing the connection. If the engine crashes, or code in it calls
 `exit()`, a handler sends the unkey command and closes the TCI connection
-before the process dies. If the
+before the process dies (best effort, within 300 ms). If the
 engine is killed outright (SIGKILL, power loss) nothing in it can run: then
 only the TCI server's own handling of a lost client, and the radio's own
 transmit time-out, stop the transmitter. **Set the radio's transmit

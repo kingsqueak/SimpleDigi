@@ -51,6 +51,12 @@ public:
 	std::atomic<int>  stop{STOP_NONE};     // end cleanly
 	std::atomic<bool> stop_when_empty{true};
 	std::atomic<bool> producing{false};    // the modem is still making audio (the TCI thread may wait a moment for it)
+	std::atomic<bool> idle{false};         // ... but has nothing to send just now (CW waiting for text): do not wait for it
+	// Audio is waiting (an eighth of a second, or all there is): the radio may
+	// be keyed. Keying first and filling afterwards leaves a hole in the first
+	// block the radio asks for, which a short multi-carrier PSK transmission
+	// does not survive.
+	std::atomic<bool> ready{false};
 	std::atomic<bool> radio_up{false};     // a TCI server is connected and ready (set by the TCI thread)
 	std::atomic<int>  radio_rate{48000};   // rate the radio's audio streams run at (TCI thread)
 	std::atomic<int>  tx_rate{48000};      // rate this transmission's audio was made for (modem thread)
@@ -110,6 +116,8 @@ public:
 		reason.clear();
 		abort = false;
 		stop = STOP_NONE;
+		ready = false;
+		idle = false;
 		stop_when_empty = when_empty;
 		limit_s = limit_seconds;
 		tx_rate = rate;
@@ -128,12 +136,21 @@ public:
 		last_reason = reason;
 		state = RX;
 		producing = false;
+		ready = false;
 		stop = STOP_NONE;
 		ring.clear();
 		if (abort) text.clear();
 		publish();
 		room.notify_all();
 		filled.notify_all();
+	}
+	// Network thread: tx.stop (or tune off) arrived while nothing is being
+	// transmitted. A start that is still on its way to the modem thread must
+	// not be carried out after it.
+	void cancel_pending()
+	{
+		std::lock_guard<std::mutex> l(m);
+		abort_seq++;
 	}
 	void set_level(double db)
 	{
@@ -186,6 +203,7 @@ public:
 		if (abort || state == RX) return true;
 		if (ring.size() + n > max) return true;   // cannot happen while the writer waits above; a limit all the same
 		ring.insert(ring.end(), s, s + n);
+		if (ring.size() >= hold / 2) ready = true;
 		l.unlock();
 		filled.notify_all();
 		return true;
@@ -210,13 +228,14 @@ public:
 		}
 	}
 	// TCI thread: n samples for the radio, zeros where the ring has none.
-	// While the modem is still producing and the ring is short, waits up to
-	// wait_ms for it, so a block is not sent with a hole in it.
+	// While the modem is producing (and not idling) and the ring is short,
+	// waits up to wait_ms for it, so a block is not sent with a hole in it.
+	// An abort ends the wait at once.
 	void take_audio(float *out, size_t n, int wait_ms)
 	{
 		std::unique_lock<std::mutex> l(m);
-		if (ring.size() < n && producing && !abort && wait_ms > 0)
-			filled.wait_for(l, std::chrono::milliseconds(wait_ms), [&] { return ring.size() >= n || !producing || abort; });
+		if (ring.size() < n && producing && !idle && !abort && wait_ms > 0)
+			filled.wait_for(l, std::chrono::milliseconds(wait_ms), [&] { return ring.size() >= n || !producing || idle || abort; });
 		size_t have = abort ? 0 : (ring.size() < n ? ring.size() : n);
 		for (size_t i = 0; i < have; i++) { out[i] = ring.front(); ring.pop_front(); }
 		for (size_t i = have; i < n; i++) out[i] = 0.f;

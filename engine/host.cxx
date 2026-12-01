@@ -93,9 +93,9 @@ struct Host::Impl : simpledigi::HookSink {
 	// latest values from the modem, reported a few times a second
 	double cur_metric = 0, freq = 0, bw = 0;
 	double sent_metric = -1, sent_freq = -1, sent_bw = -1;
-	std::string last_status[3];
-	double last_timeout[3] = { -1, -1, -1 };
-	bool last_dim[3] = { false, false, false };
+	std::string last_status[4];
+	double last_timeout[4] = { -1, -1, -1, -1 };
+	bool last_dim[4] = { false, false, false, false };
 	Utf8 utf[3];
 	bool usb = true;
 
@@ -118,7 +118,7 @@ struct Host::Impl : simpledigi::HookSink {
 	}
 	void status(int slot, const char *msg, double timeout_s, bool dim) override
 	{
-		if (slot < 0 || slot > 2 || !msg) return;
+		if (slot < 0 || slot > 3 || !msg) return;
 		if (last_status[slot] == msg && last_timeout[slot] == timeout_s && last_dim[slot] == dim) return;
 		last_status[slot] = msg;
 		last_timeout[slot] = timeout_s;
@@ -558,7 +558,7 @@ bool Host::set_mode(const std::string &name, Err &err)
 	active_modem->set_freq(settings::engine.carrierHz);
 	d->cur = mi;
 	d->freq = active_modem->get_freq();
-	for (int i = 0; i < 3; i++) { d->last_status[i].clear(); d->last_timeout[i] = -1; }
+	for (int i = 0; i < 4; i++) { d->last_status[i].clear(); d->last_timeout[i] = -1; }
 
 	if (d->modem_src) { src_delete(d->modem_src); d->modem_src = 0; }
 	int rate = active_modem->get_samplerate();

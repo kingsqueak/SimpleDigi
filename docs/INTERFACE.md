@@ -77,7 +77,7 @@ whether any is connected.
 |---|---|---|
 | `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
 | `message` | `timeMs` (UTC start of the frame or slot, Unix ms), `freqHz` (audio frequency), `snrDb`, `dtS` (time offset from the slot edge, seconds), `text`, `fields` (protocol's own key and value pairs, such as `call`, `grid`, `crcOk`) | One whole decoded frame. For protocols that decode a time slot at once (FT8, FT4, JS8, WSPR) and for packet-like ones (a NAVTEX bulletin, an AX.25 frame). A slot with 30 decodes is 30 `message` events. |
-| `status` | `slot` (`main`, `s1`, `s2`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
+| `status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
 | `metric` | `value` (0 to 100), `squelchOpen` | Signal quality as the modem measures it: what the squelch compares with its level. |
 | `frequency` | `audioHz`, `bandwidthHz` | The modem moved its carrier (AFC, signal search) or changed its width. The host sets the carrier; this reports where the modem then tracked to. |
 | `scope` | `kind` (`phase`, `trace`, `video`, `xy`), samples | Data for an oscilloscope or phase display. `phase` is one phase and one quality value; `trace` and `video` are a row of real values; `xy` is a row of complex values. High rate: only produced while a client asks for it. |
@@ -121,7 +121,8 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `wf->...` | spectrum service (the shim's `waterfall` class is the service) |
 | `debug::log()` | engine log |
 | `start_tx()` | a request from the modem to the host to start transmitting (S2b; ignored now) |
-| `put_MODEstatus(mode)` | dropped: it only repeats the mode, which the host announces itself |
+| `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |
+| `put_MODEstatus("text", ...)` (Olivia, Contestia; arrives with Group B) | `status`, slot `mode` |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
 | `QsoHelper` (NAVTEX, SYNOP log records), KML output | dropped for now; later a `message` event with fields |
 | `pskmail_notify_s2n`, `start_deadman`, `stop_deadman`, `MilliSleep`, FSK keying outputs, `Cserial` | host business; no-ops until transmit (S2b) |

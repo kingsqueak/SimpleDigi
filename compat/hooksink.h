@@ -15,7 +15,8 @@ namespace simpledigi {
 
 struct HookSink {
 	enum { TEXT_RX, TEXT_ECHO, TEXT_SECONDARY };          // text(): channel
-	enum { STATUS_MAIN, STATUS_1, STATUS_2 };             // status(): slot
+	enum { STATUS_MAIN, STATUS_1, STATUS_2, STATUS_MODE }; // status(): slot. STATUS_MODE: the mode label as a
+	                                                       // modem words it (put_MODEstatus with text)
 	enum { SCOPE_TRACE = 2, SCOPE_VIDEO = 3 };            // scope(): kind
 
 	virtual ~HookSink() {}

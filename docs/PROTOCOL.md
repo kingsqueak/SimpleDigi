@@ -167,7 +167,7 @@ An event is `{"event": NAME, ...fields}`, sent to every client.
 | `rx` | `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | A receive control changed. |
 | `rx.text` | `channel` (`rx`, `echo`, `secondary`), `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded text. Characters that arrive close together are sent as one event. |
 | `rx.message` | `timeMs`, `freqHz`, `snrDb`, `dtS`, `text`, `fields` | One whole decoded frame from a slot-based or packet protocol. No mode emits it yet. |
-| `rx.status` | `slot` (`main`, `s1`, `s2`), `text`, `timeoutS`, `dim` | A status line changed. |
+| `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. `mode` is the mode label as the modem words it (for Olivia and Contestia it shows tones and bandwidth); no modem on this branch sends it yet. |
 | `rx.metric` | `value` (0 to 100), `squelchOpen` | Signal quality, at most 5 a second. |
 | `rx.frequency` | `audioHz`, `bandwidthHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second. |
 | `rx.channelText` | `channel`, `audioHz`, `text` | Text from the multi-signal scanner. |

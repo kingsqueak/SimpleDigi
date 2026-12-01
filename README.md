@@ -5,8 +5,10 @@ toolkit in it. A separate Avalonia UI will talk to it over a socket. The
 modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
 TCIdigi; fldigi upstream is no longer tracked.
 
-Status: milestone 0. The PSK modem builds and decodes with no FLTK and no
-Qt. There is no engine process yet, only the `modem_decode` tool.
+Status: milestone 1, group A. PSK, MT63, DominoEX, Throb, NAVTEX/SITOR-B,
+SCAMP and RTTY build and decode with no FLTK and no Qt. There is no engine
+process yet, only the `modem_decode` tool. `compat/HOOKS.md` lists what each
+modem needs from the program around it. Packet was not brought in (same file).
 
 Licence: GPL-3.0-or-later (see `COPYING`). `dsp/gfft.h` is LGPL-3.0-or-later
 and `compat/fldigi/ringbuffer.h` carries the PortAudio permissive licence;
@@ -16,7 +18,7 @@ each file's header says which applies.
 
 | Path | Holds |
 |---|---|
-| `modems/<name>/` | one directory per modem: `psk`, plus `base` (the modem base class), `mfsk` (interleaver and varicode, used by PSK) and `cw` (Morse table) |
+| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, plus `base` (the modem base class), `mfsk` (interleaver and varicode, used by PSK) and `cw` (Morse table) |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
@@ -53,11 +55,15 @@ The default build type is `RelWithDebInfo` (`-O2`).
 modem_decode rx MODE CARRIER_HZ in.wav          decode an 8 kHz mono recording to stdout
 modem_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin
 modem_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission to a file
+modem_decode modes                              list the modes
 ```
 
-`MODE` is `BPSK31`, `QPSK31`, `BPSK63` or `PSK125R`. `-v` shows status and
-log lines, `-nosql` turns squelch off, `-noafc` turns AFC off. `tx` only
-writes a file; nothing here can key a radio.
+`MODE` is a name from the SigID corpus (`modem_decode modes`). Options: `-v`
+shows status and log lines, `-nosql` turns squelch off, `-noafc` turns AFC
+off, `-tail S` feeds S seconds of silence after a recording (default 8 for
+MT63, whose long interleaver prints late, 0 for the rest). A modem that runs
+at another sample rate than 8 kHz (DominoEX 5/11/22/44/88) gets the audio
+converted. `tx` only writes a file; nothing here can key a radio.
 
 ## Test
 
@@ -67,11 +73,8 @@ ctest --test-dir build --output-on-failure
 
 | Test | Recordings |
 |---|---|
-| `corpus_subset` | `tests/corpus/`: the four modes at `clean`, `awgn10`, `awgn3`, `awgn0` |
-| `corpus_full` | the same modes and levels from the full SigID corpus in `$SIGID_CORPUS`, default `~/src/sigid-corpus`; reported as skipped when that directory does not exist |
-
-While only PSK is built, both run the same sixteen recordings. They diverge
-as modes are added: the subset stays small.
+| `corpus_subset` | `tests/corpus/`: PSK (four modes, four levels) and one or two modes of each other modem at `clean` and `awgn3` |
+| `corpus_full` | every mode in `check.py` at `clean`, `awgn10`, `awgn3`, `awgn0` from the full SigID corpus in `$SIGID_CORPUS`, default `~/src/sigid-corpus`; reported as skipped when that directory does not exist |
 
 `tests/check.py` decodes each recording and scores the output against the
 text that was transmitted. It fails when, compared with
@@ -103,8 +106,11 @@ are the same with `-O0`, `-O3`, `-ffp-contract=off` and GCC 16 on the same
 Mac.
 
 To add a mode: put its sources under `modems/<name>/`, add them to
-`CMakeLists.txt`, add the mode to `MODES` in `check.py`, copy its four
-recordings and manifest lines into `tests/corpus/`, and run `--update`.
+`CMakeLists.txt` and the mode table in `tools/modem_decode.cxx`, add the mode
+to `MODES` in `check.py`, copy a few recordings into the subset with
+`tests/add_subset.py MODE`, and run `--update`. Modes that decode poorly
+for a known reason go in the baseline's `known_poor` table. Scoring compares
+upper-case-only modes (Throb, NAVTEX, SCAMP, RTTY) without regard to case.
 
 ## Where the code came from
 
@@ -117,6 +123,8 @@ Only the files the build includes were copied.
 | `modems/base/modem.cxx` | `trx/` |
 | `modems/psk/*.cxx` | `psk/` |
 | `modems/mfsk/*.cxx` | `mfsk/` |
+| `modems/{mt63,dominoex,throb,navtex,scamp,rtty}/` | the same directory names in `src/` (`rtty` also holds `fsk.cxx`) |
+| `compat/fldigi/{coordinate,locator,strutil,re,synop}.cxx`, `compat/fldigi/compat/regex.c` | `misc/`, `synop-src/`, `compat/`: helpers NAVTEX and RTTY use |
 | `modems/cw/morse.cxx` | `cw/` |
 | `dsp/{filters,fftfilt,viterbi}.cxx` | `filters/` |
 | `dsp/misc.cxx` | `misc/` |

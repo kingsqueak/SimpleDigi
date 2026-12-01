@@ -61,6 +61,7 @@ add_library(simpledigi_modems STATIC
   modems/psk/pskeval.cxx
   modems/psk/pskvaricode.cxx
   modems/psk/viewpsk.cxx
+  modems/throb/throb.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx
   dsp/misc.cxx
@@ -82,6 +83,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/mfsk
   modems/mt63
   modems/psk
+  modems/throb
   dsp
 )
 target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI)

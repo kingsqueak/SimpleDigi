@@ -26,23 +26,23 @@
   "QPSK31": {
    "clean": {
     "match": 100.0,
-    "good": 80,
-    "chars": 80
+    "good": 78,
+    "chars": 78
    },
    "awgn10": {
     "match": 100.0,
-    "good": 80,
-    "chars": 80
+    "good": 78,
+    "chars": 78
    },
    "awgn3": {
     "match": 100.0,
-    "good": 80,
-    "chars": 80
+    "good": 78,
+    "chars": 78
    },
    "awgn0": {
     "match": 100.0,
-    "good": 80,
-    "chars": 80
+    "good": 78,
+    "chars": 78
    }
   },
   "BPSK63": {
@@ -69,24 +69,24 @@
   },
   "PSK125R": {
    "clean": {
-    "match": 95.52,
-    "good": 192,
-    "chars": 201
+    "match": 95.63,
+    "good": 175,
+    "chars": 183
    },
    "awgn10": {
-    "match": 96.06,
-    "good": 195,
-    "chars": 203
+    "match": 96.15,
+    "good": 175,
+    "chars": 182
    },
    "awgn3": {
-    "match": 96.06,
-    "good": 195,
-    "chars": 203
+    "match": 96.15,
+    "good": 175,
+    "chars": 182
    },
    "awgn0": {
-    "match": 97.46,
-    "good": 192,
-    "chars": 197
+    "match": 97.77,
+    "good": 175,
+    "chars": 179
    }
   },
   "MT63-500S": {
@@ -245,178 +245,310 @@
   },
   "DOMEX4": {
    "clean": {
-    "match": 75.0,
-    "good": 33,
-    "chars": 44
+    "match": 75.61,
+    "good": 31,
+    "chars": 41
    },
    "awgn10": {
-    "match": 91.67,
-    "good": 44,
-    "chars": 48
+    "match": 93.33,
+    "good": 42,
+    "chars": 45
    },
    "awgn3": {
-    "match": 89.8,
-    "good": 44,
-    "chars": 49
+    "match": 91.3,
+    "good": 42,
+    "chars": 46
    },
    "awgn0": {
-    "match": 88.0,
-    "good": 44,
-    "chars": 50
+    "match": 89.36,
+    "good": 42,
+    "chars": 47
    }
   },
   "DOMEX5": {
    "clean": {
-    "match": 95.52,
-    "good": 64,
-    "chars": 67
+    "match": 95.45,
+    "good": 63,
+    "chars": 66
    },
    "awgn10": {
-    "match": 94.12,
-    "good": 64,
-    "chars": 68
+    "match": 94.03,
+    "good": 63,
+    "chars": 67
    },
    "awgn3": {
-    "match": 91.3,
-    "good": 63,
-    "chars": 69
+    "match": 91.18,
+    "good": 62,
+    "chars": 68
    },
    "awgn0": {
-    "match": 92.75,
-    "good": 64,
-    "chars": 69
+    "match": 92.65,
+    "good": 63,
+    "chars": 68
    }
   },
   "DOMEX8": {
    "clean": {
-    "match": 97.0,
-    "good": 97,
-    "chars": 100
+    "match": 96.91,
+    "good": 94,
+    "chars": 97
    },
    "awgn10": {
-    "match": 96.97,
-    "good": 96,
-    "chars": 99
+    "match": 96.91,
+    "good": 94,
+    "chars": 97
    },
    "awgn3": {
-    "match": 97.0,
-    "good": 97,
-    "chars": 100
+    "match": 96.91,
+    "good": 94,
+    "chars": 97
    },
    "awgn0": {
-    "match": 97.0,
-    "good": 97,
-    "chars": 100
+    "match": 96.91,
+    "good": 94,
+    "chars": 97
    }
   },
   "DOMX11": {
    "clean": {
-    "match": 95.14,
-    "good": 137,
-    "chars": 144
+    "match": 95.0,
+    "good": 133,
+    "chars": 140
    },
    "awgn10": {
-    "match": 96.58,
-    "good": 141,
-    "chars": 146
+    "match": 96.48,
+    "good": 137,
+    "chars": 142
    },
    "awgn3": {
-    "match": 93.53,
-    "good": 130,
-    "chars": 139
+    "match": 93.48,
+    "good": 129,
+    "chars": 138
    },
    "awgn0": {
-    "match": 97.18,
-    "good": 138,
-    "chars": 142
+    "match": 97.16,
+    "good": 137,
+    "chars": 141
    }
   },
   "DOMX16": {
    "clean": {
-    "match": 98.57,
-    "good": 207,
-    "chars": 210
+    "match": 98.56,
+    "good": 205,
+    "chars": 208
    },
    "awgn10": {
-    "match": 98.1,
-    "good": 207,
-    "chars": 211
+    "match": 98.09,
+    "good": 205,
+    "chars": 209
    },
    "awgn3": {
     "match": 98.56,
-    "good": 206,
-    "chars": 209
+    "good": 205,
+    "chars": 208
    },
    "awgn0": {
-    "match": 97.63,
-    "good": 206,
-    "chars": 211
+    "match": 97.62,
+    "good": 205,
+    "chars": 210
    }
   },
   "DOMX22": {
    "clean": {
-    "match": 98.62,
-    "good": 286,
-    "chars": 290
+    "match": 98.61,
+    "good": 283,
+    "chars": 287
    },
    "awgn10": {
-    "match": 98.28,
-    "good": 286,
-    "chars": 291
+    "match": 98.26,
+    "good": 283,
+    "chars": 288
    },
    "awgn3": {
-    "match": 98.96,
-    "good": 286,
-    "chars": 289
+    "match": 98.95,
+    "good": 283,
+    "chars": 286
    },
    "awgn0": {
-    "match": 98.62,
-    "good": 286,
-    "chars": 290
+    "match": 98.61,
+    "good": 283,
+    "chars": 287
    }
   },
   "DOMX44": {
    "clean": {
-    "match": 99.32,
-    "good": 582,
-    "chars": 586
+    "match": 99.31,
+    "good": 579,
+    "chars": 583
    },
    "awgn10": {
     "match": 98.81,
-    "good": 582,
-    "chars": 589
+    "good": 579,
+    "chars": 586
    },
    "awgn3": {
-    "match": 98.98,
-    "good": 582,
-    "chars": 588
+    "match": 98.97,
+    "good": 579,
+    "chars": 585
    },
    "awgn0": {
     "match": 98.46,
-    "good": 577,
-    "chars": 586
+    "good": 574,
+    "chars": 583
    }
   },
   "DOMX88": {
    "clean": {
-    "match": 99.49,
-    "good": 1163,
-    "chars": 1169
+    "match": 99.48,
+    "good": 1158,
+    "chars": 1164
    },
    "awgn10": {
     "match": 99.49,
-    "good": 1163,
-    "chars": 1169
+    "good": 1160,
+    "chars": 1166
    },
    "awgn3": {
     "match": 99.23,
-    "good": 1158,
-    "chars": 1167
+    "good": 1153,
+    "chars": 1162
    },
    "awgn0": {
     "match": 99.22,
-    "good": 1150,
-    "chars": 1159
+    "good": 1147,
+    "chars": 1156
+   }
+  },
+  "THROB1": {
+   "clean": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   }
+  },
+  "THROB2": {
+   "clean": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   }
+  },
+  "THROB4": {
+   "clean": {
+    "match": 100.0,
+    "good": 74,
+    "chars": 74
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 74,
+    "chars": 74
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 74,
+    "chars": 74
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 74,
+    "chars": 74
+   }
+  },
+  "THRBX1": {
+   "clean": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 54,
+    "chars": 54
+   }
+  },
+  "THRBX2": {
+   "clean": {
+    "match": 100.0,
+    "good": 83,
+    "chars": 83
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 83,
+    "chars": 83
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 83,
+    "chars": 83
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 83,
+    "chars": 83
+   }
+  },
+  "THRBX4": {
+   "clean": {
+    "match": 98.65,
+    "good": 73,
+    "chars": 74
+   },
+   "awgn10": {
+    "match": 98.65,
+    "good": 73,
+    "chars": 74
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 73,
+    "chars": 73
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 73,
+    "chars": 73
    }
   }
  }

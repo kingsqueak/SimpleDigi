@@ -27,8 +27,13 @@ TEXT = ("CQ CQ CQ de KC2RGW KC2RGW pse k  The quick brown fox jumps over the "
         "and 15 C here in FN30. Name Chris, QTH Long Island NY. 73 and good DX. ") * 8
 MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "MT63-500S", "MT63-500L", "MT63-1KS", "MT63-1KL", "MT63-2KS", "MT63-2KL",
-         "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88"]
+         "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88",
+         "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
+
+# Modes with an upper-case-only alphabet: compare without regard to case.
+UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
+              "NAVTEX", "SITORB", "RTTY"}
 
 MATCH_SLACK = 1.0       # points
 GOOD_SLACK = 0.01       # share of the baseline's good characters
@@ -48,7 +53,10 @@ def decode(decoder, mode, carrier, wav):
         raise RuntimeError("decoder exit status %d: %s" % (
             r.returncode, r.stderr.decode("latin-1").strip()[-400:]))
     out = r.stdout.decode("latin-1").strip("\n")
-    blocks = difflib.SequenceMatcher(None, out, TEXT, autojunk=False).get_matching_blocks()
+    ref, cmp = TEXT, out
+    if mode in UPPER_ONLY:
+        ref, cmp = TEXT.upper(), out.upper()
+    blocks = difflib.SequenceMatcher(None, cmp, ref, autojunk=False).get_matching_blocks()
     good = sum(b.size for b in blocks)
     match = round(100.0 * good / len(out), 2) if out else 0.0
     return {"match": match, "good": good, "chars": len(out)}, out

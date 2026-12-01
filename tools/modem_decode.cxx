@@ -7,7 +7,7 @@
 //
 // MODE is a name from the table below (the names the SigID corpus uses).
 // Options after the mode args:
-//   -tail S  after a recording ends, feed S seconds of silence (default 8) so
+//   -tail S  after a recording ends, feed S seconds of silence (default 8 for MT63, 0 for the rest) so
 //            modems with long interleavers (MT63 long, Olivia) print their last text
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
 #include <config.h>
@@ -27,6 +27,7 @@
 #include "globals.h"
 #include "mt63.h"
 #include "dominoex.h"
+#include "throb.h"
 #include "trx.h"
 #include "status.h"
 #include "configuration.h"
@@ -35,7 +36,7 @@
 #include "poc.h"
 
 // One row per mode: corpus name, fldigi mode number, which modem class runs it.
-enum family { F_PSK, F_MT63, F_DOMINOEX };
+enum family { F_PSK, F_MT63, F_DOMINOEX, F_THROB };
 struct mode_row { const char *name; trx_mode mode; family fam; };
 static const mode_row MODE_TABLE[] = {
 	{ "BPSK31",  MODE_PSK31,   F_PSK },
@@ -57,6 +58,12 @@ static const mode_row MODE_TABLE[] = {
 	{ "DOMX22", MODE_DOMINOEX22, F_DOMINOEX },
 	{ "DOMX44", MODE_DOMINOEX44, F_DOMINOEX },
 	{ "DOMX88", MODE_DOMINOEX88, F_DOMINOEX },
+	{ "THROB1", MODE_THROB1,  F_THROB },
+	{ "THROB2", MODE_THROB2,  F_THROB },
+	{ "THROB4", MODE_THROB4,  F_THROB },
+	{ "THRBX1", MODE_THROBX1, F_THROB },
+	{ "THRBX2", MODE_THROBX2, F_THROB },
+	{ "THRBX4", MODE_THROBX4, F_THROB },
 };
 
 static const mode_row *find_mode(const char *s)
@@ -72,6 +79,7 @@ static modem *make_modem(const mode_row *r)
 	case F_PSK: return new psk(r->mode);
 	case F_MT63: return new mt63(r->mode);
 	case F_DOMINOEX: return new dominoex(r->mode);
+	case F_THROB: return new throb(r->mode);
 	}
 	return 0;
 }
@@ -123,7 +131,7 @@ int main(int argc, char **argv)
 	progStatus.sqlonoff = true;  progStatus.sldrSquelchValue = 5.0;
 	progStatus.afconoff = true;  progStatus.txlevel = -6.0;
 	progStatus.VIEWER_psksquelch = 3.0;
-	double tail = 8.0;
+	double tail = row->fam == F_MT63 ? 8.0 : 0.0;   // only the long interleavers need it
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-v")) poc::verbose = true;

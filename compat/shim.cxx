@@ -144,7 +144,7 @@ namespace poc {
 using namespace poc;
 #define HOOK(n) calls[n]++
 
-void put_rx_char(unsigned int c, int) { HOOK(0); rx_text += (char)c; }
+void put_rx_char(unsigned int c, int) { HOOK(0); if (c) rx_text += (char)c; }   // Throb prints NUL for idle symbols; a text widget shows nothing
 void put_echo_char(unsigned int, int) { HOOK(1); }
 int  get_tx_char() { HOOK(2); return tx_pos < tx_text.size() ? (unsigned char)tx_text[tx_pos++] : GET_TX_CHAR_ETX; }
 void put_status(const char *m, double, status_timeout) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); }

@@ -289,8 +289,9 @@ is, not by trusting the caller):
 The time limit is `engine.txMaxSeconds` (default 300), cut to 1,800 at
 most; for tune `engine.txTuneMaxSeconds` (default 30), 120 at most.
 
-**When things go wrong.** The holder's connection ends: the network thread
-aborts and locks. The TCI connection ends: the TCI thread aborts (the radio
+**When things go wrong.** The holder's connection ends, or the holder
+answers no ping and sends nothing for 10 seconds while the engine
+transmits: the network thread aborts and locks. The TCI connection ends: the TCI thread aborts (the radio
 is no longer ours to unkey; a TCI server drops transmit when the client
 that asked for it goes). The engine is told to stop: abort, then the TCI
 thread unkeys before it closes the connection. The engine crashes: a signal

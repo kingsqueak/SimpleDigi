@@ -522,10 +522,9 @@ void TciClient::run()
 		}
 		em_keyed = false;
 		em_sock = -1;
-		host.tx.radio_up = false;
 		// A transmission cannot go on without the radio. (If the link broke, the
 		// server stops transmitting for a client that is gone.)
-		if (host.tx.state != TxControl::RX) host.tx.abort_with("radio");
+		host.tx.radio_lost();
 		net::close(ss.s);
 		ss.push_rig(false);
 		if (quit) break;

@@ -12,8 +12,8 @@ tci       a corpus recording played by the fake TCI server in real time; the
 
 tx        the transmit lock and the holder rule, every tx.* command, rig.set,
           tune, the time limits, and one transmission received back over TCI
-watchdog  PTT drops when the client that holds transmit is killed mid-send,
-          when the radio stops taking audio, when the TCI link breaks, when
+watchdog  PTT drops when the client that holds transmit is killed mid-send
+          or falls silent, when the radio stops taking audio, when the TCI link breaks, when
           the engine is stopped or crashes, and when the modem thread hangs
 txmodes   every mode transmits a text through the fake TCI server; the audio
           the server received is decoded by a second engine and must hold
@@ -790,6 +790,22 @@ def test_watchdog():
         dt = wait_ptt(fake, False, 5, "PTT off after the holder left")
         ev = wait_tx_end(obs, 5, "the tx event after the holder left", n)
         check(dt < 1.0 and ev["reason"] == "client_gone" and ev["locked"] is True, "the holder disconnected mid-send: PTT off %.0f ms later, locked" % (dt * 1000))
+
+        # ---- 1c. the holder stays connected but falls silent (a machine that lost power or network)
+        c = make_client(sd, eng.url)
+        n = len(obs.events)
+        c.must("settings.set", key="engine.txMaxSeconds", value=120)
+        c.must("tx.unlock")
+        c.must("tx.start", stopWhenEmpty=False)      # idles until stopped
+        wait_ptt(fake, True, 5, "PTT on")
+        c.pump(12.0)                                 # reading: the client answers the engine's pings
+        check(fake.tx_on, "a holder that answers pings is still transmitting after 12 s")
+        t0 = time.monotonic()                        # from here it reads nothing and so answers nothing
+        dt = wait_ptt(fake, False, 15, "PTT off after the holder fell silent")
+        ev = wait_tx_end(obs, 5, "the tx event after the holder fell silent", n)
+        check(8.0 < dt < 12.5 and ev["reason"] == "client_gone" and ev["locked"] is True,
+              "the holder fell silent without disconnecting: PTT off after %.1f s (10 s of silence), reason client_gone, locked" % dt)
+        obs.must("settings.set", key="engine.txMaxSeconds", value=300)
 
         # ---- 2. the radio stops asking for audio while keyed
         c = make_client(sd, eng.url)

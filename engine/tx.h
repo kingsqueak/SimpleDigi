@@ -85,6 +85,15 @@ public:
 		abort_locked(why);
 		publish();
 	}
+	// TCI thread: the connection to the radio is gone. Under the same mutex as
+	// begin(), so a transmission cannot begin between the two halves of this
+	// and then be keyed by the next connection.
+	void radio_lost()
+	{
+		std::lock_guard<std::mutex> l(m);
+		radio_up = false;
+		if (state != RX) { abort_locked("radio"); publish(); }
+	}
 	// Modem thread: a transmission begins. False (with a word for the client)
 	// when it may not: the lock closed, the holder changed, or an abort came
 	// after the start was asked for.

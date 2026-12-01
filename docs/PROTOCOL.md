@@ -29,7 +29,9 @@ Borrowed from what is already in use here:
   one arrives.
 - Several clients may be connected at once. All see the same events.
   Commands from any of them act on the one engine.
-- The engine answers WebSocket pings. It sends none itself.
+- The engine answers WebSocket pings. It sends pings only to the client
+  that holds transmit, and only while transmitting (see "The lock"); a
+  client must answer them, as every WebSocket library does by itself.
 
 ## Greeting
 
@@ -192,6 +194,11 @@ with `channel` `echo`.
 - It closes again on `tx.lock` from any client, when the holder's
   connection ends for any reason, and when the engine stops. Closing it
   aborts a transmission and empties the text queue.
+- While it transmits, the engine sends the holder a WebSocket ping every 2
+  seconds. If nothing at all arrives from the holder for 10 seconds, the
+  engine takes it as gone: a client on another machine that loses power or
+  network cannot leave the transmitter on. A client that transmits must
+  therefore keep reading its connection.
 - While it is closed the engine's TCI client refuses to send the command
   that keys the radio, whatever the rest of the engine asks of it.
 
@@ -205,7 +212,7 @@ Every transmission ends in an `tx` event with `state` `rx` and a `reason`:
 | `stopped` | `tx.stop`, or `tx.tune` with `on: false`. |
 | `aborted` | `tx.abort`. |
 | `locked` | `tx.lock`. |
-| `client_gone` | The holder's connection ended. The engine unkeys, empties the queue and locks. |
+| `client_gone` | The holder's connection ended, or nothing came from the holder for 10 seconds. The engine unkeys, empties the queue and locks. |
 | `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Both are read when a transmission starts. |
 | `radio` | The TCI connection was lost or closed, the radio stopped asking for audio for 3 seconds, or it asked at a sample rate the transmission was not made for. |
 | `engine_exit` | The engine is stopping. |

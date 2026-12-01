@@ -2,7 +2,8 @@
 # and a fake TCI server, all on loopback. No radio, no sound card: the
 # transmit tests key nothing but engine/tests/tci_fake.py, which listens on
 # 127.0.0.1 only. engine_tci plays a recording in real time (about 30 s);
-# engine_tx and engine_tx_watchdog transmit in real time (about a minute each).
+# engine_tx and engine_tx_watchdog transmit in real time (about half a minute
+# and a minute).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # Any WAV to 8 kHz mono, for handing a recording to modem_decode (Hell, read back by -ocr).

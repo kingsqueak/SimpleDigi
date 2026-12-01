@@ -54,8 +54,9 @@ What stops a transmission, apart from its end (docs/PROTOCOL.md has the
 table of reasons):
 
 - `tx.abort` or `tx.lock`, from any client;
-- the client that unlocked goes away, however it goes (the engine unkeys,
-  empties the queue and locks);
+- the client that unlocked goes away, however it goes, or stays connected
+  but sends nothing for 10 s, pings unanswered (the engine unkeys, empties
+  the queue and locks);
 - the time limit, `engine.txMaxSeconds` (default 300 s, never more than
   1800), `engine.txTuneMaxSeconds` for tune (30 s, never more than 120);
 - the radio stops taking audio for 3 s, or the TCI connection ends;

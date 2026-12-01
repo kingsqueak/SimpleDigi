@@ -120,7 +120,7 @@ ctest --test-dir build --output-on-failure
 | `engine_tci` | a recording played in real time by a fake TCI server (`engine/tests/tci_fake.py`) into the engine; text, rig state, level reports, restart from the settings file; about 30 s |
 | `engine_image` | a picture received through the engine equals what `modem_decode` receives; an RSID is reported |
 | `engine_tx` | transmit against the fake TCI server: the lock and the holder rule, every `tx.*` command, `rig.set`, tune, the time limits, one transmission received back over TCI, `sdcli --tx`; about 30 s |
-| `engine_tx_watchdog` | PTT drops when the client that holds transmit is killed mid-send, when the radio stops taking audio, when the TCI link breaks, on SIGTERM, on a crash, and when the modem thread hangs; about 30 s |
+| `engine_tx_watchdog` | PTT drops when the client that holds transmit is killed mid-send or falls silent, when the radio stops taking audio, when the TCI link breaks, on SIGTERM, on a crash, and when the modem thread hangs; about a minute |
 | `engine_tx_modes_1` to `_4` | every mode transmits a text through the fake TCI server; the audio the server received is decoded by a second engine (Hell: by `modem_decode -ocr`) and must hold the text |
 | `sigid_subset`, `sigid_full` | SigID identification rate against `tests/sigid/baseline.json`; `sigid_full` takes about 5 minutes and is skipped without the corpus |
 

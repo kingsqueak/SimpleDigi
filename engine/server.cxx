@@ -8,6 +8,7 @@
 #include "settings.h"
 
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -29,7 +30,15 @@ struct Client {
 	long rows = 0;
 	uint32_t seq_image = 0;
 	uint32_t seq_spectrum = 0, seq_scope = 0;   // count per client: a gap is a frame this client missed
+	std::chrono::steady_clock::time_point heard = std::chrono::steady_clock::now();   // when anything last arrived from it
+	std::chrono::steady_clock::time_point pinged = heard;
 };
+
+// While it transmits, the engine pings the client that holds transmit, and
+// takes this much silence from it as the client being gone. A process that
+// dies closes its socket and is noticed at once; this is for a client on
+// another machine that vanishes without a word (power, network).
+const int HOLDER_PING_S = 2, HOLDER_SILENCE_S = 10;
 
 const size_t MAX_CLIENTS = 32;
 const size_t SOFT_LIMIT = 1u << 20;   // more than this waiting: skip spectrum and scope frames
@@ -103,6 +112,7 @@ public:
 				}
 			}
 			drain_events();
+			watch_holder();
 			for (Client &c : clients) flush(c);
 			reap();
 		}
@@ -159,6 +169,7 @@ private:
 			int r = net::recv_some(c.s, buf, sizeof buf);
 			if (r == -2) break;
 			if (r <= 0) { c.dead = true; return; }
+			c.heard = std::chrono::steady_clock::now();
 			c.in.append(buf, (size_t)r);
 			if (c.in.size() > (2u << 20)) { c.dead = true; return; }
 		}
@@ -205,6 +216,25 @@ private:
 		}
 		if (c.out.size() > HARD_LIMIT) c.dead = true;
 		if (c.closing && c.out.empty()) c.dead = true;
+	}
+
+	// The PTT watchdog's rule for a holder that is still connected as far as
+	// TCP knows but says nothing: see HOLDER_SILENCE_S.
+	void watch_holder()
+	{
+		if (host.tx.state == TxControl::RX) return;
+		const int holder = host.tx.holder;
+		const auto now = std::chrono::steady_clock::now();
+		for (Client &c : clients) {
+			if (c.id != holder || !c.open || c.dead) continue;
+			if (now - c.heard > std::chrono::seconds(HOLDER_SILENCE_S)) {
+				fprintf(stderr, "simpledigi-engine: PTT watchdog: nothing from the client that holds transmit for %d s: dropped\n", HOLDER_SILENCE_S);
+				c.dead = true;   // reap() unkeys, empties the queue and locks
+			} else if (now - c.pinged > std::chrono::seconds(HOLDER_PING_S)) {
+				c.pinged = now;
+				ws::encode(c.out, ws::OP_PING, "tx", 2, false);
+			}
+		}
 	}
 
 	void reap()

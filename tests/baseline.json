@@ -730,6 +730,28 @@
     "good": 14,
     "chars": 14
    }
+  },
+  "RTTY": {
+   "clean": {
+    "match": 100.0,
+    "good": 95,
+    "chars": 95
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 95,
+    "chars": 95
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 95,
+    "chars": 95
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 95,
+    "chars": 95
+   }
   }
  }
 }

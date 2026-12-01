@@ -40,4 +40,20 @@ extern void set_scope_clear_axis();
 extern void global_display_metric(double);
 extern void put_freq(double frequency);
 extern void put_Bandwidth(int bandwidth);
+
+// Keying a rig's FSK input from RTTY: through FLRIG, a nanoIO or Navigator
+// interface, or a serial port (rtty.cxx, fsk.cxx). The engine has no such
+// outputs yet; these are no-ops that count as hooks.
+class Cserial;
+extern Cserial rigio;
+extern void flrig_fskio_send_text(std::string s);
+extern void flrig_get_idles();
+extern void flrig_get_stopbits();
+extern void flrig_get_baud();
+extern void start_deadman();
+extern void stop_deadman();
+extern void nano_send_char(int c);
+extern bool use_Nav;
+extern void Nav_send_char(int c);
+extern void WKFSK_send_char(int ch);   // WinKeyer FSK (winkeyer.h)
 #endif

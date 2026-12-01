@@ -30,6 +30,8 @@
 #include "gfft.h"
 #include "rtty.h"
 #include "soundconf.h"
+#include "serial.h"
+#include "field_def.h"
 #include "poc.h"
 
 // ---- 1. global state ------------------------------------------------------
@@ -49,9 +51,6 @@ bool mailclient = false, mailserver = false;
 bool PERFORM_CPS_TEST = false;
 qrunner *cbq[NUM_QRUNNER_THREADS];
 const struct mode_info_t mode_info[NUM_MODES] = {};
-const double rtty::BAUD[] = { 45.45 };
-const int rtty::BITS[] = { 5 };
-const int rtty::numshifts = 10;   // the length of rtty.cxx's SHIFT table; goes when rtty.cxx is built
 
 static PocWidget hidden;
 Fl_Double_Window *dlgViewer = &hidden;
@@ -164,7 +163,10 @@ namespace poc {
 		"put_status", "put_Status1", "put_Status2", "put_MODEstatus", "put_freq",
 		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
 		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
-		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx" };
+		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx",
+	"flrig_fskio_send_text", "flrig_get_idles", "flrig_get_stopbits", "flrig_get_baud",
+	"start_deadman", "stop_deadman", "nano_send_char", "Nav_send_char", "WKFSK_send_char", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
+	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata" };
 }
 using namespace poc;
 #define HOOK(n) calls[n]++
@@ -194,6 +196,33 @@ void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char) { HOOK(18); }   // DominoEX secondary channel text
 void start_tx() { HOOK(21); }   // NAVTEX: its transmit queue asks the UI to switch to transmit
+// logbook records (NAVTEX bulletins, SYNOP weather reports): dropped
+QsoHelper::QsoHelper(int) : qso_rec(0) { HOOK(31); }
+QsoHelper::~QsoHelper() {}
+void QsoHelper::Push(ADIF_FIELD_POS, const std::string &) {}
+// RTTY transmit keying outputs (rig FSK through FLRIG, nanoIO, Navigator, WinKeyer, serial port)
+// Serial port keying (DTR/RTS) of a rig's FSK input: left out. fldigi's
+// serial.cxx opens real devices; the engine has no hardware outputs yet.
+Cserial::Cserial() : fd(-1) {}
+Cserial::~Cserial() {}
+bool Cserial::OpenPort() { HOOK(32); return false; }
+void Cserial::ClosePort() { HOOK(33); }
+void Cserial::SetDTR(bool) { HOOK(34); }
+void Cserial::SetRTS(bool) { HOOK(35); }
+Cserial rigio;
+bool bHighSpeed = false;   // set by the history/high-speed receive loop, which is not here
+void MilliSleep(long) { HOOK(36); }   // modems pace themselves with this; audio time is not wall time here
+void set_zdata(cmplx *, int) { HOOK(37); }
+bool use_Nav = false;
+void flrig_fskio_send_text(std::string) { HOOK(22); }
+void flrig_get_idles() { HOOK(23); }
+void flrig_get_stopbits() { HOOK(24); }
+void flrig_get_baud() { HOOK(25); }
+void start_deadman() { HOOK(26); }
+void stop_deadman() { HOOK(27); }
+void nano_send_char(int) { HOOK(28); }
+void Nav_send_char(int) { HOOK(29); }
+void WKFSK_send_char(int) { HOOK(30); }
 void set_scope(double *, int, bool) { HOOK(19); }   // oscilloscope trace
 void set_video(double *, int, bool) { HOOK(20); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }

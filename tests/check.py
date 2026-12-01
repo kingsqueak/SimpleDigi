@@ -30,7 +30,8 @@ MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88",
          "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
          "NAVTEX", "SITORB",
-         "SCAMPFSK", "SCAMPOOK", "SCFSKFST", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"]
+         "SCAMPFSK", "SCAMPOOK", "SCFSKFST", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL",
+         "RTTY"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
@@ -56,6 +57,8 @@ def decode(decoder, mode, carrier, wav):
         raise RuntimeError("decoder exit status %d: %s" % (
             r.returncode, r.stderr.decode("latin-1").strip()[-400:]))
     out = r.stdout.decode("latin-1").strip("\n")
+    if mode == "RTTY":      # RTTY wraps lines: a space comes out as a line end
+        out = out.replace("\r", "").replace("\n", " ").strip()
     ref, cmp = TEXT, out
     if mode in UPPER_ONLY:
         ref, cmp = TEXT.upper(), out.upper()

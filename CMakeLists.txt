@@ -62,6 +62,9 @@ add_library(simpledigi_modems STATIC
   modems/psk/pskeval.cxx
   modems/psk/pskvaricode.cxx
   modems/psk/viewpsk.cxx
+  modems/rtty/fsk.cxx
+  modems/rtty/rtty.cxx
+  modems/rtty/view_rtty.cxx
   modems/scamp/scamp.cxx
   modems/scamp/scamp_protocol.cxx
   modems/scamp/view_scamp.cxx
@@ -75,6 +78,7 @@ add_library(simpledigi_modems STATIC
   compat/fldigi/locator.cxx
   compat/fldigi/re.cxx
   compat/fldigi/strutil.cxx
+  compat/fldigi/synop.cxx
   compat/fldigi/threads.cxx
   compat/fldigi/timeops.cxx
   compat/shim.cxx
@@ -93,11 +97,17 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/mt63
   modems/navtex
   modems/psk
+  modems/rtty
   modems/scamp
   modems/throb
   dsp
 )
-target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI)
+target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI PKGDATADIR="data")
+# fldigi's bundled regex.c uses intptr_t and relies on some other header to
+# declare it; glibc's headers do not. The file stays as it is.
+set_source_files_properties(compat/fldigi/compat/regex.c
+  PROPERTIES COMPILE_OPTIONS "-include;stdint.h")
+
 # The code copied from fldigi is not warning-clean.
 target_compile_options(simpledigi_modems PUBLIC -w)
 target_link_libraries(simpledigi_modems PUBLIC

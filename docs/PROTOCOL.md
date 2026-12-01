@@ -263,7 +263,7 @@ Every `rx.*` event also carries:
 | `rx.metric` | `value` (0 to 100), `squelchOpen` | Signal quality, at most 5 a second. |
 | `rx.frequency` | `audioHz`, `bandwidthHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second. |
 | `rx.channelText` | `channel`, `audioHz`, `text` | Text from the multi-signal scanner. |
-| `rx.channelClear` | `channel` | That scanner channel went quiet. |
+| `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text (`rx.channelText`) since it was last cleared. |
 | `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping` | Once a second while audio runs, measured on the source's own samples before gain. `clippedPct` is the share of samples at or beyond full scale; `clipping` is true above 0.1 %. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting` | Rig state as the radio reports it. |

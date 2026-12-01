@@ -1,5 +1,6 @@
 // host.cxx -- see host.h and docs/INTERFACE.md sections 3 (receive, the adapter) and 4 (transmit).
 #include <config.h>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -108,6 +109,7 @@ struct Host::Impl : simpledigi::HookSink {
 	bool last_dim[4] = { false, false, false, false };
 	Utf8 utf[3];
 	bool usb = true;
+	std::bitset<128> scan_text;         // scanner channels (the shim's MAX_VIEW) that have shown text since their last clear
 
 	explicit Impl(Host &host) : h(host) {}
 
@@ -169,6 +171,8 @@ struct Host::Impl : simpledigi::HookSink {
 	void channel_char(int channel, int f, char c) override
 	{
 		if (!(c >= 32 || c == '\n')) return;
+		if (channel < 0 || channel >= (int)scan_text.size()) return;
+		scan_text[(size_t)channel] = true;
 		if (!h.batch.empty()) {
 			Event &last = h.batch.back();
 			if (last.type == Event::CHANNEL_TEXT && last.a == channel) {
@@ -182,8 +186,12 @@ struct Host::Impl : simpledigi::HookSink {
 		Utf8::latin1(e.s, (unsigned char)c);
 		h.batch.push_back(std::move(e));
 	}
+	// fldigi's scanner clears every idle channel on every pass (about 30 calls
+	// a second on live audio). Only a channel that has shown text is news.
 	void channel_clear(int channel) override
 	{
+		if (channel < 0 || channel >= (int)scan_text.size() || !scan_text[(size_t)channel]) return;
+		scan_text[(size_t)channel] = false;
 		Event e(Event::CHANNEL_CLEAR);
 		e.a = channel;
 		h.batch.push_back(std::move(e));
@@ -785,6 +793,7 @@ bool Host::set_mode(const std::string &name, Err &err)
 	active_modem->set_freq(settings::engine.carrierHz);
 	active_modem->rx_init();   // fldigi's receive loop calls it each time it starts receiving
 	d->tx_ended = false;
+	d->scan_text.reset();
 	d->cur = mi;
 	d->freq = active_modem->get_freq();
 	for (int i = 0; i < 4; i++) { d->last_status[i].clear(); d->last_timeout[i] = -1; }

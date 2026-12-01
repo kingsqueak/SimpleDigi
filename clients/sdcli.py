@@ -246,8 +246,8 @@ class Client:
         elif self.show_status and ev:
             if ev == "hello":
                 self.note("[hello] engine %s, protocol %s, can: %s" % (j.get("engine"), j.get("version"), " ".join(j.get("capabilities", []))))
-            elif ev == "rx.metric":
-                pass   # too many; see rx.status for S/N
+            elif ev in ("rx.metric", "rx.channelClear"):
+                pass   # too many (rx.status has S/N); a scanner channel going quiet is for a UI
             else:
                 rest = {k: v for k, v in j.items() if k != "event"}
                 self.note("[%s] %s" % (ev, json.dumps(rest)))

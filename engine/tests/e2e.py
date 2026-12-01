@@ -323,6 +323,7 @@ def test_protocol():
         check(r["spectrum"] == {"enabled": True, "loHz": 2000, "hiHz": 3500, "every": 1}, "stream.set repeats the settings in force")
         c.must("audio.open", source="wav", path=wav, pace="fast")
         frames, text, ended, texts = [], "", False, []
+        scan_shown, scan_clears, scan_bad = set(), 0, 0
         end = time.time() + 30
         while time.time() < end and not ended:
             m = c.ws.recv(0.5)
@@ -335,8 +336,16 @@ def test_protocol():
                 if j.get("event") == "rx.text" and j["channel"] == "rx":
                     text += j["text"]
                     texts.append(j)
+                if j.get("event") == "rx.channelText":
+                    scan_shown.add(j["channel"])
+                elif j.get("event") == "rx.channelClear":
+                    scan_clears += 1
+                    if j["channel"] not in scan_shown:
+                        scan_bad += 1
+                    scan_shown.discard(j["channel"])
                 ended = j.get("event") == "audio" and j.get("state") == "ended"
         check(ended, "audio event 'ended' after the recording")
+        check(scan_bad == 0, "every rx.channelClear (%d) follows text on that scanner channel since its last clear" % scan_clears)
         n_rows = int(rows[mode]["seconds"] * 8000 / 512)
         check(abs(len(frames) - n_rows) <= 2, "one spectrum row per 512 samples (%d rows)" % len(frames))
         f0, f1 = frames[0]["timeMs"], frames[-1]["timeMs"]

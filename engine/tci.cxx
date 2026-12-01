@@ -67,6 +67,47 @@ std::atomic<long long> em_sock{-1};
 std::atomic<bool> em_keyed{false};
 std::atomic<int> em_len{0};
 char em_frame[64];
+// Bytes of a frame this thread has begun to send and not yet handed to the
+// kernel. If the process dies in the middle of one, the handler first fills
+// the frame up with zeros, so that its own frame is read as a frame and not
+// as the rest of that one.
+std::atomic<long> em_pending{0};
+
+// All frames to the radio go out through here (for em_pending).
+bool send_frame(sock_t s, const std::string &f, int timeout_ms)
+{
+	const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+	size_t off = 0;
+	em_pending = (long)f.size();
+	while (off < f.size()) {
+		size_t want = f.size() - off;
+		int r = net::send_some(s, f.data() + off, (int)(want > 65536 ? 65536 : want));
+		if (r > 0) { off += (size_t)r; em_pending = (long)(f.size() - off); continue; }
+		if (r != -2) break;
+		long left = (long)std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+		if (left <= 0 || !net::wait_writable(s, (int)left)) break;
+	}
+	if (off != f.size()) return false;   // em_pending stays: the stream is broken and the connection is dropped
+	em_pending = 0;
+	return true;
+}
+
+// For the handler: send(), waiting a little while the socket is full (it is
+// non-blocking). send() and select() are both allowed in a signal handler.
+bool em_send(sock_t s, const char *p, int n)
+{
+	int off = 0;
+	for (int tries = 0; tries < 50 && off < n; tries++) {
+		int r = (int)send(s, p + off, n - off, 0);
+		if (r > 0) { off += r; continue; }
+		fd_set w;
+		FD_ZERO(&w);
+		FD_SET(s, &w);
+		timeval tv = { 0, 10000 };
+		select((int)s + 1, 0, &w, 0, &tv);
+	}
+	return off == n;
+}
 
 std::string lower(std::string s)
 {
@@ -101,7 +142,17 @@ void tci_emergency_unkey()
 	long long s = em_sock;
 	int n = em_len;
 	if (s < 0) return;
-	if (n > 0) send((sock_t)s, em_frame, n, 0);
+	long pad = em_pending;
+	static const char zeros[4096] = { 0 };
+	bool ok = pad <= (1L << 20);
+	while (ok && pad > 0) {   // finish the frame that was on its way
+		int k = pad > 4096 ? 4096 : (int)pad;
+		ok = em_send((sock_t)s, zeros, k);
+		pad -= k;
+	}
+	if (ok && n > 0) em_send((sock_t)s, em_frame, n);
+	// Whether or not that arrived: closing the connection is the second way
+	// a TCI server learns that the client which keyed it is gone.
 #ifdef _WIN32
 	shutdown((sock_t)s, SD_BOTH);
 #else
@@ -161,7 +212,7 @@ struct TciClient::Session {
 		}
 		std::string frame;
 		ws::encode(frame, ws::OP_TEXT, cmds.data(), cmds.size(), true);
-		if (!net::send_all(s, frame.data(), frame.size(), 2000)) { broken = true; return false; }
+		if (!send_frame(s, frame, 2000)) { broken = true; return false; }
 		return true;
 	}
 
@@ -249,7 +300,7 @@ struct TciClient::Session {
 		}
 		std::string frame;
 		ws::encode(frame, ws::OP_BINARY, body.data(), body.size(), true);
-		if (!net::send_all(s, frame.data(), frame.size(), 2000)) broken = true;
+		if (!send_frame(s, frame, 2000)) broken = true;
 	}
 
 	void subscribe()
@@ -478,6 +529,7 @@ void TciClient::run()
 				ws::encode(f, ws::OP_TEXT, b, strlen(b), true);
 				em_len = 0;
 				if (f.size() <= sizeof em_frame) { memcpy(em_frame, f.data(), f.size()); em_len = (int)f.size(); }
+				em_pending = 0;
 				em_sock = (long long)ss.s;
 			}
 			ws::Parser parser(false);
@@ -494,7 +546,7 @@ void TciClient::run()
 					else if (op == ws::OP_PING) {
 						std::string pong;
 						ws::encode(pong, ws::OP_PONG, payload.data(), payload.size(), true);
-						if (!net::send_all(ss.s, pong.data(), pong.size(), 2000)) { alive = false; break; }
+						if (!send_frame(ss.s, pong, 2000)) { alive = false; break; }
 					} else if (op == ws::OP_CLOSE) { alive = false; break; }
 				}
 				if (r < 0) alive = false;

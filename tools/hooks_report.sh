@@ -1,5 +1,5 @@
 #!/bin/bash
-# What does a modem need from compat/shim.cxx?  usage: tools/hooks_report.sh BUILD_DIR modem_dir...
+# What does a modem need from compat/shim.cxx and compat/shim_c.cxx (Group C)?  usage: tools/hooks_report.sh BUILD_DIR modem_dir...
 #   tools/hooks_report.sh build psk mt63 rtty
 # Lists the symbols the modem's object files leave undefined that the shim
 # defines, the settings fields its sources read, and the spectrum/UI calls.
@@ -7,7 +7,7 @@
 # show up in the symbol list; read those by hand.
 B=${1:?build dir}; shift
 O=$B/CMakeFiles/simpledigi_modems.dir
-nm -g --defined-only $O/compat/shim.cxx.o | awk '{print $NF}' | sort -u > /tmp/shimdefs.$$
+nm -g --defined-only $O/compat/shim.cxx.o $O/compat/shim_c.cxx.o | awk '{print $NF}' | sort -u > /tmp/shimdefs.$$
 for d in "$@"; do
   echo "== $d"
   nm -u $O/modems/$d/*.o | awk '{print $NF}' | sort -u | grep -Fxf /tmp/shimdefs.$$ | c++filt | sed 's/^/  /'

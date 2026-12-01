@@ -8,6 +8,7 @@
 #include "complex.h"
 #include "digiscope.h"
 #include "waterfall.h"
+#include "re.h"   // as fldigi's fl_digi.h (IFKP relies on it)
 
 struct FTextBase { enum { RECV, XMIT, CTRL, SKIP, ALTR, FSQ_TX, FSQ_DIR, FSQ_UND, NATTR }; };
 enum status_timeout { STATUS_CLEAR, STATUS_DIM, STATUS_NUM };
@@ -80,4 +81,27 @@ extern const unsigned long zmsec(void);       // wall clock in ms (CW keying cal
 // MFSK, THOR: enable or disable the "send picture" menu item
 extern void activate_mfsk_image_item(bool b);
 extern void activate_thor_image_item(bool b);
+// Hell (feld.cxx): the receive raster. put_rx_data gets 2 x column length
+// values, the previous column then the new one (compat/shim_c.cxx).
+struct Raster { void set_marquee(bool) {} };   // the scrolling display: not here
+extern Raster *FHdisp;
+extern void put_rx_data(int *data, int len);
+// FSQ and IFKP: their receive panes, transmit queue line, SELCAL button
+// (compat/shim_c.cxx). Text reaching these becomes events.
+extern void display_fsq_rx_text(std::string text, int style = FTextBase::FSQ_DIR);
+extern void display_fsq_mon_text(std::string text, int style = FTextBase::RECV);
+extern void write_fsq_que(std::string s);
+extern void fsq_que_clear();
+extern void enableSELCAL();
+struct PocSwitch : PocWidget { int v = 1; int value() const { return v; } void value(int x) { v = x; } };
+extern PocSwitch *btn_SELCAL;   // FSQ "ACTIVE/ASLEEP": value() 1 = answer directed messages
+extern const char *zdate(void);   // UTC "YYYYMMDD"
+extern const char *ztime(void);   // UTC "HHMMSS"
+extern const char *zshowtime(void);   // UTC "HHMM"
+extern void activate_ifkp_image_item(bool b);   // IFKP: the "send picture" menu item
+// A message from a modem's own protocol or bookkeeping (FSQ, IFKP, WEFAX):
+// kind, text, then key/value pairs (compat/shim_c.cxx, HookSink::message).
+#include <vector>
+void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields);
+extern void activate_wefax_image_item(bool b);   // WEFAX: the picture menu items
 #endif

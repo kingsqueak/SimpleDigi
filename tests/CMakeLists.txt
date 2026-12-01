@@ -39,6 +39,22 @@ add_test(NAME image_thor_grey
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/image_thor_grey
   THOR44)
 
+# FSQ and IFKP: their own protocols (directed messages, heard list, replies) and pictures,
+# by loopback through modem_decode (the corpus has no directed traffic).
+add_test(NAME proto_fsq
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/proto_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/proto_fsq
+  fsq_text fsq_directed fsq_message fsq_picture)
+add_test(NAME proto_ifkp
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/proto_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/proto_ifkp
+  ifkp_text ifkp_picture ifkp_avatar)
+add_test(NAME wefax_loop
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/proto_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/wefax_loop
+  wefax_picture)
+set_tests_properties(proto_fsq proto_ifkp wefax_loop PROPERTIES TIMEOUT 300)
+
 # RSID: the corpus has none, so send each mode's RSID with modem_decode tx -rsid
 # and check the detector (running beside another modem) names it, clean and at 0 dB.
 set(rsid_modes BPSK31 CW MFSK16 THOR22 DOMX22 MT63-1KL PSK125R 8PSK250 THROB2 OLIVIA-8/500 Cont-16/500 OLIVIA)

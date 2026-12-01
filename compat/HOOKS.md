@@ -26,6 +26,10 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
 | SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
+| Hell | 3 (+1 stub header) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx` |
+| FSQ | 9 + message | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`) |
+| IFKP | 3 | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); uses FSQ's heard list and `message`; `ifkp-pic.cxx` replaced; `re.h` now comes with the `fl_digi.h` stand-in, as in fldigi |
+| WEFAX | 2 + image rows | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins |
 
 ## Changes to copied fldigi source
 
@@ -37,6 +41,11 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Demodulator`) | spectrum bins outside `0..SpectraLen-1` read as zero energy (`BinEnergy`) | the decode window plus sync margin runs past the last FFT bin when the signal sits high in the band (OLIVIA-8/2K at 2125 Hz): fldigi reads past the array, and the text printed varied from run to run |
 | `modems/mt63/dsp.h` (`dspSeq::EnsureSpace`) | the new buffer is zeroed (`new type[n]()`) | fldigi leaves it uninitialised and the MT63 receiver reads part of it before writing it. A fresh process gets zeroed memory, so `modem_decode` never showed it; in the engine, after another modem had run, MT63 decoded nothing (Windows CI). To check a modem for this: make `malloc` return memory filled with 0xFF and compare the decode |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
+| `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
+| `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; heard/audit log files only when the host sets `TempDir`; received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
+| `modems/ifkp/ifkp.cxx` | the avatar picker (FLTK picture with a file dialog: `load_default_ifkp_image`, `select_ifkp_avatar`, `init_def_ifkp_avatar`) removed; `m_ifkp_send_avatar` uses the `<AvatarDir><call>.png` name it builds (fldigi built it and then loaded the bare call sign), and sends Tux when there is no file (fldigi sent nothing); heard/audit log files only when the host sets `TempDir` | the picker is UI; the file name was a bug; logs as FSQ |
+| `modems/wefax/wefax.cxx` (`wefax::qso_rec_save`) | the record of a received fax is a `wefax.log` message event instead of a logbook entry and an ADIF file write | the engine has no logbook |
+| `modems/wefax/wefax-pic.h` | `<FL/...>` includes replaced by the widget stand-ins (`fltk_stub.h`, `Fl_Light_Button`) | no FLTK here |
 
 Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
 `modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
@@ -444,6 +453,167 @@ Needs from the shim: the same list as Olivia, with `set_contestia_tab_widgets()`
 in place of `set_olivia_tab_widgets()`.
 
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.contestia8bit`, `progdefaults.contestia_start_tones`, `progdefaults.contestiabw`, `progdefaults.contestiasinteg`, `progdefaults.contestiasmargin`, `progdefaults.contestiatones`, `progdefaults.rx_lowercase`
+
+## Hell (Feld Hell, Slow Hell, Hell X5/X9, FSK Hell 245/105, Hell 80)
+
+`feld.cxx`, `feld.h`, `feldfonts.cxx` and the 15 font files are copied; one change
+in `feld.cxx` (see the changes table): each received column is reported once.
+`mbuffer.h` is copied with them. The display (fldigi's `Raster` widget, `FHdisp`)
+is not: `put_rx_data(int *data, int len)` gets the previous column and the new
+one (`len` = 2 x `HellRcvHeight`, default 20 pixels a column), and
+`compat/shim_c.cxx` sends the new column on as an image row:
+`image_start_kind(IMAGE_HELL, width = column pixels, height 0)` once, then
+`image_row_grey(row, width, pixels)` for every column, first-received pixel
+first, dark = signal. Height 0 means the rows keep coming while the modem
+runs; a display draws each row as a vertical column, bottom up, and stacks it
+on the one before (as fldigi does) so a character cut by the column phase is
+still seen whole. `HellRcvWidth` (draw each column 1 to 4 times) and
+`HellMarquee` are the display's; `HellBlackboard` is still read by the modem
+(it inverts the pixels it sends).
+
+New hooks: `put_rx_data`, `FHdisp` (a `Raster` stand-in whose `set_marquee` does
+nothing), `sldrHellBW` (the receive filter slider: an invisible valuator).
+Stand-in header: `FL/Fl_Value_Slider.H` (it leaked in from an FLTK installed
+on the Mac until there was one).
+
+Testing: Hell has no text. `modem_decode -ocr` reads the received columns back
+as text with the font the modem sends (`tools/hell_ocr.cxx`: columns back in
+time order, sampled at the 14 symbols a column, the font fitted by dynamic
+programming at every column phase), so `tests/check.py` scores Hell like the
+text modes, case-blind. `-image F` writes the raster as fldigi shows it.
+TCIdigi's baseline has no Hell text (0 characters for every Hell clip).
+Inherited from fldigi, not changed: the X5 and X9 raster is blurred at the
+default column height (the modem's own transmission loops back the same), and
+Hell 80's FM raster is mostly noise at 10 dB and below.
+
+Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.HELL_BW*` (written back per mode), `progdefaults.HellBlackboard`, `progdefaults.HellMarquee`, `progdefaults.HellPulseFast`, `progdefaults.HellRcvHeight`, `progdefaults.HellXmtIdle`, `progdefaults.HellXmtWidth`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.feldfontnbr`, `progdefaults.hellagc`
+
+## FSQ
+
+`fsq.cxx` (changed, see the changes table), `fsq.h`, `fsq_varicode.cxx`,
+`crc8.h` are copied. New files: `fsq-pic.cxx` (headless, replaces fldigi's
+FLTK picture windows: received pictures go to the image-row hooks, a PPM/PGM
+can be staged for sending), `fsq_events.h` and `fsq_station.cxx` (the protocol's
+events and the heard list, which fldigi kept in a list widget; IFKP uses the
+same list code). `fsq_monitor.cxx` (the monitor window) and `bitmaps.cxx` are
+not brought in.
+
+FSQ is a station protocol: `name:crc text` frames, directed to a call,
+`allcall` or `cqcqcq`, with a trigger character after the call (`?` asks for
+S/N, `$` the heard list, `@` the QTH, `&` the QTC text, `^` the program
+version, `#` save a message, `+` send a file back, `%` a picture follows,
+`|` an alert, `!`/`~` repeat, `;` relay, `>`/`<` faster/slower, `*` wake).
+That parsing (`parse_rx_text` and the `parse_*` functions) stays in the modem
+unchanged. What it wants done leaves as `message` events
+(`compat/hooksink.h`, `HookSink::message(kind, text, fields)`):
+
+| kind | text | fields | fldigi did |
+|---|---|---|---|
+| `fsq.rx` | the line for the FSQ pane | `style`: `directed`, `alert`, ... | wrote it to the FSQ receive pane |
+| `heard` | | `mode`, `call`, `time` (UTC HH:MM), `snr` | added it to the heard list widget |
+| `heardAged`, `heardClear` | | `mode`, `call` | removed list entries |
+| `fsq.reply` | what the protocol answers | `to`, `delayS` | queued it and transmitted when the squelch closed |
+| `fsq.alert` | the `|` message | | a notifier window |
+| `fsq.file` | the `#` message | `from`, `name`, `append` | wrote it to a file in its temp folder |
+| `fsq.fileRequest` | the request | `from`, `name`, `relay` | read that file and transmitted it |
+| `fsq.imageSend` | the picture header | | |
+
+The modem never transmits on its own: a host that wants fldigi's automatic
+answers sends `fsq.reply` text through its transmit path, after `delayS`
+seconds and once the channel is quiet, subject to its transmit lock. The
+sounder (a transmission every 1 to 60 minutes, setting `fsq_sounder`) is the
+host's too. The FSQ receive characters are the receive text (`put_rx_char`);
+the monitor pane's markers (`<bot>`, time, `<eol>`, `<eot>`) reach an engine
+as text with the `CTRL` style; the settings dump the modem prints on start
+(style `ALTR`) too. SELCAL ("ACTIVE"/"ASLEEP": answer directed messages or
+only the `*` wake-up) is `btn_SELCAL`, starting active.
+
+New hooks: `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`,
+`fsq_que_clear` (the queue status line: the events say it), `btn_SELCAL`,
+`enableSELCAL`, `zdate`/`ztime`/`zshowtime` (UTC strings, fldigi's clock
+dialog), `TempDir`, `proto_message` (the `message` hook). `fl_filename_name`
+in the `FL/filename.H` stand-in.
+
+Testing: the corpus FSQ clip holds only the frame header (`KC2RGW:`): fldigi's
+generator put the text in the main transmit pane, which FSQ does not read.
+It decodes as TCIdigi's audit log shows it. `tests/proto_check.py` (ctest
+`proto_fsq`) sends and receives plain text, a directed `?` query (heard, a
+reply request with the S/N, the directed line), a directed message, and a
+160x120 colour picture. `modem_decode -set NAME=VALUE` sets any setting
+(here `myCall`, `fsq_directed`, `fsq_lowercase`), and modem_decode prints
+each protocol message as `message KIND: text [key=value]`.
+
+Inherited, not changed: a received picture starts late by a fixed amount
+(about 885 samples at 12 kHz in the test, 1.8 lines of 160); fldigi corrects
+it by hand with its phase and slant controls, which are left out.
+
+Settings read: `progStatus.fsq_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.add_fsq_msg_dt`, `progdefaults.always_append`, `progdefaults.fsqQTCtext`, `progdefaults.fsq_audit_log`, `progdefaults.fsq_directed`, `progdefaults.fsq_enable_audit_log`, `progdefaults.fsq_enable_heard_log`, `progdefaults.fsq_heard_aging`, `progdefaults.fsq_heard_log`, `progdefaults.fsq_lowercase`, `progdefaults.fsq_movavg`, `progdefaults.fsq_notify_time_out`, `progdefaults.fsq_sounder`, `progdefaults.fsqbaud`, `progdefaults.fsqhits`, `progdefaults.myCall`, `progdefaults.myQth`
+
+## IFKP
+
+`ifkp.cxx` (changed, see the changes table), `ifkp.h`, `ifkp_varicode.cxx` and
+`tux.cxx` (the default avatar, a 59x74 picture of Tux) are copied.
+`ifkp-pic.cxx` is a new headless file (replaces fldigi's FLTK picture windows):
+received pictures and avatars go to the image-row hooks; a PPM/PGM can be
+sent as a 160x120 picture, or as the station's avatar when it is 59x74.
+
+IFKP's text is ordinary receive text (`put_rx_char`). Its protocol is lighter
+than FSQ's: "de CALL" in the text puts CALL on the heard list (the same list
+code as FSQ, `modems/fsq/fsq_station.cxx`, a separate list; a `heard` event
+with `mode` IFKP), and `pic%X` in the text announces a picture (`X` gives size
+and colour; `A` is an avatar). Neither needs the host to do anything.
+
+New hooks: `activate_ifkp_image_item` (the "send picture" menu item),
+`btnOffsetOn` and `ctrl_freq_offset` (fldigi's test-signal window offset;
+never on here). The `fl_digi.h` stand-in now includes `re.h`, as fldigi's does
+(IFKP's call-sign regular expression relies on it).
+
+Testing: the corpus IFKP clip is the idle tone only (fldigi's generator put the
+text in the main transmit pane, which IFKP does not read); one character
+decodes, as in TCIdigi's baseline. `tests/proto_check.py` (ctest `proto_ifkp`)
+sends and receives text with "de K1ABC" (text and heard event), a 160x120
+colour picture and a 59x74 avatar. Both pictures land in place.
+
+Settings read: `progStatus.ifkp_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.ifkp_audit_log`, `progdefaults.ifkp_avatar_image_file`, `progdefaults.ifkp_baud`, `progdefaults.ifkp_enable_audit_log`, `progdefaults.ifkp_enable_heard_log`, `progdefaults.ifkp_freqlock`, `progdefaults.ifkp_heard_log`, `progdefaults.ifkp_lowercase`, `progdefaults.ifkp_xmtfilter`, `progdefaults.myCall`, `progdefaults.operCall`
+
+## WEFAX (IOC 576, IOC 288)
+
+`wefax.cxx` (one change, see the changes table), `wefax.h` and `wefax-pic.h`
+(includes changed) are copied. fldigi's `wefax-pic.cxx` (1,455 lines, the 17
+FLTK includes: receive and send windows) and `wefax_map.cxx` (the picture
+widget, PNG writing with zlib/libpng) are not; `wefax.cxx` reaches them only
+through the static class `wefax_pic`, which a new headless `wefax-pic.cxx`
+implements. The split took hours, not days: the DSP never touched a widget.
+
+Receive: each fax line leaves as a grey image row,
+`image_start_kind(IMAGE_FAX, width, 0)` then `image_row_grey(line, width,
+pixels)`; width is the fax width (1809 pixels at IOC 576, 904 at IOC 288),
+height 0 because a fax's length is known only at its end. The APT stop ends
+the picture (`image_end`) and is a `wefax.image` message (text: fldigi's PNG
+comment block, LPM, carrier, correlation figures; fields `name`, the file name
+fldigi would have saved it under, and `rows`). `wefax.log` carries the log
+record fldigi would have written (`WEFAX_AdifLog`, default off). Left out,
+all display work: horizontal centring, slant correction, noise removal,
+binary threshold, PNG files.
+
+Send: `send_picture()` (`modem_decode tx WEFAX576 F out.wav -image pic.ppm`)
+and `wefax_pic::send_image(file)` (fldigi's XML-RPC path) load a binary
+PPM/PGM and send it in grey at 120 lines a minute, stretched to the fax width.
+
+`wefax::rx_process` ignores any block longer than 512 samples, as fldigi's
+receive loop never gives one; `modem_decode` now feeds every modem at most 512
+samples a call (it gave the resampled 11025 Hz modems about 705; DominoEX
+scores are unchanged). The engine host must keep the same rule.
+
+New hooks: `activate_wefax_image_item`; `wefax_fax_row_store` (modem_decode's
+growing picture, at most 4000 lines). Stand-in: `cQsoRec` (keeps its fields).
+
+Testing: the corpus has no WEFAX. `tests/proto_check.py wefax_picture`
+(ctest `wefax_loop`) sends a 400x120 card as a grey IOC 576 fax and checks
+the received 1809-pixel lines against it (mean difference 7.4 per pixel; the
+picture starts 5 lines in, after phasing) and that the APT stop ended it.
+
+Settings read: `progStatus.afconoff`, `progdefaults.WEFAX_AdifLog`, `progdefaults.WEFAX_Center`, `progdefaults.WEFAX_MaxRows`, `progdefaults.WEFAX_Shift`, `progdefaults.wefax_correlation`, `progdefaults.wefax_correlation_rows`, `progdefaults.wefax_filter`, `progdefaults.wefax_lpm_288`, `progdefaults.wefax_lpm_576`
 
 ## Packet (pkt.cxx): not brought in
 

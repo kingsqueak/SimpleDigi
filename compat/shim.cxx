@@ -203,9 +203,13 @@ void QsoHelper::Push(ADIF_FIELD_POS, const std::string &) {}
 // RTTY transmit keying outputs (rig FSK through FLRIG, nanoIO, Navigator, WinKeyer, serial port)
 // Serial port keying (DTR/RTS) of a rig's FSK input: left out. fldigi's
 // serial.cxx opens real devices; the engine has no hardware outputs yet.
+#ifndef __MINGW32__   // the Windows class (serial.h) has an inline constructor and a BOOL OpenPort
 Cserial::Cserial() : fd(-1) {}
 Cserial::~Cserial() {}
 bool Cserial::OpenPort() { HOOK(32); return false; }
+#else
+BOOL Cserial::OpenPort() { HOOK(32); return FALSE; }
+#endif
 void Cserial::ClosePort() { HOOK(33); }
 void Cserial::SetDTR(bool) { HOOK(34); }
 void Cserial::SetRTS(bool) { HOOK(35); }

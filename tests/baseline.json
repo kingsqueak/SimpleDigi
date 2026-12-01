@@ -9,7 +9,8 @@
   "OLIVIA-8/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
   "OLIVIA-64/1K": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
   "OLIVIA-4/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
-  "Cont-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx)."
+  "Cont-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
+  "THOR4": "slow mode (about 1.4 characters a second): the 20 s clip holds little text, and the start is lost to acquisition; it decodes its own transmission."
  },
  "scores": {
   "BPSK31": {
@@ -1814,6 +1815,336 @@
     "match": 93.98,
     "good": 125,
     "chars": 133
+   }
+  },
+  "THORM": {
+   "clean": {
+    "match": 94.44,
+    "good": 17,
+    "chars": 18
+   },
+   "awgn10": {
+    "match": 94.44,
+    "good": 17,
+    "chars": 18
+   },
+   "awgn3": {
+    "match": 94.44,
+    "good": 17,
+    "chars": 18
+   },
+   "awgn0": {
+    "match": 94.44,
+    "good": 17,
+    "chars": 18
+   }
+  },
+  "THOR4": {
+   "clean": {
+    "match": 50.0,
+    "good": 4,
+    "chars": 8
+   },
+   "awgn10": {
+    "match": 50.0,
+    "good": 4,
+    "chars": 8
+   },
+   "awgn3": {
+    "match": 50.0,
+    "good": 4,
+    "chars": 8
+   },
+   "awgn0": {
+    "match": 50.0,
+    "good": 4,
+    "chars": 8
+   }
+  },
+  "THOR5": {
+   "clean": {
+    "match": 80.0,
+    "good": 16,
+    "chars": 20
+   },
+   "awgn10": {
+    "match": 80.0,
+    "good": 16,
+    "chars": 20
+   },
+   "awgn3": {
+    "match": 80.0,
+    "good": 16,
+    "chars": 20
+   },
+   "awgn0": {
+    "match": 80.0,
+    "good": 16,
+    "chars": 20
+   }
+  },
+  "THOR8": {
+   "clean": {
+    "match": 84.0,
+    "good": 21,
+    "chars": 25
+   },
+   "awgn10": {
+    "match": 84.0,
+    "good": 21,
+    "chars": 25
+   },
+   "awgn3": {
+    "match": 84.0,
+    "good": 21,
+    "chars": 25
+   },
+   "awgn0": {
+    "match": 87.5,
+    "good": 21,
+    "chars": 24
+   }
+  },
+  "THOR11": {
+   "clean": {
+    "match": 91.49,
+    "good": 43,
+    "chars": 47
+   },
+   "awgn10": {
+    "match": 91.49,
+    "good": 43,
+    "chars": 47
+   },
+   "awgn3": {
+    "match": 93.48,
+    "good": 43,
+    "chars": 46
+   },
+   "awgn0": {
+    "match": 93.48,
+    "good": 43,
+    "chars": 46
+   }
+  },
+  "THOR16": {
+   "clean": {
+    "match": 95.18,
+    "good": 79,
+    "chars": 83
+   },
+   "awgn10": {
+    "match": 96.34,
+    "good": 79,
+    "chars": 82
+   },
+   "awgn3": {
+    "match": 96.34,
+    "good": 79,
+    "chars": 82
+   },
+   "awgn0": {
+    "match": 95.18,
+    "good": 79,
+    "chars": 83
+   }
+  },
+  "THOR22": {
+   "clean": {
+    "match": 97.48,
+    "good": 116,
+    "chars": 119
+   },
+   "awgn10": {
+    "match": 97.48,
+    "good": 116,
+    "chars": 119
+   },
+   "awgn3": {
+    "match": 97.48,
+    "good": 116,
+    "chars": 119
+   },
+   "awgn0": {
+    "match": 95.08,
+    "good": 116,
+    "chars": 122
+   }
+  },
+  "THOR25": {
+   "clean": {
+    "match": 95.33,
+    "good": 102,
+    "chars": 107
+   },
+   "awgn10": {
+    "match": 93.58,
+    "good": 102,
+    "chars": 109
+   },
+   "awgn3": {
+    "match": 96.23,
+    "good": 102,
+    "chars": 106
+   },
+   "awgn0": {
+    "match": 96.23,
+    "good": 102,
+    "chars": 106
+   }
+  },
+  "THOR32": {
+   "clean": {
+    "match": 98.43,
+    "good": 188,
+    "chars": 191
+   },
+   "awgn10": {
+    "match": 98.43,
+    "good": 188,
+    "chars": 191
+   },
+   "awgn3": {
+    "match": 98.43,
+    "good": 188,
+    "chars": 191
+   },
+   "awgn0": {
+    "match": 98.43,
+    "good": 188,
+    "chars": 191
+   }
+  },
+  "THOR44": {
+   "clean": {
+    "match": 98.89,
+    "good": 268,
+    "chars": 271
+   },
+   "awgn10": {
+    "match": 98.53,
+    "good": 268,
+    "chars": 272
+   },
+   "awgn3": {
+    "match": 98.89,
+    "good": 268,
+    "chars": 271
+   },
+   "awgn0": {
+    "match": 97.45,
+    "good": 268,
+    "chars": 275
+   }
+  },
+  "THOR56": {
+   "clean": {
+    "match": 99.16,
+    "good": 355,
+    "chars": 358
+   },
+   "awgn10": {
+    "match": 99.16,
+    "good": 355,
+    "chars": 358
+   },
+   "awgn3": {
+    "match": 99.16,
+    "good": 355,
+    "chars": 358
+   },
+   "awgn0": {
+    "match": 97.53,
+    "good": 355,
+    "chars": 364
+   }
+  },
+  "THOR25x4": {
+   "clean": {
+    "match": 91.95,
+    "good": 80,
+    "chars": 87
+   },
+   "awgn10": {
+    "match": 90.91,
+    "good": 80,
+    "chars": 88
+   },
+   "awgn3": {
+    "match": 96.39,
+    "good": 80,
+    "chars": 83
+   },
+   "awgn0": {
+    "match": 96.39,
+    "good": 80,
+    "chars": 83
+   }
+  },
+  "THOR50x1": {
+   "clean": {
+    "match": 97.31,
+    "good": 253,
+    "chars": 260
+   },
+   "awgn10": {
+    "match": 98.06,
+    "good": 253,
+    "chars": 258
+   },
+   "awgn3": {
+    "match": 98.83,
+    "good": 253,
+    "chars": 256
+   },
+   "awgn0": {
+    "match": 98.44,
+    "good": 253,
+    "chars": 257
+   }
+  },
+  "THOR50x2": {
+   "clean": {
+    "match": 97.31,
+    "good": 253,
+    "chars": 260
+   },
+   "awgn10": {
+    "match": 98.44,
+    "good": 253,
+    "chars": 257
+   },
+   "awgn3": {
+    "match": 98.44,
+    "good": 253,
+    "chars": 257
+   },
+   "awgn0": {
+    "match": 98.83,
+    "good": 253,
+    "chars": 256
+   }
+  },
+  "THOR100": {
+   "clean": {
+    "match": 99.34,
+    "good": 605,
+    "chars": 609
+   },
+   "awgn10": {
+    "match": 98.21,
+    "good": 605,
+    "chars": 616
+   },
+   "awgn3": {
+    "match": 97.74,
+    "good": 605,
+    "chars": 619
+   },
+   "awgn0": {
+    "match": 96.49,
+    "good": 605,
+    "chars": 627
    }
   }
  }

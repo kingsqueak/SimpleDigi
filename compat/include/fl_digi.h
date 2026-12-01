@@ -62,6 +62,7 @@ extern void set_olivia_tab_widgets();
 extern void set_olivia_default_integ();
 extern void set_contestia_tab_widgets();
 extern void set_contestia_default_integ();
-// MFSK: enable or disable the "send picture" menu item
+// MFSK, THOR: enable or disable the "send picture" menu item
 extern void activate_mfsk_image_item(bool b);
+extern void activate_thor_image_item(bool b);
 #endif

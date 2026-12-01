@@ -28,3 +28,13 @@ add_test(NAME image_mfsk_grey
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_check.py --grey
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/image_mfsk_grey
   MFSK16)
+# THOR sends only its own picture sizes. The modes whose received picture lands
+# in place (fldigi's picture start; the others need its manual phase control).
+add_test(NAME image_thor
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_check.py --size 59x74
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/image_thor
+  THOR8 THOR44 THOR100 THOR25x4)
+add_test(NAME image_thor_grey
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_check.py --size 160x120 --grey
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/image_thor_grey
+  THOR44)

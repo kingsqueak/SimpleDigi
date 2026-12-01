@@ -85,6 +85,9 @@ add_library(simpledigi_modems OBJECT
   modems/scamp/scamp_protocol.cxx
   modems/scamp/view_scamp.cxx
   modems/throb/register.cxx
+  modems/thor/register.cxx
+  modems/thor/thor.cxx
+  modems/thor/thorvaricode.cxx
   modems/throb/throb.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx
@@ -119,6 +122,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/psk
   modems/rtty
   modems/scamp
+  modems/thor
   modems/throb
   dsp
 )

@@ -22,6 +22,12 @@ void put_image_end(int rows_received, int height);
 // loads PNG, JPEG, ... through FLTK). False if the file is not one of those.
 bool read_pnm(const char *path, std::vector<unsigned char> &rgb, int &w, int &h);
 
+// Headless picture sending. Each modem that sends pictures (MFSK, THOR) has
+// one static picture_sender; send_picture() offers the file to each, and the
+// one whose modem is the active modem sends it. False if none did.
+struct picture_sender { explicit picture_sender(bool (*send)(const char *path, bool grey)); };
+bool send_picture(const char *path, bool grey);
+
 class picture : public PocWidget {
 public:
 	picture(int x, int y, int w, int h, int bg_col = 0);

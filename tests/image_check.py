@@ -3,7 +3,7 @@
 
     image_check.py --decoder build/modem_decode --workdir DIR MODE [MODE...]
 
-For each mode: write a 40x30 test card (colour bars over a grey ramp) as a
+For each mode: write a test card (40x30 unless --size) (colour bars over a grey ramp) as a
 PPM, `modem_decode tx MODE 1500 out.wav -image card.ppm`, then
 `modem_decode rx MODE 1500 out.wav -image rx.ppm`, and compare. Passes when
 every row arrived through the image-row hooks and the mean difference per
@@ -12,7 +12,7 @@ side, which is what fldigi's own window shows too).
 """
 import argparse, os, re, subprocess, sys
 
-W, H, LIMIT = 40, 30, 40.0
+W, H, LIMIT = 40, 30, 40.0   # --size changes W and H
 BARS = [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0),
         (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
 
@@ -42,8 +42,11 @@ def main():
     ap.add_argument("--decoder", required=True)
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--grey", action="store_true")
+    ap.add_argument("--size", default="40x30", help="card size; THOR sends only its own sizes (59x74, 160x120, ...)")
     ap.add_argument("modes", nargs="+")
     a = ap.parse_args()
+    global W, H
+    W, H = map(int, a.size.lower().split("x"))
     os.makedirs(a.workdir, exist_ok=True)
     src = card()
     cardp = os.path.join(a.workdir, "card.ppm")

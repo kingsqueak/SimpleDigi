@@ -130,3 +130,40 @@ bool read_pnm(const char *path, std::vector<unsigned char> &rgb, int &w, int &h)
 	fclose(f);
 	return ok;
 }
+
+static std::vector<bool (*)(const char *, bool)> &senders()
+{
+	static std::vector<bool (*)(const char *, bool)> v;
+	return v;
+}
+
+picture_sender::picture_sender(bool (*send)(const char *, bool)) { senders().push_back(send); }
+
+bool send_picture(const char *path, bool grey)
+{
+	for (auto s : senders()) if (s(path, grey)) return true;
+	return false;
+}
+
+void Fl_Shared_Image::release()
+{
+	delete [] pixels_;
+	delete this;
+}
+
+Fl_Shared_Image *Fl_Shared_Image::get(const char *name, int W, int H)
+{
+	std::vector<unsigned char> rgb;
+	int w = 0, h = 0;
+	if (!read_pnm(name, rgb, w, h)) return 0;
+	if (W <= 0 || H <= 0) { W = w; H = h; }
+	Fl_Shared_Image *im = new Fl_Shared_Image;
+	im->w_ = W; im->h_ = H;
+	im->pixels_ = new char[(size_t)W * H * 3];
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++)
+			for (int c = 0; c < 3; c++)
+				im->pixels_[((size_t)y * W + x) * 3 + c] = rgb[((size_t)(y * h / H) * w + x * w / W) * 3 + c];
+	im->data_[0] = im->pixels_;
+	return im;
+}

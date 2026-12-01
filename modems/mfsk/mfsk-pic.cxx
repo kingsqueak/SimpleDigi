@@ -149,6 +149,15 @@ void pic_TxSendGrey()
 	serviceme->startpic = true;
 }
 
+static bool mfsk_send_file(const char *path, bool grey)
+{
+	if (!serviceme || serviceme != active_modem) return false;
+	if (!load_image(path)) return false;
+	if (grey) pic_TxSendGrey(); else pic_TxSendColor();
+	return true;
+}
+static const picture_sender mfsk_sender(mfsk_send_file);
+
 // ---- unchanged helpers --------------------------------------------------------
 int print_time_left(float time_sec, char *str, size_t len,
 			  const char *prefix, const char *suffix)

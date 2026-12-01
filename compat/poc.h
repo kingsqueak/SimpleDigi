@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 namespace poc {
-	enum { N_HOOKS = 44, MAX_VIEW = 128, H_START_TX = 21 };   // H_: index in hook_names
+	enum { N_HOOKS = 45, MAX_VIEW = 128, H_START_TX = 21 };   // H_: index in hook_names
 	extern std::string rx_text, tx_text;
 	extern size_t tx_pos;
 	extern std::vector<double> tx_audio;

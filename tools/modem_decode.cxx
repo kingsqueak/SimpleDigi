@@ -39,6 +39,7 @@
 #include "configuration.h"
 #include "waterfall.h"
 #include "threads.h"
+#include "picture.h"
 #include "poc.h"
 
 using simpledigi::mode_entry;
@@ -241,10 +242,7 @@ int main(int argc, char **argv)
 		trx_state = STATE_TX;
 		active_modem->tx_init();
 		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
-			if (image_grey) active_modem->send_Grey_image(image_path);
-			else active_modem->send_color_image(image_path);
-			active_modem->thor_send_image(image_path, image_grey);
-			if (!poc::calls[poc::H_START_TX]) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
+			if (!send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
 		while (active_modem->tx_process() >= 0) ;
 		// written at 8 kHz, like the recordings, whatever rate the modem runs at

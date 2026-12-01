@@ -56,6 +56,7 @@ qrunner *cbq[NUM_QRUNNER_THREADS];
 // cbq[] holds no queues: this must not touch the object.
 void qrunner::flush() {}
 std::string PicsDir;   // where fldigi saves received pictures; unused headless
+std::string AvatarDir;   // THOR: folder of avatar pictures (thor::m_thor_send_avatar)
 // mode_info[] is built from the mode registry: modems/base/registry.cxx
 
 static PocWidget hidden;
@@ -174,7 +175,7 @@ namespace poc {
 	"start_deadman", "stop_deadman", "nano_send_char", "Nav_send_char", "WKFSK_send_char", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
 	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
 	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item",
-	"set_olivia_tab_widgets", "set_contestia_tab_widgets" };
+	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "activate_thor_image_item" };
 	image_rx image;
 }
 using namespace poc;
@@ -268,6 +269,7 @@ void put_image_row(int row, int width, const unsigned char *rgb)
 	image.rows++;
 }
 void activate_mfsk_image_item(bool) { HOOK(41); }   // the "send picture" menu item
+void activate_thor_image_item(bool) { HOOK(44); }
 
 // Olivia and Contestia call these when a mode is chosen, to show its tones and
 // bandwidth on the settings tab. fldigi's versions (fl_digi.cxx) also set the

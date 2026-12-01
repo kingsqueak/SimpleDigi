@@ -21,6 +21,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
 | Olivia | 2 | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)` |
 | Contestia | 1 | `set_contestia_tab_widgets` (same) |
+| THOR | 2 + image-row | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks |
 | Packet | not built | see below |
 
 ## Changes to copied fldigi source
@@ -33,8 +34,9 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Demodulator`) | spectrum bins outside `0..SpectraLen-1` read as zero energy (`BinEnergy`) | the decode window plus sync margin runs past the last FFT bin when the signal sits high in the band (OLIVIA-8/2K at 2125 Hz): fldigi reads past the array, and the text printed varied from run to run |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
 
-Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` (a new headless
-file that replaces fldigi's FLTK picture windows of the same name; see MFSK).
+Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
+`modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
+windows of the same names; see MFSK and THOR).
 
 ## Services the engine must provide (not hooks the modem calls out to)
 
@@ -65,6 +67,9 @@ fldigi draws them in FLTK windows; none of that code is here. Instead:
   picture; `modem_decode rx ... -image out.png|.pgm|.ppm` writes it.
 - Sending: a picture comes from a binary PPM/PGM file (`read_pnm`) or from
   memory, in place of fldigi's image-file loading through FLTK.
+  `send_picture(path, grey)` offers the file to each modem's headless picture
+  code (a `picture_sender` each); the one whose modem is active sends it.
+  `Fl_Shared_Image::get` (stand-in) loads PPM/PGM too, for THOR's avatar.
   `modem_decode tx ... -image in.ppm [-grey]` sends one before the text.
 - `tests/image_check.py` (ctest `image_*`) sends a 40x30 test card and checks it
   comes back row by row.
@@ -125,6 +130,69 @@ Functions and globals it needs from the shim (symbols the object files leave und
 - (through `compat/picture.cxx`) `put_image_start(int, int)`, `put_image_row(int, int, unsigned char const*)`, `put_image_end(int, int)`
 
 Settings read: `progStatus.afconoff`, `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.mfsk_avg`, `progdefaults.softMFSK`
+
+## THOR
+
+`thor.cxx`, `thor.h`, `thorvaricode.*` are unmodified. As with MFSK, `thor.cxx`
+`#include`s `thor-pic.cxx`; SimpleDigi's `modems/thor/thor-pic.cxx` is a new
+headless file of that name. It keeps: receiving pictures (`thor_showRxViewer`,
+`thor_updateRxPic`) and avatars (`thor_clear_avatar`, `thor_update_avatar`, a
+59 x 74 picture that THOR stations send as identification) into headless
+`picture` buffers that report image-row events, with `thor_enableshift()` (fldigi:
+"picture received, enable the correction controls") as the end of a picture;
+sending through `thor_send_picture` (`thor_picture.h`) or `send_picture(path)`, in
+one of THOR's sizes only (59x74, 120x150, 240x300, 160x120, 320x240, 640x480),
+since fldigi's image scaling is FLTK code; the static members `thor::imageheader`,
+`avatarheader`, `IMAGEspp` that fldigi defines in that file. Left out: the
+manual phase and slant correction of a received picture and its raw-video
+buffer, saving pictures, and the send window. THOR also has a secondary text
+channel (`put_sec_char`, as DominoEX).
+
+New hooks: `activate_thor_image_item(bool)`, `AvatarDir` (folder of avatar
+files), and the image-row hooks. Stand-in header additions: `Fl_Group`,
+`Fl_Shared_Image::get/data/d/release` (loads PPM/PGM).
+The widget stand-in now remembers `show()`/`hide()`: `thor::send_image` sends only
+while its send window is "visible".
+
+Behaviour inherited from fldigi, not changed: the received picture lands in
+place in THOR4, 5, 8, 44, 100, 25x4 and 50x2; in THORM, 11, 16, 22, 25, 32,
+56 and 50x1 it starts late and lands shifted (THOR25 also stops after 24 of 74
+rows). The picture starts on a sync tone after the `pic%X` header, and in those
+modes the header is decoded after the tone has passed; fldigi's window offers a
+manual phase correction for this, which was left out. THOR4 and THOR5 get 6 s
+of trailing input (registry `flush_s`).
+
+Functions and globals it needs from the shim (symbols the object files leave undefined):
+
+- `_AvatarDir`
+- `get_tx_char()`
+- `put_Status1(char const*, double, status_timeout)`
+- `put_Status2(char const*, double, status_timeout)`
+- `put_rx_char(unsigned int, int)`
+- `put_sec_char(char)`
+- `stop_deadman()`
+- `put_echo_char(unsigned int, int)`
+- `start_deadman()`
+- `put_MODEstatus(long)`
+- `set_scope_mode(Digiscope::scope_mode)`
+- `activate_thor_image_item(bool)`
+- `start_tx()`
+- `set_scope(double*, int, bool)`
+- `set_video(double*, int, bool)`
+- `debug::log(debug::level_e, char const*, char const*, int, char const*, ...)`
+- `debug::mask`
+- `debug::level`
+- `_active_modem`
+- `_cbq`
+- `_mailclient`
+- `_mailserver`
+- `_progStatus`
+- `_progdefaults`
+- `_trx_state`
+- `_wf`
+- (through `compat/picture.cxx`) the three image-row hooks
+
+Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progStatus.thordebug`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.THOR_BW`, `progdefaults.THOR_FILTER`, `progdefaults.THOR_PREAMBLE`, `progdefaults.THOR_RISETIME`, `progdefaults.THOR_SOFTBITS`, `progdefaults.THOR_SOFTSYMBOLS`, `progdefaults.THORsecText`, `progdefaults.ThorCWI`, `progdefaults.myCall`, `progdefaults.slowcpu`, `progdefaults.softTHOR`, `progdefaults.thor_avatar_image_file`
 
 ## Olivia
 

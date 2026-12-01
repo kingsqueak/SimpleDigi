@@ -47,6 +47,8 @@ CONTESTIA = [
         "Cont-64/2K"
 ]
 MODES += CONTESTIA
+MODES += ["THORM", "THOR4", "THOR5", "THOR8", "THOR11", "THOR16", "THOR22", "THOR25", "THOR32",
+          "THOR44", "THOR56", "THOR25x4", "THOR50x1", "THOR50x2", "THOR100"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.

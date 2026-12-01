@@ -42,6 +42,20 @@ struct HookSink {
 	virtual void rsid(int mode, int freq, bool eot, bool switch_requested) {}
 	// SigID: a signal identified in the passband.
 	virtual void sigid(int mode, const char *label, double freq, int confidence) {}
+	// Group C (Hell, FSQ, IFKP, WEFAX): pictures of other kinds, grey rows.
+	// kind: IMAGE_PICTURE (as image_start), IMAGE_HELL (each row is one received
+	// Hell column, first-received pixel first; width = pixels a column; height 0:
+	// rows keep coming while the modem runs), IMAGE_FAX (one row per fax line).
+	enum { IMAGE_PICTURE, IMAGE_HELL, IMAGE_FAX };
+	virtual void image_start_kind(int kind, int width, int height) { image_start(width, height); }
+	// One row of 8-bit grey pixels. The default hands it on as RGB.
+	virtual void image_row_grey(int row, int width, const unsigned char *grey)
+	{
+		unsigned char rgb[3 * 4096];
+		if (width > 4096) width = 4096;
+		for (int i = 0; i < width; i++) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = grey[i];
+		image_row(row, width, rgb);
+	}
 	// Transmit text. The rule every sink must keep: the text, then
 	// GET_TX_CHAR_ETX (-3) ONCE, then GET_TX_CHAR_NODATA (-1) for ever. A sink
 	// that goes on answering ETX makes NAVTEX build a string without end.

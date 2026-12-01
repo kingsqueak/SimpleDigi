@@ -19,4 +19,5 @@ extern Fl_Counter2 *cntCWbandwidth, *cntcwsbandwidth, *cntCW_WPM, *cntr_nanoCW_W
 extern Fl_Value_Slider2 *sldrCWxmtWPM;
 extern PocValuator *btn_cw_dtr_calibrate;
 extern PocOutput *cwio_test_result, *out_CATkeying_compensation, *out_CATkeying_test_result;
+extern Fl_Value_Slider2 *sldrHellBW;   // Hell: the receive filter bandwidth slider (compat/shim_c.cxx)
 #endif

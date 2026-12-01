@@ -50,12 +50,16 @@ MODES += CONTESTIA
 MODES += ["THORM", "THOR4", "THOR5", "THOR8", "THOR11", "THOR16", "THOR22", "THOR25", "THOR32",
           "THOR44", "THOR56", "THOR25x4", "THOR50x1", "THOR50x2", "THOR100"]
 MODES += ["CW"]
+# Hell sends pictures of characters: modem_decode -ocr reads the received
+# columns back as text with the transmitter's font (tools/hell_ocr.cxx).
+HELL = ["FELDHELL", "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105", "HELL80"]
+MODES += HELL
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
 UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
               "NAVTEX", "SITORB", "RTTY", "SCAMPFSK", "SCAMPOOK", "SCFSKFST",
-              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL", "CW"} | set(CONTESTIA)
+              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL", "CW"} | set(CONTESTIA) | set(HELL)
 
 MATCH_SLACK = 1.0       # points
 GOOD_SLACK = 0.01       # share of the baseline's good characters
@@ -69,6 +73,8 @@ def read_manifest(path):
 
 
 def decode(decoder, mode, carrier, wav, extra=()):
+    if mode in HELL:
+        extra = list(extra) + ["-ocr"]
     r = subprocess.run([decoder, "rx", mode, str(carrier), wav] + list(extra),
                        capture_output=True, timeout=300)
     if r.returncode != 0:

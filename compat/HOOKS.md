@@ -26,6 +26,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
 | SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
+| Hell | 3 (+1 stub header) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx` |
 
 ## Changes to copied fldigi source
 
@@ -37,6 +38,7 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Demodulator`) | spectrum bins outside `0..SpectraLen-1` read as zero energy (`BinEnergy`) | the decode window plus sync margin runs past the last FFT bin when the signal sits high in the band (OLIVIA-8/2K at 2125 Hz): fldigi reads past the array, and the text printed varied from run to run |
 | `modems/mt63/dsp.h` (`dspSeq::EnsureSpace`) | the new buffer is zeroed (`new type[n]()`) | fldigi leaves it uninitialised and the MT63 receiver reads part of it before writing it. A fresh process gets zeroed memory, so `modem_decode` never showed it; in the engine, after another modem had run, MT63 decoded nothing (Windows CI). To check a modem for this: make `malloc` return memory filled with 0xFF and compare the decode |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
+| `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
 
 Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
 `modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
@@ -444,6 +446,40 @@ Needs from the shim: the same list as Olivia, with `set_contestia_tab_widgets()`
 in place of `set_olivia_tab_widgets()`.
 
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.contestia8bit`, `progdefaults.contestia_start_tones`, `progdefaults.contestiabw`, `progdefaults.contestiasinteg`, `progdefaults.contestiasmargin`, `progdefaults.contestiatones`, `progdefaults.rx_lowercase`
+
+## Hell (Feld Hell, Slow Hell, Hell X5/X9, FSK Hell 245/105, Hell 80)
+
+`feld.cxx`, `feld.h`, `feldfonts.cxx` and the 15 font files are copied; one change
+in `feld.cxx` (see the changes table): each received column is reported once.
+`mbuffer.h` is copied with them. The display (fldigi's `Raster` widget, `FHdisp`)
+is not: `put_rx_data(int *data, int len)` gets the previous column and the new
+one (`len` = 2 x `HellRcvHeight`, default 20 pixels a column), and
+`compat/shim_c.cxx` sends the new column on as an image row:
+`image_start_kind(IMAGE_HELL, width = column pixels, height 0)` once, then
+`image_row_grey(row, width, pixels)` for every column, first-received pixel
+first, dark = signal. Height 0 means the rows keep coming while the modem
+runs; a display draws each row as a vertical column, bottom up, and stacks it
+on the one before (as fldigi does) so a character cut by the column phase is
+still seen whole. `HellRcvWidth` (draw each column 1 to 4 times) and
+`HellMarquee` are the display's; `HellBlackboard` is still read by the modem
+(it inverts the pixels it sends).
+
+New hooks: `put_rx_data`, `FHdisp` (a `Raster` stand-in whose `set_marquee` does
+nothing), `sldrHellBW` (the receive filter slider: an invisible valuator).
+Stand-in header: `FL/Fl_Value_Slider.H` (it leaked in from an FLTK installed
+on the Mac until there was one).
+
+Testing: Hell has no text. `modem_decode -ocr` reads the received columns back
+as text with the font the modem sends (`tools/hell_ocr.cxx`: columns back in
+time order, sampled at the 14 symbols a column, the font fitted by dynamic
+programming at every column phase), so `tests/check.py` scores Hell like the
+text modes, case-blind. `-image F` writes the raster as fldigi shows it.
+TCIdigi's baseline has no Hell text (0 characters for every Hell clip).
+Inherited from fldigi, not changed: the X5 and X9 raster is blurred at the
+default column height (the modem's own transmission loops back the same), and
+Hell 80's FM raster is mostly noise at 10 dB and below.
+
+Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.HELL_BW*` (written back per mode), `progdefaults.HellBlackboard`, `progdefaults.HellMarquee`, `progdefaults.HellPulseFast`, `progdefaults.HellRcvHeight`, `progdefaults.HellXmtIdle`, `progdefaults.HellXmtWidth`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.feldfontnbr`, `progdefaults.hellagc`
 
 ## Packet (pkt.cxx): not brought in
 

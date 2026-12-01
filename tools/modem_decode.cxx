@@ -22,6 +22,8 @@
 //   -maxtext N  stop with status 3 past N characters of received text (default 4 MB)
 //   -lead S  feed S seconds of quiet input before the recording (default 0)
 //   -sql N  squelch level (default 5; a fresh fldigi uses 30 for most modes)
+//   -ocr     Hell: print the received columns read back as text (tools/hell_ocr.cxx)
+//            instead of the (empty) text stream; -image F writes the raster as a picture
 #include <config.h>
 #include <cstdio>
 #include <cstring>
@@ -52,6 +54,7 @@
 #include "rsid.h"
 #include "sigid.h"
 #include "poc.h"
+#include "poc_c.h"
 
 using simpledigi::mode_entry;
 
@@ -247,7 +250,7 @@ int main(int argc, char **argv)
 	progStatus.VIEWER_psksquelch = 3.0;
 	const char *image_path = 0;
 	bool image_grey = false;
-	bool use_rsid = false, use_sigid = false;
+	bool use_rsid = false, use_sigid = false, use_ocr = false;
 	double tail = row->flush_s;
 	double lead = 0;
 	double max_tx_s = 300;   // longest transmission written, seconds   // only the long interleavers need it
@@ -264,6 +267,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-grey")) image_grey = true;
 		else if (!strcmp(argv[i], "-rsid")) use_rsid = true;
 		else if (!strcmp(argv[i], "-sigid")) use_sigid = true;
+		else if (!strcmp(argv[i], "-ocr")) use_ocr = true;
 		else if (tx) poc::tx_text = argv[i];
 	}
 
@@ -359,7 +363,26 @@ int main(int argc, char **argv)
 		// zero: a real receiver never delivers exact zeros, and on exact zeros
 		// Olivia's decoder divides 0 by 0 and prints different garbage each run.
 		quiet(tail, [&](long k) { if (k == (long)(1.0 * 8000 / 512)) clip_end_1s = poc::rx_text.size(); });
-		fputs(poc::rx_text.c_str(), stdout); fputc('\n', stdout);
+		if (use_ocr) {
+			std::string t = hell_ocr(poc::hell, active_modem);
+			fputs(t.c_str(), stdout); fputc('\n', stdout);
+			fprintf(stderr, "hell: %zu columns of %d pixels read as %zu characters\n", poc::hell.columns.size(), poc::hell.len, t.size());
+		} else {
+			fputs(poc::rx_text.c_str(), stdout); fputc('\n', stdout);
+		}
+		if (image_path && !poc::hell.columns.empty()) {   // Hell: the raster as fldigi shows it
+			poc::image_rx &im = poc::image;
+			const poc::hell_rx &h = poc::hell;
+			im.width = (int)h.columns.size(); im.height = 2 * h.len; im.rows = im.height; im.pictures = 1;
+			im.rgb.assign((size_t)im.width * im.height * 3, 255);
+			for (int x = 0; x < im.width; x++)
+				for (int y = 0; y < im.height; y++) {   // previous column over this one; first pixel at the bottom
+					int k = 2 * h.len - 1 - y;
+					unsigned char v = k >= h.len ? h.columns[x][k - h.len] : (x > 0 ? h.columns[x - 1][k] : 255);
+					unsigned char *px = &im.rgb[((size_t)y * im.width + x) * 3];
+					px[0] = px[1] = px[2] = v;
+				}
+		}
 		fprintf(stderr, "clip end: %zu of %zu characters (%zu 1 s later)\n", clip_end, poc::rx_text.size(),
 			tail >= 1.0 ? clip_end_1s : poc::rx_text.size());
 		if (image_path) {
@@ -376,6 +399,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sigid: %s at %.0f Hz, %d%%\n", m.label.c_str(), m.freq, m.conf);
 	fprintf(stderr, "final frequency %.1f Hz, metric %.0f\nUI hook calls:", (double)poc::last_freq, poc::last_metric);
 	for (int i = 0; i < poc::N_HOOKS; i++) if (poc::calls[i]) fprintf(stderr, " %s=%d", poc::hook_names[i], poc::calls[i]);
+	for (int i = 0; i < poc::N_HOOKS_C; i++) if (poc::calls_c[i]) fprintf(stderr, " %s=%d", poc::hook_names_c[i], poc::calls_c[i]);
 	fputc('\n', stderr);
 	// what the modem's multi-signal scanner (the "PSK browser") heard
 	for (int i = 0; i < poc::MAX_VIEW; i++)

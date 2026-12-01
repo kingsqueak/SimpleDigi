@@ -10,7 +10,10 @@
   "OLIVIA-64/1K": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 0/0/11/11), so it is no pass/fail reference here.",
   "OLIVIA-4/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 15/0/11/15), so it is no pass/fail reference here.",
   "Cont-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 0 at every level), so it is no pass/fail reference here.",
-  "THOR4": "slow mode (about 1.4 characters a second): the 20 s clip holds little text, and the start is lost to acquisition; it decodes its own transmission. TCIdigi's baseline is poor too (run4 9 at every level), so it is no pass/fail reference here."
+  "THOR4": "slow mode (about 1.4 characters a second): the 20 s clip holds little text, and the start is lost to acquisition; it decodes its own transmission. TCIdigi's baseline is poor too (run4 9 at every level), so it is no pass/fail reference here.",
+  "HELLX5": "Hell has no text: scored by reading the raster back with the font (modem_decode -ocr). fldigi's receive raster for X5 at the default 20-pixel column is blurred across columns; the modem's own transmission loops back just as blurred, so this is the receiver, not the recording. TCIdigi's baseline has no Hell text at all (0 characters).",
+  "HELLX9": "As HELLX5, more so (157.5 columns a second).",
+  "HELL80": "Clean reads back well; at 10 dB and below the FM discriminator's raster is mostly noise (inherited from fldigi; a human reads little more). TCIdigi's baseline has no Hell text (0 characters)."
  },
  "scores": {
   "BPSK31": {
@@ -2167,6 +2170,160 @@
     "match": 96.3,
     "good": 26,
     "chars": 27
+   }
+  },
+  "FELDHELL": {
+   "clean": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn10": {
+    "match": 96.36,
+    "good": 53,
+    "chars": 55
+   },
+   "awgn3": {
+    "match": 96.36,
+    "good": 53,
+    "chars": 55
+   },
+   "awgn0": {
+    "match": 96.36,
+    "good": 53,
+    "chars": 55
+   }
+  },
+  "SLOWHELL": {
+   "clean": {
+    "match": 81.25,
+    "good": 13,
+    "chars": 16
+   },
+   "awgn10": {
+    "match": 81.25,
+    "good": 13,
+    "chars": 16
+   },
+   "awgn3": {
+    "match": 81.25,
+    "good": 13,
+    "chars": 16
+   },
+   "awgn0": {
+    "match": 81.25,
+    "good": 13,
+    "chars": 16
+   }
+  },
+  "HELLX5": {
+   "clean": {
+    "match": 44.59,
+    "good": 132,
+    "chars": 296
+   },
+   "awgn10": {
+    "match": 47.3,
+    "good": 140,
+    "chars": 296
+   },
+   "awgn3": {
+    "match": 38.26,
+    "good": 114,
+    "chars": 298
+   },
+   "awgn0": {
+    "match": 41.08,
+    "good": 122,
+    "chars": 297
+   }
+  },
+  "HELLX9": {
+   "clean": {
+    "match": 21.81,
+    "good": 128,
+    "chars": 587
+   },
+   "awgn10": {
+    "match": 22.86,
+    "good": 136,
+    "chars": 595
+   },
+   "awgn3": {
+    "match": 19.44,
+    "good": 119,
+    "chars": 612
+   },
+   "awgn0": {
+    "match": 20.87,
+    "good": 130,
+    "chars": 623
+   }
+  },
+  "FSKH245": {
+   "clean": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn10": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn3": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn0": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   }
+  },
+  "FSKH105": {
+   "clean": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn10": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn3": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   },
+   "awgn0": {
+    "match": 94.64,
+    "good": 53,
+    "chars": 56
+   }
+  },
+  "HELL80": {
+   "clean": {
+    "match": 90.18,
+    "good": 101,
+    "chars": 112
+   },
+   "awgn10": {
+    "match": 19.07,
+    "good": 37,
+    "chars": 194
+   },
+   "awgn3": {
+    "match": 18.27,
+    "good": 36,
+    "chars": 197
+   },
+   "awgn0": {
+    "match": 18.32,
+    "good": 37,
+    "chars": 202
    }
   }
  }

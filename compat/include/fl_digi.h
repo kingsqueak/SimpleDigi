@@ -80,4 +80,9 @@ extern const unsigned long zmsec(void);       // wall clock in ms (CW keying cal
 // MFSK, THOR: enable or disable the "send picture" menu item
 extern void activate_mfsk_image_item(bool b);
 extern void activate_thor_image_item(bool b);
+// Hell (feld.cxx): the receive raster. put_rx_data gets 2 x column length
+// values, the previous column then the new one (compat/shim_c.cxx).
+struct Raster { void set_marquee(bool) {} };   // the scrolling display: not here
+extern Raster *FHdisp;
+extern void put_rx_data(int *data, int len);
 #endif

@@ -61,6 +61,9 @@ add_library(simpledigi_modems OBJECT
   modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx
+  modems/feld/feld.cxx
+  modems/feld/feldfonts.cxx
+  modems/feld/register.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfsk.cxx
   modems/mfsk/register.cxx
@@ -113,6 +116,7 @@ add_library(simpledigi_modems OBJECT
   compat/fldigi/timeops.cxx
   compat/picture.cxx
   compat/shim.cxx
+  compat/shim_c.cxx
 )
 
 # Order matters: the stand-in headers in compat/include come first.
@@ -125,6 +129,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/contestia
   modems/cw
   modems/dominoex
+  modems/feld
   modems/mfsk
   modems/mt63
   modems/navtex
@@ -160,7 +165,7 @@ if(WIN32)
   target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in rtty, scamp, fsk
 endif()
 
-add_executable(modem_decode tools/modem_decode.cxx)
+add_executable(modem_decode tools/modem_decode.cxx tools/hell_ocr.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
 
 # SigID over WAV files (TCIdigi's sigid-scan, unmodified): prints hits and candidates as JSON lines.

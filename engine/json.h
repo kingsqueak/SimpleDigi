@@ -118,7 +118,13 @@ private:
 			char buf[40];
 			if (!std::isfinite(n)) { out += "null"; break; }
 			if (n == std::floor(n) && std::fabs(n) < 9.0e15) snprintf(buf, sizeof buf, "%.0f", n);
-			else snprintf(buf, sizeof buf, "%.10g", n);
+			else {
+				// The shortest form that reads back as the same number: 31.25
+				// stays 31.25, and a time in milliseconds keeps all its digits
+				// (ten significant digits cut it to whole seconds).
+				snprintf(buf, sizeof buf, "%.15g", n);
+				if (strtod(buf, 0) != n) snprintf(buf, sizeof buf, "%.17g", n);
+			}
 			out += buf;
 			break;
 		}

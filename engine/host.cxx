@@ -673,6 +673,8 @@ void Host::push_batch()
 {
 	for (Event &e : batch) {
 		if (e.time_ms == 0) e.time_ms = d->clock_ms > 0 ? d->clock_ms : now_ms();
+		// JSON events carry whole milliseconds; a spectrum row keeps its exact time (binary f64).
+		if (e.type != Event::SPECTRUM) e.time_ms = floor(e.time_ms + 0.5);
 		if (e.type == Event::TEXT) e.x = d->freq;
 	}
 	events.push_all(batch);

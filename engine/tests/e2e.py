@@ -366,6 +366,10 @@ def test_protocol():
         check(good, "rx.text carries decoder 0, the tracked frequency, and offsets that add up")
         t0, t1 = texts[0]["timeMs"], texts[-1]["timeMs"]
         check(f0 - 100 <= t0 <= t1 <= f1 + 100, "rx.text timeMs lies on the audio time line of the recording")
+        row_times = [x["timeMs"] for x in frames]
+        off = max(min(abs(t["timeMs"] - r) for r in row_times) for t in texts)
+        check(any(t["timeMs"] % 1000 for t in texts) and all(t["timeMs"] == int(t["timeMs"]) for t in texts) and off < 70,
+              "rx.text timeMs keeps its milliseconds (whole ones) and is within %.0f ms of a spectrum row" % off)
         hist = c.must("rx.history", maxChars=10)
         check(hist["offset"] + len(hist["text"]) == pos and text.endswith(hist["text"]), "rx.history gives the stream offset of what it returns")
 

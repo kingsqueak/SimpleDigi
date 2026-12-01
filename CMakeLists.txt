@@ -57,6 +57,8 @@ add_library(simpledigi_modems OBJECT
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx
   modems/mfsk/interleave.cxx
+  modems/mfsk/mfsk.cxx
+  modems/mfsk/register.cxx
   modems/mfsk/mfskvaricode.cxx
   modems/mt63/register.cxx
   modems/mt63/dsp.cxx
@@ -92,6 +94,7 @@ add_library(simpledigi_modems OBJECT
   compat/fldigi/synop.cxx
   compat/fldigi/threads.cxx
   compat/fldigi/timeops.cxx
+  compat/picture.cxx
   compat/shim.cxx
 )
 

@@ -56,4 +56,6 @@ extern void nano_send_char(int c);
 extern bool use_Nav;
 extern void Nav_send_char(int c);
 extern void WKFSK_send_char(int ch);   // WinKeyer FSK (winkeyer.h)
+// MFSK: enable or disable the "send picture" menu item
+extern void activate_mfsk_image_item(bool b);
 #endif

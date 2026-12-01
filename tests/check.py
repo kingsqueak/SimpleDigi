@@ -31,7 +31,9 @@ MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
          "NAVTEX", "SITORB",
          "SCAMPFSK", "SCAMPOOK", "SCFSKFST", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL",
-         "RTTY"]
+         "RTTY",
+         "MFSK4", "MFSK8", "MFSK11", "MFSK16", "MFSK22", "MFSK31", "MFSK32", "MFSK64", "MFSK64L",
+         "MFSK128", "MFSK128L"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
@@ -50,8 +52,8 @@ def read_manifest(path):
         return {e["mode"]: e for e in map(json.loads, f)}
 
 
-def decode(decoder, mode, carrier, wav):
-    r = subprocess.run([decoder, "rx", mode, str(carrier), wav],
+def decode(decoder, mode, carrier, wav, extra=()):
+    r = subprocess.run([decoder, "rx", mode, str(carrier), wav] + list(extra),
                        capture_output=True, timeout=300)
     if r.returncode != 0:
         raise RuntimeError("decoder exit status %d: %s" % (
@@ -74,6 +76,8 @@ def main():
     ap.add_argument("--baseline", required=True)
     ap.add_argument("--corpus", default=os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus")
     ap.add_argument("--update", action="store_true")
+    ap.add_argument("--modes", help="comma-separated: only these modes (no baseline write)")
+    ap.add_argument("--args", default="", help="extra decoder options, e.g. '-tail 4' (no baseline write)")
     ap.add_argument("--subset", action="store_true",
                     help="the corpus is the committed subset: skip modes and levels it lacks")
     args = ap.parse_args()
@@ -95,7 +99,12 @@ def main():
     print("%-8s %-7s %6s %6s %7s %9s  %s" % (
         "mode", "channel", "chars", "good", "match", "baseline", "result"))
     scores, failures = {}, []
-    for mode in MODES:
+    modes = MODES
+    if args.modes:
+        modes = args.modes.split(",")
+    if (args.modes or args.args) and args.update:
+        ap.error("--update writes the whole baseline: not with --modes or --args")
+    for mode in modes:
         for chan in CHANNELS:
             where = "%s %s" % (mode, chan)
             try:
@@ -104,7 +113,7 @@ def main():
                     continue
                 e = man[mode]
                 got, out = decode(args.decoder, mode, e["carrier_hz"],
-                                  os.path.join(corpus, chan, e["file"]))
+                                  os.path.join(corpus, chan, e["file"]), args.args.split())
             except (OSError, KeyError, ValueError, RuntimeError, subprocess.TimeoutExpired) as ex:
                 failures.append("%s: %s: %s" % (where, type(ex).__name__, ex))
                 continue

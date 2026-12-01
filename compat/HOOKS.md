@@ -18,6 +18,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
 | SCAMP | 0 (+2) | `redraw_marker`, `Viewer.h` contents; needs RTTY built |
 | RTTY | 20 | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP |
+| MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
 | Packet | not built | see below |
 
 ## Services the engine must provide (not hooks the modem calls out to)
@@ -28,6 +29,86 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 - **A few seconds of trailing silence** after the end of a recording, for MT63 long-interleave modes.
 - **Settings**: `progdefaults` (the real defaults come from `configuration.h`'s `CONFIG_LIST`) and `progStatus`; the fields each modem reads are listed below.
 - **Transmit**: `get_tx_char()` supplies text, `TXscard->Write` takes audio; `put_echo_char` reports sent characters.
+
+## Pictures: the image-row hooks
+
+MFSK and THOR send and receive pictures (analog, one frequency per pixel).
+fldigi draws them in FLTK windows; none of that code is here. Instead:
+
+- `compat/include/picture.h` + `compat/picture.cxx`: a headless stand-in for
+  fldigi's `picture` widget. It keeps the RGB buffer the modem writes with
+  `pixel(data, pos)`; a receive picture (`rx_rows(true)`) reports
+  - `put_image_start(width, height)` when a picture begins,
+  - `put_image_row(row, width, rgb)` as soon as every byte of a row has been
+    written (MFSK colour sends each row as its red, green and blue lines, so
+    a row completes after its blue line),
+  - `put_image_end(rows_received, height)` when the modem ends the picture
+    (fldigi's `save_png` call), after reporting any part-written rows.
+
+  These three are the engine's `image-row` event. The shim keeps the last
+  picture; `modem_decode rx ... -image out.png|.pgm|.ppm` writes it.
+- Sending: a picture comes from a binary PPM/PGM file (`read_pnm`) or from
+  memory, in place of fldigi's image-file loading through FLTK.
+  `modem_decode tx ... -image in.ppm [-grey]` sends one before the text.
+- `tests/image_check.py` (ctest `image_*`) sends a 40x30 test card and checks it
+  comes back row by row.
+
+## MFSK
+
+The modem source (`mfsk.cxx`, `mfsk.h`) is unmodified. fldigi's `mfsk.cxx`
+`#include`s `mfsk-pic.cxx`, which holds the picture windows (FLTK); SimpleDigi's
+`modems/mfsk/mfsk-pic.cxx` is a **new file of the same name** (not a copy) that the
+include finds instead. It keeps the receive path (pixels to the headless
+`picture`), the send functions `pic_TxSendColor` / `pic_TxSendGrey` without
+their buttons, `load_image` (now PPM/PGM), and adds `mfsk_stage_picture` and
+`mfsk_set_tx_speed` (`mfsk_picture.h`) in place of the send window. Widget
+globals (`picRxWin`, `btnpicTx*`, ...) are invisible stand-ins (`fltk_stub.h`).
+Stand-in headers added: `FL/Fl.H`, `FL/Fl_Widget.H`, `FL/Fl_Double_Window.H`,
+`FL/Fl_Button.H`, `FL/Fl_Shared_Image.H`, `fileselect.h`, `picture.h`.
+
+New hooks: `activate_mfsk_image_item(bool)` (enables the "send picture" menu
+item), `qrunner::flush()` (`REQ_FLUSH` after a picture is sent: waits for
+queued UI calls; nothing is queued here), `PicsDir` (fldigi's folder for saved
+pictures; the engine leaves saving to whoever handles image-row events), and
+the three image-row hooks above (reached through `picture`).
+
+Behaviour inherited from fldigi, not changed:
+- Picture start timing is tuned only for MFSK16, 32, 64 and 128 (`recvchar`
+  sets a per-mode delay after the `Pic:WxH;` header). In MFSK4, 8, 11, 22, 31
+  and the L modes the received picture lands shifted sideways by a third of
+  its width or more; the image test uses the four tuned modes.
+- When a picture is started while text is waiting, the character
+  `get_tx_char()` had just returned is dropped (`tx_process`, data state).
+- MFSK64L and MFSK128L (long interleave) print most of the text only after
+  the signal ends: the registry gives them 6 s of trailing silence.
+
+Functions and globals it needs from the shim (symbols the object files leave undefined):
+
+- `_MilliSleep`
+- `_PicsDir`
+- `put_status(char const*, double, status_timeout)`
+- `get_tx_char()`
+- `put_Status1(char const*, double, status_timeout)`
+- `put_rx_char(unsigned int, int)`
+- `stop_deadman()`
+- `put_echo_char(unsigned int, int)`
+- `start_deadman()`
+- `put_MODEstatus(long)`
+- `set_scope_mode(Digiscope::scope_mode)`
+- `activate_mfsk_image_item(bool)`
+- `start_tx()`
+- `set_scope(double*, int, bool)`
+- `qrunner::flush()`
+- `_active_modem`
+- `_cbq`
+- `_mailclient`
+- `_mailserver`
+- `_progStatus`
+- `_progdefaults`
+- `_wf`
+- (through `compat/picture.cxx`) `put_image_start(int, int)`, `put_image_row(int, int, unsigned char const*)`, `put_image_end(int, int)`
+
+Settings read: `progStatus.afconoff`, `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.mfsk_avg`, `progdefaults.softMFSK`
 
 ## Packet (pkt.cxx): not brought in
 

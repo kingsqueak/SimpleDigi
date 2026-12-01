@@ -11,12 +11,17 @@
 // Options after the mode args:
 //   -tail S  after a recording ends, feed S seconds of silence (default: the mode's flush_s in the registry, 8 for MT63) so
 //            modems with long interleavers (MT63 long, Olivia) print their last text
+//   -image F  rx: write the last picture received (MFSK, THOR) to F: .png, .pgm (grey) or .ppm
+//             tx: send the picture in F (binary PPM or PGM) before the text; -grey sends it grey
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
 #include <config.h>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
+#include <cstdint>
+#include <algorithm>
+#include <strings.h>
 #include <string>
 #include <vector>
 #include <sndfile.h>
@@ -76,6 +81,80 @@ static int check_registry()
 	return bad ? 1 : 0;
 }
 
+// ---- writing a received picture ----------------------------------------------
+static uint32_t crc32_of(const unsigned char *p, size_t n, uint32_t c = 0xffffffffu)
+{
+	for (size_t i = 0; i < n; i++) {
+		c ^= p[i];
+		for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
+	}
+	return c;
+}
+
+static void put32(std::vector<unsigned char> &v, uint32_t x)
+{
+	v.push_back(x >> 24); v.push_back(x >> 16); v.push_back(x >> 8); v.push_back(x);
+}
+
+static void png_chunk(FILE *f, const char *type, const std::vector<unsigned char> &data)
+{
+	std::vector<unsigned char> b;
+	put32(b, data.size());
+	b.insert(b.end(), type, type + 4);
+	b.insert(b.end(), data.begin(), data.end());
+	put32(b, crc32_of(b.data() + 4, b.size() - 4) ^ 0xffffffffu);
+	fwrite(b.data(), 1, b.size(), f);
+}
+
+// PNG, RGB, 8 bits, deflate "stored" blocks (no compression library needed).
+static bool write_png(FILE *f, int w, int h, const unsigned char *rgb)
+{
+	static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+	fwrite(sig, 1, 8, f);
+	std::vector<unsigned char> ihdr;
+	put32(ihdr, w); put32(ihdr, h);
+	ihdr.push_back(8); ihdr.push_back(2); ihdr.push_back(0); ihdr.push_back(0); ihdr.push_back(0);
+	png_chunk(f, "IHDR", ihdr);
+	std::vector<unsigned char> raw;   // filter byte 0, then the row
+	for (int y = 0; y < h; y++) {
+		raw.push_back(0);
+		raw.insert(raw.end(), rgb + (size_t)y * w * 3, rgb + (size_t)(y + 1) * w * 3);
+	}
+	std::vector<unsigned char> z = { 0x78, 0x01 };
+	uint32_t a = 1, b = 0;
+	for (unsigned char c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
+	for (size_t i = 0; i < raw.size() || i == 0; i += 65535) {
+		size_t n = std::min<size_t>(65535, raw.size() - i);
+		z.push_back(i + n >= raw.size());
+		z.push_back(n & 0xff); z.push_back(n >> 8);
+		z.push_back(~n & 0xff); z.push_back((~n >> 8) & 0xff);
+		z.insert(z.end(), raw.begin() + i, raw.begin() + i + n);
+	}
+	put32(z, (b << 16) | a);
+	png_chunk(f, "IDAT", z);
+	png_chunk(f, "IEND", {});
+	return true;
+}
+
+// .png, .pgm (grey) or anything else as binary PPM.
+static bool write_image(const char *path, const poc::image_rx &im)
+{
+	FILE *f = fopen(path, "wb");
+	if (!f) return false;
+	size_t n = (size_t)im.width * im.height, len = strlen(path);
+	auto ends = [&](const char *x) { size_t k = strlen(x); return len >= k && !strcasecmp(path + len - k, x); };
+	if (ends(".png")) write_png(f, im.width, im.height, im.rgb.data());
+	else if (ends(".pgm")) {
+		fprintf(f, "P5\n%d %d\n255\n", im.width, im.height);
+		for (size_t i = 0; i < n; i++)
+			fputc((im.rgb[i * 3] + im.rgb[i * 3 + 1] + im.rgb[i * 3 + 2]) / 3, f);
+	} else {
+		fprintf(f, "P6\n%d %d\n255\n", im.width, im.height);
+		fwrite(im.rgb.data(), 1, n * 3, f);
+	}
+	return fclose(f) == 0;
+}
+
 // Recordings are 8 kHz. A modem that runs at another rate (DominoEX at 11025
 // Hz, for one) gets the audio converted, as fldigi's sound card layer does.
 static SRC_STATE *resampler = 0;
@@ -125,12 +204,16 @@ int main(int argc, char **argv)
 	progStatus.sqlonoff = true;  progStatus.sldrSquelchValue = 5.0;
 	progStatus.afconoff = true;  progStatus.txlevel = -6.0;
 	progStatus.VIEWER_psksquelch = 3.0;
+	const char *image_path = 0;
+	bool image_grey = false;
 	double tail = row->flush_s;   // only the long interleavers need it
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-v")) poc::verbose = true;
 		else if (!strcmp(argv[i], "-nosql")) progStatus.sqlonoff = false;
 		else if (!strcmp(argv[i], "-noafc")) progStatus.afconoff = false;
+		else if (!strcmp(argv[i], "-image") && i + 1 < argc) image_path = argv[++i];
+		else if (!strcmp(argv[i], "-grey")) image_grey = true;
 		else if (tx) poc::tx_text = argv[i];
 	}
 
@@ -154,13 +237,34 @@ int main(int argc, char **argv)
 	if (tx) {
 		trx_state = STATE_TX;
 		active_modem->tx_init();
+		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
+			if (image_grey) active_modem->send_Grey_image(image_path);
+			else active_modem->send_color_image(image_path);
+			active_modem->thor_send_image(image_path, image_grey);
+			if (!poc::calls[poc::H_START_TX]) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
+		}
 		while (active_modem->tx_process() >= 0) ;
-		SF_INFO si = {}; si.samplerate = rate; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+		// written at 8 kHz, like the recordings, whatever rate the modem runs at
+		std::vector<double> &a = poc::tx_audio;
+		std::vector<float> out8;
+		if (rate != 8000) {
+			std::vector<float> in(a.begin(), a.end());
+			out8.resize((size_t)(in.size() * 8000.0 / rate) + 16);
+			SRC_DATA d = {};
+			d.data_in = in.data(); d.input_frames = in.size();
+			d.data_out = out8.data(); d.output_frames = out8.size();
+			d.src_ratio = 8000.0 / rate;
+			int err = src_simple(&d, progdefaults.sample_converter, 1);
+			if (err) { fprintf(stderr, "resampler error: %s\n", src_strerror(err)); return 1; }
+			out8.resize(d.output_frames_gen);
+			a.assign(out8.begin(), out8.end());
+		}
+		SF_INFO si = {}; si.samplerate = 8000; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
 		SNDFILE *f = sf_open(path, SFM_WRITE, &si);
 		if (!f) { fprintf(stderr, "cannot write %s\n", path); return 1; }
-		sf_write_double(f, poc::tx_audio.data(), poc::tx_audio.size());
+		sf_write_double(f, a.data(), a.size());
 		sf_close(f);
-		fprintf(stderr, "wrote %.1f s to %s\n", poc::tx_audio.size() / (double)rate, path);
+		fprintf(stderr, "wrote %.1f s to %s\n", a.size() / 8000.0, path);
 		return 0;
 	}
 
@@ -183,6 +287,11 @@ int main(int argc, char **argv)
 		memset(buf, 0, sizeof buf);
 		for (long k = 0; k < (long)(tail * 8000 / 512); k++) feed(buf, 512);
 		fputs(poc::rx_text.c_str(), stdout); fputc('\n', stdout);
+		if (image_path) {
+			if (!poc::image.pictures) fprintf(stderr, "no picture received\n");
+			else if (!write_image(image_path, poc::image)) { fprintf(stderr, "cannot write %s\n", image_path); return 1; }
+			else fprintf(stderr, "picture %dx%d, %d rows received, written to %s\n", poc::image.width, poc::image.height, poc::image.rows, image_path);
+		}
 	}
 	fprintf(stderr, "final frequency %.1f Hz, metric %.0f\nUI hook calls:", (double)poc::last_freq, poc::last_metric);
 	for (int i = 0; i < poc::N_HOOKS; i++) if (poc::calls[i]) fprintf(stderr, " %s=%d", poc::hook_names[i], poc::calls[i]);

@@ -65,7 +65,11 @@ shows status and log lines, `-nosql` turns squelch off, `-noafc` turns AFC
 off, `-tail S` feeds S seconds of silence after a recording (default: the mode's
 `flush_s` in the registry, 8 for MT63, whose long interleaver prints late). A modem that runs
 at another sample rate than 8 kHz (DominoEX 5/11/22/44/88) gets the audio
-converted. `tx` only writes a file; nothing here can key a radio.
+converted. `-image FILE` writes the last picture received (MFSK, THOR) to a `.png`,
+`.pgm` (grey) or `.ppm` file with `rx`, and with `tx` sends the picture in a
+binary PPM or PGM file before the text (`-grey` sends it grey). `tx` writes
+8 kHz audio whatever rate the modem runs at. `tx` only writes a file; nothing
+here can key a radio.
 
 ## Test
 

@@ -32,6 +32,7 @@
 #include "soundconf.h"
 #include "serial.h"
 #include "field_def.h"
+#include "picture.h"
 #include "poc.h"
 
 // ---- 1. global state ------------------------------------------------------
@@ -50,6 +51,11 @@ bool bHistory = false;
 bool mailclient = false, mailserver = false;
 bool PERFORM_CPS_TEST = false;
 qrunner *cbq[NUM_QRUNNER_THREADS];
+// REQ_FLUSH (MFSK picture send) waits for queued UI calls. Everything runs on
+// the "UI thread" here and nothing is queued, so there is nothing to wait for.
+// cbq[] holds no queues: this must not touch the object.
+void qrunner::flush() {}
+std::string PicsDir;   // where fldigi saves received pictures; unused headless
 // mode_info[] is built from the mode registry: modems/base/registry.cxx
 
 static PocWidget hidden;
@@ -166,7 +172,9 @@ namespace poc {
 		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx",
 	"flrig_fskio_send_text", "flrig_get_idles", "flrig_get_stopbits", "flrig_get_baud",
 	"start_deadman", "stop_deadman", "nano_send_char", "Nav_send_char", "WKFSK_send_char", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
-	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata" };
+	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
+	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item" };
+	image_rx image;
 }
 using namespace poc;
 #define HOOK(n) calls[n]++
@@ -230,6 +238,33 @@ void WKFSK_send_char(int) { HOOK(30); }
 void set_scope(double *, int, bool) { HOOK(19); }   // oscilloscope trace
 void set_video(double *, int, bool) { HOOK(20); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }
+
+// ---- image-row: received pictures (MFSK, THOR), row by row ---------------------
+// Called by the headless picture buffer (compat/picture.cxx). In the engine
+// these become the image-row event; here the last picture is kept for
+// modem_decode -image.
+void put_image_start(int width, int height)
+{
+	HOOK(38);
+	image.width = width; image.height = height; image.rows = 0; image.ended = false;
+	image.pictures++;
+	image.rgb.assign((size_t)width * height * 3, 0);
+	if (verbose) fprintf(stderr, "image: start %dx%d\n", width, height);
+}
+void put_image_row(int row, int width, const unsigned char *rgb)
+{
+	HOOK(39);
+	if (row < 0 || row >= image.height || width != image.width) return;
+	memcpy(&image.rgb[(size_t)row * width * 3], rgb, (size_t)width * 3);
+	image.rows++;
+}
+void activate_mfsk_image_item(bool) { HOOK(41); }   // the "send picture" menu item
+void put_image_end(int rows_received, int height)
+{
+	HOOK(40);
+	image.ended = true;
+	if (verbose) fprintf(stderr, "image: end, %d of %d rows\n", rows_received, height);
+}
 
 debug::level_e debug::level = debug::INFO_LEVEL;
 unsigned int debug::mask = ~0u;

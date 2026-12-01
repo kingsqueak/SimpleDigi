@@ -2,7 +2,9 @@
  "about": "Decode scores check.py compares against. Rewrite with check.py --update.",
  "known_poor": {
   "SCAMPOOK": "decodes nothing, and so does the modem decoding its own transmission (modem_decode tx, then rx); the SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists.",
-  "SCFSKFST": "decodes nothing, and so does the modem decoding its own transmission; the other SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists."
+  "SCFSKFST": "decodes nothing, and so does the modem decoding its own transmission; the other SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists.",
+  "MFSK64L": "long interleaver: the clip ends with most of the text still in the deinterleaver; 6 s of silence after it (registry flush_s) brings some out, with errors. The preamble decodes as noise characters (tnetR...), as in fldigi.",
+  "MFSK128L": "long interleaver: the clip ends with most of the text still in the deinterleaver; 6 s of silence after it (registry flush_s) brings some out, with errors. The preamble decodes as noise characters (tnetR...), as in fldigi."
  },
  "scores": {
   "BPSK31": {
@@ -751,6 +753,248 @@
     "match": 100.0,
     "good": 95,
     "chars": 95
+   }
+  },
+  "MFSK4": {
+   "clean": {
+    "match": 93.75,
+    "good": 45,
+    "chars": 48
+   },
+   "awgn10": {
+    "match": 93.75,
+    "good": 45,
+    "chars": 48
+   },
+   "awgn3": {
+    "match": 93.75,
+    "good": 45,
+    "chars": 48
+   },
+   "awgn0": {
+    "match": 93.75,
+    "good": 45,
+    "chars": 48
+   }
+  },
+  "MFSK8": {
+   "clean": {
+    "match": 92.68,
+    "good": 38,
+    "chars": 41
+   },
+   "awgn10": {
+    "match": 92.68,
+    "good": 38,
+    "chars": 41
+   },
+   "awgn3": {
+    "match": 92.68,
+    "good": 38,
+    "chars": 41
+   },
+   "awgn0": {
+    "match": 92.68,
+    "good": 38,
+    "chars": 41
+   }
+  },
+  "MFSK11": {
+   "clean": {
+    "match": 93.62,
+    "good": 44,
+    "chars": 47
+   },
+   "awgn10": {
+    "match": 93.62,
+    "good": 44,
+    "chars": 47
+   },
+   "awgn3": {
+    "match": 93.62,
+    "good": 44,
+    "chars": 47
+   },
+   "awgn0": {
+    "match": 93.62,
+    "good": 44,
+    "chars": 47
+   }
+  },
+  "MFSK16": {
+   "clean": {
+    "match": 96.39,
+    "good": 80,
+    "chars": 83
+   },
+   "awgn10": {
+    "match": 96.39,
+    "good": 80,
+    "chars": 83
+   },
+   "awgn3": {
+    "match": 96.39,
+    "good": 80,
+    "chars": 83
+   },
+   "awgn0": {
+    "match": 96.39,
+    "good": 80,
+    "chars": 83
+   }
+  },
+  "MFSK22": {
+   "clean": {
+    "match": 97.52,
+    "good": 118,
+    "chars": 121
+   },
+   "awgn10": {
+    "match": 97.52,
+    "good": 118,
+    "chars": 121
+   },
+   "awgn3": {
+    "match": 97.52,
+    "good": 118,
+    "chars": 121
+   },
+   "awgn0": {
+    "match": 97.52,
+    "good": 118,
+    "chars": 121
+   }
+  },
+  "MFSK31": {
+   "clean": {
+    "match": 97.89,
+    "good": 139,
+    "chars": 142
+   },
+   "awgn10": {
+    "match": 97.89,
+    "good": 139,
+    "chars": 142
+   },
+   "awgn3": {
+    "match": 97.89,
+    "good": 139,
+    "chars": 142
+   },
+   "awgn0": {
+    "match": 97.89,
+    "good": 139,
+    "chars": 142
+   }
+  },
+  "MFSK32": {
+   "clean": {
+    "match": 98.45,
+    "good": 190,
+    "chars": 193
+   },
+   "awgn10": {
+    "match": 98.45,
+    "good": 190,
+    "chars": 193
+   },
+   "awgn3": {
+    "match": 98.45,
+    "good": 190,
+    "chars": 193
+   },
+   "awgn0": {
+    "match": 98.45,
+    "good": 190,
+    "chars": 193
+   }
+  },
+  "MFSK64": {
+   "clean": {
+    "match": 99.26,
+    "good": 405,
+    "chars": 408
+   },
+   "awgn10": {
+    "match": 99.26,
+    "good": 405,
+    "chars": 408
+   },
+   "awgn3": {
+    "match": 99.26,
+    "good": 405,
+    "chars": 408
+   },
+   "awgn0": {
+    "match": 99.26,
+    "good": 405,
+    "chars": 408
+   }
+  },
+  "MFSK64L": {
+   "clean": {
+    "match": 56.21,
+    "good": 86,
+    "chars": 153
+   },
+   "awgn10": {
+    "match": 55.0,
+    "good": 88,
+    "chars": 160
+   },
+   "awgn3": {
+    "match": 60.42,
+    "good": 87,
+    "chars": 144
+   },
+   "awgn0": {
+    "match": 52.63,
+    "good": 90,
+    "chars": 171
+   }
+  },
+  "MFSK128": {
+   "clean": {
+    "match": 99.64,
+    "good": 828,
+    "chars": 831
+   },
+   "awgn10": {
+    "match": 99.64,
+    "good": 828,
+    "chars": 831
+   },
+   "awgn3": {
+    "match": 99.64,
+    "good": 828,
+    "chars": 831
+   },
+   "awgn0": {
+    "match": 99.64,
+    "good": 828,
+    "chars": 831
+   }
+  },
+  "MFSK128L": {
+   "clean": {
+    "match": 49.6,
+    "good": 187,
+    "chars": 377
+   },
+   "awgn10": {
+    "match": 54.39,
+    "good": 192,
+    "chars": 353
+   },
+   "awgn3": {
+    "match": 59.23,
+    "good": 215,
+    "chars": 363
+   },
+   "awgn0": {
+    "match": 39.05,
+    "good": 157,
+    "chars": 402
    }
   }
  }

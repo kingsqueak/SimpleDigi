@@ -46,28 +46,39 @@ configure_file(compat/config.h.in generated/config.h)
 
 # The modems, their DSP code and the headless stand-ins for the rest of fldigi.
 # No GUI toolkit belongs on any include or link line here.
-add_library(simpledigi_modems STATIC
+# OBJECT, not STATIC: each modems/<name>/register.cxx adds its modes to the
+# registry from a static initialiser that nothing references by name, and a
+# linker drops unreferenced members of a static archive.
+add_library(simpledigi_modems OBJECT
   modems/base/modem.cxx
+  modems/base/registry.cxx
   modems/cw/morse.cxx
+  modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfskvaricode.cxx
+  modems/mt63/register.cxx
   modems/mt63/dsp.cxx
   modems/mt63/mt63.cxx
   modems/mt63/mt63base.cxx
+  modems/navtex/register.cxx
   modems/navtex/navtex.cxx
+  modems/psk/register.cxx
   modems/psk/psk.cxx
   modems/psk/pskcoeff.cxx
   modems/psk/pskeval.cxx
   modems/psk/pskvaricode.cxx
   modems/psk/viewpsk.cxx
+  modems/rtty/register.cxx
   modems/rtty/fsk.cxx
   modems/rtty/rtty.cxx
   modems/rtty/view_rtty.cxx
+  modems/scamp/register.cxx
   modems/scamp/scamp.cxx
   modems/scamp/scamp_protocol.cxx
   modems/scamp/view_scamp.cxx
+  modems/throb/register.cxx
   modems/throb/throb.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx

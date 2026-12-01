@@ -55,13 +55,15 @@ The default build type is `RelWithDebInfo` (`-O2`).
 modem_decode rx MODE CARRIER_HZ in.wav          decode an 8 kHz mono recording to stdout
 modem_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin
 modem_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission to a file
-modem_decode modes                              list the modes
+modem_decode --list                             list the modes, with ADIF mode, submode and bandwidth
+modem_decode modes                              list the mode names only
 ```
 
-`MODE` is a name from the SigID corpus (`modem_decode modes`). Options: `-v`
+`MODE` is a registered mode name (`modem_decode --list`); case does not
+matter, and `_` stands for `/`, so the SigID corpus names (`OLIVIA-8_500`) work. Options: `-v`
 shows status and log lines, `-nosql` turns squelch off, `-noafc` turns AFC
-off, `-tail S` feeds S seconds of silence after a recording (default 8 for
-MT63, whose long interleaver prints late, 0 for the rest). A modem that runs
+off, `-tail S` feeds S seconds of silence after a recording (default: the mode's
+`flush_s` in the registry, 8 for MT63, whose long interleaver prints late). A modem that runs
 at another sample rate than 8 kHz (DominoEX 5/11/22/44/88) gets the audio
 converted. `tx` only writes a file; nothing here can key a radio.
 
@@ -105,8 +107,20 @@ yet a comparison with what TCIdigi decodes. At present all sixteen scores
 are the same with `-O0`, `-O3`, `-ffp-contract=off` and GCC 16 on the same
 Mac.
 
-To add a mode: put its sources under `modems/<name>/`, add them to
-`CMakeLists.txt` and the mode table in `tools/modem_decode.cxx`, add the mode
+## Mode registry
+
+Each modem directory has a `register.cxx` listing the modes its class runs:
+name, fldigi's long and log names, ADIF mode and submode, video-ID text,
+bandwidth, a factory function and the trailing silence a recording needs
+(`modems/base/registry.h`). `SIMPLEDIGI_REGISTER_MODES` adds them to the
+registry from a static initialiser, so there is no central mode table to
+edit. fldigi's `mode_info[]` table, which the copied modem code still reads,
+is filled from the registry (`modems/base/registry.cxx`). The modem library
+is a CMake OBJECT library, not a static archive: a linker would drop the
+`register.cxx` objects from an archive, since nothing calls them by name.
+
+To add a mode: put its sources under `modems/<name>/` with a `register.cxx`,
+add them to `CMakeLists.txt`, add the mode
 to `MODES` in `check.py`, copy a few recordings into the subset with
 `tests/add_subset.py MODE`, and run `--update`. Modes that decode poorly
 for a known reason go in the baseline's `known_poor` table. Scoring compares

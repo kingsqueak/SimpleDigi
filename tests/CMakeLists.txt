@@ -14,3 +14,6 @@ add_test(NAME corpus_full COMMAND ${check})
 
 set_tests_properties(corpus_subset corpus_full PROPERTIES
   SKIP_RETURN_CODE 77 TIMEOUT 900)
+
+# Every registered mode builds and reports the bandwidth its registry entry gives.
+add_test(NAME registry COMMAND modem_decode --check-registry)

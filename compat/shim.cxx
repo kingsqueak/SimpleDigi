@@ -50,7 +50,7 @@ bool bHistory = false;
 bool mailclient = false, mailserver = false;
 bool PERFORM_CPS_TEST = false;
 qrunner *cbq[NUM_QRUNNER_THREADS];
-const struct mode_info_t mode_info[NUM_MODES] = {};
+// mode_info[] is built from the mode registry: modems/base/registry.cxx
 
 static PocWidget hidden;
 Fl_Double_Window *dlgViewer = &hidden;

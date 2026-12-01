@@ -128,7 +128,7 @@ add them to `CMakeLists.txt`, add the mode
 to `MODES` in `check.py`, copy a few recordings into the subset with
 `tests/add_subset.py MODE`, and run `--update`. Modes that decode poorly
 for a known reason go in the baseline's `known_poor` table. Scoring compares
-upper-case-only modes (Throb, NAVTEX, SCAMP, RTTY) without regard to case.
+upper-case-only modes (Throb, NAVTEX, SCAMP, RTTY, Contestia) without regard to case.
 
 ## Where the code came from
 

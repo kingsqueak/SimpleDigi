@@ -34,12 +34,25 @@ MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "RTTY",
          "MFSK4", "MFSK8", "MFSK11", "MFSK16", "MFSK22", "MFSK31", "MFSK32", "MFSK64", "MFSK64L",
          "MFSK128", "MFSK128L"]
+MODES += [
+        "OLIVIA-4/125", "OLIVIA-4/250", "OLIVIA-4/500", "OLIVIA-4/1K", "OLIVIA-4/2K",
+        "OLIVIA-8/125", "OLIVIA-8/250", "OLIVIA-8/500", "OLIVIA-8/1K", "OLIVIA-8/2K",
+        "OLIVIA-16/500", "OLIVIA-16/1K", "OLIVIA-16/2K", "OLIVIA-32/1K", "OLIVIA-32/2K",
+        "OLIVIA-64/500", "OLIVIA-64/1K", "OLIVIA-64/2K"
+]
+CONTESTIA = [
+        "Cont-4/125", "Cont-4/250", "Cont-4/500", "Cont-4/1K", "Cont-4/2K", "Cont-8/125",
+        "Cont-8/250", "Cont-8/500", "Cont-8/1K", "Cont-8/2K", "Cont-16/250", "Cont-16/500",
+        "Cont-16/1K", "Cont-16/2K", "Cont-32/1K", "Cont-32/2K", "Cont-64/500", "Cont-64/1K",
+        "Cont-64/2K"
+]
+MODES += CONTESTIA
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
 UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
               "NAVTEX", "SITORB", "RTTY", "SCAMPFSK", "SCAMPOOK", "SCFSKFST",
-              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"}
+              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"} | set(CONTESTIA)
 
 MATCH_SLACK = 1.0       # points
 GOOD_SLACK = 0.01       # share of the baseline's good characters

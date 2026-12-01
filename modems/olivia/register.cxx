@@ -1,0 +1,31 @@
+// Modes the olivia modem runs, added to the mode registry (modems/base/registry.h).
+// Names and log names from fldigi's mode_info table (globals.cxx); bandwidth
+// is what the modem reports (get_bandwidth() after init()) at its default settings.
+#include "registry.h"
+#include "olivia.h"
+
+static modem *make(trx_mode m) { return new olivia(m); }
+
+static const simpledigi::mode_entry modes[] = {
+//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, factory[, trailing silence s]
+	{ MODE_OLIVIA,         "OLIVIA",         "OLIVIA",      "OLIVIA",         "OLIVIA",  "",               "OL",           438, make, 10.0 },
+	{ MODE_OLIVIA_4_125,   "OLIVIA-4/125",   "OL 4-125",    "OLIVIA 4/125",   "OLIVIA",  "OLIVIA 4/125",   "OL4/125",       94, make, 10.0 },
+	{ MODE_OLIVIA_4_250,   "OLIVIA-4/250",   "OL 4-250",    "OLIVIA 4/250",   "OLIVIA",  "OLIVIA 4/250",   "OL4/250",      188, make, 10.0 },
+	{ MODE_OLIVIA_4_500,   "OLIVIA-4/500",   "OL 4-500",    "OLIVIA 4/500",   "OLIVIA",  "OLIVIA 4/500",   "OL4/500",      375, make, 10.0 },
+	{ MODE_OLIVIA_4_1000,  "OLIVIA-4/1K",    "OL 4-1K",     "OLIVIA 4/1K",    "OLIVIA",  "OLIVIA 4/1K",    "OL4/1K",       750, make, 10.0 },
+	{ MODE_OLIVIA_4_2000,  "OLIVIA-4/2K",    "OL 4-2K",     "OLIVIA 4/2K",    "OLIVIA",  "OLIVIA 4/2K",    "OL4/2K",      1500, make, 10.0 },
+	{ MODE_OLIVIA_8_125,   "OLIVIA-8/125",   "OL 8-125",    "OLIVIA 8/125",   "OLIVIA",  "OLIVIA 8/125",   "OL8/125",      110, make, 10.0 },
+	{ MODE_OLIVIA_8_250,   "OLIVIA-8/250",   "OL 8-250",    "OLIVIA 8/250",   "OLIVIA",  "OLIVIA 8/250",   "OL8/250",      219, make, 10.0 },
+	{ MODE_OLIVIA_8_500,   "OLIVIA-8/500",   "OL 8-500",    "OLIVIA 8/500",   "OLIVIA",  "OLIVIA 8/500",   "OL8/500",      438, make, 10.0 },
+	{ MODE_OLIVIA_8_1000,  "OLIVIA-8/1K",    "OL 8-1K",     "OLIVIA 8/1K",    "OLIVIA",  "OLIVIA 8/1K",    "OL8/1K",       875, make, 10.0 },
+	{ MODE_OLIVIA_8_2000,  "OLIVIA-8/2K",    "OL 8-2K",     "OLIVIA 8/2K",    "OLIVIA",  "OLIVIA 8/2K",    "OL8/1K",      1750, make, 10.0 },
+	{ MODE_OLIVIA_16_500,  "OLIVIA-16/500",  "OL 16-500",   "OLIVIA 16/500",  "OLIVIA",  "OLIVIA 16/500",  "OL16/500",      469, make, 10.0 },
+	{ MODE_OLIVIA_16_1000, "OLIVIA-16/1K",   "OL 16-1K",    "OLIVIA 16/1K",   "OLIVIA",  "OLIVIA 16/1K",   "OL16/1K",      938, make, 10.0 },
+	{ MODE_OLIVIA_16_2000, "OLIVIA-16/2K",   "OL 16-2K",    "OLIVIA 16/2K",   "OLIVIA",  "OLIVIA 16/2K",   "OL16/2K",     1875, make, 10.0 },
+	{ MODE_OLIVIA_32_1000, "OLIVIA-32/1K",   "OL 32-1K",    "OLIVIA 32/1K",   "OLIVIA",  "OLIVIA 32/1K",   "OL32/1K",      969, make, 10.0 },
+	{ MODE_OLIVIA_32_2000, "OLIVIA-32/2K",   "OL 32-2K",    "OLIVIA 32/2K",   "OLIVIA",  "OLIVIA 32/2K",   "OL32/2K",     1938, make, 10.0 },
+	{ MODE_OLIVIA_64_500,  "OLIVIA-64/500",  "OL 64-500",   "OLIVIA 64/500",  "OLIVIA",  "",               "OL64/500",      493, make, 10.0 },
+	{ MODE_OLIVIA_64_1000, "OLIVIA-64/1K",   "OL 64-1K",    "OLIVIA 64/1K",   "OLIVIA",  "",               "OL64/1K",      985, make, 10.0 },
+	{ MODE_OLIVIA_64_2000, "OLIVIA-64/2K",   "OL 64-2K",    "OLIVIA 64/2K",   "OLIVIA",  "",               "OL64/2K",     1969, make, 10.0 },
+};
+SIMPLEDIGI_REGISTER_MODES(modes);

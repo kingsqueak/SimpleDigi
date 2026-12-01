@@ -19,14 +19,30 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | SCAMP | 0 (+2) | `redraw_marker`, `Viewer.h` contents; needs RTTY built |
 | RTTY | 20 | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP |
 | MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
+| Olivia | 2 | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)` |
+| Contestia | 1 | `set_contestia_tab_widgets` (same) |
 | Packet | not built | see below |
+
+## Changes to copied fldigi source
+
+Every place where a file copied from fldigi differs from the original. Each
+is marked `SimpleDigi:` in a comment at the change.
+
+| File | Change | Why |
+|---|---|---|
+| `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Demodulator`) | spectrum bins outside `0..SpectraLen-1` read as zero energy (`BinEnergy`) | the decode window plus sync margin runs past the last FFT bin when the signal sits high in the band (OLIVIA-8/2K at 2125 Hz): fldigi reads past the array, and the text printed varied from run to run |
+| `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
+
+Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` (a new headless
+file that replaces fldigi's FLTK picture windows of the same name; see MFSK).
 
 ## Services the engine must provide (not hooks the modem calls out to)
 
 - **Spectrum service** (`waterfall` in the PoC): `sig_data`, `powerDensity(f, bw)`, `powerDensityMaximum`, `Pwr(i)`, `Carrier()`, `Reverse()`, `USB()`, `rfcarrier()`. The modems use it for squelch, AFC and signal search. The shim computes it from the 8 kHz input with an 8192-point FFT.
 - **Sample-rate conversion** to `modem->get_samplerate()` (11025 Hz for five DominoEX modes).
 - **Receive loop order**: `rx_process(modem rate)`, then the spectrum.
-- **A few seconds of trailing silence** after the end of a recording, for MT63 long-interleave modes.
+- **`rx_init()` each time receiving starts**, after `init()` and `set_freq()`, as fldigi's receive loop (`trx.cxx`) does. Olivia sets its escape flag only there; without it the first characters depended on leftover memory.
+- **A few seconds of trailing input** after the end of a recording, for long interleavers (MT63, MFSK64L/128L, Olivia, Contestia; the registry's `flush_s`). It must be quiet noise, not digital zero: on exact zeros Olivia's decoder divides 0 by 0. `modem_decode` feeds noise at about -100 dBFS from a fixed seed.
 - **Settings**: `progdefaults` (the real defaults come from `configuration.h`'s `CONFIG_LIST`) and `progStatus`; the fields each modem reads are listed below.
 - **Transmit**: `get_tx_char()` supplies text, `TXscard->Write` takes audio; `put_echo_char` reports sent characters.
 
@@ -109,6 +125,56 @@ Functions and globals it needs from the shim (symbols the object files leave und
 - (through `compat/picture.cxx`) `put_image_start(int, int)`, `put_image_row(int, int, unsigned char const*)`, `put_image_end(int, int)`
 
 Settings read: `progStatus.afconoff`, `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.mfsk_avg`, `progdefaults.softMFSK`
+
+## Olivia
+
+`olivia.cxx`, `olivia.h` and Pawel Jalocha's MFSK core (`jalocha/*.h`, also used by
+Contestia) are unmodified. Two things to know:
+
+- **A UI call with a settings side effect.** When a mode is chosen the modem
+  writes the mode's tones and bandwidth into `progdefaults.oliviatones` /
+  `oliviabw` and calls `set_olivia_tab_widgets()` to update the settings tab.
+  fldigi's version of that function (in `fl_digi.cxx`) also sets
+  `progdefaults.oliviasinteg`, the FEC integration depth the decoder uses,
+  when `olivia_reset_fec` is on (the default). The shim keeps that rule
+  (`set_olivia_default_integ`): in the engine it belongs to the settings
+  service, not the UI. Without it the decoder runs with whatever depth was
+  saved last.
+- **Prints after the audio ends.** The decoder holds a block or more; the
+  registry gives every Olivia mode 10 s of trailing silence (`flush_s`).
+
+New: `set_olivia_tab_widgets()`, `put_MODEstatus(const char *fmt, ...)` (the mode
+label as text, e.g. the tones and bandwidth).
+Functions and globals it needs from the shim (symbols the object files leave undefined):
+
+- `_cbq`
+- `_progStatus`
+- `_progdefaults`
+- `_wf`
+- `debug::level`
+- `debug::log(debug::level_e, char const*, char const*, int, char const*, ...)`
+- `debug::mask`
+- `get_tx_char()`
+- `put_MODEstatus(char const*, ...)`
+- `put_Status1(char const*, double, status_timeout)`
+- `put_Status2(char const*, double, status_timeout)`
+- `put_echo_char(unsigned int, int)`
+- `put_rx_char(unsigned int, int)`
+- `set_olivia_tab_widgets()`
+- `set_scope_mode(Digiscope::scope_mode)`
+
+Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.olivia8bit`, `progdefaults.olivia_start_tones`, `progdefaults.oliviabw`, `progdefaults.oliviasinteg`, `progdefaults.oliviasmargin`, `progdefaults.oliviatones`; written: `oliviatones`, `oliviabw` (and `oliviasinteg` through the hook).
+
+## Contestia
+
+`contestia.cxx`, `contestia.h` unmodified; Olivia's sibling (same Jalocha core,
+6-bit upper-case alphabet; the test compares without regard to case). Same
+settings side effect through `set_contestia_tab_widgets()` (`contestiasinteg`,
+when `contestia_reset_fec` is on), and the same 10 s trailing silence.
+Needs from the shim: the same list as Olivia, with `set_contestia_tab_widgets()`
+in place of `set_olivia_tab_widgets()`.
+
+Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.contestia8bit`, `progdefaults.contestia_start_tones`, `progdefaults.contestiabw`, `progdefaults.contestiasinteg`, `progdefaults.contestiasmargin`, `progdefaults.contestiatones`, `progdefaults.rx_lowercase`
 
 ## Packet (pkt.cxx): not brought in
 

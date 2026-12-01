@@ -52,6 +52,8 @@ configure_file(compat/config.h.in generated/config.h)
 add_library(simpledigi_modems OBJECT
   modems/base/modem.cxx
   modems/base/registry.cxx
+  modems/contestia/contestia.cxx
+  modems/contestia/register.cxx
   modems/cw/morse.cxx
   modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
@@ -66,6 +68,8 @@ add_library(simpledigi_modems OBJECT
   modems/mt63/mt63base.cxx
   modems/navtex/register.cxx
   modems/navtex/navtex.cxx
+  modems/olivia/olivia.cxx
+  modems/olivia/register.cxx
   modems/psk/register.cxx
   modems/psk/psk.cxx
   modems/psk/pskcoeff.cxx
@@ -105,11 +109,13 @@ target_include_directories(simpledigi_modems PUBLIC
   compat
   compat/fldigi
   modems/base
+  modems/contestia
   modems/cw
   modems/dominoex
   modems/mfsk
   modems/mt63
   modems/navtex
+  modems/olivia
   modems/psk
   modems/rtty
   modems/scamp

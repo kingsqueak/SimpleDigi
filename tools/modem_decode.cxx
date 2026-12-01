@@ -227,6 +227,9 @@ int main(int argc, char **argv)
 	active_modem->init();
 	active_modem->set_freq(carrier);
 	int rate = active_modem->get_samplerate();
+	// fldigi's receive loop (trx.cxx) calls rx_init() each time it starts
+	// receiving; some modems set state only there (Olivia's escape flag).
+	if (!tx) active_modem->rx_init();
 	if (!tx && rate != 8000) {
 		int err = 0;
 		resampler = src_new(progdefaults.sample_converter, 1, &err);
@@ -284,8 +287,17 @@ int main(int argc, char **argv)
 		sf_count_t n;
 		while ((n = sf_read_double(f, buf, 512)) > 0) feed(buf, n);
 		sf_close(f);
-		memset(buf, 0, sizeof buf);
-		for (long k = 0; k < (long)(tail * 8000 / 512); k++) feed(buf, 512);
+		// The tail is very quiet noise (about -100 dBFS, fixed seed), not digital
+		// zero: a real receiver never delivers exact zeros, and on exact zeros
+		// Olivia's decoder divides 0 by 0 and prints different garbage each run.
+		uint32_t seed = 12345;
+		for (long k = 0; k < (long)(tail * 8000 / 512); k++) {
+			for (int i = 0; i < 512; i++) {
+				seed = seed * 1664525u + 1013904223u;
+				buf[i] = ((seed >> 8) / 16777216.0 - 0.5) * 2e-5;
+			}
+			feed(buf, 512);
+		}
 		fputs(poc::rx_text.c_str(), stdout); fputc('\n', stdout);
 		if (image_path) {
 			if (!poc::image.pictures) fprintf(stderr, "no picture received\n");

@@ -173,7 +173,8 @@ namespace poc {
 	"flrig_fskio_send_text", "flrig_get_idles", "flrig_get_stopbits", "flrig_get_baud",
 	"start_deadman", "stop_deadman", "nano_send_char", "Nav_send_char", "WKFSK_send_char", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
 	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
-	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item" };
+	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item",
+	"set_olivia_tab_widgets", "set_contestia_tab_widgets" };
 	image_rx image;
 }
 using namespace poc;
@@ -186,6 +187,14 @@ void put_status(const char *m, double, status_timeout) { HOOK(3); if (verbose) f
 void put_Status1(const char *m, double, status_timeout) { HOOK(4); if (verbose) fprintf(stderr, "status1: %s\n", m); }
 void put_Status2(const char *m, double, status_timeout) { HOOK(5); if (verbose) fprintf(stderr, "status2: %s\n", m); }
 void put_MODEstatus(trx_mode) { HOOK(6); }
+void put_MODEstatus(const char *fmt, ...)   // mode label as text (Olivia, Contestia: "OLIVIA 8/500 ...")
+{
+	HOOK(6);
+	if (!verbose) return;
+	va_list ap; va_start(ap, fmt);
+	fputs("mode: ", stderr); vfprintf(stderr, fmt, ap); fputc('\n', stderr);
+	va_end(ap);
+}
 void put_freq(double f) { HOOK(7); last_freq = f; }
 void put_Bandwidth(int) { HOOK(8); }
 void set_scope_mode(Digiscope::scope_mode) { HOOK(9); }
@@ -259,6 +268,29 @@ void put_image_row(int row, int width, const unsigned char *rgb)
 	image.rows++;
 }
 void activate_mfsk_image_item(bool) { HOOK(41); }   // the "send picture" menu item
+
+// Olivia and Contestia call these when a mode is chosen, to show its tones and
+// bandwidth on the settings tab. fldigi's versions (fl_digi.cxx) also set the
+// FEC integration depth the decoder uses, when "reset FEC" is on (default);
+// that part is kept, same arithmetic. Not UI: a settings rule.
+static int default_integ(int tones, int bw)
+{
+	if (tones < 1) tones = 1;
+	int depth = (8 * (1 << bw)) / (1 << tones), lo = 4, hi = 4 * (1 << bw);
+	return depth < lo ? lo : depth > hi ? hi : depth;
+}
+void set_olivia_default_integ()
+{
+	if (!progdefaults.olivia_reset_fec) return;
+	progdefaults.oliviasinteg = default_integ(progdefaults.oliviatones, progdefaults.oliviabw);
+}
+void set_olivia_tab_widgets() { HOOK(42); set_olivia_default_integ(); }
+void set_contestia_default_integ()
+{
+	if (!progdefaults.contestia_reset_fec) return;
+	progdefaults.contestiasinteg = default_integ(progdefaults.contestiatones, progdefaults.contestiabw);
+}
+void set_contestia_tab_widgets() { HOOK(43); set_contestia_default_integ(); }
 void put_image_end(int rows_received, int height)
 {
 	HOOK(40);

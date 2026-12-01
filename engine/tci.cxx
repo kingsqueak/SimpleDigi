@@ -1,6 +1,14 @@
-// tci.cxx -- TCI client, receive side. Based on src/rigcontrol/tci.cxx in
-// TCIdigi: the same handshake, the same audio subscription, the same reading
-// of the 64-byte audio header, with the UI and the transmit half left out.
+// tci.cxx -- TCI client. Based on src/rigcontrol/tci.cxx in TCIdigi: the
+// same handshake, the same audio subscription, the same reading of the
+// 64-byte audio header, the same way of transmitting, without the UI.
+//
+// Transmit (docs/INTERFACE.md section 4): this thread keys the radio with
+// "trx:R,true,tci;" when the host's state says transmit AND the lock is open
+// AND no abort is asked for, and unkeys as soon as one of the three is no
+// longer so. It looks at those flags itself on every turn of its loop (20 ms
+// at most), so unkeying never waits for the modem. The radio then asks for
+// audio with TX_CHRONO frames; each is answered with one TX_AUDIO frame of
+// exactly the length asked for, zeros where the modem has nothing.
 //
 // What was learned there and is kept here:
 //  - ExpertSDR3 stops reading a text message at the first command it does
@@ -14,14 +22,21 @@
 //    everything at half speed, so zero means "what was negotiated" (2).
 //  - The header's length field counts samples over all channels by the
 //    spec; older ExpertSDR3 builds counted frames. Both are accepted.
+//  - A TX_CHRONO must always be answered while transmitting, with zeros if
+//    need be: ExpertSDR3 stops asking after one that is not. Never hold the
+//    last sample instead of zeros: that erases a PSK signal's phase changes.
+//  - TX audio goes back in the sample format of the receive stream, two
+//    channels with the same sample in both (Zeus mixes the pair to mono).
 #include "net.h"
 #include "tci.h"
 #include "ws.h"
 #include "host.h"
 #include "events.h"
+#include "tx.h"
 
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <cstdint>
 #include <cstdio>
@@ -34,13 +49,24 @@ namespace {
 
 enum { TCI_RX_AUDIO = 1, TCI_TX_AUDIO = 2, TCI_TX_CHRONO = 3, TCI_LINEOUT = 4 };
 
-// Every command this client may send. Nothing that keys, tunes or retunes a
-// radio is on the list, and send_text() refuses anything that is not. Session
-// S2b adds the transmit commands, behind the transmit lock.
+// Every command this client may send; send_text() refuses anything else.
+// "trx" is the one that keys the radio: send_text() lets "trx:R,true" through
+// only while the transmit lock is open and the host is in a transmit state.
+// "trx:R,false" (unkey) is always allowed. The radio's own "tune" and "drive"
+// commands are not on the list: tune is our own carrier through "trx".
 const char *const ALLOWED[] = {
 	"audio_samplerate", "audio_stream_sample_type", "audio_stream_channels",
 	"audio_stream_samples", "audio_start", "audio_stop", "line_out_start", "line_out_stop",
+	"vfo", "modulation", "trx",
 };
+
+// For tci_emergency_unkey(): the socket, whether we keyed it, and a
+// ready-made "trx:R,false;" frame. Atomics and a fixed buffer, so a signal
+// handler may use them.
+std::atomic<long long> em_sock{-1};
+std::atomic<bool> em_keyed{false};
+std::atomic<int> em_len{0};
+char em_frame[64];
 
 std::string lower(std::string s)
 {
@@ -69,6 +95,20 @@ unsigned long long parse_hz(const std::string &s)
 
 } // namespace
 
+void tci_emergency_unkey()
+{
+	if (!em_keyed.exchange(false)) return;
+	long long s = em_sock;
+	int n = em_len;
+	if (s < 0) return;
+	if (n > 0) send((sock_t)s, em_frame, n, 0);
+#ifdef _WIN32
+	shutdown((sock_t)s, SD_BOTH);
+#else
+	shutdown((sock_t)s, SHUT_RDWR);
+#endif
+}
+
 struct TciClient::Session {
 	TciClient &c;
 	sock_t s = SOCK_NONE;
@@ -82,6 +122,12 @@ struct TciClient::Session {
 	unsigned long long freq = 0;
 	int filt_lo = 0, filt_hi = 0;
 	bool trx = false, dirty = true;
+	// transmit
+	bool keyed = false;        // we sent trx true and have not sent trx false since
+	bool broken = false;       // a send failed: the connection is to be dropped
+	int rx_fmt = 3;            // sample format of the receive stream; TX audio goes back in it
+	std::chrono::steady_clock::time_point keyed_at;
+	std::vector<float> tx_buf;
 
 	explicit Session(TciClient &cl) : c(cl) {}
 
@@ -97,19 +143,120 @@ struct TciClient::Session {
 			bool ok = false;
 			for (const char *a : ALLOWED) ok = ok || name == a;
 			if (!ok) {
-				fprintf(stderr, "simpledigi-engine: refused to send TCI command '%s' (receive only)\n", name.c_str());
+				fprintf(stderr, "simpledigi-engine: refused to send TCI command '%s' (not on the list)\n", name.c_str());
 				return false;
+			}
+			if (name == "trx") {
+				// Anything but a plain "false" is taken as keying, and keying needs
+				// the lock open and the host transmitting, checked here, last.
+				std::string args = lower(one.substr(one.find(':') + 1));
+				size_t comma = args.find(',');
+				std::string on = comma == std::string::npos ? "" : trim(args.substr(comma + 1));
+				TxControl &t = c.host.tx;
+				if (on != "false" && (t.locked || t.abort || t.state == TxControl::RX)) {
+					fprintf(stderr, "simpledigi-engine: refused to key the radio: transmit is locked or not asked for\n");
+					return false;
+				}
 			}
 		}
 		std::string frame;
 		ws::encode(frame, ws::OP_TEXT, cmds.data(), cmds.size(), true);
-		return net::send_all(s, frame.data(), frame.size(), 2000);
+		if (!net::send_all(s, frame.data(), frame.size(), 2000)) { broken = true; return false; }
+		return true;
+	}
+
+	void key(bool on)
+	{
+		char b[64];
+		if (on) snprintf(b, sizeof b, "trx:%d,true,tci;", c.receiver);   // "tci": audio from this connection, not the microphone
+		else snprintf(b, sizeof b, "trx:%d,false;", c.receiver);
+		bool sent = send_text(b);
+		if (on && sent) {
+			keyed = true;
+			keyed_at = std::chrono::steady_clock::now();
+			em_keyed = true;
+		} else if (!on) {
+			// If the unkey could not be sent the connection is broken and is
+			// dropped (broken): a TCI server stops transmitting for a client that is gone.
+			keyed = false;
+			em_keyed = false;
+		}
+	}
+
+	// Called on every turn of the loop: follow the host's transmit state, and
+	// the lock and the abort flag directly; send what other threads asked for.
+	void service()
+	{
+		TxControl &t = c.host.tx;
+		bool want = t.state != TxControl::RX && !t.locked && !t.abort;
+		if (want && !keyed && subscribed) key(true);
+		else if (!want && keyed) key(false);
+		if (keyed) {
+			// This thread's own clock: unkey even if the modem thread never notices the limit.
+			double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - keyed_at).count();
+			if (s > t.limit_s + TxControl::WATCHDOG_GRACE_S) {
+				fprintf(stderr, "simpledigi-engine: PTT watchdog: keyed for %.0f s, limit %d s: unkeyed\n", s, t.limit_s.load());
+				t.abort_with("timeout");
+				key(false);
+			}
+		}
+		std::deque<std::string> todo;
+		{ std::lock_guard<std::mutex> l(c.req_m); todo.swap(c.requests); }
+		for (const std::string &r : todo) send_text(r);
+	}
+
+	// The radio asks for a block of transmit audio.
+	void on_chrono(uint32_t rate, uint32_t length, uint32_t ch)
+	{
+		if (!keyed) return;
+		TxControl &t = c.host.tx;
+		if (rate >= 8000 && rate <= 384000) t.radio_rate = (int)rate;
+		if ((int)rate != t.tx_rate) {   // the audio was made for another rate: it would go out at the wrong pitch
+			fprintf(stderr, "simpledigi-engine: the radio asks for transmit audio at %u Hz, not %d: aborted\n", rate, t.tx_rate.load());
+			t.abort_with("radio");
+			key(false);
+			return;
+		}
+		size_t frames = length / (ch == 1 ? 1u : 2u);   // length counts samples over all channels
+		if (frames < 64) frames = 2048;
+		if (frames > 65536) frames = 65536;
+		tx_buf.resize(frames);
+		t.take_audio(tx_buf.data(), frames, 40);
+
+		const int fmt = rx_fmt, chans = channels == 1 ? 1 : 2;
+		const int bps = fmt == 0 ? 2 : fmt == 1 ? 3 : 4;
+		uint32_t hdr[16];
+		memset(hdr, 0, sizeof hdr);
+		hdr[0] = (uint32_t)c.receiver;
+		hdr[1] = rate;
+		hdr[2] = (uint32_t)fmt;
+		hdr[5] = (uint32_t)(frames * (size_t)chans);
+		hdr[6] = TCI_TX_AUDIO;
+		hdr[7] = (uint32_t)chans;
+		std::string body((const char *)hdr, 64);
+		body.resize(64 + frames * (size_t)chans * (size_t)bps);
+		char *p = &body[64];
+		for (size_t i = 0; i < frames; i++) {
+			float v = tx_buf[i];
+			if (!(v <= 1.f)) v = 1.f;   // also catches NaN
+			if (v < -1.f) v = -1.f;
+			unsigned char enc[4];
+			if (fmt == 0) { int16_t x = (int16_t)lrintf(v * 32767.f); memcpy(enc, &x, 2); }
+			else if (fmt == 1) { int32_t x = (int32_t)lrintf(v * 8388607.f); enc[0] = x & 0xff; enc[1] = (x >> 8) & 0xff; enc[2] = (x >> 16) & 0xff; }
+			else if (fmt == 2) { int32_t x = (int32_t)lrint((double)v * 2147483647.0); memcpy(enc, &x, 4); }
+			else memcpy(enc, &v, 4);
+			for (int k = 0; k < chans; k++) { memcpy(p, enc, (size_t)bps); p += bps; }
+		}
+		std::string frame;
+		ws::encode(frame, ws::OP_BINARY, body.data(), body.size(), true);
+		if (!net::send_all(s, frame.data(), frame.size(), 2000)) broken = true;
 	}
 
 	void subscribe()
 	{
 		if (subscribed) return;
 		subscribed = true;
+		c.host.tx.radio_up = true;
 		char b[64];
 		snprintf(b, sizeof b, "audio_start:%d;", c.receiver);
 		std::string start = b;
@@ -197,14 +344,21 @@ struct TciClient::Session {
 		uint32_t hdr[16];
 		memcpy(hdr, data.data(), 64);   // little-endian on the wire and on every system this builds for
 		uint32_t rate = hdr[1], fmt = hdr[2], length = hdr[5], type = hdr[6], ch = hdr[7];
+		if (type == TCI_TX_CHRONO) {
+			on_chrono(rate, length, ch);
+			return;
+		}
 		if (type == TCI_RX_AUDIO) {
 			last_rx_audio = time(0);
+			// Line-out is always float32: only the receiver stream says what format the server wants back.
+			if (fmt <= 3) rx_fmt = (int)fmt;
+			if (rate >= 8000 && rate <= 384000 && c.host.tx.state == TxControl::RX) c.host.tx.radio_rate = (int)rate;
 		} else if (type == TCI_LINEOUT) {
 			// use line-out only while no receiver audio is arriving
 			time_t now = time(0);
 			if (last_rx_audio != 0 && now - last_rx_audio < 2) return;
 		} else {
-			return;   // TX_CHRONO and anything else: transmit is not here
+			return;
 		}
 		if (rate < 8000 || rate > 384000 || fmt > 3) return;
 		int bps = fmt == 0 ? 2 : fmt == 1 ? 3 : 4;
@@ -262,6 +416,27 @@ void TciClient::close()
 	if (!thread.joinable()) return;
 	quit = true;
 	thread.join();
+	std::lock_guard<std::mutex> l(req_m);
+	requests.clear();
+}
+
+bool TciClient::set_rig(unsigned long long hz, const std::string &modulation)
+{
+	if (!host.tx.radio_up) return false;
+	char b[96];
+	std::string cmds;
+	if (hz > 0) { snprintf(b, sizeof b, "vfo:%d,0,%llu;", receiver, hz); cmds += b; }
+	if (!modulation.empty()) {
+		for (char ch : modulation) if (!isalnum((unsigned char)ch) && ch != '-' && ch != '_') return false;   // nothing that could end the command
+		if (modulation.size() > 16) return false;
+		snprintf(b, sizeof b, "modulation:%d,%s;", receiver, modulation.c_str());
+		cmds += b;
+	}
+	if (cmds.empty()) return false;
+	std::lock_guard<std::mutex> l(req_m);
+	if (requests.size() >= 16) return false;
+	requests.push_back(cmds);
+	return true;
 }
 
 void TciClient::run()
@@ -295,6 +470,16 @@ void TciClient::run()
 			} else err = "the server did not accept the WebSocket";
 		}
 		if (up) {
+			// ready for tci_emergency_unkey(): the socket and the frame it would send
+			{
+				char b[64];
+				snprintf(b, sizeof b, "trx:%d,false;", receiver);
+				std::string f;
+				ws::encode(f, ws::OP_TEXT, b, strlen(b), true);
+				em_len = 0;
+				if (f.size() <= sizeof em_frame) { memcpy(em_frame, f.data(), f.size()); em_len = (int)f.size(); }
+				em_sock = (long long)ss.s;
+			}
 			ws::Parser parser(false);
 			auto connected_at = std::chrono::steady_clock::now();
 			char tmp[65536];
@@ -316,12 +501,16 @@ void TciClient::run()
 				if (!alive) break;
 				if (!ss.subscribed && std::chrono::steady_clock::now() - connected_at > std::chrono::seconds(2))
 					ss.subscribe();   // a server that never says "ready"
-				if (!net::wait_readable(ss.s, 200)) continue;
+				ss.service();     // key or unkey, the watchdog, requests from other threads
+				if (ss.broken) { alive = false; break; }
+				if (!net::wait_readable(ss.s, 20)) continue;   // 20 ms: how long an unkey may wait
 				int n = net::recv_some(ss.s, tmp, sizeof tmp);
 				if (n == -2) continue;
 				if (n <= 0) { alive = false; break; }
 				buf.append(tmp, (size_t)n);
 			}
+			// However the loop ended: this connection keys nothing any more.
+			if (ss.keyed) ss.key(false);
 			if (quit) {
 				char b[64];
 				snprintf(b, sizeof b, "audio_stop:%d;", receiver);
@@ -331,6 +520,12 @@ void TciClient::run()
 			}
 			err = "connection lost";
 		}
+		em_keyed = false;
+		em_sock = -1;
+		host.tx.radio_up = false;
+		// A transmission cannot go on without the radio. (If the link broke, the
+		// server stops transmitting for a client that is gone.)
+		if (host.tx.state != TxControl::RX) host.tx.abort_with("radio");
 		net::close(ss.s);
 		ss.push_rig(false);
 		if (quit) break;

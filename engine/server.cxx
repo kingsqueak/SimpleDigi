@@ -7,6 +7,7 @@
 #include "tci.h"
 #include "settings.h"
 
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -70,10 +71,7 @@ public:
 		sock_t w = wake_wr;
 		events.on_push([w] { char b = 1; send(w, &b, 1, 0); });
 
-		Json tx = Json::object();
-		tx["locked"] = true;
-		tx["state"] = "rx";
-		cache["tx"] = tx;
+		cache["tx"] = host.tx.json();   // locked: every start begins that way
 		Json rig = Json::object();
 		rig["connected"] = false;
 		cache["rig"] = rig;
@@ -109,7 +107,9 @@ public:
 			reap();
 		}
 
-		// stopping: say goodbye, close the sources, let the host save settings
+		// stopping: unkey first (the TCI thread sends it before it closes the
+		// connection), then say goodbye, close the sources, let the host save settings
+		host.tx.lock("engine_exit");
 		for (Client &c : clients) {
 			if (c.open) ws::encode(c.out, ws::OP_CLOSE, "\x03\xe9", 2, false);   // 1001 going away
 			if (!c.out.empty()) net::send_all(c.s, c.out.data(), c.out.size(), 500);   // a client that is not reading does not hold up the exit
@@ -211,7 +211,12 @@ private:
 	{
 		bool changed = false;
 		for (auto it = clients.begin(); it != clients.end();) {
-			if (it->dead) { net::close(it->s); it = clients.erase(it); changed = true; }
+			if (it->dead) {
+				// The PTT watchdog's first rule: when the client that holds
+				// transmit goes, however it goes, unkey, empty the queue, lock.
+				if (it->id == host.tx.holder) host.tx.lock("client_gone");
+				net::close(it->s); it = clients.erase(it); changed = true;
+			}
 			else ++it;
 		}
 		if (changed) update_wanted();
@@ -259,7 +264,7 @@ private:
 		h["engine"] = SIMPLEDIGI_ENGINE_VERSION;
 		h["clientId"] = c.id;
 		Json caps = Json::array();
-		for (const char *k : { "rx", "spectrum", "scope", "images", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		Json st = Json::object();
@@ -463,6 +468,7 @@ private:
 
 	void close_sources()
 	{
+		if (host.tx.state != TxControl::RX) host.tx.abort_with("radio");   // a transmission does not outlive its radio connection
 		tci.close();
 		host.close_wav();
 		host.audio_begin();   // drop audio still waiting
@@ -492,6 +498,7 @@ private:
 			if (path.empty() || (pace != "realtime" && pace != "fast")) {
 				code = "bad_request"; message = "wav needs path; pace is realtime or fast"; return false;
 			}
+			if (host.tx.state != TxControl::RX) { code = "busy"; message = "not while transmitting"; return false; }
 			close_sources();
 			if (!host.open_wav(path, pace == "fast", j["loop"].boolean(false), message)) {
 				code = "failed";
@@ -666,12 +673,81 @@ private:
 				std::string err;
 				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
 			});
-		} else if (cmd == "rig.set" || cmd == "tx.unlock" || cmd == "tx.lock" || cmd == "tx.send" || cmd == "tx.start" ||
-		           cmd == "tx.stop" || cmd == "tx.abort" || cmd == "tx.tune" ||
-		           cmd == "decoder.create" || cmd == "decoder.destroy" || cmd == "decoder.list" ||
+		} else if (cmd == "rig.set") {
+			const Json &f = j["frequencyHz"], &md = j["modulation"];
+			if (f.is_null() && md.is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "rig.set needs frequencyHz or modulation")); return; }
+			if ((!f.is_null() && !f.is_num()) || (!md.is_null() && !md.is_str())) {
+				send_json(c, reply_fail(cmd, id, "bad_request", "frequencyHz is a number, modulation a name")); return;
+			}
+			if (f.is_num() && !(f.num() >= 10000 && f.num() <= 25e9)) { send_json(c, reply_fail(cmd, id, "out_of_range", "frequencyHz must be from 10000 to 25000000000")); return; }
+			std::string m = md.str("");
+			bool name_ok = md.is_null() || (!m.empty() && m.size() <= 16);
+			for (char ch : m) name_ok = name_ok && (isalnum((unsigned char)ch) || ch == '-' || ch == '_');
+			if (!name_ok) { send_json(c, reply_fail(cmd, id, "bad_request", "modulation: letters, digits, - and _, 16 at most")); return; }
+			if (host.tx.state != TxControl::RX) { send_json(c, reply_fail(cmd, id, "busy", "not while transmitting")); return; }
+			if (!host.tx.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source first")); return; }
+			if (tci.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m)) send_json(c, reply_ok(cmd, id));
+			else send_json(c, reply_fail(cmd, id, "failed", "the request could not be sent to the radio"));
+		} else if (cmd == "tx.unlock") {
+			if (host.tx.unlock(c.id)) send_json(c, reply_ok(cmd, id));
+			else send_json(c, reply_fail(cmd, id, "not_holder", "another client holds transmit; tx.lock first"));
+		} else if (cmd == "tx.lock") {
+			host.tx.lock("locked");       // any client, any time
+			send_json(c, reply_ok(cmd, id));
+		} else if (cmd == "tx.abort") {
+			host.tx.abort_with("aborted");   // any client, any time: never refused
+			send_json(c, reply_ok(cmd, id));
+		} else if (cmd == "tx.send" || cmd == "tx.start" || cmd == "tx.stop" || cmd == "tx.tune" || cmd == "tx.set") {
+			TxControl &t = host.tx;
+			if (t.locked) { send_json(c, reply_fail(cmd, id, "tx_locked", "transmit is locked: tx.unlock first")); return; }
+			if (t.holder != c.id) { send_json(c, reply_fail(cmd, id, "not_holder", "another client holds transmit")); return; }
+			if (cmd == "tx.send") {
+				if (!j["text"].is_str() || j["text"].str().empty() || j["text"].str().find('\0') != std::string::npos) {
+					send_json(c, reply_fail(cmd, id, "bad_request", "text must be a string of at least one character, without NUL")); return;
+				}
+				size_t queued = 0;
+				if (!t.add_text(j["text"].str(), queued)) {
+					send_json(c, reply_fail(cmd, id, "out_of_range", "the transmit queue holds 16000 bytes at most; nothing was added")); return;
+				}
+				Json r = reply_ok(cmd, id);
+				r["queued"] = (double)queued;
+				send_json(c, r);
+			} else if (cmd == "tx.stop") {
+				if (j.has("afterQueue") && !j["afterQueue"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "afterQueue must be true or false")); return; }
+				if (t.state != TxControl::RX) t.stop = j["afterQueue"].boolean(false) ? TxControl::STOP_AFTER_QUEUE : TxControl::STOP_NOW;
+				send_json(c, reply_ok(cmd, id));
+			} else if (cmd == "tx.set") {
+				if (!j["levelDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "levelDb must be a number")); return; }
+				double db = j["levelDb"].num();
+				host.post([h, cid, cmd, id, db] {
+					Err e;
+					h->emit(Event::reply(cid, h->set_tx_level(db, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				});
+			} else {
+				bool tune = cmd == "tx.tune";
+				if (tune && !j["on"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "on must be true or false")); return; }
+				if (!tune && j.has("stopWhenEmpty") && !j["stopWhenEmpty"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "stopWhenEmpty must be true or false")); return; }
+				if (tune && !j["on"].boolean()) {
+					if (t.state == TxControl::TX) { send_json(c, reply_fail(cmd, id, "busy", "transmitting text, not tuning: tx.stop or tx.abort")); return; }
+					if (t.state == TxControl::TUNE) t.stop = TxControl::STOP_NOW;
+					send_json(c, reply_ok(cmd, id));
+					return;
+				}
+				if (t.state != TxControl::RX) { send_json(c, reply_fail(cmd, id, "busy", "already transmitting")); return; }
+				if (!t.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source first")); return; }
+				// The modem thread starts it, and checks lock, holder and state
+				// again there; an abort that arrives in between cancels it (seq).
+				unsigned seq = t.abort_seq;
+				bool when_empty = j["stopWhenEmpty"].boolean(true);
+				host.post([h, cid, cmd, id, seq, tune, when_empty] {
+					Err e;
+					bool ok = tune ? h->tx_tune(cid, seq, e) : h->tx_start(cid, seq, when_empty, e);
+					h->emit(Event::reply(cid, ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				});
+			}
+		} else if (cmd == "decoder.create" || cmd == "decoder.destroy" || cmd == "decoder.list" ||
 		           cmd == "audio.buffer" || cmd == "audio.export" || cmd == "auth") {
-			// Defined or reserved in the protocol and not built yet: transmit and
-			// rig control (session S2b), several decoders, the audio buffer.
+			// Reserved in the protocol and not built yet: several decoders, the audio buffer.
 			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
 		} else {
 			send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd));

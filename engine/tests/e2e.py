@@ -2,7 +2,7 @@
 """e2e.py -- end-to-end tests of simpledigi-engine.
 
     e2e.py --engine BIN --decoder modem_decode --cli sdcli.py --fake tci_fake.py
-           --corpus DIR --work DIR  protocol | wav | tci
+           --corpus DIR --work DIR  protocol | wav | tci | image | tx | watchdog | txmodes
 
 protocol  greeting, commands, errors, settings file, spectrum frames, history
 wav       corpus recordings through the engine's WAV source; the text the
@@ -10,11 +10,22 @@ wav       corpus recordings through the engine's WAV source; the text the
 tci       a corpus recording played by the fake TCI server in real time; the
           text the command-line client prints must match modem_decode's
 
+tx        the transmit lock and the holder rule, every tx.* command, rig.set,
+          tune, the time limits, and one transmission received back over TCI
+watchdog  PTT drops when the client that holds transmit is killed mid-send,
+          when the radio stops taking audio, when the TCI link breaks, when
+          the engine is stopped or crashes, and when the modem thread hangs
+txmodes   every mode transmits a text through the fake TCI server; the audio
+          the server received is decoded by a second engine and must hold
+          the text (--shard K/N runs every Nth mode)
+
 Every test starts its own engine on a free loopback port with a settings
-file of its own under --work. Nothing here can reach a radio: the engine is
-receive only, and the only TCI server is the fake one on 127.0.0.1.
+file of its own under --work. NOTHING HERE CAN REACH A RADIO: the only TCI
+server any of these engines is told about is the fake one, which this file
+starts itself on 127.0.0.1 (tci_fake.py refuses any other address), and
+every settings file is a new one under --work.
 """
-import argparse, difflib, importlib.util, json, os, re, socket, subprocess, sys, tempfile, threading, time
+import argparse, array, difflib, importlib.util, json, os, random, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 A = None
 
@@ -57,15 +68,16 @@ def reference(mode, carrier, wav):
 
 
 class Engine:
-    def __init__(self, name):
+    def __init__(self, name, env=None):
         self.config = os.path.join(A.work, "e2e-%s-settings.json" % name)
         if os.path.exists(self.config):
             os.remove(self.config)
+        self.env = dict(os.environ, **env) if env else None
         self.start()
 
     def start(self):
         self.proc = subprocess.Popen([A.engine, "--config", self.config, "--port", "0"],
-                                     stdout=subprocess.PIPE, stderr=sys.stderr)
+                                     stdout=subprocess.PIPE, stderr=sys.stderr, env=self.env)
         line = self.proc.stdout.readline().decode()
         m = re.search(r"listening on (ws://\S+)", line)
         if not m:
@@ -81,6 +93,12 @@ class Engine:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             fail("the engine did not stop")
+
+    def kill(self):
+        """For an engine that was made to hang on purpose."""
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(10)
 
     def wait_exit(self):
         try:
@@ -206,7 +224,7 @@ def test_tci():
         fake.terminate()
         fake.wait(10)
     time.sleep(0.2)
-    # receive only: the fake logs "trx on" if it is ever asked to transmit
+    # nobody unlocked transmit: the fake logs "trx on" if it is ever asked to transmit
     check(not any("trx" in l for l in fake_log), "the engine sent no trx command to the TCI server")
     check(any("client connected" in l for l in fake_log), "the fake TCI server saw the engine connect")
 
@@ -233,9 +251,10 @@ def test_protocol():
         c.pump(0.3)
         h = c.hello
         check(h and h["protocol"] == "simpledigi" and h["version"] == 1 and "rx" in h["capabilities"]
-              and "tx" not in h["capabilities"], "hello: protocol simpledigi, version 1, capabilities without tx")
+              and "tx" in h["capabilities"], "hello: protocol simpledigi, version 1, capabilities with rx and tx")
         st = c.must("state.get")["state"]
-        check(all(k in st for k in ("mode", "rx", "audio", "rig", "tx")) and st["tx"] == {"locked": True, "state": "rx"},
+        check(all(k in st for k in ("mode", "rx", "audio", "rig", "tx"))
+              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "queued": 0, "levelDb": -6},
               "state has mode, rx, audio, rig, tx; transmit is locked")
         modes = [m["name"] for m in c.must("mode.list")["modes"]]
         ml = c.must("mode.list")["modes"]
@@ -258,11 +277,10 @@ def test_protocol():
         check(isinstance(h.get("clientId"), int), "hello gives this client its id")
         check(err_of("stream.set", events=["rx.text"]) == "not_implemented", "choosing events per client -> not_implemented")
         check(err_of("settings.set", key="modem.rtty_shift", value=2.5) == "bad_request", "a fractional value for an int setting -> bad_request")
-        for cmd in ("tx.unlock", "tx.lock", "tx.send", "tx.start", "tx.stop", "tx.abort", "tx.tune", "rig.set",
-                    "decoder.create", "decoder.destroy", "decoder.list", "audio.buffer", "audio.export", "auth"):
+        for cmd in ("decoder.create", "decoder.destroy", "decoder.list", "audio.buffer", "audio.export", "auth"):
             if err_of(cmd) != "not_implemented":
                 fail(cmd + " should answer not_implemented")
-        log("ok: every tx.* command, rig.set and the reserved decoder.*, audio.buffer, audio.export, auth answer not_implemented")
+        log("ok: the reserved decoder.*, audio.buffer, audio.export, auth answer not_implemented")
         c.ws._send(1, b"{not json")
         m = c.ws.recv(5)
         check(m and m[0] == "text" and json.loads(m[1]).get("error") == "bad_json", "broken JSON -> bad_json")
@@ -424,15 +442,546 @@ def test_image():
         eng.stop()
 
 
+# ---------------------------------------------------------------------------
+# Transmit. All of it against the fake TCI server, in this process.
+
+TX_TEXT = "ryry ryry CQ CQ de SD1TEST SD1TEST pse k 73 73 sk sk sk sk sk"
+TX_WANT = "CQ CQ DE SD1TEST SD1TEST PSE K"    # block modes do not print their last block: the text ends in filler
+# Modes whose own transmission modem_decode cannot read back either (tx to a
+# file, rx from it: nothing). They transmit; what comes back is not checked.
+TX_KNOWN_POOR = {
+    "SCAMPOOK": "decodes nothing from its own transmission in modem_decode either",
+    "SCFSKFST": "decodes nothing from its own transmission in modem_decode either (known poor since S1a)",
+}
+
+
+def start_fake(pace="realtime"):
+    spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    lines = []
+    fake = mod.FakeTci(port=free_port(), pace=pace, log=lines.append)
+    fake.start()
+    fake.lines = lines
+    return fake
+
+
+def make_client(sd, url):
+    """A client that keeps every JSON message it receives in c.events."""
+    c = sd.Client(url, out=open(os.devnull, "w"), err=open(os.devnull, "w"))
+    c.events = []
+    plain = c.handle
+
+    def handle(kind, payload):
+        j = plain(kind, payload)
+        if j is not None:
+            c.events.append(j)
+        return j
+    c.handle = handle
+    c.pump(0.3)
+    return c
+
+
+def wait_for(c, pred, timeout, what, since=0):
+    """The first message from index since on that pred accepts."""
+    end, i = time.time() + timeout, since
+    while True:
+        while i < len(c.events):
+            if pred(c.events[i]):
+                return c.events[i]
+            i += 1
+        if time.time() >= end:
+            fail("timed out after %.0f s waiting for %s" % (timeout, what))
+        if not c.pump(0.05):
+            fail("the engine closed the connection while waiting for " + what)
+
+
+def is_tx(state=None, **more):
+    def pred(j):
+        return j.get("event") == "tx" and (state is None or j.get("state") == state) and all(j.get(k) == v for k, v in more.items())
+    return pred
+
+
+def wait_tx_end(c, timeout, what, since):
+    """The tx event that ends the transmission (or tune) that began at or after index since."""
+    began = wait_for(c, lambda j: j.get("event") == "tx" and j.get("state") in ("tx", "tune"), 10, "a transmission to begin (" + what + ")", since)
+    at = next(i for i in range(since, len(c.events)) if c.events[i] is began)   # not index(): equal events repeat
+    return wait_for(c, is_tx("rx"), timeout, what, at + 1)
+
+
+def wait_ptt(fake, on, timeout, what):
+    """Wait for the fake radio's PTT; returns the time it took."""
+    t0 = time.monotonic()
+    while fake.tx_on != on:
+        if time.monotonic() - t0 > timeout:
+            fail("timed out after %.0f s waiting for %s" % (timeout, what))
+        time.sleep(0.005)
+    return time.monotonic() - t0
+
+
+def open_radio(c, fake):
+    n = len(c.events)
+    c.must("audio.open", source="tci", host="127.0.0.1", port=fake.port)
+    wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the fake radio to connect", n)
+    wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "running", 15, "audio from the fake radio", n)
+
+
+def err_of(c, cmd, **f):
+    r = c.command(cmd, **f)
+    return None if r.get("ok") else r.get("error")
+
+
+def echo_since(c, n):
+    return "".join(j["text"] for j in c.events[n:] if j.get("event") == "rx.text" and j.get("channel") == "echo")
+
+
+def rx_since(c, n):
+    return "".join(j["text"] for j in c.events[n:] if j.get("event") == "rx.text" and j.get("channel") == "rx")
+
+
+def test_tx():
+    sd = load_client_module()
+    fake = start_fake()
+    eng = Engine("tx")
+    try:
+        c = make_client(sd, eng.url)
+        me = c.hello["clientId"]
+        check("tx" in c.hello["capabilities"] and "rig" in c.hello["capabilities"], "hello lists tx and rig")
+        st = c.must("state.get")["state"]["tx"]
+        check(st["locked"] is True and st["holder"] is None and st["state"] == "rx" and st["queued"] == 0,
+              "the engine starts with transmit locked, no holder")
+
+        # ---- locked: nothing that transmits is obeyed -----------------------
+        open_radio(c, fake)
+        for cmd, f in (("tx.send", {"text": "x"}), ("tx.start", {}), ("tx.stop", {}), ("tx.tune", {"on": True}), ("tx.set", {"levelDb": -10})):
+            if err_of(c, cmd, **f) != "tx_locked":
+                fail(cmd + " should answer tx_locked while locked")
+        log("ok: tx.send, tx.start, tx.stop, tx.tune and tx.set answer tx_locked while locked")
+        check(err_of(c, "tx.abort") is None and err_of(c, "tx.lock") is None, "tx.abort and tx.lock are accepted while locked")
+        time.sleep(0.3)
+        check(not fake.ptt_log and "trx" not in fake.commands, "locked: the radio was sent no trx command at all")
+
+        # rig.set needs no unlock: it keys nothing
+        n = len(c.events)
+        c.must("rig.set", frequencyHz=7040000, modulation="DIGL")
+        ev = wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7040000 and j.get("modulation") == "DIGL", 5, "the rig event after rig.set", n)
+        check(ev["sideband"] == "lsb", "rig.set tuned the fake radio to 7040000 Hz DIGL (rig event: lsb)")
+        check(err_of(c, "rig.set") == "bad_request" and err_of(c, "rig.set", frequencyHz=5) == "out_of_range"
+              and err_of(c, "rig.set", modulation="DIGU;trx:0,true") == "bad_request" and err_of(c, "rig.set", frequencyHz="14070000") == "bad_request",
+              "rig.set refuses no fields, 5 Hz, a mode name with a command in it, a frequency as text")
+        c.must("rig.set", frequencyHz=14070000, modulation="DIGU")
+        check("trx" not in fake.commands, "rig.set sent the radio no trx command")
+
+        # ---- unlock: one holder ---------------------------------------------
+        n = len(c.events)
+        c.must("tx.unlock")
+        ev = wait_for(c, is_tx(), 5, "the tx event after unlock", n)
+        check(ev["locked"] is False and ev["holder"] == me and ev["state"] == "rx", "tx.unlock: event says unlocked, holder is this client")
+        time.sleep(0.2)
+        check(not fake.ptt_log, "unlocking keys nothing")
+        c2 = make_client(sd, eng.url)
+        check(c2.tx.get("locked") is False and c2.tx.get("holder") == me, "a client that connects later sees who holds transmit")
+        check(err_of(c2, "tx.send", text="x") == "not_holder" and err_of(c2, "tx.start") == "not_holder"
+              and err_of(c2, "tx.tune", on=True) == "not_holder" and err_of(c2, "tx.unlock") == "not_holder",
+              "another client gets not_holder for tx.send, tx.start, tx.tune and tx.unlock")
+
+        # ---- the text queue is bounded --------------------------------------
+        check(err_of(c, "tx.send", text="x" * 16001) == "out_of_range", "16001 bytes of text -> out_of_range")
+        check(c.must("tx.send", text="x" * 16000)["queued"] == 16000, "16000 bytes fit")
+        check(err_of(c, "tx.send", text="y") == "out_of_range", "one more byte -> out_of_range, nothing added")
+        check(err_of(c, "tx.send", text="") == "bad_request" and err_of(c, "tx.send", text=5) == "bad_request"
+              and err_of(c, "tx.send", text="a\x00b") == "bad_request", "empty text, a number, text with NUL -> bad_request")
+        n = len(c.events)
+        c2.must("tx.abort")
+        ev = wait_for(c, is_tx(), 5, "the tx event after abort", n)
+        check(ev["queued"] == 0 and ev["locked"] is False, "tx.abort from another client empties the queue and leaves the lock as it was")
+
+        # ---- a transmission --------------------------------------------------
+        c.must("mode.set", mode="BPSK250")
+        c.must("rx.set", carrierHz=1500)
+        fake.start_recording()
+        n = len(c.events)
+        c.must("tx.send", text=TX_TEXT + "\n")
+        t0 = time.monotonic()
+        c.must("tx.start")
+        wait_for(c, is_tx("tx"), 5, "state tx", n)
+        wait_ptt(fake, True, 3, "PTT on")
+        check(err_of(c, "mode.set", mode="RTTY") == "busy" and err_of(c, "rig.set", frequencyHz=7040000) == "busy"
+              and err_of(c, "rx.set", carrierHz=1000) == "busy" and err_of(c, "settings.set", key="modem.rtty_shift", value=3) == "busy"
+              and err_of(c, "tx.start") == "busy" and err_of(c, "audio.open", source="wav", path="x.wav") == "busy",
+              "while transmitting: mode.set, rig.set, carrier, modem settings, tx.start and a recording answer busy")
+        ev = wait_tx_end(c, 60, "the end of the transmission", n)
+        took = time.monotonic() - t0
+        wait_ptt(fake, False, 2, "PTT off")
+        rec = fake.stop_recording()
+        check(ev["reason"] == "done" and ev["locked"] is False and ev["queued"] == 0, "the transmission ended by itself: reason done, still unlocked")
+        check(TX_WANT in norm(echo_since(c, n)).upper(), "the text came back as rx.text on channel echo")
+        secs = len(rec) / 48000.0
+        peak = max(abs(v) for v in rec)
+        check(1.0 < secs < 30 and abs(took - secs) < 1.5, "%.1f s of audio reached the radio in %.1f s: paced by the radio" % (secs, took))
+        check(0.4 < peak < 0.6, "transmit level -6 dB: peak %.2f of full scale (0.50, plus what band-limited resampling adds)" % peak)
+        check([e[1:] for e in fake.ptt_log] == [(True, "command"), (False, "command")], "the radio saw PTT on once and off once")
+
+        # the same audio back over TCI: the engine decodes its own transmission
+        n = len(c.events)
+        fake.rx_pos, fake.rx = 0, rec
+        end = time.time() + secs + 8
+        while time.time() < end and TX_WANT not in norm(rx_since(c, n)).upper():
+            c.pump(0.2)
+        fake.rx = []
+        check(TX_WANT in norm(rx_since(c, n)).upper(), "played back by the fake radio as receive audio, the engine decodes the text it sent")
+
+        # ---- tx.stop ---------------------------------------------------------
+        c.must("mode.set", mode="BPSK31")
+        n = len(c.events)
+        c.must("tx.send", text="this text is long enough that it will not all be sent " * 4)
+        c.must("tx.start", stopWhenEmpty=False)
+        wait_ptt(fake, True, 3, "PTT on")
+        time.sleep(1.5)
+        c.must("tx.stop")
+        ev = wait_tx_end(c, 10, "the end after tx.stop", n)
+        wait_ptt(fake, False, 2, "PTT off")
+        check(ev["reason"] == "stopped" and ev["queued"] == 0, "tx.stop: the modem ends cleanly, reason stopped, the unsent text is dropped")
+
+        # ---- the time limit --------------------------------------------------
+        c.must("settings.set", key="engine.txMaxSeconds", value=3)
+        n = len(c.events)
+        c.must("tx.start", stopWhenEmpty=False)     # nothing queued: the modem idles and would never stop
+        wait_ptt(fake, True, 3, "PTT on")
+        t0 = time.monotonic()
+        ev = wait_tx_end(c, 10, "the time limit", n)
+        wait_ptt(fake, False, 1, "PTT off")
+        took = time.monotonic() - t0
+        check(ev["reason"] == "timeout" and 2.2 < took < 4.5, "engine.txMaxSeconds 3: unkeyed after %.1f s, reason timeout" % took)
+        c.must("settings.set", key="engine.txMaxSeconds", value=99999)
+        n = len(c.events)
+        c.must("tx.start", stopWhenEmpty=False)
+        wait_ptt(fake, True, 3, "PTT on")
+        c.must("tx.abort")
+        ev = wait_tx_end(c, 5, "the end after tx.abort", n)
+        check(ev["reason"] == "aborted", "tx.abort: reason aborted (and a limit of 99999 s is accepted as a setting; the engine cuts it to 1800)")
+        c.must("settings.set", key="engine.txMaxSeconds", value=300)
+
+        # ---- tune, level -----------------------------------------------------
+        c.must("tx.set", levelDb=-20)
+        check(err_of(c, "tx.set", levelDb=3) == "out_of_range", "tx.set levelDb 3 -> out_of_range")
+        fake.start_recording()
+        n = len(c.events)
+        c.must("tx.tune", on=True)
+        wait_for(c, is_tx("tune"), 5, "state tune", n)
+        wait_ptt(fake, True, 3, "PTT on")
+        time.sleep(2.0)
+        c.must("tx.tune", on=False)
+        ev = wait_tx_end(c, 5, "the end of the tune", n)
+        wait_ptt(fake, False, 2, "PTT off")
+        rec = fake.stop_recording()
+        mid = rec[len(rec) // 2 - 24000:len(rec) // 2 + 24000]
+        crossings = sum(1 for a, b in zip(mid, mid[1:]) if (a < 0) != (b < 0))
+        peak = max(abs(v) for v in mid)
+        check(ev["reason"] == "stopped" and ev["levelDb"] == -20, "tx.tune off: reason stopped; the tx event carries levelDb -20")
+        check(abs(crossings / 2.0 - 1500) < 3 and abs(peak - 0.1) < 0.01, "tune: a %.0f Hz carrier at %.3f of full scale (carrier 1500, -20 dB)" % (crossings / 2.0, peak))
+        c.must("settings.set", key="engine.txTuneMaxSeconds", value=2)
+        n = len(c.events)
+        c.must("tx.tune", on=True)
+        wait_ptt(fake, True, 3, "PTT on")
+        t0 = time.monotonic()
+        ev = wait_tx_end(c, 8, "the tune limit", n)
+        wait_ptt(fake, False, 1, "PTT off")
+        check(ev["reason"] == "timeout" and 1.2 < time.monotonic() - t0 < 3.5, "engine.txTuneMaxSeconds 2: the carrier stops by itself, reason timeout")
+        c.must("tx.set", levelDb=-6)
+
+        # ---- tx.lock from another client stops a transmission -----------------
+        n = len(c.events)
+        c.must("tx.send", text="locked out in the middle of this text " * 5)
+        c.must("tx.start")
+        wait_ptt(fake, True, 3, "PTT on")
+        time.sleep(1.0)
+        t0 = time.monotonic()
+        c2.must("tx.lock")
+        dt = wait_ptt(fake, False, 2, "PTT off after tx.lock")
+        ev = wait_tx_end(c, 5, "the end after tx.lock", n)
+        check(dt < 0.5 and ev["reason"] == "locked" and ev["locked"] is True and ev["holder"] is None and ev["queued"] == 0,
+              "tx.lock from another client: PTT off %.0f ms later, reason locked, queue empty, no holder" % (dt * 1000))
+        check(err_of(c, "tx.start") == "tx_locked", "after that the old holder gets tx_locked")
+        check(err_of(c2, "tx.unlock") is None and err_of(c, "tx.send", text="x") == "not_holder", "the other client may now unlock and becomes the holder")
+
+        # ---- no radio ----------------------------------------------------------
+        c2.must("audio.close")
+        check(err_of(c2, "tx.start") == "no_radio" and err_of(c2, "tx.tune", on=True) == "no_radio" and err_of(c2, "rig.set", frequencyHz=7040000) == "no_radio",
+              "with no TCI source: tx.start, tx.tune and rig.set answer no_radio")
+
+        # ---- a restart locks again ---------------------------------------------
+        open_radio(c2, fake)
+        ptt_before = len(fake.ptt_log)
+        cli(eng.url, "--no-watch", "--quit-engine")
+        check(eng.wait_exit() == 0, "engine.quit while unlocked")
+        saved = json.load(open(eng.config))
+        check("lock" not in json.dumps(saved).lower() and saved["engine"]["txMaxSeconds"] == 300 and saved["engine"]["txLevelDb"] == -6,
+              "the settings file holds the transmit limits and level, and nothing about the lock")
+        eng.start()
+        c = make_client(sd, eng.url)
+        check(c.tx["locked"] is True and c.tx["holder"] is None, "after a restart transmit is locked again")
+        time.sleep(1.5)   # the saved TCI source reconnects
+        check(err_of(c, "tx.start") == "tx_locked" and len(fake.ptt_log) == ptt_before, "and tx.start is refused; the radio saw no PTT change")
+
+        # ---- the command-line client -------------------------------------------
+        r = subprocess.run([sys.executable, A.cli, "--url", eng.url, "--tx", "hello"], capture_output=True, timeout=30)
+        check(r.returncode != 0 and b"--unlock" in r.stderr and len(fake.ptt_log) == ptt_before, "sdcli --tx without --unlock refuses and keys nothing")
+        fake.start_recording()
+        out, err = cli(eng.url, "--mode", "BPSK250", "--unlock", "--tx", TX_TEXT, "--no-watch", timeout=60)
+        rec = fake.stop_recording()
+        check("transmission ended: done" in err and len(rec) > 48000 and not fake.tx_on, "sdcli --unlock --tx sends the text and leaves with the radio unkeyed")
+        time.sleep(0.3)
+        st = json.loads(cli(eng.url, "--state")[0])["tx"]
+        check(st["locked"] is True and st["holder"] is None, "when sdcli leaves, the engine is locked again")
+    finally:
+        eng.stop()
+        fake.stop()
+
+
+def test_watchdog():
+    sd = load_client_module()
+    fake = start_fake()
+    posix = os.name != "nt"
+    long_text = "the quick brown fox jumps over the lazy dog " * 8     # more than a minute of BPSK31
+    eng = Engine("watchdog")
+    try:
+        obs = make_client(sd, eng.url)     # an onlooker: never the holder
+        open_radio(obs, fake)
+        obs.must("mode.set", mode="BPSK31")
+
+        # ---- 1. the client that holds transmit is killed in the middle of sending
+        n = len(obs.events)
+        p = subprocess.Popen([sys.executable, A.cli, "--url", eng.url, "--unlock", "--tx", long_text],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait_ptt(fake, True, 15, "sdcli to key the radio")
+        ev = wait_for(obs, is_tx("tx"), 5, "state tx", n)
+        holder = ev["holder"]
+        time.sleep(2.0)
+        check(fake.tx_on and p.poll() is None and holder not in (None, obs.hello["clientId"]), "sdcli (client %s) is transmitting" % holder)
+        p.kill()
+        t0 = time.monotonic()
+        dt = wait_ptt(fake, False, 5, "PTT off after the client was killed")
+        p.wait(10)
+        ev = wait_tx_end(obs, 5, "the tx event after the client was killed", n)
+        check(dt < 1.0, "the holder was killed mid-send: PTT off %.0f ms later" % (dt * 1000))
+        check(fake.ptt_log[-1][2] == "command", "the engine unkeyed the radio itself (a trx off command)")
+        check(ev["reason"] == "client_gone" and ev["locked"] is True and ev["holder"] is None and ev["queued"] == 0,
+              "tx event: reason client_gone, locked, no holder, queue empty")
+        check(err_of(obs, "tx.start") == "tx_locked", "the engine stays locked until someone unlocks it again")
+        time.sleep(1.0)
+        check(not fake.tx_on and fake.ptt_log[-1][1] is False, "and the radio stays unkeyed")
+
+        # ---- 1b. the holder closes its connection in the ordinary way mid-send
+        c = make_client(sd, eng.url)
+        n = len(obs.events)
+        c.must("tx.unlock")
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_ptt(fake, True, 5, "PTT on")
+        time.sleep(1.0)
+        c.ws.close()
+        dt = wait_ptt(fake, False, 5, "PTT off after the holder left")
+        ev = wait_tx_end(obs, 5, "the tx event after the holder left", n)
+        check(dt < 1.0 and ev["reason"] == "client_gone" and ev["locked"] is True, "the holder disconnected mid-send: PTT off %.0f ms later, locked" % (dt * 1000))
+
+        # ---- 2. the radio stops asking for audio while keyed
+        c = make_client(sd, eng.url)
+        n = len(c.events)
+        c.must("tx.unlock")
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_ptt(fake, True, 5, "PTT on")
+        time.sleep(1.0)
+        fake.chrono_enabled = False
+        t0 = time.monotonic()
+        ev = wait_tx_end(c, 10, "the end after the radio stopped taking audio", n)
+        took = time.monotonic() - t0
+        wait_ptt(fake, False, 1, "PTT off")
+        fake.chrono_enabled = True
+        check(ev["reason"] == "radio" and 2.5 < took < 6, "the radio took no audio for 3 s: unkeyed after %.1f s, reason radio" % took)
+
+        # ---- 3. the TCI connection breaks while keyed
+        n = len(c.events)
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_ptt(fake, True, 5, "PTT on")
+        time.sleep(1.0)
+        keys = sum(1 for e in fake.ptt_log if e[1])
+        fake.conn.shutdown(socket.SHUT_RDWR)
+        ev = wait_tx_end(c, 5, "the end after the TCI link broke", n)
+        check(ev["reason"] == "radio", "the TCI link broke mid-send: the transmission ends, reason radio")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", len(c.events))
+        time.sleep(1.0)
+        check(sum(1 for e in fake.ptt_log if e[1]) == keys and not fake.tx_on, "after reconnecting the engine does not key again")
+        c.must("tx.lock")
+        c.ws.close()
+
+        # ---- 4. the engine is told to stop (SIGTERM) while keyed
+        if posix:
+            c = make_client(sd, eng.url)
+            c.must("tx.unlock")
+            c.must("tx.send", text=long_text)
+            c.must("tx.start")
+            wait_ptt(fake, True, 5, "PTT on")
+            time.sleep(1.0)
+            eng.proc.send_signal(signal.SIGTERM)
+            dt = wait_ptt(fake, False, 5, "PTT off after SIGTERM")
+            check(eng.wait_exit() == 0 and fake.ptt_log[-1][2] == "command",
+                  "SIGTERM mid-send: the engine unkeyed the radio (trx off, %.0f ms) before it closed the connection, exit status 0" % (dt * 1000))
+        else:
+            log("skipped on Windows: SIGTERM mid-send (no such signal; the process is ended outright)")
+            eng.stop()
+
+        # ---- 5. the engine crashes (SIGSEGV) while keyed
+        if posix:
+            eng = Engine("watchdog-crash")
+            c = make_client(sd, eng.url)
+            open_radio(c, fake)
+            c.must("mode.set", mode="BPSK31")
+            c.must("tx.unlock")
+            c.must("tx.send", text=long_text)
+            c.must("tx.start")
+            wait_ptt(fake, True, 5, "PTT on")
+            time.sleep(1.0)
+            os.kill(eng.proc.pid, signal.SIGSEGV)
+            dt = wait_ptt(fake, False, 5, "PTT off after the crash")
+            code = eng.proc.wait(10)
+            check(fake.ptt_log[-1][2] == "command" and code == -signal.SIGSEGV,
+                  "a crash (SIGSEGV) mid-send: the handler's trx off reached the radio (%.0f ms), then the engine died of the signal" % (dt * 1000))
+        else:
+            log("skipped on Windows: the crash handler test (no way to send a process SIGSEGV)")
+
+        # ---- 6. the modem thread hangs: the TCI thread unkeys without it
+        eng = Engine("watchdog-hang", env={"SIMPLEDIGI_TEST_FAULT": "hang_tx"})
+        try:
+            c = make_client(sd, eng.url)
+            open_radio(c, fake)
+            c.must("settings.set", key="engine.txMaxSeconds", value=2)
+            c.must("tx.unlock")
+            c.ws.send_json({"cmd": "tx.start", "stopWhenEmpty": False})   # no reply will come: the modem thread hangs
+            wait_ptt(fake, True, 5, "PTT on")
+            dt = wait_ptt(fake, False, 12, "the PTT watchdog")
+            check(6.0 < dt < 9.0 and fake.ptt_log[-1][2] == "command",
+                  "modem thread hung, limit 2 s: the TCI thread's own watchdog unkeyed after %.1f s (limit + 5 s grace)" % dt)
+        finally:
+            eng.kill()
+        eng = Engine("watchdog-hang2", env={"SIMPLEDIGI_TEST_FAULT": "hang_tx"})
+        try:
+            c = make_client(sd, eng.url)
+            open_radio(c, fake)
+            c.must("tx.unlock")
+            c.ws.send_json({"cmd": "tx.start", "stopWhenEmpty": False})
+            wait_ptt(fake, True, 5, "PTT on")
+            time.sleep(0.5)
+            c.ws.send_json({"cmd": "tx.abort"})
+            dt = wait_ptt(fake, False, 3, "PTT off after tx.abort")
+            check(dt < 0.5 and fake.ptt_log[-1][2] == "command", "modem thread hung: tx.abort still unkeys, %.0f ms later" % (dt * 1000))
+        finally:
+            eng.kill()
+    finally:
+        if eng.proc.poll() is None:
+            eng.stop()
+        fake.stop()
+
+
+def float_wav(path, rec, rate=48000):
+    """The fake radio's recording as a 32-bit float WAV, with the silence
+    before and after the transmission replaced by a second of very quiet
+    noise: a receiver never delivers exact zeros (and Olivia divides by them)."""
+    body = rec.tobytes()
+    if sys.byteorder != "little":
+        a = array.array("f", rec)
+        a.byteswap()
+        body = a.tobytes()
+    lead = len(body) - len(body.lstrip(b"\x00"))
+    body = body[lead - lead % 4:]
+    body = body[:len(body.rstrip(b"\x00")) + 3 & ~3]
+    rnd = random.Random(1)
+    noise = array.array("f", (rnd.uniform(-1e-5, 1e-5) for _ in range(rate)))
+    if sys.byteorder != "little":
+        noise.byteswap()
+    data = noise.tobytes() + body + noise.tobytes()
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 3, 1, rate, rate * 4, 4, 32)
+                + b"data" + struct.pack("<I", len(data)))
+        f.write(data)
+    return len(body) // 4 / float(rate)
+
+
+def test_txmodes():
+    """Every mode: the transmit engine sends TX_TEXT through the fake radio,
+    which asks for audio as fast as the engine supplies it; what the radio
+    received is then played to a second engine, which must print the text."""
+    sd = load_client_module()
+    k, n_shards = [int(x) for x in A.shard.split("/")]
+    fake = start_fake(pace="asap")
+    tx_eng, rx_eng = Engine("txmodes%d-tx" % k), Engine("txmodes%d-rx" % k)
+    work = os.path.join(A.work, "e2e-txmodes")
+    os.makedirs(work, exist_ok=True)
+    wav = os.path.join(work, "shard%d.wav" % k)
+    failed, total_s, t_start = [], 0.0, time.time()
+    try:
+        a, b = make_client(sd, tx_eng.url), make_client(sd, rx_eng.url)
+        modes = [m["name"] for m in a.must("mode.list")["modes"]]
+        mine = modes[k - 1::n_shards]
+        log("shard %d of %d: %d of %d modes" % (k, n_shards, len(mine), len(modes)))
+        open_radio(a, fake)
+        a.must("tx.unlock")
+        a.must("rx.set", carrierHz=1500)
+        for mode in mine:
+            a.must("mode.set", mode=mode)
+            fake.start_recording()
+            n = len(a.events)
+            a.must("tx.send", text=TX_TEXT)
+            a.must("tx.start")
+            ev = wait_tx_end(a, 240, mode + " to finish transmitting", n)
+            wait_ptt(fake, False, 2, "PTT off")
+            rec = fake.stop_recording()
+            if ev.get("reason") != "done":
+                failed.append(mode)
+                log("FAIL: %s: the transmission ended with reason %s" % (mode, ev.get("reason")))
+                continue
+            secs = float_wav(wav, rec)
+            total_s += secs
+            if secs < 0.2:   # the shortest (PSK125C12, 12 carriers) is under half a second
+                failed.append(mode)
+                log("FAIL: %s: only %.2f s of audio reached the radio" % (mode, secs))
+                continue
+            b.must("mode.set", mode=mode)
+            b.must("rx.set", carrierHz=1500)
+            n = len(b.events)
+            b.must("audio.open", source="wav", path=wav, pace="fast")
+            wait_for(b, lambda j: j.get("event") == "audio" and j.get("state") in ("ended", "error"), 240, mode + " to be decoded", n)
+            got = norm(rx_since(b, n)).upper()
+            if TX_WANT in got:
+                log("ok: %-14s %5.1f s on the air, decoded" % (mode, secs))
+            elif mode in TX_KNOWN_POOR:
+                log("known poor: %-14s %5.1f s on the air, not decoded: %s" % (mode, secs, TX_KNOWN_POOR[mode]))
+            else:
+                failed.append(mode)
+                log("FAIL: %-14s %5.1f s on the air; decoded %r" % (mode, secs, got[:200]))
+        check([e[1] for e in fake.ptt_log] == [True, False] * len(mine), "PTT went on and off exactly once per mode")
+    finally:
+        tx_eng.stop()
+        rx_eng.stop()
+        fake.stop()
+    log("%d modes, %.0f s of transmit audio, in %.0f s" % (len(mine), total_s, time.time() - t_start))
+    if failed:
+        fail("%d of %d modes did not come back: %s" % (len(failed), len(mine), " ".join(failed)))
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
     for name in ("engine", "decoder", "cli", "fake", "corpus", "work"):
         ap.add_argument("--" + name, required=True)
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image"])
+    ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "tx", "watchdog", "txmodes"])
     A = ap.parse_args()
-    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image}[A.test]()
+    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image,
+     "tx": test_tx, "watchdog": test_watchdog, "txmodes": test_txmodes}[A.test]()
     log("PASS")
 
 

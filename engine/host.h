@@ -18,6 +18,7 @@
 #include "events.h"
 #include "json.h"
 #include "settings.h"
+#include "tx.h"
 
 struct Err { std::string code, message; };   // code: an error word of docs/PROTOCOL.md
 
@@ -50,6 +51,9 @@ public:
 	bool open_wav(const std::string &path, bool fast, bool loop, std::string &err);
 	void close_wav();
 
+	// Transmit state shared with the network and TCI threads (tx.h).
+	TxControl tx;
+
 	std::atomic<bool> spectrum_wanted{false};
 	std::atomic<bool> scope_wanted{false};
 
@@ -61,6 +65,11 @@ public:
 	void set_rig(unsigned long long rf_hz, bool usb);
 	bool set_setting(const std::string &key, const Json &value, Err &err);
 	bool save_settings(std::string &err);
+	// Transmit (docs/INTERFACE.md section 4). client and abort_seq are what the
+	// network thread saw when the command arrived; TxControl::begin checks them again.
+	bool tx_start(int client, unsigned abort_seq, bool stop_when_empty, Err &err);
+	bool tx_tune(int client, unsigned abort_seq, Err &err);
+	bool set_tx_level(double db, Err &err);
 	Json mode_json();
 	Json rx_json();
 	void emit(Event &&e) { batch.push_back(std::move(e)); }
@@ -75,6 +84,10 @@ private:
 	void report_tracking(bool force);
 	void listen(const double *buf, int n);
 	void push_batch();
+	bool tx_begin(int state, int client, unsigned abort_seq, bool stop_when_empty, int limit_s, Err &err);
+	void service_tasks();               // run waiting commands (from inside a transmission)
+	void tx_step();                     // one turn of the transmit loop
+	void tx_finish(const char *why);    // back to receive
 
 	EventQueue &events;
 	EngineSettings at_start;

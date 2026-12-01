@@ -1,8 +1,12 @@
-// tci.h -- TCI client: receive audio and rig state from a TCI server (Zeus /
-// SimpleHPSDR, ExpertSDR3). RECEIVE ONLY: see the allowlist in tci.cxx.
+// tci.h -- TCI client: audio and rig state from a TCI server (Zeus /
+// SimpleHPSDR, ExpertSDR3), and transmit to it. This thread is the only one
+// that talks to the radio. What it may send is an allowlist in tci.cxx, and
+// the command that keys the radio is refused there while transmit is locked.
 #ifndef SIMPLEDIGI_TCI_H
 #define SIMPLEDIGI_TCI_H
 #include <atomic>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -17,6 +21,9 @@ public:
 	void open(const std::string &host, int port, int receiver);
 	void close();
 	bool is_open() const { return thread.joinable(); }
+	// Ask the radio to change frequency (hz > 0) and/or mode (not empty). Any
+	// thread. False when no server is connected or too many requests wait.
+	bool set_rig(unsigned long long hz, const std::string &modulation);
 private:
 	struct Session;
 	void run();
@@ -26,5 +33,7 @@ private:
 	std::atomic<bool> quit{false};
 	std::string server;
 	int port = 0, receiver = 0;
+	std::mutex req_m;
+	std::deque<std::string> requests;   // commands waiting for the TCI thread; 16 at most
 };
 #endif

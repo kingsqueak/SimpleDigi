@@ -103,6 +103,9 @@ const std::vector<EngEntry> &engine_table()
 		{ "tciPort", "TCI server port", K_INT, &e.tciPort, &d.tciPort },
 		{ "tciReceiver", "TCI receiver number", K_INT, &e.tciReceiver, &d.tciReceiver },
 		{ "wavPath", "Recording to play when audioSource is wav", K_STRING, &e.wavPath, &d.wavPath },
+		{ "txMaxSeconds", "Longest transmission, seconds: the engine unkeys after it (1 to 1800; read when a transmission starts)", K_INT, &e.txMaxSeconds, &d.txMaxSeconds },
+		{ "txTuneMaxSeconds", "Longest tune carrier, seconds (1 to 120; read when a tune starts)", K_INT, &e.txTuneMaxSeconds, &d.txTuneMaxSeconds },
+		{ "txLevelDb", "Level of transmit audio, dB (-60 to 0); set it with tx.set", K_DOUBLE, &e.txLevelDb, &d.txLevelDb },
 	};
 	return t;
 }

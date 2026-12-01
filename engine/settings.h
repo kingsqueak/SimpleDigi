@@ -29,6 +29,11 @@ struct EngineSettings {
 	int         tciPort = 50001;
 	int         tciReceiver = 0;
 	std::string wavPath;
+	// Transmit. The two limits are read each time a transmission starts and
+	// are cut to TxControl::MAX_SECONDS / MAX_TUNE_SECONDS (engine/tx.h).
+	int         txMaxSeconds = 300;
+	int         txTuneMaxSeconds = 30;
+	double      txLevelDb = -6.0;
 };
 
 namespace settings {

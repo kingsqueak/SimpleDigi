@@ -19,6 +19,16 @@
 static std::atomic<bool> stop_flag{false};
 static void on_signal(int) { stop_flag = true; }
 
+// The engine is crashing. If it has keyed the radio, unkey it (one send() of
+// a frame made in advance, and a shutdown() of the socket: both are allowed
+// in a signal handler), then let the crash go on as it would have.
+static void on_crash(int sig)
+{
+	tci_emergency_unkey();
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
 int main(int argc, char **argv)
 {
 	std::string config = settings::default_path(), bind;
@@ -42,6 +52,16 @@ int main(int argc, char **argv)
 	net::init();
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
+	signal(SIGSEGV, on_crash);
+	signal(SIGABRT, on_crash);   // also what an uncaught C++ exception ends in
+	signal(SIGFPE, on_crash);
+	signal(SIGILL, on_crash);
+#ifdef SIGBUS
+	signal(SIGBUS, on_crash);
+#endif
+#ifdef SIGHUP
+	signal(SIGHUP, on_signal);   // the terminal it was started from closed: stop cleanly
+#endif
 #ifdef SIGPIPE
 	signal(SIGPIPE, SIG_IGN);
 #endif

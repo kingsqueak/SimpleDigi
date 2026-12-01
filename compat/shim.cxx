@@ -90,6 +90,8 @@ public:
 	void   Abort(unsigned) {}
 	size_t Write(double *b, size_t n)
 	{
+		// An engine takes the audio itself, with its own limits: nothing piles up here.
+		if (simpledigi::hook_sink && simpledigi::hook_sink->tx_audio(b, n)) return n;
 		if (poc::tx_audio.size() + n > poc::max_tx_samples)
 			poc::limit_hit("transmitted audio", "-maxtx");   // a modem that never stops transmitting
 		poc::tx_audio.insert(poc::tx_audio.end(), b, b + n);
@@ -211,6 +213,7 @@ namespace poc {
 		fprintf(stderr, "modem_decode: stopped: %s over the limit%s%s%s\n", what,
 			option ? " (raise it with " : "", option ? option : "", option ? ")" : "");
 		fflush(stderr);
+		if (simpledigi::hook_sink) simpledigi::hook_sink->fatal(what);   // an engine unkeys the radio first
 		_exit(3);
 	}
 }

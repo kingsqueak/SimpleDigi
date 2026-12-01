@@ -6,9 +6,10 @@ settings, and has no user interface. Clients connect over one WebSocket.
 - `docs/INTERFACE.md`: what a modem is handed and the events it emits.
 - `docs/PROTOCOL.md`: what a client sends and receives.
 
-Receive only for now. It cannot key, tune or retune a radio: the TCI client
-sends nothing but the audio subscription (`tci.cxx`, `ALLOWED`), and every
-transmit command in the protocol answers `not_implemented`.
+It receives, and since session S2b it transmits over TCI. **It starts with
+transmit locked, every time**: until a client sends `tx.unlock` the TCI
+client refuses to send the command that keys the radio (`tci.cxx`,
+`send_text`). See "Transmit" below before connecting it to a radio.
 
 ## Run
 
@@ -36,31 +37,71 @@ own values and only those modem settings that differ from fldigi's defaults.
 lets you type `mode RTTY`, `carrier 1500`, `afc off` and so on while it
 prints decodes.
 
+## Transmit
+
+```bash
+python3 clients/sdcli.py --rig-freq 14070000 --rig-mode DIGU --no-watch     # tune the radio (keys nothing)
+python3 clients/sdcli.py --mode BPSK31 --unlock --tx "CQ CQ de KC2RGW k"    # KEYS THE RADIO
+python3 clients/sdcli.py --unlock --tune 5                                  # KEYS THE RADIO: 5 s of carrier
+```
+
+Before the first of those that keys: antenna or dummy load connected, and
+the radio's own transmit time-out set. `--tx` and `--tune` refuse to run
+without `--unlock`. With `-i`: `unlock`, `send TEXT`, `tx`, `stop`, `abort`,
+`tune on|off`, `level DB`, `lock`.
+
+What stops a transmission, apart from its end (docs/PROTOCOL.md has the
+table of reasons):
+
+- `tx.abort` or `tx.lock`, from any client;
+- the client that unlocked goes away, however it goes (the engine unkeys,
+  empties the queue and locks);
+- the time limit, `engine.txMaxSeconds` (default 300 s, never more than
+  1800), `engine.txTuneMaxSeconds` for tune (30 s, never more than 120);
+- the radio stops taking audio for 3 s, or the TCI connection ends;
+- the engine stops (Ctrl-C, SIGTERM, `engine.quit`): it unkeys first;
+- the engine crashes: a signal handler sends the unkey command.
+
+If the engine is killed with SIGKILL, or the machine loses power, nothing
+in it can run. Then the TCI server's handling of a lost client and the
+radio's own time-out are what is left.
+
+The limits (text queued, length of a transmission, audio waiting) are
+listed with where each is enforced in docs/INTERFACE.md section 4.
+
+`SIMPLEDIGI_TEST_FAULT=hang_tx` in the environment makes the modem thread
+hang as soon as it transmits. It exists for the watchdog test, which shows
+that the TCI thread unkeys without it.
+
 ## Files
 
 | File | Holds |
 |---|---|
 | `main.cxx` | arguments, signals, start-up |
 | `server.cxx` | the WebSocket server, the command handler, events to JSON and binary frames |
-| `host.cxx` | the modem thread: receive loop, hook sink (fldigi UI calls to events), WAV source, level meter |
-| `tci.cxx` | TCI client thread: audio and rig state in |
+| `host.cxx` | the modem thread: receive loop, transmit loop, hook sink (fldigi UI calls to events, transmit text source and audio sink), WAV source, level meter |
+| `tx.h` | transmit state shared by the three threads: the lock, the holder, abort, the text queue, the audio ring; every limit |
+| `tci.cxx` | TCI client thread: audio and rig state in; frequency and mode out; PTT and transmit audio; the PTT watchdog; the crash unkey |
 | `settings.cxx` | the settings file; the `modem.` keys come from fldigi's `CONFIG_LIST` |
 | `events.h` | the typed events and the queue between threads |
 | `ws.cxx`, `net.cxx` | WebSocket framing, sockets for three systems |
 | `json.h` | a small JSON value |
-| `tests/e2e.py` | end-to-end tests: `engine_protocol`, `engine_wav`, `engine_tci` in `ctest` |
-| `tests/tci_fake.py` | fake TCI server, copied unmodified from TCIdigi `scripts/sigid/` |
+| `tests/e2e.py` | end-to-end tests: `engine_protocol`, `engine_wav`, `engine_tci`, `engine_image`, `engine_tx`, `engine_tx_watchdog`, `engine_tx_modes_1` to `_4` in `ctest` |
+| `tests/tci_fake.py` | fake TCI server, from TCIdigi `scripts/sigid/`, extended for the transmit tests (PTT log, unkey when the client goes, audio as fast as it is supplied). Listens on 127.0.0.1 only. |
 
 ## Threads
 
 | Thread | Does | Talks to the others through |
 |---|---|---|
-| network (main) | `select()` on the listening socket and the clients; parses commands; serialises events | `Host::post()`, the event queue |
-| modem | runs the modem and the spectrum on each audio block; applies commands | the event queue |
-| TCI or WAV | reads audio | `Host::push_audio()`, the event queue |
+| network (main) | `select()` on the listening socket and the clients; parses commands; checks the transmit lock and holder; serialises events | `Host::post()`, the event queue, `TxControl` |
+| modem | runs the modem and the spectrum on each audio block; runs a transmission; applies commands | the event queue, `TxControl` |
+| TCI or WAV | reads audio; TCI also keys the radio and feeds it transmit audio | `Host::push_audio()`, the event queue, `TxControl` |
 
 Modem code runs on the modem thread only and never waits for a client. The
-event queue is what stands where fldigi's `REQ()` queue stood.
+event queue is what stands where fldigi's `REQ()` queue stood. While
+transmitting, the modem thread waits in the audio sink for the radio to
+take audio; commands are still answered from there, and the flags that
+stop a transmission are read by every thread for itself.
 
 ## Why these pieces
 

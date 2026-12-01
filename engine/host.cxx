@@ -1,8 +1,9 @@
-// host.cxx -- see host.h and docs/INTERFACE.md section 3.
+// host.cxx -- see host.h and docs/INTERFACE.md sections 3 (receive, the adapter) and 4 (transmit).
 #include <config.h>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <sndfile.h>
@@ -246,13 +247,96 @@ struct Host::Impl : simpledigi::HookSink {
 		j["confidence"] = confidence;
 		h.batch.push_back(Event::state("rx.sigid", j));
 	}
-	// tx_char(): HookSink's default keeps the end-of-text rule (ETX once, then
-	// NODATA). The engine has no transmit text yet: session S2b overrides it,
-	// and must keep that rule and put a hard limit on the length of a transmission.
+
+	// ---- transmit (docs/INTERFACE.md section 4) ---------------------------
+	bool tx_active = false;             // a transmission or a tune is running (the modem thread's own copy of tx.state)
+	bool tuning = false;
+	bool stop_seen = false;
+	bool tx_wrote = false;              // the last tx_process() call produced audio
+	long after_end = 0;                 // calls for text after the end of it
+	double tx_seconds = 0;              // audio produced in this transmission
+	SRC_STATE *tx_src = 0;              // modem rate -> the radio's rate
+	int tx_src_from = 0, tx_src_to = 0;
+	std::vector<float> tx_out;
+	double tune_phase = 0, tune_gain = 0;
+
+	// Transmit text source. The rule (compat/hooksink.h): the text, ETX once,
+	// then NODATA for ever.
+	int tx_char() override
+	{
+		TxControl &t = h.tx;
+		if (!tx_active || tuning) return GET_TX_CHAR_NODATA;
+		if (tx_ended) {
+			// A modem that keeps asking and never ends: stop it. (The time limit would too.)
+			if (++after_end > 100000) t.abort_with("timeout");
+			return GET_TX_CHAR_NODATA;
+		}
+		if (t.abort || t.stop == TxControl::STOP_NOW) { tx_ended = true; return GET_TX_CHAR_ETX; }
+		int c = t.next_char();
+		if (c >= 0) return c;
+		if (t.stop_when_empty || t.stop == TxControl::STOP_AFTER_QUEUE) { tx_ended = true; return GET_TX_CHAR_ETX; }
+		return GET_TX_CHAR_NODATA;   // the modem idles until text arrives or tx.stop
+	}
+
+	// Transmit audio sink: everything a modem writes (TXscard->Write) comes here.
+	bool tx_audio(const double *s, size_t n) override
+	{
+		// A modem writing while the host is not transmitting: never to the radio, and not kept.
+		if (tx_active && !tuning && active_modem) write_tx(s, n, active_modem->get_samplerate());
+		return true;
+	}
+
+	// To the audio ring at the radio's rate, in pieces of 512 samples, each
+	// waiting for room: that paces the modem, and no write, however long,
+	// makes the ring grow. After an abort the samples are thrown away.
+	void write_tx(const double *s, size_t n, int rate)
+	{
+		TxControl &t = h.tx;
+		tx_wrote = true;
+		if (t.abort || rate < 1000) return;
+		tx_seconds += (double)n / rate;
+		if (tx_seconds > t.limit_s) { t.abort_with("timeout"); return; }   // audio produced, not time passed: a modem cannot outrun it
+		const int to = t.tx_rate;
+		if (rate != to && (!tx_src || tx_src_from != rate || tx_src_to != to)) {
+			if (tx_src) src_delete(tx_src);
+			int e = 0;
+			tx_src = src_new(SRC_SINC_MEDIUM_QUALITY, 1, &e);
+			tx_src_from = rate; tx_src_to = to;
+			if (!tx_src) { t.abort_with("radio"); return; }
+		}
+		float in[512];
+		for (size_t at = 0; at < n && !t.abort; at += 512) {
+			// One tx_process() call can be many seconds of audio (an Olivia
+			// block, a whole NAVTEX message). Commands are answered meanwhile.
+			h.service_tasks();
+			size_t k = n - at < 512 ? n - at : 512;
+			for (size_t i = 0; i < k; i++) {
+				double v = s[at + i];
+				in[i] = (float)(v > 1.0 ? 1.0 : v < -1.0 ? -1.0 : v);
+			}
+			const float *out = in;
+			size_t made = k;
+			if (rate != to) {
+				tx_out.resize(k * (size_t)to / (size_t)rate + 64);
+				SRC_DATA sd;
+				memset(&sd, 0, sizeof sd);
+				sd.data_in = in; sd.input_frames = (long)k;
+				sd.data_out = tx_out.data(); sd.output_frames = (long)tx_out.size();
+				sd.src_ratio = (double)to / rate;
+				if (src_process(tx_src, &sd) != 0) { t.abort_with("radio"); return; }
+				out = tx_out.data();
+				made = (size_t)sd.output_frames_gen;
+			}
+			if (made && !t.put_audio(out, made, to)) { t.abort_with("radio"); return; }   // the radio stopped taking audio
+		}
+	}
+
+	// The shim is about to stop the process: unkey first.
+	void fatal(const char *) override { tci_emergency_unkey(); }
 };
 
 Host::Host(EventQueue &q, const std::string &settings_path, bool v)
-	: events(q), path(settings_path), verbose(v), d(new Impl(*this)) {}
+	: tx(q), events(q), path(settings_path), verbose(v), d(new Impl(*this)) {}
 
 Host::~Host() { stop(); delete d; }
 
@@ -261,6 +345,8 @@ bool Host::start(std::string &err)
 	if (!settings::load(path, err)) return false;
 	gain_db = settings::engine.gainDb;
 	at_start = settings::engine;
+	double lv = settings::engine.txLevelDb;
+	tx.level_db = lv > 0 ? 0 : lv < -60 ? -60 : lv;
 	CREATE_THREAD_ID();
 	thread = std::thread([this] { run(); });
 	return true;
@@ -270,6 +356,7 @@ void Host::stop()
 {
 	close_wav();
 	if (!thread.joinable()) return;
+	tx.lock("engine_exit");   // aborts a transmission; the modem thread stops waiting for the radio
 	{ std::lock_guard<std::mutex> l(m); quit = true; }
 	cv.notify_all();
 	room.notify_all();
@@ -402,13 +489,15 @@ void Host::run()
 	progStatus.sqlonoff = es.squelch;
 	progStatus.sldrSquelchValue = es.squelchLevel;
 	progStatus.afconoff = es.afc;
-	progStatus.txlevel = -6.0;
+	progStatus.txlevel = tx.level_db;
 	progStatus.VIEWER_psksquelch = 3.0;
 	progStatus.carrier = es.carrierHz;
 	fldigi_startup_defaults();   // what fldigi sets when it starts, not in the settings defaults (shim)
 	// The shim's own guards (poc::max_text, max_tx_samples) stop the process;
-	// they are for modem_decode. The engine collects no text there and never
-	// transmits, so they are not reached. S2b replaces the transmit one.
+	// they are for modem_decode. The engine collects no text and no transmit
+	// audio there (the sink takes both), so they are not reached; transmit
+	// has its own limits (tx.h). If one is reached all the same, the sink's
+	// fatal() unkeys the radio before the process stops.
 	ReedSolomon = new cRsId;     // listens only while the setting modem.rsid is on
 	wf = new waterfall;
 	wf->Carrier(es.carrierHz);
@@ -428,10 +517,17 @@ void Host::run()
 		bool have = false;
 		{
 			std::unique_lock<std::mutex> l(m);
-			cv.wait(l, [&] { return quit || !tasks.empty() || !chunks.empty(); });
+			// While transmitting the loop does not wait: each turn is one step
+			// of the transmission, and commands are handled between steps.
+			if (!d->tx_active) cv.wait(l, [&] { return quit || !tasks.empty() || !chunks.empty(); });
 			if (quit) break;
 			todo.swap(tasks);
-			if (!chunks.empty()) {
+			if (d->tx_active) {
+				// Not receiving while transmitting: what the radio sends meanwhile is dropped.
+				have = !chunks.empty();
+				chunks.clear();
+				queued = 0;
+			} else if (!chunks.empty()) {
 				c = std::move(chunks.front());
 				chunks.pop_front();
 				queued -= c.s.size();
@@ -440,13 +536,31 @@ void Host::run()
 		}
 		if (have) room.notify_all();
 		for (auto &fn : todo) fn();
-		if (have) process(c);
+		push_batch();   // replies go out before a transmit step, which may wait for the radio
+		if (d->tx_active) tx_step();
+		else if (have) process(c);
 		push_batch();
 	}
+	if (d->tx_active) { tx.abort_with("engine_exit"); tx_finish("engine_exit"); }
 
 	std::string err;
 	if (!save_settings(err)) fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
 	simpledigi::hook_sink = 0;
+}
+
+// Commands that arrived while the modem thread is inside a transmission's
+// tx_process(): run them from the audio sink's wait. Safe because every
+// command that would touch the modem answers "busy" while transmitting.
+void Host::service_tasks()
+{
+	std::deque<std::function<void()> > todo;
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (tasks.empty()) return;
+		todo.swap(tasks);
+	}
+	for (auto &fn : todo) fn();
+	push_batch();
 }
 
 void Host::measure(const std::vector<float> &s, int rate)
@@ -659,6 +773,7 @@ bool Host::set_mode(const std::string &name, Err &err)
 {
 	const simpledigi::mode_entry *mi = simpledigi::find_mode(name.c_str());
 	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
+	if (d->tx_active) { err = { "busy", "not while transmitting" }; return false; }
 	// As fldigi's trx loop changes modem: shut the old one down, init the new.
 	if (active_modem) active_modem->shutdown();
 	modem *&slot = d->made[(int)mi->mode];
@@ -718,6 +833,7 @@ bool Host::set_rx(const Json &f, Err &err)
 	}
 	for (const char *k : { "afc", "squelch", "reverse" })
 		if (f.has(k) && !f[k].is_bool()) { err = { "bad_request", std::string(k) + " must be true or false" }; return false; }
+	if (d->tx_active && (f.has("carrierHz") || f.has("reverse"))) { err = { "busy", "carrier and reverse cannot change while transmitting" }; return false; }
 
 	if (f.has("afc")) progStatus.afconoff = es.afc = f["afc"].boolean();
 	if (f.has("squelch")) progStatus.sqlonoff = es.squelch = f["squelch"].boolean();
@@ -763,6 +879,7 @@ void Host::set_rig(unsigned long long rf_hz, bool usb)
 bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 {
 	std::string msg;
+	if (d->tx_active && key.compare(0, 6, "modem.") == 0) { err = { "busy", "modem settings cannot change while transmitting" }; return false; }
 	if (!settings::set(key, value, msg)) {
 		err = { msg.compare(0, 10, "wrong type") == 0 ? "bad_request" : "unknown_setting", msg };
 		return false;
@@ -782,4 +899,145 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 bool Host::save_settings(std::string &err)
 {
 	return settings::save(path, err);
+}
+
+// ---- transmit, on the modem thread (docs/INTERFACE.md section 4) ---------------
+
+static int clamp_int(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+bool Host::tx_begin(int state, int client, unsigned abort_seq, bool stop_when_empty, int limit_s, Err &err)
+{
+	if (!active_modem) { err = { "failed", "no modem" }; return false; }
+	int rate = tx.radio_rate;
+	if (rate < 8000 || rate > 384000) rate = 48000;
+	d->tx_seconds = 0;
+	d->after_end = 0;
+	d->stop_seen = false;
+	d->tx_ended = false;
+	d->tune_phase = d->tune_gain = 0;
+	if (d->tx_src) src_reset(d->tx_src);
+	std::string why;
+	if (!tx.begin((TxControl::State)state, client, abort_seq, limit_s, rate, stop_when_empty, why)) {
+		const char *text = why == "tx_locked" ? "transmit is locked" : why == "not_holder" ? "another client holds transmit" :
+			why == "busy" ? "already transmitting" : why == "no_radio" ? "no radio connected: open a TCI source first" :
+			"aborted before it began";
+		err = { why, text };
+		return false;
+	}
+	// From here the TCI thread keys the radio and starts asking for audio.
+	d->tx_active = true;
+	d->tuning = state == TxControl::TUNE;
+	return true;
+}
+
+bool Host::tx_start(int client, unsigned abort_seq, bool stop_when_empty, Err &err)
+{
+	int limit = clamp_int(settings::engine.txMaxSeconds, 1, TxControl::MAX_SECONDS);
+	if (!tx_begin(TxControl::TX, client, abort_seq, stop_when_empty, limit, err)) return false;
+	// As fldigi's transmit loop (trx.cxx): tx_init, an RSID first if the setting asks for one.
+	trx_state = STATE_TX;
+	progStatus.txlevel = tx.level_db;
+	active_modem->set_stopflag(false);
+	active_modem->tx_init();
+	if (ReedSolomon && progdefaults.TransmitRSid && ReedSolomon->assigned(active_modem->get_mode()))
+		ReedSolomon->send(true);
+	return true;
+}
+
+bool Host::tx_tune(int client, unsigned abort_seq, Err &err)
+{
+	int limit = clamp_int(settings::engine.txTuneMaxSeconds, 1, TxControl::MAX_TUNE_SECONDS);
+	if (!tx_begin(TxControl::TUNE, client, abort_seq, true, limit, err)) return false;
+	trx_state = STATE_TUNE;
+	return true;
+}
+
+void Host::tx_step()
+{
+	// Test only (engine/tests/e2e.py, watchdog): act as a modem that hangs in
+	// the middle of a transmission, to show the TCI thread unkeys without us.
+	static const bool hang = getenv("SIMPLEDIGI_TEST_FAULT") && !strcmp(getenv("SIMPLEDIGI_TEST_FAULT"), "hang_tx");
+	if (hang) for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+
+	if (tx.abort) { tx_finish("aborted"); return; }
+	if (tx.seconds_keyed() > tx.limit_s) { tx.abort_with("timeout"); tx_finish("timeout"); return; }   // time passed, whatever was produced
+
+	const int rate = tx.tx_rate;
+	if (d->tuning) {
+		// 20 ms of carrier at the transmit frequency, with a 5 ms ramp at each end.
+		const int n = rate / 50;
+		const bool stopping = tx.stop != TxControl::STOP_NONE;
+		double amp = pow(10.0, tx.level_db / 20.0);
+		if (amp > 0.95) amp = 0.95;
+		const double step = 2.0 * M_PI * active_modem->get_txfreq_woffset() / rate, ramp = 1.0 / (rate * 0.005);
+		std::vector<float> buf((size_t)n);
+		for (int i = 0; i < n; i++) {
+			d->tune_gain += stopping ? -ramp : ramp;
+			if (d->tune_gain > 1) d->tune_gain = 1;
+			if (d->tune_gain < 0) d->tune_gain = 0;
+			buf[(size_t)i] = (float)(amp * d->tune_gain * sin(d->tune_phase));
+			d->tune_phase += step;
+			if (d->tune_phase > 2.0 * M_PI) d->tune_phase -= 2.0 * M_PI;
+		}
+		d->tx_seconds += 0.02;
+		if (d->tx_seconds > tx.limit_s) { tx.abort_with("timeout"); tx_finish("timeout"); return; }
+		if (!tx.put_audio(buf.data(), buf.size(), rate)) { tx.abort_with("radio"); tx_finish("radio"); return; }
+		if (stopping && d->tune_gain <= 0) {
+			tx.producing = false;
+			if (!tx.drain((unsigned long long)rate / 10) && !tx.abort) tx.abort_with("radio");
+			tx_finish("stopped");
+		}
+		return;
+	}
+
+	if (tx.stop == TxControl::STOP_NOW && !d->stop_seen) {   // tx.stop: drop what is queued, let the modem end
+		d->stop_seen = true;
+		tx.clear_text();
+		active_modem->set_stopflag(true);
+	}
+	d->tx_wrote = false;
+	int r = active_modem->tx_process();
+	if (tx.abort) { tx_finish("aborted"); return; }
+	if (r < 0) {
+		// The modem has sent its ending. As fldigi: CW ID and a closing RSID if
+		// the settings ask for them; then wait until the radio has played it all.
+		active_modem->cwid();
+		if (ReedSolomon && progdefaults.TransmitRSid && progdefaults.rsid_post && ReedSolomon->assigned(active_modem->get_mode()))
+			ReedSolomon->send(false);
+		std::vector<double> tail((size_t)active_modem->get_samplerate() / 20, 0.0);   // pushes the last samples out of the resampler
+		d->write_tx(tail.data(), tail.size(), active_modem->get_samplerate());
+		tx.producing = false;
+		if (!tx.abort && !tx.drain((unsigned long long)rate / 10) && !tx.abort) tx.abort_with("radio");
+		tx_finish(tx.stop != TxControl::STOP_NONE ? "stopped" : "done");
+		return;
+	}
+	// A modem that returns without writing (CW waiting for text) must not spin.
+	if (!d->tx_wrote) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+}
+
+void Host::tx_finish(const char *why)
+{
+	tx.end(why);   // state rx: the TCI thread unkeys
+	d->tx_active = false;
+	d->tuning = false;
+	trx_state = STATE_RX;
+	if (active_modem) {
+		active_modem->set_stopflag(false);
+		active_modem->rx_init();   // as fldigi's receive loop each time it starts receiving
+		d->freq = active_modem->get_freq();
+	}
+	// receive starts clean: nothing from before the transmission is left in the converters
+	d->acc.clear();
+	if (d->in_src) src_reset(d->in_src);
+	if (d->modem_src) src_reset(d->modem_src);
+	report_tracking(true);
+}
+
+bool Host::set_tx_level(double db, Err &err)
+{
+	if (!(db >= -60 && db <= 0)) { err = { "out_of_range", "levelDb must be from -60 to 0" }; return false; }
+	settings::engine.txLevelDb = db;
+	progStatus.txlevel = db;
+	tx.set_level(db);
+	return true;
 }

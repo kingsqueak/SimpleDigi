@@ -12,13 +12,22 @@ levels, rig state, replies) goes to stderr. Python standard library only.
     sdcli.py --wav clip.wav --fast --until-ended
     sdcli.py --send '{"cmd":"settings.get","key":"modem.rtty_shift"}'
     sdcli.py -i                                type commands while watching
+    sdcli.py --rig-freq 14070000 --rig-mode DIGU --no-watch
+    sdcli.py --mode BPSK31 --unlock --tx "CQ CQ de KC2RGW k"
 
 With -i, lines on stdin are commands: mode NAME, carrier HZ, afc on|off,
 sql on|off|LEVEL, rev on|off, modes, state, history, tci HOST:PORT,
-wav PATH, close, json {...}, quit (leave), shutdown (stop the engine).
+wav PATH, close, json {...}, quit (leave), shutdown (stop the engine);
+for the radio: freq HZ, rigmode NAME; and to transmit: unlock, lock,
+send TEXT (queue text), tx (key and send the queue; "tx hold" stays keyed
+until stop), stop, abort, tune on|off, level DB.
 
-This client cannot transmit: the engine it talks to is receive only, and
-answers not_implemented to every transmit command (docs/PROTOCOL.md).
+TRANSMITTING KEYS A REAL RADIO if the engine is connected to one. The
+engine starts with transmit locked; this client opens the lock only when
+told to (--unlock, or "unlock" with -i), and --tx and --tune refuse to run
+without --unlock. Leaving, or losing the connection, unkeys and locks the
+engine again. Before transmitting, make sure the radio is on an antenna or
+a dummy load.
 """
 import argparse, base64, hashlib, json, os, queue, socket, struct, sys, threading, time
 from urllib.parse import urlparse
@@ -180,6 +189,9 @@ class Client:
         self.hello = None
         self.spectrum_rows = 0
         self.at_line_start = True
+        self.tx = {}            # the engine's transmit state: locked, holder, state, queued, reason
+        self.tx_events = []     # every "tx" event seen, in order
+        self.unlocked = False   # this client opened the lock
 
     def note(self, text):
         print(text, file=self.err, flush=True)
@@ -211,6 +223,10 @@ class Client:
                 self.note("note: the engine speaks protocol %s, this client knows %d" % (j.get("version"), PROTOCOL_VERSION))
         elif ev == "state":
             self.audio_state = j.get("audio", {}).get("state")
+            self.tx = j.get("tx", {})
+        elif ev == "tx":
+            self.tx = {k: v for k, v in j.items() if k != "event"}
+            self.tx_events.append(self.tx)
         elif ev == "audio":
             self.audio_state = j.get("state")
         if self.as_json:
@@ -274,6 +290,32 @@ class Client:
         return r
 
 
+def transmit(c, text=None, tune_seconds=None, hold=False):
+    """Send text (or a tune carrier for some seconds) and wait until the engine
+    is back on receive. Returns the reason the transmission ended with. The
+    lock must be open (c.must("tx.unlock"))."""
+    seen = len(c.tx_events)
+    if text is not None:
+        c.must("tx.send", text=text)
+        c.must("tx.start", stopWhenEmpty=not hold)
+    else:
+        c.must("tx.tune", on=True)
+        end = time.monotonic() + tune_seconds
+    started = False
+    while True:
+        if not c.pump(0.05):
+            raise ConnectionError("the engine closed the connection while transmitting")
+        for ev in c.tx_events[seen:]:
+            seen += 1
+            if ev.get("state") in ("tx", "tune"):
+                started = True
+            elif started and ev.get("state") == "rx":
+                return ev.get("reason")
+        if text is None and started and time.monotonic() >= end:
+            c.command("tx.tune", on=False)
+            end = float("inf")
+
+
 def on_off(s):
     if s.lower() in ("on", "true", "1", "yes"):
         return True
@@ -327,11 +369,33 @@ def interactive_line(c, line):
             r = c.command("audio.open", source="wav", path=arg)
         elif verb == "close":
             r = c.command("audio.close")
+        elif verb == "freq":
+            r = c.command("rig.set", frequencyHz=float(arg))
+        elif verb == "rigmode":
+            r = c.command("rig.set", modulation=arg.upper())
+        elif verb == "unlock":
+            r = c.command("tx.unlock")
+            c.unlocked = c.unlocked or bool(r.get("ok"))
+        elif verb == "lock":
+            r = c.command("tx.lock")
+        elif verb == "send":
+            r = c.command("tx.send", text=arg + "\n")
+        elif verb == "tx":
+            r = c.command("tx.start", stopWhenEmpty=arg.lower() != "hold")
+        elif verb == "stop":
+            r = c.command("tx.stop")
+        elif verb == "abort":
+            r = c.command("tx.abort")
+        elif verb == "tune":
+            r = c.command("tx.tune", on=on_off(arg))
+        elif verb == "level":
+            r = c.command("tx.set", levelDb=float(arg))
         elif verb == "json":
             r = c.command(**json.loads(arg))
             c.note(json.dumps(r))
         else:
-            c.note("commands: mode carrier afc sql rev modes state history tci wav close json quit shutdown")
+            c.note("commands: mode carrier afc sql rev modes state history tci wav close json quit shutdown\n"
+                   "radio: freq rigmode   transmit: unlock lock send tx stop abort tune level")
             return True
         if not r.get("ok"):
             c.note("error: %s (%s)" % (r.get("message"), r.get("error")))
@@ -358,6 +422,12 @@ def main():
     ap.add_argument("--state", action="store_true", help="print the engine's state and leave")
     ap.add_argument("--history", action="store_true", help="first print the text the engine already decoded")
     ap.add_argument("--send", action="append", default=[], metavar="JSON", help="send a raw command, print its reply (repeatable)")
+    ap.add_argument("--rig-freq", type=float, metavar="HZ", help="tune the radio to this frequency")
+    ap.add_argument("--rig-mode", metavar="NAME", help="set the radio's mode (DIGU, USB, ...)")
+    ap.add_argument("--unlock", action="store_true", help="open the engine's transmit lock for this client (needed by --tx and --tune)")
+    ap.add_argument("--tx", metavar="TEXT", help="TRANSMIT this text in the current mode, wait until it is sent, then go on")
+    ap.add_argument("--tune", type=float, metavar="SECONDS", help="TRANSMIT a tuning carrier for this long")
+    ap.add_argument("--tx-level", type=float, metavar="DB", help="level of transmit audio, -60 to 0")
     ap.add_argument("--until-ended", action="store_true", help="leave when the recording has been played to its end")
     ap.add_argument("--seconds", type=float, help="leave after this many seconds")
     ap.add_argument("--no-watch", action="store_true", help="leave once the options above are done")
@@ -366,6 +436,8 @@ def main():
     ap.add_argument("--json", action="store_true", help="print every event as a JSON line on stdout instead")
     ap.add_argument("-i", "--interactive", action="store_true", help="read commands from stdin while watching")
     a = ap.parse_args()
+    if (a.tx is not None or a.tune is not None or a.tx_level is not None) and not a.unlock:
+        sys.exit("sdcli: --tx, --tune and --tx-level key or set up the transmitter: add --unlock to say you mean it")
 
     try:
         c = Client(a.url, show_status=a.status, as_json=a.json)
@@ -414,6 +486,31 @@ def main():
             c.audio_state = None
             c.must("audio.open", source="wav", path=os.path.abspath(a.wav), pace="fast" if a.fast else "realtime")
 
+        rig = {}
+        if a.rig_freq is not None:
+            rig["frequencyHz"] = a.rig_freq
+        if a.rig_mode:
+            rig["modulation"] = a.rig_mode.upper()
+        if a.tci and (rig or a.tx is not None or a.tune is not None):
+            end = time.monotonic() + 10   # the radio has to be there first
+            while not c.must("state.get")["state"].get("rig", {}).get("connected") and time.monotonic() < end:
+                c.pump(0.1)
+            c.pump(0.3)
+        if rig:
+            c.must("rig.set", **rig)
+        if a.unlock:
+            c.must("tx.unlock")
+            c.unlocked = True
+        if a.tx_level is not None:
+            c.must("tx.set", levelDb=a.tx_level)
+        if a.tune is not None:
+            c.note("sdcli: tune ended: %s" % transmit(c, tune_seconds=a.tune))
+        if a.tx is not None:
+            reason = transmit(c, text=a.tx)
+            c.note("sdcli: transmission ended: %s" % reason)
+            if reason != "done":
+                code = 1
+
         if not a.no_watch:
             lines = queue.Queue()
             if a.interactive:
@@ -445,11 +542,20 @@ def main():
     except EOFError:
         pass
     except KeyboardInterrupt:
-        pass
+        if c.unlocked:   # Ctrl-C while sending: unkey now (closing the connection would too)
+            try:
+                c.ws.send_json({"cmd": "tx.abort"})
+            except OSError:
+                pass
     except (RuntimeError, ConnectionError, TimeoutError, ValueError) as e:
         print("sdcli: %s" % e, file=sys.stderr)
         code = 1
     finally:
+        if c.unlocked:
+            try:
+                c.ws.send_json({"cmd": "tx.lock"})
+            except OSError:
+                pass
         c.ws.close()
     return code
 

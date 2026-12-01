@@ -2,7 +2,7 @@
 
 How a client (the Avalonia UI, `clients/sdcli.py`, a script) talks to
 `simpledigi-engine`. Protocol version **1**. Written in session S2a
-(2026-12-01).
+(2026-12-01); transmit and rig control added in session S2b the same day.
 
 Borrowed from what is already in use here:
 
@@ -37,7 +37,7 @@ The engine sends two text frames as soon as the WebSocket opens:
 
 ```json
 {"event":"hello","protocol":"simpledigi","version":1,"engine":"0.1.0","clientId":3,
- "capabilities":["rx","spectrum","scope","images","rsid","sigid","audio.tci","audio.wav","settings"]}
+ "capabilities":["rx","tx","rig","spectrum","scope","images","rsid","sigid","audio.tci","audio.wav","settings"]}
 {"event":"state", ...}
 ```
 
@@ -45,11 +45,12 @@ The engine sends two text frames as soon as the WebSocket opens:
   change that would break an existing client. A client that sees a higher
   number than it knows should say so and may carry on.
 - `capabilities` lists what this build of the engine can do. A client checks
-  it before offering a feature. `tx` will appear in the list when transmit
-  is implemented (session S2b); while it is absent every `tx.*` command
-  answers `not_implemented`.
-- `clientId` is this connection's number. It is how the engine will name
-  the client that holds the right to transmit (below).
+  it before offering a feature. `tx` means the `tx.*` commands work and
+  `rig` means `rig.set` does; an engine without them answers
+  `not_implemented`. Having `tx` in the list does not mean transmitting is
+  allowed: the engine starts locked (see "Transmit").
+- `clientId` is this connection's number. It is how the engine names the
+  client that holds the right to transmit (`holder` in the `tx` event).
 - `state` is the full snapshot described under "State". With it a client
   can attach at any moment and show the right thing at once.
 
@@ -89,8 +90,9 @@ may arrive before or after the reply.
 
 Error words: `bad_json`, `bad_request` (a field is missing or of the wrong
 type), `unknown_command`, `unknown_mode`, `unknown_setting`, `out_of_range`,
-`not_implemented`, `tx_locked`, `not_holder`, `not_authorized`, `failed`
-(the engine tried and could not; see `message`). A client treats an error
+`not_implemented`, `tx_locked`, `not_holder`, `busy` (not while
+transmitting), `no_radio` (needs a connected radio), `not_authorized`,
+`failed` (the engine tried and could not; see `message`). A client treats an error
 word it does not know as `failed`.
 
 ### Engine
@@ -139,24 +141,94 @@ name (`modem.rtty_shift`, `modem.PSKsweetspot`), and `engine.NAME` for the
 engine's own (port, bind, start-up audio source, mode, carrier). The
 `engine.` values are what the engine starts with: `mode.set`, `rx.set` and
 `audio.open` keep them up to date, and setting one with `settings.set`
-changes the file, not the running engine.
+changes the file, not the running engine. The exceptions are the transmit
+limits `engine.txMaxSeconds` and `engine.txTuneMaxSeconds`, which are read
+each time a transmission starts.
 
-### Rig and transmit: defined, not implemented
+### Rig
 
-These are part of version 1 so that clients can be written against them.
-Until session S2b they all answer `not_implemented`, and the engine sends
-nothing to the radio that could change its state.
-
-| Command | Fields | Will do |
+| Command | Fields | Does |
 |---|---|---|
-| `rig.set` | `frequencyHz`, `modulation` | Tune the radio, set its mode. |
-| `tx.unlock` | | Allow transmitting. The engine starts locked. Event `tx`. |
-| `tx.lock` | | Forbid transmitting; stops a transmission in progress. |
-| `tx.send` | `text` | Append to the transmit text queue. |
-| `tx.start` | | Key the radio and send the queue. Answers `tx_locked` if locked. |
-| `tx.stop` | | Finish the current character or frame, then unkey. |
-| `tx.abort` | | Unkey now and empty the queue. |
-| `tx.tune` | `on` (bool) | Carrier for tuning. Answers `tx_locked` if locked. |
+| `rig.set` | either or both of `frequencyHz` (10,000 to 25,000,000,000) and `modulation` (a name the radio knows, such as `DIGU`: letters, digits, `-` and `_`, 16 at most) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`. The reply says only that the request was sent; the change arrives as a `rig` event when the radio reports it. `no_radio` without a connected TCI server, `busy` while transmitting. |
+
+`rig.set` does not need the transmit lock opened: changing frequency does
+not key the radio.
+
+### Transmit
+
+| Command | Fields | Reply fields | Does |
+|---|---|---|---|
+| `tx.unlock` | | | Allows transmitting and makes this client the holder. `not_holder` if another client holds it. Event `tx`. |
+| `tx.lock` | | | Forbids transmitting. A transmission in progress is aborted. Any client may send it. Event `tx`. |
+| `tx.send` | `text` (1 to 16,000 bytes of UTF-8) | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
+| `tx.start` | `stopWhenEmpty` (bool, default true) | | Keys the radio and sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. |
+| `tx.stop` | `afterQueue` (bool, default false) | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. |
+| `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
+| `tx.tune` | `on` (bool) | | A steady carrier at the audio carrier frequency, for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
+| `tx.set` | `levelDb` (-60 to 0) | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
+
+`tx.send`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
+from the holder: `tx_locked` while the engine is locked, `not_holder` from
+any other client. `tx.start` and `tx.tune` also answer `no_radio` when no
+TCI server is connected and `busy` when a transmission or tune is already
+running.
+
+While the engine transmits it does not receive (the decoder is not fed),
+and `mode.set`, `rx.set` with `carrierHz` or `reverse`, `settings.set` of a
+`modem.` key, `audio.open` with a recording and `rig.set` answer `busy`.
+`audio.open` with a TCI source and `audio.close` are obeyed: they abort the
+transmission first.
+
+Transmitted text comes back, as the modem sends it, in `rx.text` events
+with `channel` `echo`.
+
+#### The lock
+
+- The engine **starts locked, every time**. The lock is not in the settings
+  file and no option opens it at start-up.
+- `tx.unlock` opens it for one client, the holder. Nothing is keyed by
+  unlocking.
+- It closes again on `tx.lock` from any client, when the holder's
+  connection ends for any reason, and when the engine stops. Closing it
+  aborts a transmission and empties the text queue.
+- While it is closed the engine's TCI client refuses to send the command
+  that keys the radio, whatever the rest of the engine asks of it.
+
+#### What stops a transmission
+
+Every transmission ends in an `tx` event with `state` `rx` and a `reason`:
+
+| `reason` | Why |
+|---|---|
+| `done` | The queue was sent (`stopWhenEmpty`), or the modem ended by itself. |
+| `stopped` | `tx.stop`, or `tx.tune` with `on: false`. |
+| `aborted` | `tx.abort`. |
+| `locked` | `tx.lock`. |
+| `client_gone` | The holder's connection ended. The engine unkeys, empties the queue and locks. |
+| `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Both are read when a transmission starts. |
+| `radio` | The TCI connection was lost or closed, the radio stopped asking for audio for 3 seconds, or it asked at a sample rate the transmission was not made for. |
+| `engine_exit` | The engine is stopping. |
+
+These limits are hard and no command lifts them:
+
+| What | Limit |
+|---|---|
+| Text waiting to be sent | 16,000 bytes |
+| One transmission | `engine.txMaxSeconds`, at most 1,800 s, counted both as audio produced and on the clock |
+| One tune | `engine.txTuneMaxSeconds`, at most 120 s |
+| Transmit audio waiting for the radio | about a quarter of a second in normal running, never more than 2 seconds |
+| Radio keyed with no audio being asked for | 3 seconds |
+
+The radio is unkeyed by the engine's TCI client, on its own thread, as soon
+as the lock closes, an abort is asked for, or its own clock says the
+transmission has run a few seconds past the limit; it does not wait for the
+modem. When the engine stops (also on SIGINT and SIGTERM) it unkeys before
+closing the connection. If the engine crashes, a handler sends the unkey
+command and closes the TCI connection before the process dies. If the
+engine is killed outright (SIGKILL, power loss) nothing in it can run: then
+only the TCI server's own handling of a lost client, and the radio's own
+transmit time-out, stop the transmitter. **Set the radio's transmit
+time-out.**
 
 ## Events
 
@@ -186,7 +258,7 @@ Every `rx.*` event also carries:
 | `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping` | Once a second while audio runs, measured on the source's own samples before gain. `clippedPct` is the share of samples at or beyond full scale; `clipping` is true above 0.1 %. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting` | Rig state as the radio reports it. |
-| `tx` | `locked`, `state` (`rx`, `tx`, `tune`) | Transmit state. Until S2b always `locked: true`, `state: "rx"`. |
+| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `tx`, `tune`), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first) | The lock, the holder or the transmit state changed. Not sent for every change of `queued`. |
 | `settings` | `key`, `value` | A setting changed. |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`) | A modem began receiving a picture (MFSK, THOR). Its rows follow as binary frames of type 3, for clients that asked for them. |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
@@ -205,7 +277,7 @@ The `state` event, and the reply to `state.get`, hold the latest of each:
  "audio": {"source":"tci","state":"running","detail":"192.168.16.1:50001","sampleRate":48000,"gainDb":0},
  "rig":   {"connected":true,"protocol":"ExpertSDR3,2.0","device":"SimpleHPSDR","frequencyHz":14070000,
            "modulation":"DIGU","sideband":"usb","filterLoHz":100,"filterHiHz":3000,"transmitting":false},
- "tx":    {"locked":true,"state":"rx"}}
+ "tx":    {"locked":true,"holder":null,"state":"rx","queued":0,"levelDb":-6}}
 ```
 
 Received text is not in the snapshot; ask for it with `rx.history`.
@@ -305,10 +377,9 @@ the full state on connect, and spectrum and scope chosen per client.
   client receives everything, as now. `hello`, `state` and replies are
   always sent. A monitor that wants text and no spectrum already gets that
   today by not asking for spectrum.
-- **Who may transmit** (the commands are session S2b's; the rule is fixed
-  here). The engine starts locked. `tx.unlock` unlocks it and makes the
+- **Who may transmit** (built; see "Transmit"). The engine starts locked. `tx.unlock` unlocks it and makes the
   client that sent it the holder. Only the holder's `tx.send`, `tx.start`,
-  `tx.stop` and `tx.tune` are obeyed; any other client gets the error
+  `tx.stop`, `tx.tune` and `tx.set` are obeyed; any other client gets the error
   `not_holder`. Any client may send `tx.abort` and `tx.lock`: stopping a
   transmission must never be refused. The holder gives the right up with
   `tx.lock`; if the holder's connection ends, the engine unkeys, empties
@@ -433,4 +504,21 @@ client                                   engine
   | <------------------------------------ {"event":"audio","state":"running",...}
   | <------------------------------------ {"event":"audio.level","peakDbfs":-9.1,...}
   | <------------------------------------ {"event":"rx.text","channel":"rx","text":"CQ CQ de "}
+```
+
+Sending text (the radio keys at `tx.start`):
+
+```
+  | {"cmd":"tx.unlock"} ---------------->
+  | <------------------------------------ {"event":"tx","locked":false,"holder":3,"state":"rx",...}
+  | {"cmd":"tx.send","text":"CQ CQ de KC2RGW k\n"} ->
+  | <------------------------------------ {"reply":"tx.send","ok":true,"queued":18}
+  | {"cmd":"tx.start"} ----------------->
+  | <------------------------------------ {"event":"tx","locked":false,"holder":3,"state":"tx",...}
+  | <------------------------------------ {"event":"rig","transmitting":true,...}
+  | <------------------------------------ {"event":"rx.text","channel":"echo","text":"CQ CQ de "}
+  | <------------------------------------ {"event":"tx","state":"rx","reason":"done",...}
+  | <------------------------------------ {"event":"rig","transmitting":false,...}
+  | {"cmd":"tx.lock"} ------------------>
+  | <------------------------------------ {"event":"tx","locked":true,"holder":null,"state":"rx",...}
 ```

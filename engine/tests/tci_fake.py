@@ -4,10 +4,21 @@
 # This file is part of fldigi. GPL-3.0-or-later.
 """A minimal TCI 2.x server on localhost, standard library only.
 
-It lets TCIdigi run with no radio and no sound card. TX audio that the
-client sends back for each TX_CHRONO is recorded in memory, and RX audio is
-streamed from a WAV file or silence. Nothing is played on the computer and
-nothing reaches a radio.
+It lets TCIdigi or simpledigi-engine run with no radio and no sound card.
+TX audio that the client sends back for each TX_CHRONO is recorded in
+memory, and RX audio is streamed from a WAV file or silence. Nothing is
+played on the computer and nothing reaches a radio.
+
+For the engine's transmit tests (engine/tests/e2e.py) it also:
+  - keeps a log of every PTT change with its time (ptt_log), and why;
+  - stops transmitting when the client that asked for it disconnects, as a
+    TCI server does, and logs that as "trx off (client gone)";
+  - can ask for transmit audio as fast as the client supplies it
+    (pace="asap": the next TX_CHRONO goes out when the answer to the last
+    one arrives), so a test of a slow mode does not take the mode's real
+    time. The audio itself is the same as in real time;
+  - can stop asking for audio while keyed (chrono_enabled = False), to act
+    as a radio that has stopped listening.
 
 Audio on the wire is 48 kHz float32 stereo, 2048 frames per block, one
 block every 42.67 ms in real time. TX_CHRONO asks for the same block size.
@@ -110,7 +121,7 @@ def upsample_bandlimited(samples, factor, taps_per_phase=48):
 
 
 class FakeTci:
-    def __init__(self, host="127.0.0.1", port=50701, rx_source=None, loop=False, log=None):
+    def __init__(self, host="127.0.0.1", port=50701, rx_source=None, loop=False, log=None, pace="realtime"):
         if host not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("the fake TCI server only listens on localhost")
         self.host, self.port = host, port
@@ -128,6 +139,12 @@ class FakeTci:
             "rx_filter_band": "0,100,3000"}
         self.quit = False
         self.connected = threading.Event()
+        self.pace = pace                # "realtime" or "asap" (transmit audio only)
+        self.chrono_enabled = True
+        self.chrono_sent = 0.0          # when the last TX_CHRONO went out
+        self.ptt_log = []               # (time.monotonic(), on, why)
+        self.commands = []              # every command name received, in order
+        self.send_lock = threading.Lock()
 
     # --- public ---------------------------------------------------------
 
@@ -172,7 +189,11 @@ class FakeTci:
                 with self.lock:
                     self.conn = None
                     self.audio_on = False
-                    self.tx_on = False
+                    was_on, self.tx_on = self.tx_on, False
+                    if was_on:   # a TCI server stops transmitting when the client that keyed it is gone
+                        self.ptt_log.append((time.monotonic(), False, "client gone"))
+                if was_on:
+                    self.log("trx off (client gone)")
                 self.connected.clear()
                 conn.close()
 
@@ -244,12 +265,13 @@ class FakeTci:
             pos += 4
         if not need(pos + n):
             return None
-        payload = bytearray(buf[pos:pos + n])
+        payload = bytes(buf[pos:pos + n])
         del buf[:pos + n]
-        if masked:
-            for i in range(n):
-                payload[i] ^= mask[i & 3]
-        return b0 & 0x0F, bytes(payload)
+        if masked and n:
+            # XOR as two big integers: a per-byte loop is too slow for audio frames
+            key = (bytes(mask) * (n // 4 + 1))[:n]
+            payload = (int.from_bytes(payload, "little") ^ int.from_bytes(key, "little")).to_bytes(n, "little")
+        return b0 & 0x0F, payload
 
     def _send(self, opcode, data):
         n = len(data)
@@ -264,7 +286,8 @@ class FakeTci:
         if conn is None:
             return
         try:
-            conn.sendall(hdr + data)
+            with self.send_lock:   # the pump thread and the reader thread both send
+                conn.sendall(hdr + data)
         except OSError:
             pass
 
@@ -282,12 +305,17 @@ class FakeTci:
             name, _, args = cmd.partition(":")
             name = name.lower()
             av = [a.strip() for a in args.split(",")] if args else []
+            self.commands.append(name)
             if name == "trx" and len(av) >= 2:
                 on = av[1].lower() == "true"
                 with self.lock:
-                    self.tx_on = on
+                    changed, self.tx_on = self.tx_on != on, on
+                    if changed:
+                        self.ptt_log.append((time.monotonic(), on, "command"))
                 self.log("trx %s" % ("on" if on else "off"))
                 replies.append("trx:%s,%s;" % (av[0], "true" if on else "false"))
+                if on and changed and self.pace == "asap":
+                    self._chrono()
             elif name in ("audio_start", "line_out_start"):
                 with self.lock:
                     self.audio_on = True
@@ -334,8 +362,16 @@ class FakeTci:
         mono = samples[0::chans]
         with self.lock:
             self.tx_frames += 1
-            if self.recording is not None:
+            tx = self.tx_on
+            if self.recording is not None and tx:
                 self.recording.extend(mono)
+        if tx and self.pace == "asap":
+            self._chrono()   # the answer arrived: ask for the next block at once
+
+    def _chrono(self):
+        if self.chrono_enabled:
+            self.chrono_sent = time.monotonic()
+            self._send(2, self._header(TX_CHRONO, BLOCK * 2))
 
     def _rx_block(self):
         out = array.array("f", bytes(4 * BLOCK * 2))
@@ -367,8 +403,8 @@ class FakeTci:
                 if sys.byteorder != "little":
                     block.byteswap()
                 self._send(2, self._header(RX_AUDIO, BLOCK * 2) + block.tobytes())
-            if live and tx:
-                self._send(2, self._header(TX_CHRONO, BLOCK * 2))
+            if live and tx and (self.pace != "asap" or time.monotonic() - self.chrono_sent > 0.5):
+                self._chrono()   # asap: only if the exchange has stopped for half a second
             delay = due - time.monotonic()
             if delay > 0:
                 time.sleep(delay)

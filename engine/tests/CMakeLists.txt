@@ -1,6 +1,8 @@
 # End-to-end tests of simpledigi-engine: the engine, the command-line client
-# and (for engine_tci) a fake TCI server, all on loopback. No radio, no sound
-# card. engine_tci plays a recording in real time, so it takes about 30 s.
+# and a fake TCI server, all on loopback. No radio, no sound card: the
+# transmit tests key nothing but engine/tests/tci_fake.py, which listens on
+# 127.0.0.1 only. engine_tci plays a recording in real time (about 30 s);
+# engine_tx and engine_tx_watchdog transmit in real time (about a minute each).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(e2e
@@ -18,3 +20,14 @@ add_test(NAME engine_wav COMMAND ${e2e} wav)
 add_test(NAME engine_tci COMMAND ${e2e} tci)
 add_test(NAME engine_image COMMAND ${e2e} image)
 set_tests_properties(engine_protocol engine_wav engine_tci engine_image PROPERTIES TIMEOUT 300)
+
+# Transmit (docs/PROTOCOL.md "Transmit", docs/INTERFACE.md section 4).
+add_test(NAME engine_tx COMMAND ${e2e} tx)
+add_test(NAME engine_tx_watchdog COMMAND ${e2e} watchdog)
+set_tests_properties(engine_tx engine_tx_watchdog PROPERTIES TIMEOUT 300)
+# Every mode transmits through the fake radio and is decoded from what the
+# radio received. Four parts, so that ctest -j can run them side by side.
+foreach(k 1 2 3 4)
+  add_test(NAME engine_tx_modes_${k} COMMAND ${e2e} --shard ${k}/4 txmodes)
+  set_tests_properties(engine_tx_modes_${k} PROPERTIES TIMEOUT 900)
+endforeach()

@@ -10,7 +10,8 @@ There are two halves to this document:
   it emits. This is the contract new modems are written against.
 - **The adapter**: how today's unmodified fldigi modems, which use globals
   and call UI functions, are made to look like that. The adapter is real
-  code now (`compat/hooksink.h`, `compat/shim.cxx`, `engine/host.cxx`). The
+  code now (`compat/hooksink.h`, `compat/shim.cxx`, `engine/host.cxx`,
+  and for transmit `engine/tx.h`). The
   interface as a C++ class a modem receives does not exist yet: it arrives
   with the first modernised modem (session S4a).
 
@@ -42,8 +43,8 @@ WebSocket (`docs/PROTOCOL.md`). A modem never sees a client.
 | **Settings** | Read-only view of named values: the modem's own (`rtty.shift`), the shared receive controls (squelch on, squelch level, AFC on, reverse) and station data (callsign, locator). The modem is told when a value it uses changes. | `progdefaults`, `progStatus` |
 | **Spectrum service** | Power per frequency bin of the audio this modem is decoding: `power(hz)`, `power_density(centre, bandwidth)`, `peak(bands)`, with its span and bin width as properties to read. Today that is 0 to 4000 Hz in 1 Hz bins, updated every 512 samples at 8 kHz (15.6 times a second); a modem must not assume those numbers. Also the audio carrier the host has set, the sideband (USB or LSB) and the radio's dial frequency in Hz (0 if unknown). | `wf->Pwr`, `powerDensity`, `powerDensityMaximum`, `Carrier`, `USB`, `Reverse`, `rfcarrier` |
 | **Event sink** | Where every result goes. One call per event; the call returns at once and never blocks. Section 2. | `put_rx_char`, `put_status`, `set_phase`, `viewaddchr`, ... |
-| **Transmit text source** | `next()` returns the next character to send, "nothing yet" or "end of transmission". The modem pulls; it never sees where text comes from. | `get_tx_char` |
-| **Transmit audio sink** | `write(samples, n)` at the modem's sample rate. May block until the radio wants more: that is what paces a transmission. | `TXscard->Write` |
+| **Transmit text source** | `next()` returns the next character to send, "nothing yet" or "end of transmission". The modem pulls; it never sees where text comes from. After "end of transmission" the answer is "nothing yet" for ever. | `get_tx_char` |
+| **Transmit audio sink** | `write(samples, n)` at the modem's sample rate. May block until the radio wants more: that is what paces a transmission. It always returns: when a transmission is aborted the sink throws the samples away and returns at once, so the modem runs to its end quickly and nothing more reaches the radio. | `TXscard->Write` |
 | **Audio clock** | The time (UTC, milliseconds) of the first sample of the block being handed over, and a count of gaps (audio lost between source and modem). Taken from the source's time stamps, not from when the decoder runs. A slot-based protocol needs it to find the slot edges and to fill in `timeMs` and `dtS`. A recording gets a time line that starts when it is opened, also when played faster than real time. | nothing: fldigi's modems do not ask what time it is |
 
 A modem is one **decoder**: one signal, one mode, one place in the
@@ -71,6 +72,10 @@ What the host promises a modem:
   of seconds the mode asks for (`flush_s` in the mode registry) so long
   interleavers can print their last text.
 - A NUL character in text is dropped (Throb sends one for an idle symbol).
+- A modem transmits only when the host calls `tx_init()` and then
+  `tx_process()`; it cannot start a transmission, key the radio or decide
+  how long one may last. `tx_process()` returning a negative number means
+  "I have sent my ending".
 
 ## 2. Events
 
@@ -83,7 +88,7 @@ whether any is connected.
 
 | Event | Fields | Meaning |
 |---|---|---|
-| `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. The host numbers the characters of each channel (section 4, "Decoded text as structured data"). `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
+| `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. The host numbers the characters of each channel (section 5, "Decoded text as structured data"). `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
 | `message` | `timeMs` (UTC start of the frame or slot, Unix ms), `freqHz` (audio frequency), `snrDb`, `dtS` (time offset from the slot edge, seconds), `text`, `fields` (protocol's own key and value pairs, such as `call`, `grid`, `crcOk`) | One whole decoded frame. For protocols that decode a time slot at once (FT8, FT4, JS8, WSPR) and for packet-like ones (a NAVTEX bulletin, an AX.25 frame). A slot with 30 decodes is 30 `message` events. |
 | `status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
 | `metric` | `value` (0 to 100), `squelchOpen` | Signal quality as the modem measures it: what the squelch compares with its level. |
@@ -124,28 +129,30 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `set_phase(phase, quality, highlight)` | `scope`, kind `phase` |
 | `set_scope(data, n)`, `set_video(data, n)`, `set_zdata(data, n)` | `scope`, kind `trace`, `video`, `xy` |
 | `viewaddchr(ch, freq, c)`, `viewclearchannel(ch)` | `channel-text`, `channel-clear` |
-| `get_tx_char()` | transmit text source (S2b). The rule for every source: the text, then "end of transmission" once, then "nothing waiting" for ever. A source that keeps answering "end" makes NAVTEX build a string without end. |
+| `get_tx_char()` | transmit text source (`Host::Impl::tx_char`). The rule for every source: the text, then "end of transmission" once, then "nothing waiting" for ever. A source that keeps answering "end" makes NAVTEX build a string without end. |
 | `put_image_start`, `put_image_row`, `put_image_end` (MFSK, THOR pictures) | `image-row` with its start and end |
 | `put_cwRcvWPM(wpm)` | a `status`-like event of its own (`rx.cwSpeed` on the wire) |
 | `notify_rsid`, `notify_rsid_eot`, `init_modem`, `init_modem_squelch` (RSID heard; fldigi would switch mode) | `message` (`rx.rsid` on the wire). The host reports; it does not switch. |
 | `note_sigid` | `message` (`rx.sigid` on the wire) |
-| `TXscard->Write()` | transmit audio sink (S2b) |
+| `TXscard->Write()`, `Write_stereo()` | transmit audio sink (`HookSink::tx_audio`, then `Host::Impl::tx_audio`) |
 | `wf->...` | spectrum service (the shim's `waterfall` class is the service) |
 | `debug::log()` | engine log |
-| `start_tx()` | a request from the modem to the host to start transmitting (S2b; ignored now) |
+| `start_tx()` | dropped: NAVTEX asks fldigi's UI to switch to transmit when it has queued a message. In the engine only a client starts a transmission. |
 | `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |
 | `put_MODEstatus("text", ...)` (Olivia, Contestia) | `status`, slot `mode` |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
 | `QsoHelper` (NAVTEX, SYNOP log records), KML output | dropped for now; later a `message` event with fields |
-| `pskmail_notify_s2n`, `start_deadman`, `stop_deadman`, `MilliSleep`, FSK keying outputs, `Cserial` | host business; no-ops until transmit (S2b) |
+| `start_deadman`, `stop_deadman` | dropped: fldigi's own transmit time-out. The host has its own (section 4), which a modem cannot switch off. |
+| `MilliSleep` | no-op: modems use it to wait for hardware; the audio sink does the pacing |
+| `pskmail_notify_s2n`, FSK and CW keying outputs, `Cserial` | no-ops: the engine keys nothing but TCI |
 
 **Hooks that do not reach the engine yet** (the shim has them; they do
 nothing or only count):
 
-- Transmit, for S2b: `start_tx`, `start_deadman`, `stop_deadman`,
-  `MilliSleep`, `TXscard->Write`, and every keying output (`Cserial`, the
-  FLRIG, nanoIO, Navigator, WinKeyer, and the KY, ICOM and Yaesu CW keyers,
-  `set_CWwpm`).
+- Hardware keying: every keying output (`Cserial`, the FLRIG, nanoIO,
+  Navigator, WinKeyer, and the KY, ICOM and Yaesu CW keyers, `set_CWwpm`).
+  The engine transmits audio over TCI and nothing else; RTTY and CW go out
+  as audio tones.
 - Records for a log: `QsoHelper` (NAVTEX bulletins, SYNOP weather reports),
   `note_qrg` (the frequency before an RSID switch).
 - PSKmail and KISS: `pskmail_notify_s2n`, `pskmail_notify_rsid`,
@@ -187,8 +194,7 @@ waits); events waiting for the network thread (20,000, then spectrum,
 scope and picture rows are dropped; 200,000, then everything); data waiting
 for one client (1 MB, then bulk frames are skipped; 8 MB, then the client
 is dropped); 32 clients. The shim collects no text, RSIDs, SigID marks or
-pictures while an engine is listening. Transmit will need the same: a hard
-limit on the length of a transmission and on queued text (S2b).
+pictures while an engine is listening. Transmit has its own (section 4).
 
 **Limits of the adapter**, all because of the globals:
 
@@ -204,7 +210,103 @@ limit on the length of a transmission and on queued text (S2b).
 - While an engine is listening, the shim does not collect text in its own
   buffers (`poc::rx_text`), which would grow for as long as it ran.
 
-## 4. Room for what comes later
+## 4. Transmit
+
+Built in session S2b (2026-12-01). The pieces are `engine/tx.h` (the state
+every thread shares), the transmit part of `engine/host.cxx` (runs the
+modem) and of `engine/tci.cxx` (keys the radio and feeds it audio). What a
+client sees is in `docs/PROTOCOL.md` under "Transmit".
+
+```
+ client --tx.send--> text queue --tx_char()--> modem.tx_process()
+                     (16,000 bytes)                   |  modem thread
+                                                      v
+                              tx_audio(): resample to the radio's rate
+                                                      |
+                                                      v
+                                   audio ring (blocks above 0.25 s,
+                                               never over 2 s)
+                                                      |  TCI thread
+ radio --TX_CHRONO "give me N samples"-->  take N, pad with zeros --TX_AUDIO--> radio
+```
+
+**Who does what.** The network thread checks the lock and the holder and
+turns commands into requests in `TxControl`. The modem thread runs the
+transmission: between two blocks of receive audio it looks for a request,
+and while transmitting each turn of its loop is one `tx_process()` call, so
+commands are still handled between calls. The TCI thread is the only one
+that talks to the radio: it sends the key and unkey commands and answers
+each of the radio's requests for audio from the ring.
+
+**One transmission.**
+
+1. `tx.start`: the host checks lock, radio and state, sets the state to
+   `tx`, calls `tx_init()` and starts calling `tx_process()`.
+2. The TCI thread sees the state and sends `trx:R,true,tci;` (transmit, with
+   audio from this connection and not the microphone). The radio starts
+   sending `TX_CHRONO` frames; each is answered with one `TX_AUDIO` frame of
+   exactly the length asked for.
+3. The modem's audio passes `tx_audio()`, which resamples it and puts it in
+   the ring, waiting while the ring holds more than a quarter of a second.
+   That wait is what paces the modem to the radio.
+4. The text source hands out the queue. When it is empty and the
+   transmission is to end (`stopWhenEmpty`, or `tx.stop`), it answers "end
+   of transmission" once. The modem sends its ending and `tx_process()`
+   returns a negative number.
+5. The host waits until the radio has taken everything in the ring, then
+   sets the state to `rx`; the TCI thread sends `trx:R,false;`. The host
+   calls `rx_init()` and receiving goes on. Receive audio that arrived
+   during the transmission is thrown away.
+
+Tune is the same with a sine wave from the host in place of the modem.
+
+**Stopping at once.** `TxControl::abort` is an atomic flag any thread may
+set. The TCI thread unkeys on its next turn (at most 20 ms later) and stops
+sending audio. `tx_audio()` stops waiting and throws samples away, so the
+modem thread is free within one `tx_process()` call. Nothing waits for
+anything else.
+
+**The lock** is `TxControl::locked`, true when the engine starts and not
+stored anywhere. The TCI thread looks at it itself before every key
+command, and unkeys when it closes: a mistake elsewhere in the engine
+cannot key a locked engine.
+
+**What cannot grow or run on** (each of these is enforced where the data
+is, not by trusting the caller):
+
+| What | Limit | Where |
+|---|---|---|
+| Queued text | 16,000 bytes | `TxControl::add_text` |
+| Audio produced in one transmission | the time limit, as a count of samples | `Host::Impl::tx_audio` |
+| Time keyed, on the clock | the time limit; then 5 s more before the TCI thread unkeys by itself | host loop; `TciClient` |
+| Calls for text after the end | 100,000, then the transmission is aborted | `Host::Impl::tx_char` |
+| The audio ring | 2 s (the writer waits at 0.25 s; over 2 s is dropped) | `TxControl::put_audio` |
+| One write from a modem | cut into pieces of 512 samples, each waiting for room | `Host::Impl::tx_audio` |
+| One audio frame to the radio | 65,536 samples | `TciClient` |
+| Waiting for the radio to take audio | 3 s without any being taken, then abort | `Host::Impl::tx_audio`, drain |
+| Commands waiting for the TCI thread | 16 | `TciClient::request` |
+
+The time limit is `engine.txMaxSeconds` (default 300), cut to 1,800 at
+most; for tune `engine.txTuneMaxSeconds` (default 30), 120 at most.
+
+**When things go wrong.** The holder's connection ends: the network thread
+aborts and locks. The TCI connection ends: the TCI thread aborts (the radio
+is no longer ours to unkey; a TCI server drops transmit when the client
+that asked for it goes). The engine is told to stop: abort, then the TCI
+thread unkeys before it closes the connection. The engine crashes: a signal
+handler (`engine/main.cxx`) writes a ready-made unkey frame to the TCI
+socket and shuts the socket down, using only calls that are safe in a
+signal handler, then lets the crash proceed. The engine is killed with
+SIGKILL or the machine loses power: nothing can run; the radio's own
+transmit time-out is the last line.
+
+**Not built.** Transmit to a sound card (there is no sound card output
+yet); the keying outputs; sending pictures (the modems can, `modem_decode`
+does; the protocol has no command for it yet); RSID, CW ID and video ID on
+transmit follow the modem settings (`modem.TransmitRSid` and the others,
+all off by default) and count against the time limit like any audio.
+
+## 5. Room for what comes later
 
 Five things the engine is meant to do later. None is built; this section
 says where each fits, so that building it changes the host and not the
@@ -281,7 +383,7 @@ of which changes an existing event:
   since it started. A slot-based protocol puts the same facts in the
   `fields` of its `message` events.
 
-## 5. What changes when a modem is modernised
+## 6. What changes when a modem is modernised
 
 Per modem, in milestone 4, checked by the corpus at each step:
 

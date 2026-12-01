@@ -301,11 +301,11 @@ class fax_implementation {
 	int m_tx_phasing_lin;  // Nb of phasing lines sent when transmitting an image.
 	int m_start_duration;  // Number of seconds for sending ATP start.
 	int m_stop_duration;   // Number of seconds for sending APT stop.
-	int m_img_tx_cols;     // Number of columns when transmitting.
-	int m_img_tx_rows;     // Number of rows when transmitting.
+	int m_img_tx_cols = 0; // Number of columns when transmitting. (SimpleDigi: initialised)
+	int m_img_tx_rows = 0; // Number of rows when transmitting.
 	int m_carrier;         // Normalised fax carrier frequency. Should be identical to modem::get_freq().
 	int m_fax_pix_num;     // Index of current pixel in received image.
-	const unsigned char * m_xmt_pic_buf ; // Bytes to send. Number of pixels by three.
+	const unsigned char * m_xmt_pic_buf = 0 ; // Bytes to send. Number of pixels by three.
 	bool m_manual_mode ;   // Tells whether everything is read, or apt+phasing detection.
 
 	/// The number of samples sent for one line. The LPM is given by the GUI. Typically 5512.
@@ -436,6 +436,10 @@ public:
 		int img_h);
 	bool trx_do_next(void);
 	void tx_apt_stop(void);
+	// SimpleDigi: a picture is set and may be sent; tx_clear() forgets it
+	// after each transmission, so the next needs a picture of its own.
+	bool tx_ready(void) const { return m_xmt_pic_buf && m_img_tx_cols > 0 && m_img_tx_rows > 0; }
+	void tx_clear(void) { m_xmt_pic_buf = 0; m_img_tx_cols = m_img_tx_rows = 0; }
 
 	double carrier(void) const {
 		return m_carrier ;
@@ -2103,7 +2107,10 @@ bool fax_implementation::trx_do_next(void)
 							tmp_row, m_img_tx_rows,
 							curr_sample_idx, smpl_per_lin,
 							ratio_img_to_fax, nb_samples_to_send);
-					exit(EXIT_FAILURE);
+					// SimpleDigi: fldigi called exit() here; end the picture instead
+					m_tx_state = TXAPTSTOP;
+					curr_sample_idx = 0;
+					continue;
 				}
 /*
 				if ((curr_sample_idx % smpl_per_lin) == 0) {
@@ -2339,8 +2346,9 @@ static double current_time(void)
 // Do not know if CLOCK_MONOTONIC or CLOCK_REALTIME is appropriate. DJV
 
 	if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
-                LOG_PERROR("clock_gettime");
-                abort();
+                // SimpleDigi: fldigi called abort(); the time is only used to
+                // notice lost samples, so carry on with a coarser clock
+                return (double)time(0);
         }
 	curtime = ts.tv_nsec*1e-09 + (double)ts.tv_sec;
 	return curtime;
@@ -2450,7 +2458,16 @@ int wefax::tx_process()
 {
 	modem::tx_process();
 
+	// SimpleDigi: with no picture set, fldigi's loop reached exit() part way
+	// through the APT tones; send nothing and end the transmission at once
+	if (!m_impl->tx_ready()) {
+		LOG_ERROR("%s", "no picture to send");
+		transmit_lock_release("no picture to send");
+		return -1;
+	}
+
 	bool tx_was_completed = m_impl->trx_do_next();
+	m_impl->tx_clear();
 	std::string status ;
 	if (!tx_was_completed) {
 		status = _("Transmission cancelled");

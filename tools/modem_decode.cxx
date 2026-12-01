@@ -230,8 +230,13 @@ static void feed(double *buf, int n)
 	d.src_ratio = resample_ratio;
 	if (src_process(resampler, &d) != 0) { fprintf(stderr, "resampler error\n"); exit(1); }
 	for (long i = 0; i < d.output_frames_gen; i++) dbl[i] = out[i];
-	rsid_feed(dbl, d.output_frames_gen);
-	active_modem->rx_process(dbl, d.output_frames_gen);
+	// at most 512 samples a call, as fldigi's receive loop (SCBLOCKSIZE);
+	// WEFAX ignores longer blocks
+	for (long i = 0; i < d.output_frames_gen; i += 512) {
+		int k = (int)std::min<long>(512, d.output_frames_gen - i);
+		rsid_feed(dbl + i, k);
+		active_modem->rx_process(dbl + i, k);
+	}
 	wf->sig_data(buf, n);
 }
 

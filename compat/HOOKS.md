@@ -29,6 +29,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Hell | 3 (+1 stub header) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx` |
 | FSQ | 9 + message | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`) |
 | IFKP | 3 | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); uses FSQ's heard list and `message`; `ifkp-pic.cxx` replaced; `re.h` now comes with the `fl_digi.h` stand-in, as in fldigi |
+| WEFAX | 2 + image rows | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins |
 
 ## Changes to copied fldigi source
 
@@ -43,6 +44,8 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
 | `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; heard/audit log files only when the host sets `TempDir`; received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
 | `modems/ifkp/ifkp.cxx` | the avatar picker (FLTK picture with a file dialog: `load_default_ifkp_image`, `select_ifkp_avatar`, `init_def_ifkp_avatar`) removed; `m_ifkp_send_avatar` uses the `<AvatarDir><call>.png` name it builds (fldigi built it and then loaded the bare call sign), and sends Tux when there is no file (fldigi sent nothing); heard/audit log files only when the host sets `TempDir` | the picker is UI; the file name was a bug; logs as FSQ |
+| `modems/wefax/wefax.cxx` (`wefax::qso_rec_save`) | the record of a received fax is a `wefax.log` message event instead of a logbook entry and an ADIF file write | the engine has no logbook |
+| `modems/wefax/wefax-pic.h` | `<FL/...>` includes replaced by the widget stand-ins (`fltk_stub.h`, `Fl_Light_Button`) | no FLTK here |
 
 Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
 `modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
@@ -572,6 +575,45 @@ sends and receives text with "de K1ABC" (text and heard event), a 160x120
 colour picture and a 59x74 avatar. Both pictures land in place.
 
 Settings read: `progStatus.ifkp_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.ifkp_audit_log`, `progdefaults.ifkp_avatar_image_file`, `progdefaults.ifkp_baud`, `progdefaults.ifkp_enable_audit_log`, `progdefaults.ifkp_enable_heard_log`, `progdefaults.ifkp_freqlock`, `progdefaults.ifkp_heard_log`, `progdefaults.ifkp_lowercase`, `progdefaults.ifkp_xmtfilter`, `progdefaults.myCall`, `progdefaults.operCall`
+
+## WEFAX (IOC 576, IOC 288)
+
+`wefax.cxx` (one change, see the changes table), `wefax.h` and `wefax-pic.h`
+(includes changed) are copied. fldigi's `wefax-pic.cxx` (1,455 lines, the 17
+FLTK includes: receive and send windows) and `wefax_map.cxx` (the picture
+widget, PNG writing with zlib/libpng) are not; `wefax.cxx` reaches them only
+through the static class `wefax_pic`, which a new headless `wefax-pic.cxx`
+implements. The split took hours, not days: the DSP never touched a widget.
+
+Receive: each fax line leaves as a grey image row,
+`image_start_kind(IMAGE_FAX, width, 0)` then `image_row_grey(line, width,
+pixels)`; width is the fax width (1809 pixels at IOC 576, 904 at IOC 288),
+height 0 because a fax's length is known only at its end. The APT stop ends
+the picture (`image_end`) and is a `wefax.image` message (text: fldigi's PNG
+comment block, LPM, carrier, correlation figures; fields `name`, the file name
+fldigi would have saved it under, and `rows`). `wefax.log` carries the log
+record fldigi would have written (`WEFAX_AdifLog`, default off). Left out,
+all display work: horizontal centring, slant correction, noise removal,
+binary threshold, PNG files.
+
+Send: `send_picture()` (`modem_decode tx WEFAX576 F out.wav -image pic.ppm`)
+and `wefax_pic::send_image(file)` (fldigi's XML-RPC path) load a binary
+PPM/PGM and send it in grey at 120 lines a minute, stretched to the fax width.
+
+`wefax::rx_process` ignores any block longer than 512 samples, as fldigi's
+receive loop never gives one; `modem_decode` now feeds every modem at most 512
+samples a call (it gave the resampled 11025 Hz modems about 705; DominoEX
+scores are unchanged). The engine host must keep the same rule.
+
+New hooks: `activate_wefax_image_item`; `wefax_fax_row_store` (modem_decode's
+growing picture, at most 4000 lines). Stand-in: `cQsoRec` (keeps its fields).
+
+Testing: the corpus has no WEFAX. `tests/proto_check.py wefax_picture`
+(ctest `wefax_loop`) sends a 400x120 card as a grey IOC 576 fax and checks
+the received 1809-pixel lines against it (mean difference 7.4 per pixel; the
+picture starts 5 lines in, after phasing) and that the APT stop ended it.
+
+Settings read: `progStatus.afconoff`, `progdefaults.WEFAX_AdifLog`, `progdefaults.WEFAX_Center`, `progdefaults.WEFAX_MaxRows`, `progdefaults.WEFAX_Shift`, `progdefaults.wefax_correlation`, `progdefaults.wefax_correlation_rows`, `progdefaults.wefax_filter`, `progdefaults.wefax_lpm_288`, `progdefaults.wefax_lpm_576`
 
 ## Packet (pkt.cxx): not brought in
 

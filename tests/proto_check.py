@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""proto_check.py -- FSQ and IFKP: their own protocols, through modem_decode.
+"""proto_check.py -- FSQ, IFKP and WEFAX: protocols and pictures, through modem_decode.
 
     proto_check.py --decoder build/modem_decode --workdir DIR [CHECK...]
 
@@ -20,6 +20,8 @@ only tests of that logic. Checks (default: all):
   ifkp_text      plain IFKP text arrives, and "de CALL" puts CALL on the heard list
   ifkp_picture   a 160x120 colour picture arrives in place
   ifkp_avatar    a 59x74 picture goes out as the station's avatar and arrives
+  wefax_picture  a grey fax (IOC 576, 120 lines a minute) arrives line by line
+                 and ends with the APT stop (the corpus has no WEFAX)
 
 Exit status 0 when every check passes.
 """
@@ -168,7 +170,44 @@ def ifkp_avatar(a):
                    limit=10.0, max_shift=200)
 
 
-CHECKS = {"fsq_text": fsq_text, "fsq_directed": fsq_directed,
+def read_png_or_ppm_grey(path):
+    w, h, rgb = read_ppm(path)
+    return w, h, rgb[0::3]
+
+
+def wefax_picture(a):
+    """a 400x120 card sent as a grey fax (the red channel, as fldigi sends grey)
+    at IOC 576 / 120 lpm; the received fax is 1809 pixels wide. Each received
+    line is compared with the sent line stretched to that width, at the best
+    vertical offset (phasing and APT lines come before the picture)."""
+    w, h = 400, 120
+    cardp = os.path.join(a.workdir, "wefax_card.ppm")
+    with open(cardp, "wb") as f:
+        f.write(b"P6\n%d %d\n255\n" % (w, h) + card(w, h))
+    wav = os.path.join(a.workdir, "wefax.wav")
+    rx = os.path.join(a.workdir, "wefax_rx.ppm")
+    run(a.decoder, ["tx", "WEFAX576", "1900", wav, "-image", cardp] + TX_CAP)
+    out, err, msgs = run(a.decoder, ["rx", "WEFAX576", "1900", wav, "-image", rx])
+    if not has(msgs, "wefax.image", "rows="):
+        return False, "no end of fax (wefax.image): " + err.strip()[-200:]
+    gw, gh, got = read_png_or_ppm_grey(rx)
+    if gw != 1809 or gh < h:
+        return False, "fax %dx%d" % (gw, gh)
+    sent = card(w, h)[0::3]
+    best = None
+    for off in range(0, gh - h + 1):
+        tot = cnt = 0
+        for y in range(0, h, 3):
+            for x in range(0, gw, 9):
+                sx = min(w - 1, x * w // gw)
+                tot += abs(sent[y * w + sx] - got[(y + off) * gw + x]); cnt += 1
+        d = tot / cnt
+        if best is None or d < best[0]:
+            best = (d, off)
+    return best[0] < 20.0, "fax %dx%d; mean difference %.1f per pixel, picture from line %d" % (gw, gh, best[0], best[1])
+
+
+CHECKS = {"wefax_picture": wefax_picture, "fsq_text": fsq_text, "fsq_directed": fsq_directed,
           "fsq_message": fsq_message, "fsq_picture": fsq_picture,
           "ifkp_text": ifkp_text, "ifkp_picture": ifkp_picture, "ifkp_avatar": ifkp_avatar}
 

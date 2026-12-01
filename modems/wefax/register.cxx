@@ -1,0 +1,14 @@
+// Modes the wefax modem runs, added to the mode registry (modems/base/registry.h).
+// Names and log names from fldigi's mode_info table (globals.cxx); bandwidth
+// is what the modem reports (get_bandwidth() after init()) at its default settings.
+#include "registry.h"
+#include "wefax.h"
+
+static modem *make(trx_mode m) { return new wefax(m); }
+
+static const simpledigi::mode_entry modes[] = {
+//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, factory
+	{ MODE_WEFAX_576, "WEFAX576", "WEFAX-IOC576", "WEFAXIOC576", "FAX", "", "FX576", 800, make },
+	{ MODE_WEFAX_288, "WEFAX288", "WEFAX-IOC288", "WEFAXIOC288", "FAX", "", "FX288", 800, make },
+};
+SIMPLEDIGI_REGISTER_MODES(modes);

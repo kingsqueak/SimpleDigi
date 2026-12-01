@@ -49,7 +49,11 @@ add_test(NAME proto_ifkp
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/proto_check.py
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/proto_ifkp
   ifkp_text ifkp_picture ifkp_avatar)
-set_tests_properties(proto_fsq proto_ifkp PROPERTIES TIMEOUT 300)
+add_test(NAME wefax_loop
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/proto_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/wefax_loop
+  wefax_picture)
+set_tests_properties(proto_fsq proto_ifkp wefax_loop PROPERTIES TIMEOUT 300)
 
 # RSID: the corpus has none, so send each mode's RSID with modem_decode tx -rsid
 # and check the detector (running beside another modem) names it, clean and at 0 dB.

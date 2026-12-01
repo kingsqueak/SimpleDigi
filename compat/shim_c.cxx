@@ -24,7 +24,7 @@ namespace poc {
 	size_t max_hell_columns = 200000;   // about 3 hours of Feld Hell, 20 minutes of Hell X9
 	std::vector<proto_msg> proto_msgs;
 	int calls_c[N_HOOKS_C];
-	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "display_fsq_rx_text", "display_fsq_mon_text", "fsq queue line", "enableSELCAL", "activate_ifkp_image_item" };
+	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "display_fsq_rx_text", "display_fsq_mon_text", "fsq queue line", "enableSELCAL", "activate_ifkp_image_item", "activate_wefax_image_item" };
 }
 using namespace poc;
 #define HOOK_C(n) calls_c[n]++
@@ -153,3 +153,22 @@ static PocWidget w_btnOffsetOn;
 PocWidget *btnOffsetOn = &w_btnOffsetOn;
 static PocOffset w_ctrl_freq_offset;
 PocOffset *ctrl_freq_offset = &w_ctrl_freq_offset;
+
+// ---- WEFAX -----------------------------------------------------------------------
+void activate_wefax_image_item(bool) { HOOK_C(8); }   // the picture menu items
+
+// modem_decode only (no engine): a received fax grows the last picture one
+// line at a time; at most max_fax_rows lines are kept.
+static const int max_fax_rows = 4000;   // a typical fax has about 1300
+void wefax_fax_row_store(int row, int width, const unsigned char *grey)
+{
+	image_rx &im = image;
+	if (im.width != width || row >= max_fax_rows) return;
+	if (row >= im.height) {
+		im.height = row + 1;
+		im.rgb.resize((size_t)im.width * im.height * 3, 255);
+	}
+	unsigned char *p = &im.rgb[(size_t)row * width * 3];
+	for (int i = 0; i < width; i++) p[3 * i] = p[3 * i + 1] = p[3 * i + 2] = grey[i];
+	im.rows++;
+}

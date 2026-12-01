@@ -99,4 +99,9 @@ extern const char *zdate(void);   // UTC "YYYYMMDD"
 extern const char *ztime(void);   // UTC "HHMMSS"
 extern const char *zshowtime(void);   // UTC "HHMM"
 extern void activate_ifkp_image_item(bool b);   // IFKP: the "send picture" menu item
+// A message from a modem's own protocol or bookkeeping (FSQ, IFKP, WEFAX):
+// kind, text, then key/value pairs (compat/shim_c.cxx, HookSink::message).
+#include <vector>
+void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields);
+extern void activate_wefax_image_item(bool b);   // WEFAX: the picture menu items
 #endif

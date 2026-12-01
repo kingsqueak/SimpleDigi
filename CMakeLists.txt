@@ -70,6 +70,9 @@ add_library(simpledigi_modems OBJECT
   modems/ifkp/ifkp.cxx
   modems/ifkp/register.cxx
   modems/ifkp/tux.cxx
+  modems/wefax/register.cxx
+  modems/wefax/wefax.cxx
+  modems/wefax/wefax-pic.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfsk.cxx
   modems/mfsk/register.cxx
@@ -138,6 +141,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/feld
   modems/fsq
   modems/ifkp
+  modems/wefax
   modems/mfsk
   modems/mt63
   modems/navtex

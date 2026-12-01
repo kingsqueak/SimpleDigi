@@ -19,17 +19,26 @@ pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
 pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
 
 # compat/config.h.in -> <build>/generated/config.h
-include(CheckCXXSymbolExists)
+include(CheckCXXSourceCompiles)
 include(CheckIncludeFileCXX)
 set(CMAKE_REQUIRED_LIBRARIES Threads::Threads)
-check_cxx_symbol_exists(clock_gettime "time.h"      HAVE_CLOCK_GETTIME)
-check_cxx_symbol_exists(sem_timedwait "semaphore.h" HAVE_SEM_TIMEDWAIT)
-check_cxx_symbol_exists(gmtime_r      "time.h"      HAVE_GMTIME_R)
-check_cxx_symbol_exists(strnlen       "string.h"    HAVE_STRNLEN)
-check_cxx_symbol_exists(strcasestr    "string.h"    HAVE_STRCASESTR)
-check_cxx_symbol_exists(strlcpy       "string.h"    HAVE_STRLCPY)
-check_cxx_symbol_exists(setenv        "stdlib.h"    HAVE_SETENV)
-check_cxx_symbol_exists(unsetenv      "stdlib.h"    HAVE_UNSETENV)
+# Compile a real call, not check_cxx_symbol_exists: that takes the function's
+# address, which fails for functions glibc overloads in C++ (strcasestr).
+function(simpledigi_check_call var header call)
+  check_cxx_source_compiles("#include <${header}>
+int main() { ${call}; return 0; }" ${var})
+endfunction()
+simpledigi_check_call(HAVE_CLOCK_GETTIME "time.h"
+  "struct timespec t; clock_gettime(CLOCK_REALTIME, &t)")
+simpledigi_check_call(HAVE_SEM_TIMEDWAIT "semaphore.h"
+  "sem_t s; struct timespec t = {0, 0}; sem_timedwait(&s, &t)")
+simpledigi_check_call(HAVE_GMTIME_R "time.h"
+  "time_t t = 0; struct tm r; gmtime_r(&t, &r)")
+simpledigi_check_call(HAVE_STRNLEN "string.h" "strnlen(\"a\", 4)")
+simpledigi_check_call(HAVE_STRCASESTR "string.h" "strcasestr(\"ab\", \"B\")")
+simpledigi_check_call(HAVE_STRLCPY "string.h" "char b[4]; strlcpy(b, \"a\", 4)")
+simpledigi_check_call(HAVE_SETENV "stdlib.h" "setenv(\"A\", \"b\", 1)")
+simpledigi_check_call(HAVE_UNSETENV "stdlib.h" "unsetenv(\"A\")")
 check_include_file_cxx(sys/time.h HAVE_SYS_TIME_H)
 check_include_file_cxx(termios.h  HAVE_TERMIOS_H)
 unset(CMAKE_REQUIRED_LIBRARIES)

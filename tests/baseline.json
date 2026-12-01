@@ -3,14 +3,14 @@
  "known_poor": {
   "SCAMPOOK": "decodes nothing, and so does the modem decoding its own transmission (modem_decode tx, then rx); the SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists.",
   "SCFSKFST": "decodes nothing, and so does the modem decoding its own transmission; the other SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists.",
-  "MFSK64L": "long interleaver: the clip ends with most of the text still in the deinterleaver; 6 s of silence after it (registry flush_s) brings some out, with errors. The preamble decodes as noise characters (tnetR...), as in fldigi.",
-  "MFSK128L": "long interleaver: the clip ends with most of the text still in the deinterleaver; 6 s of silence after it (registry flush_s) brings some out, with errors. The preamble decodes as noise characters (tnetR...), as in fldigi.",
-  "OLIVIA-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
-  "OLIVIA-8/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
-  "OLIVIA-64/1K": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
-  "OLIVIA-4/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
-  "Cont-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx).",
-  "THOR4": "slow mode (about 1.4 characters a second): the 20 s clip holds little text, and the start is lost to acquisition; it decodes its own transmission."
+  "MFSK64L": "long interleaver: the clip ends with most of the text still in the deinterleaver; 6 s of silence after it (registry flush_s) brings some out, with errors. The preamble decodes as noise characters (tnetR...), as in fldigi. TCIdigi's baseline is poor too (run4 72/75/70/67 correct characters, 45-52 %), so it is no pass/fail reference here.",
+  "MFSK128L": "long interleaver: the clip ends with most of the text still in the deinterleaver; 6 s of silence after it (registry flush_s) brings some out, with errors. The preamble decodes as noise characters (tnetR...), as in fldigi. TCIdigi's baseline is poor too (run4 130-262 correct characters, 31-50 %), so it is no pass/fail reference here.",
+  "OLIVIA-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 0 at every level), so it is no pass/fail reference here.",
+  "OLIVIA-8/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 0 at every level), so it is no pass/fail reference here.",
+  "OLIVIA-64/1K": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 0/0/11/11), so it is no pass/fail reference here.",
+  "OLIVIA-4/125": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 15/0/11/15), so it is no pass/fail reference here.",
+  "Cont-64/500": "slow mode: the 20 s clip holds only one or two FEC blocks after the tone preamble and sync, so little or nothing prints; the modem decodes its own transmission (modem_decode tx, then rx). TCIdigi's baseline is poor too (run4 0 at every level), so it is no pass/fail reference here.",
+  "THOR4": "slow mode (about 1.4 characters a second): the 20 s clip holds little text, and the start is lost to acquisition; it decodes its own transmission. TCIdigi's baseline is poor too (run4 9 at every level), so it is no pass/fail reference here."
  },
  "scores": {
   "BPSK31": {

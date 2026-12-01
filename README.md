@@ -146,7 +146,13 @@ garbage, so the comparison runs with it off and counts correct characters.
 Result (2026-12-01): Group B (MFSK, Olivia, Contestia, THOR, CW), 256 clip and
 noise-level pairs: SimpleDigi 38,529 correct characters, TCIdigi 25,178; one
 pair lower, MFSK8 clean (39 vs 46), which ranges from 35 to 52 with the length
-of the quiet lead-in alone (start-up timing). Group A, 332 pairs: 360,282
+of the quiet lead-in alone (start-up timing). Modes that TCIdigi itself
+decodes poorly are marked in `known_poor` only where SimpleDigi is poor as
+well (MFSK64L/128L, OLIVIA-4/125, 8/125, 64/500, 64/1K, Cont-64/500, THOR4:
+slow or long-interleave modes in a 20 s clip). Many other TCIdigi entries
+are zero only because of its squelch 30 (every Contestia mode but 4/125,
+4/500 and 4/1K; OLIVIA-16/500, 32/1K, 8/250 at some levels; MFSK11 and MFSK22
+clean) and are no reference for those modes: SimpleDigi decodes them. Group A, 332 pairs: 360,282
 against 247,849; lower: DOMEX4 clean/3 dB and DOMEXM 3/0 dB (DominoEX
 acquisition, see `known_poor`), SCFSKFST (decodes nothing, known-poor).
 

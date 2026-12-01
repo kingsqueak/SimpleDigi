@@ -49,12 +49,13 @@ CONTESTIA = [
 MODES += CONTESTIA
 MODES += ["THORM", "THOR4", "THOR5", "THOR8", "THOR11", "THOR16", "THOR22", "THOR25", "THOR32",
           "THOR44", "THOR56", "THOR25x4", "THOR50x1", "THOR50x2", "THOR100"]
+MODES += ["CW"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
 UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
               "NAVTEX", "SITORB", "RTTY", "SCAMPFSK", "SCAMPOOK", "SCFSKFST",
-              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"} | set(CONTESTIA)
+              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL", "CW"} | set(CONTESTIA)
 
 MATCH_SLACK = 1.0       # points
 GOOD_SLACK = 0.01       # share of the baseline's good characters

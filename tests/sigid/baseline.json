@@ -1,0 +1,48 @@
+{
+ "full": {
+  "awgn0": {
+   "clips": 156,
+   "exact": 107,
+   "family": 127,
+   "group": 120
+  },
+  "awgn10": {
+   "clips": 156,
+   "exact": 131,
+   "family": 154,
+   "group": 152
+  },
+  "awgn3": {
+   "clips": 156,
+   "exact": 126,
+   "family": 146,
+   "group": 146
+  },
+  "awgn3tilt": {
+   "clips": 156,
+   "exact": 123,
+   "family": 144,
+   "group": 144
+  },
+  "clean": {
+   "clips": 156,
+   "exact": 130,
+   "family": 152,
+   "group": 150
+  }
+ },
+ "subset": {
+  "awgn3": {
+   "clips": 20,
+   "exact": 16,
+   "family": 19,
+   "group": 19
+  },
+  "clean": {
+   "clips": 20,
+   "exact": 16,
+   "family": 19,
+   "group": 19
+  }
+ }
+}

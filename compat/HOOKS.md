@@ -22,6 +22,9 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Olivia | 2 | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)` |
 | Contestia | 1 | `set_contestia_tab_widgets` (same) |
 | THOR | 2 + image-row | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks |
+| CW | 22 | hardware keying no-ops (WinKeyer, nanoIO, KY/ICOM/Yaesu CAT, FLRIG), settings-tab widgets, `set_CWwpm`, `put_cwRcvWPM`, `set_scope_xaxis_1`, `zmsec`, `push2talk`, `configuration::BaudRate` |
+| RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
+| SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
 
 ## Changes to copied fldigi source
@@ -193,6 +196,192 @@ Functions and globals it needs from the shim (symbols the object files leave und
 - (through `compat/picture.cxx`) the three image-row hooks
 
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progStatus.thordebug`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.THOR_BW`, `progdefaults.THOR_FILTER`, `progdefaults.THOR_PREAMBLE`, `progdefaults.THOR_RISETIME`, `progdefaults.THOR_SOFTBITS`, `progdefaults.THOR_SOFTSYMBOLS`, `progdefaults.THORsecText`, `progdefaults.ThorCWI`, `progdefaults.myCall`, `progdefaults.slowcpu`, `progdefaults.softTHOR`, `progdefaults.thor_avatar_image_file`
+
+## CW
+
+`cw.cxx`, `cw.h`, `view_cw.cxx` (multi-channel CW viewer), `view_cw.h` and the
+existing `morse.cxx` are unmodified. Brought across: the decoder and the audio
+tone keyer (`modem::ModulateXmtr`; `modem_decode tx CW` writes keyed tone).
+
+**Left out: hardware keying.** fldigi can key a transmitter's CW key input
+directly; none of these files were copied, and the functions `cw.cxx` calls are
+no-op hooks in `compat/shim.cxx`, declared in stand-in headers of the same names:
+
+| Left out | fldigi files | Stand-in |
+|---|---|---|
+| K1EL WinKeyer (serial) | `winkeyer.cxx` | `winkeyer.h`: `WK_send_char`, `WK_set_wpm`, `WK_reset_timing`, `WK_set_comp` |
+| nanoIO (serial CW/FSK interface) | `nanoIO.cxx` | `nanoIO.h`: `use_nanoIO` (false), `set_nanoCW`, `set_nanoWPM`, `set_nano_dash2dot` |
+| Navigator interface | `Nav.cxx` | (only RTTY calls it: `Nav_send_char`, `use_Nav`) |
+| Kenwood/Elecraft, Icom, Yaesu CAT keying | `KYkeying.cxx`, `ICOMkeying.cxx`, `YAESUkeying.cxx` | `KYkeying.h`, `ICOMkeying.h`, `YAESUkeying.h`: `set_*keyer`, `*keyer_send_char` |
+| keying through FLRIG | (in `flrig.cxx`) | `flrig_cwio_send_text` |
+| GPIO key line (Raspberry Pi, libgpiod) | (in `cw.cxx`, `gpio_common.cxx`) | real `gpio_common.h`; compiled out (`USE_LIBGPIOD` unset) |
+| DTR/RTS key line on a serial port, on the CAT or PTT port | (in `cw.cxx`: `cwio_key`, `cwio_ptt`, the `cwio` thread) | compiled, inert: the shim's dummy `Cserial` never opens, `push2talk` is null and only used when `CW_KEYLINE_on_ptt_port` is set |
+| keying-timing calibration (PARIS test) and its dialog fields | (in `cw.cxx`) | widgets below; never called headless |
+
+Settings-tab widgets CW writes to directly (`REQ(&Fl_Counter2::value, ...)`):
+`cntCWbandwidth`, `cntcwsbandwidth`, `cntCW_WPM`, `cntr_nanoCW_WPM`,
+`sldrCWxmtWPM`, `btn_cw_dtr_calibrate`, `cwio_test_result`,
+`out_CATkeying_compensation`, `out_CATkeying_test_result`: invisible stand-ins
+(`confdialog.h`) that keep the last value. Also `waterfall::Bandwidth(int)` (the
+filter marker), `Fl::awake(callback)` (dropped), `set_CWwpm` (speed slider),
+`put_cwRcvWPM` (received speed), `set_scope_xaxis_1` (the decoder threshold on the
+scope), `zmsec` (wall-clock ms, calibration only), `configuration::BaudRate`
+(fldigi's baud-rate table). `init()` starts the `cwio` keying thread, which waits
+for characters to key on hardware and never gets any.
+
+**Inherited receive defect, not changed:** the receive filter (`rx_FFTprocess`) is a
+real band-pass FIR decimated by 10 (to 800 samples a second), and the decoder takes
+`abs()` of those samples. A tone at or near a multiple of 400 Hz (800, 1200 Hz) is
+then sampled at almost the same phase every time, so its level depends on that
+phase or beats slowly, and element timing breaks: the corpus CW clip moved to 800 or
+1200 Hz decodes as garbage, while at 1500 Hz and its own 2787 Hz it is right. A
+complex mix to baseband before the envelope (the class has an unused `mixer()`)
+would fix it; that belongs to the CW modernisation (milestone 4).
+
+Functions and globals it needs from the shim (symbols the object files leave undefined):
+
+- `Cserial::ClosePort()`
+- `Cserial::Cserial()`
+- `Cserial::OpenPort()`
+- `Cserial::SetDTR(bool)`
+- `Cserial::SetRTS(bool)`
+- `Cserial::~Cserial()`
+- `FTkeyer_send_char(int)`
+- `ICOMkeyer_send_char(int)`
+- `KYkeyer_send_char(int)`
+- `WK_reset_timing()`
+- `WK_send_char(int)`
+- `WK_set_comp()`
+- `WK_set_wpm()`
+- `_MilliSleep`
+- `_active_modem`
+- `_bHighSpeed`
+- `_bHistory`
+- `_btn_cw_dtr_calibrate`
+- `_cbq`
+- `_cntCW_WPM`
+- `_cntCWbandwidth`
+- `_cntcwsbandwidth`
+- `_cntr_nanoCW_WPM`
+- `_dlgViewer`
+- `_progStatus`
+- `_progdefaults`
+- `_push2talk`
+- `_rigio`
+- `_sldrCWxmtWPM`
+- `_use_nanoIO`
+- `_wf`
+- `configuration::BaudRate(unsigned long)`
+- `debug::level`
+- `debug::log(debug::level_e, char const*, char const*, int, char const*, ...)`
+- `debug::mask`
+- `flrig_cwio_send_text(std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>)`
+- `get_tx_char()`
+- `nano_send_char(int)`
+- `put_MODEstatus(char const*, ...)`
+- `put_cwRcvWPM(double)`
+- `put_echo_char(unsigned int, int)`
+- `put_rx_char(unsigned int, int)`
+- `set_CWwpm()`
+- `set_FTkeyer()`
+- `set_ICOMkeyer()`
+- `set_KYkeyer()`
+- `set_nanoCW()`
+- `set_nanoWPM(int)`
+- `set_nano_dash2dot(float)`
+- `set_scope(double*, int, bool)`
+- `set_scope_mode(Digiscope::scope_mode)`
+- `set_scope_xaxis_1(double)`
+- `viewaddchr(int, int, char, int)`
+- `viewclearchannel(int)`
+- `zmsec()`
+
+Settings read (84 fields in `cw.cxx`, `view_cw.cxx`, `morse.cxx`): `progStatus.VIEWER_cwsquelch`, `progStatus.WK_online`, `progStatus.carrier`, `progStatus.show_channels`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.A_aelig`, `progdefaults.A_ring`, `progdefaults.A_umlaut`, `progdefaults.BaudRate`, `progdefaults.CATkeying_compensation`, `progdefaults.CW_KEYLINE`, `progdefaults.CW_KEYLINE_on_cat_port`, `progdefaults.CW_KEYLINE_on_ptt_port`, `progdefaults.CW_KEYLINE_serial_port_name`, `progdefaults.CW_apostrophe`, `progdefaults.CW_at_symbol`, `progdefaults.CW_backslash`, `progdefaults.CW_cal_speed`, `progdefaults.CW_close_paren`, `progdefaults.CW_colon`, `progdefaults.CW_dollar_sign`, `progdefaults.CW_exclamation`, `progdefaults.CW_fillen`, `progdefaults.CW_noise`, `progdefaults.CW_open_paren`, `progdefaults.CW_prosign_display`, `progdefaults.CW_prosigns`, `progdefaults.CW_quote`, `progdefaults.CW_semi_colon`, `progdefaults.CW_underscore`, `progdefaults.CW_use_paren`, `progdefaults.CWbandwidth`, `progdefaults.CWdash2dot`, `progdefaults.CWfarnsworth`, `progdefaults.CWkeycomp`, `progdefaults.CWlower`, `progdefaults.CWlowerlimit`, `progdefaults.CWmfilt`, `progdefaults.CWpost`, `progdefaults.CWpre`, `progdefaults.CWrange`, `progdefaults.CWrisetime`, `progdefaults.CWspeed`, `progdefaults.CWsweetspot`, `progdefaults.CWtrack`, `progdefaults.CWupper`, `progdefaults.CWupperlimit`, `progdefaults.CWuseSOMdecoding`, `progdefaults.CWusefarnsworth`, `progdefaults.CWusewordsworth`, `progdefaults.CWweight`, `progdefaults.CWwordsworth`, `progdefaults.C_cedilla`, `progdefaults.E_acute`, `progdefaults.E_grave`, `progdefaults.N_tilde`, `progdefaults.O_acute`, `progdefaults.O_slash`, `progdefaults.O_umlaut`, `progdefaults.PTT_KEYLINE`, `progdefaults.QSK`, `progdefaults.QSKamp`, `progdefaults.QSKfrequency`, `progdefaults.QSKrisetime`, `progdefaults.QSKshape`, `progdefaults.StartAtSweetSpot`, `progdefaults.U_circ`, `progdefaults.U_umlaut`, `progdefaults.VIEWERchannels`, `progdefaults.VIEWERtimeout`, `progdefaults.cwrx_attack`, `progdefaults.cwrx_decay`, `progdefaults.defCWspeed`, `progdefaults.enable_gpio_cw`, `progdefaults.gpio_cw_device`, `progdefaults.gpio_cw_line`, `progdefaults.pretone`, `progdefaults.rx_lowercase`, `progdefaults.use_ELCTkeying`, `progdefaults.use_FLRIGkeying`, `progdefaults.use_ICOMkeying`, `progdefaults.use_KNWDkeying`, `progdefaults.use_YAESUkeying`
+
+## RSID
+
+`rsid.cxx`, `rsid_defs.cxx` (included by it) and `rsid.h` are unmodified, in
+`modems/rsid/`. The receive side is `cRsId::receive(float *, n)` on the same audio
+the modem gets, at the modem's sample rate (fldigi's `trx.cxx`); it resamples to
+11025 Hz itself. The transmit side is `cRsId::send(true)` right after the modem's
+`tx_init()`, through the modem's `ModulateXmtr`.
+
+When it hears an RSID, `cRsId::apply()` asks the program to act. These are the
+engine's **rsid event** (`compat/shim.cxx` records them; `modem_decode -rsid` prints
+`rsid: MODE at F Hz`); nothing switches modem here, that is the modem host's call:
+
+- `notify_rsid(mode, freq)`, `notify_rsid_eot(mode, freq)`: fldigi's "RSID heard" dialog;
+- `init_modem(mode, freq)`, `init_modem_squelch(mode, freq)`: switch to the mode at that
+  frequency (with squelch held open, if `rsid_squelch`);
+- `toggleRSID()`: with `rsid_auto_disable`, RSID receive turns itself off (kept: a setting);
+- `note_qrg`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`,
+  `data_io_enabled` (KISS/ARQ, none here), `set_rtty_tab_widgets`,
+  `set_dominoex_tab_widgets` (display only): no-ops. `setup_mode()` also writes the RTTY,
+  Olivia, Contestia and DominoEX settings of the mode it heard (and calls the
+  Olivia/Contestia tab hooks, which set the FEC depth, see Olivia).
+
+Stand-in `notify.h`: without it macOS's own `<notify.h>` (Darwin notifications) is
+found. **Startup settings:** fldigi enables RSID for all modes in
+`configuration::readDefaultsXML()`, not in the settings defaults
+(`rsid_rx_modes.set()`, `rsid_tx_modes` without CW, BPSK31, RTTY, plus
+`videoid_modes`, `cwid_modes`, `visible_modes`). The shim's
+`fldigi_startup_defaults()` does the same; the engine's settings service must too.
+
+Test (`tests/rsid_check.py`, ctest `rsid_loop`, `rsid_loop_0db`): no corpus clip
+carries an RSID (the detector found none in all 156 clips at `clean` and `awgn0`), so
+the clips are made with SimpleDigi's own transmit path (`modem_decode tx MODE F
+out.wav TEST -rsid`) and listened to by the detector beside a BPSK31 modem. Over all
+registered modes: 136 have an RSID code at default settings and all 136 are named
+correctly, at the right frequency, clean, at 0 dB and at -10 dB S/N (3 kHz). No code:
+MFSK4, QPSK500, OLIVIA-64/500, OLIVIA-64/1K, SCAMP (6), and RTTY at its default
+settings (fldigi has codes only for 45/50/75 baud with particular shift and bits).
+NAVTEX and SITOR-B were not tested: their transmit never finishes in `modem_decode`
+(open, from S1a).
+
+Functions and globals it needs from the shim (symbols the object files leave undefined):
+
+- `_active_modem`, `_cbq`, `_data_io_enabled`, `_mailclient`, `_mailserver`, `_progdefaults`, `_wf`
+- `bcast_rsid_kiss_frame(int, int, int, int, int)`, `pskmail_notify_rsid(long)`
+- `debug::log(...)`, `debug::level`, `debug::mask`
+- `init_modem(long, int)`, `init_modem_squelch(long, int)`, `note_qrg(bool, char const*, char const*, long, unsigned long long, int)`
+- `notify_rsid(long, int)`, `notify_rsid_eot(long, int)`, `rsid_eot_squelch()`, `toggleRSID()`
+- `put_status(char const*, double, status_timeout)`
+- `set_contestia_tab_widgets()`, `set_olivia_tab_widgets()`, `set_dominoex_tab_widgets()`, `set_rtty_tab_widgets()`
+
+## SigID
+
+TCIdigi's signal identifier (`SIGID-PLAN.md` in TCIdigi), unmodified, in `sigid/`:
+the core (`sigid.cxx`, `segment.cxx`, `features.cxx`, `signatures.cxx`, `verify.cxx`,
+headers) and `sigid_trx.cxx`, its hook into the receive loop. `verify.cxx` uses the
+Jalocha MFSK core, so it gets the two fixes listed above. The program around it:
+`sigid_start()` once, then `sigid_receive(float *, n, rate)` on every receive block
+when `progdefaults.sigid` is on (`modem_decode -sigid`). Each newly identified
+signal comes out through **`note_sigid(mode, label, audio_freq, confidence)`** (fldigi:
+a clickable mark in the receive pane): the engine's **sigid event**. The waterfall
+labels are read with `sigid_labels()` (polled by a UI, no hook).
+
+`tools/sigid_scan.cxx` is TCIdigi's `sigid-scan` (unmodified): the core over WAV files,
+JSON lines out. `tests/sigid/score_class.py` is TCIdigi's scorer (one import changed:
+the bandwidth table now comes from `corpus_bands.py`, copied from `gen_corpus.py`,
+which drives TCIdigi over TCI and is not needed). `tests/sigid/check_sigid.py`
+compares exact / group / family counts with `tests/sigid/baseline.json` (ctest
+`sigid_subset`, and `sigid_full` over the whole corpus, about 5 minutes).
+
+Identification rate on the corpus (156 clips a set), the same as TCIdigi's Phase 6
+figures (`SIGID-PLAN.md`) in every set:
+
+| Set | exact | look-alike group | family |
+|---|---|---|---|
+| clean | 83 % | 96 % | 97 % |
+| AWGN 10 dB | 84 % | 97 % | 99 % |
+| AWGN 3 dB | 81 % | 94 % | 94 % |
+| AWGN 3 dB, tilt | 79 % | 92 % | 92 % |
+| AWGN 0 dB | 69 % | 77 % | 81 % |
+
+Needs from the shim: `note_sigid(long, std::string, double, int)`, `debug::*`,
+`_active_modem`, `_cbq`, `_progdefaults`. Settings read: `progdefaults.sigid`,
+`sigid_ambiguous`, `sigid_marks`, `sigid_min_conf`, `sigid_repeat_s`,
+`sigid_wf_labels` (and it writes `progdefaults.changed`).
 
 ## Olivia
 

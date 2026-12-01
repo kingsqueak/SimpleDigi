@@ -62,6 +62,21 @@ extern void set_olivia_tab_widgets();
 extern void set_olivia_default_integ();
 extern void set_contestia_tab_widgets();
 extern void set_contestia_default_integ();
+// RSID: what fldigi's program does when an RSID is heard (switch modem, squelch,
+// mark the frequency), and the settings tabs it refreshes
+extern void init_modem(trx_mode mode, int freq = 0);
+extern void init_modem_squelch(trx_mode mode, int freq = 0);
+extern void rsid_eot_squelch();
+extern void toggleRSID();
+extern void note_qrg(bool no_dup = true, const char* prefix = " ", const char* suffix = " ",
+	      trx_mode mode = NUM_MODES, unsigned long long rfc = 0ULL, int afreq = 0);
+extern void set_rtty_tab_widgets();
+extern void set_dominoex_tab_widgets();
+// CW
+extern void set_CWwpm();                      // show the speed on the main window's slider
+extern void set_scope_xaxis_1(double y1);     // CW: the decoder threshold line on the scope
+extern void flrig_cwio_send_text(std::string);   // CW keying through FLRIG: left out
+extern const unsigned long zmsec(void);       // wall clock in ms (CW keying calibration)
 // MFSK, THOR: enable or disable the "send picture" menu item
 extern void activate_mfsk_image_item(bool b);
 extern void activate_thor_image_item(bool b);

@@ -32,5 +32,5 @@ struct Fl_Shared_Image {
 	static Fl_Shared_Image *get(const char *name, int W = 0, int H = 0);
 };
 // Fl:: static calls the modems make (all no-ops here).
-struct Fl { static void awake() {} };
+struct Fl { static void awake() {} static void awake(void (*)(void *), void * = 0) {} };   // callbacks are UI updates: dropped
 #endif

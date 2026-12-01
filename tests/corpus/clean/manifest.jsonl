@@ -17,3 +17,4 @@
 {"file": "OLIVIA-8_500.wav", "mode": "OLIVIA-8/500", "carrier_hz": 467, "bandwidth_hz": 438.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
 {"file": "THOR22.wav", "mode": "THOR22", "carrier_hz": 1257, "bandwidth_hz": 388.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
 {"file": "THOR100.wav", "mode": "THOR100", "carrier_hz": 1232, "bandwidth_hz": 1800.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "CW.wav", "mode": "CW", "carrier_hz": 2787, "bandwidth_hz": 150.0, "seconds": 20.99, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}

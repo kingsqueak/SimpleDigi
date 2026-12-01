@@ -13,7 +13,13 @@
 //            modems with long interleavers (MT63 long, Olivia) print their last text
 //   -image F  rx: write the last picture received (MFSK, THOR) to F: .png, .pgm (grey) or .ppm
 //             tx: send the picture in F (binary PPM or PGM) before the text; -grey sends it grey
+//   -rsid     rx: listen for RSIDs as well and print each one heard ("rsid: MODE at F Hz")
+//             tx: send the mode's RSID before the text
+//   -sigid    rx: run SigID (signal identification) on the audio too and print
+//             each signal it marks ("sigid: MODE at F Hz, C%")
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
+//   -lead S  feed S seconds of quiet input before the recording (default 0)
+//   -sql N  squelch level (default 5; a fresh fldigi uses 30 for most modes)
 #include <config.h>
 #include <cstdio>
 #include <cstring>
@@ -21,6 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
+#include <functional>
 #include <strings.h>
 #include <string>
 #include <vector>
@@ -40,6 +47,8 @@
 #include "waterfall.h"
 #include "threads.h"
 #include "picture.h"
+#include "rsid.h"
+#include "sigid.h"
 #include "poc.h"
 
 using simpledigi::mode_entry;
@@ -159,12 +168,24 @@ static bool write_image(const char *path, const poc::image_rx &im)
 // Recordings are 8 kHz. A modem that runs at another rate (DominoEX at 11025
 // Hz, for one) gets the audio converted, as fldigi's sound card layer does.
 static SRC_STATE *resampler = 0;
+cRsId *ReedSolomon = 0;   // RSID detector and generator, with -rsid (fldigi: trx.cxx)
+
+// fldigi's receive loop gives RSID and SigID the same audio as the modem, as floats
+static void rsid_feed(const double *buf, int n)
+{
+	if (!(ReedSolomon && progdefaults.rsid) && !progdefaults.sigid) return;
+	static float f[4096];
+	for (int i = 0; i < n; i++) f[i] = buf[i];
+	if (ReedSolomon && progdefaults.rsid) ReedSolomon->receive(f, n);
+	if (progdefaults.sigid) sigid_receive(f, n, active_modem->get_samplerate());
+}
 static double resample_ratio = 1.0;
 
 static void feed(double *buf, int n)
 {
 	if (!resampler) {
-		// same order as fldigi's receive loop: modem first, then the spectrum
+		// same order as fldigi's receive loop: RSID, modem, then the spectrum
+		rsid_feed(buf, n);
 		active_modem->rx_process(buf, n);
 		wf->sig_data(buf, n);
 		return;
@@ -179,8 +200,25 @@ static void feed(double *buf, int n)
 	d.src_ratio = resample_ratio;
 	if (src_process(resampler, &d) != 0) { fprintf(stderr, "resampler error\n"); exit(1); }
 	for (long i = 0; i < d.output_frames_gen; i++) dbl[i] = out[i];
+	rsid_feed(dbl, d.output_frames_gen);
 	active_modem->rx_process(dbl, d.output_frames_gen);
 	wf->sig_data(buf, n);
+}
+
+// Quiet input: noise at about -100 dBFS from a fixed seed, in 512-sample
+// blocks; after each block, then(k) with the block number.
+static void quiet(double seconds, const std::function<void(long)> &then = nullptr)
+{
+	static uint32_t seed = 12345;
+	double buf[512];
+	for (long k = 0; k < (long)(seconds * 8000 / 512); k++) {
+		for (int i = 0; i < 512; i++) {
+			seed = seed * 1664525u + 1013904223u;
+			buf[i] = ((seed >> 8) / 16777216.0 - 0.5) * 2e-5;
+		}
+		feed(buf, 512);
+		if (then) then(k);
+	}
 }
 
 int main(int argc, char **argv)
@@ -207,16 +245,24 @@ int main(int argc, char **argv)
 	progStatus.VIEWER_psksquelch = 3.0;
 	const char *image_path = 0;
 	bool image_grey = false;
-	double tail = row->flush_s;   // only the long interleavers need it
+	bool use_rsid = false, use_sigid = false;
+	double tail = row->flush_s;
+	double lead = 0;   // only the long interleavers need it
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-lead") && i + 1 < argc) lead = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-v")) poc::verbose = true;
 		else if (!strcmp(argv[i], "-nosql")) progStatus.sqlonoff = false;
+		else if (!strcmp(argv[i], "-sql") && i + 1 < argc) progStatus.sldrSquelchValue = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-noafc")) progStatus.afconoff = false;
 		else if (!strcmp(argv[i], "-image") && i + 1 < argc) image_path = argv[++i];
 		else if (!strcmp(argv[i], "-grey")) image_grey = true;
+		else if (!strcmp(argv[i], "-rsid")) use_rsid = true;
+		else if (!strcmp(argv[i], "-sigid")) use_sigid = true;
 		else if (tx) poc::tx_text = argv[i];
 	}
+
+	fldigi_startup_defaults();
 
 	// Run as "the UI thread": REQ() then calls hooks directly, no queue.
 	CREATE_THREAD_ID();
@@ -228,6 +274,16 @@ int main(int argc, char **argv)
 	active_modem->init();
 	active_modem->set_freq(carrier);
 	int rate = active_modem->get_samplerate();
+	if (use_sigid && !tx) {   // as fldigi's trx loop: sigid_start(), then sigid_receive() per block
+		progdefaults.sigid = true;
+		sigid_start();
+	}
+	if (use_rsid) {
+		ReedSolomon = new cRsId;
+		progdefaults.rsid = true;          // receive: listen for RSIDs
+		progdefaults.TransmitRSid = true;  // transmit: send one before the text,
+		progdefaults.rsid_tx_modes.set();  // for every mode (fldigi's default skips CW, BPSK31, RTTY)
+	}
 	// fldigi's receive loop (trx.cxx) calls rx_init() each time it starts
 	// receiving; some modems set state only there (Olivia's escape flag).
 	if (!tx) active_modem->rx_init();
@@ -241,6 +297,10 @@ int main(int argc, char **argv)
 	if (tx) {
 		trx_state = STATE_TX;
 		active_modem->tx_init();
+		if (use_rsid) {   // as fldigi's transmit loop (trx.cxx): RSID right after tx_init
+			if (ReedSolomon->assigned(active_modem->get_mode())) ReedSolomon->send(true);
+			else fprintf(stderr, "%s has no RSID code: none sent\n", row->name);
+		}
 		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
 			if (!send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
@@ -283,26 +343,30 @@ int main(int argc, char **argv)
 		if (!f) { fprintf(stderr, "cannot read %s\n", path); return 1; }
 		if (si.samplerate != 8000 || si.channels != 1) { fprintf(stderr, "need 8 kHz mono, got %d Hz %d ch\n", si.samplerate, si.channels); return 1; }
 		sf_count_t n;
+		quiet(lead);   // the receiver ran on a quiet band before the recording starts
 		while ((n = sf_read_double(f, buf, 512)) > 0) feed(buf, n);
 		sf_close(f);
+		size_t clip_end = poc::rx_text.size();   // text printed before the trailing input
+		size_t clip_end_1s = clip_end;           // ... and 1 s into it (TCIdigi's baseline counts that)
 		// The tail is very quiet noise (about -100 dBFS, fixed seed), not digital
 		// zero: a real receiver never delivers exact zeros, and on exact zeros
 		// Olivia's decoder divides 0 by 0 and prints different garbage each run.
-		uint32_t seed = 12345;
-		for (long k = 0; k < (long)(tail * 8000 / 512); k++) {
-			for (int i = 0; i < 512; i++) {
-				seed = seed * 1664525u + 1013904223u;
-				buf[i] = ((seed >> 8) / 16777216.0 - 0.5) * 2e-5;
-			}
-			feed(buf, 512);
-		}
+		quiet(tail, [&](long k) { if (k == (long)(1.0 * 8000 / 512)) clip_end_1s = poc::rx_text.size(); });
 		fputs(poc::rx_text.c_str(), stdout); fputc('\n', stdout);
+		fprintf(stderr, "clip end: %zu of %zu characters (%zu 1 s later)\n", clip_end, poc::rx_text.size(),
+			tail >= 1.0 ? clip_end_1s : poc::rx_text.size());
 		if (image_path) {
 			if (!poc::image.pictures) fprintf(stderr, "no picture received\n");
 			else if (!write_image(image_path, poc::image)) { fprintf(stderr, "cannot write %s\n", image_path); return 1; }
 			else fprintf(stderr, "picture %dx%d, %d rows received, written to %s\n", poc::image.width, poc::image.height, poc::image.rows, image_path);
 		}
 	}
+	for (const poc::rsid_event &e : poc::rsid_heard) {
+		const mode_entry *m = simpledigi::find_mode((trx_mode)e.mode);
+		fprintf(stderr, "rsid: %s at %d Hz%s\n", m ? m->name : mode_info[e.mode].sname, e.freq, e.eot ? " (end of transmission)" : "");
+	}
+	for (const poc::sigid_mark &m : poc::sigid_marks)
+		fprintf(stderr, "sigid: %s at %.0f Hz, %d%%\n", m.label.c_str(), m.freq, m.conf);
 	fprintf(stderr, "final frequency %.1f Hz, metric %.0f\nUI hook calls:", (double)poc::last_freq, poc::last_metric);
 	for (int i = 0; i < poc::N_HOOKS; i++) if (poc::calls[i]) fprintf(stderr, " %s=%d", poc::hook_names[i], poc::calls[i]);
 	fputc('\n', stderr);

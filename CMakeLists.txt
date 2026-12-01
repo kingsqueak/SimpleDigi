@@ -54,7 +54,10 @@ add_library(simpledigi_modems OBJECT
   modems/base/registry.cxx
   modems/contestia/contestia.cxx
   modems/contestia/register.cxx
+  modems/cw/cw.cxx
   modems/cw/morse.cxx
+  modems/cw/register.cxx
+  modems/cw/view_cw.cxx
   modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx
@@ -77,6 +80,7 @@ add_library(simpledigi_modems OBJECT
   modems/psk/pskvaricode.cxx
   modems/psk/viewpsk.cxx
   modems/rtty/register.cxx
+  modems/rsid/rsid.cxx
   modems/rtty/fsk.cxx
   modems/rtty/rtty.cxx
   modems/rtty/view_rtty.cxx
@@ -89,6 +93,12 @@ add_library(simpledigi_modems OBJECT
   modems/thor/thor.cxx
   modems/thor/thorvaricode.cxx
   modems/throb/throb.cxx
+  sigid/features.cxx
+  sigid/segment.cxx
+  sigid/sigid.cxx
+  sigid/sigid_trx.cxx
+  sigid/signatures.cxx
+  sigid/verify.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx
   dsp/misc.cxx
@@ -120,10 +130,12 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/navtex
   modems/olivia
   modems/psk
+  modems/rsid
   modems/rtty
   modems/scamp
   modems/thor
   modems/throb
+  sigid
   dsp
 )
 target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI PKGDATADIR="data")
@@ -150,6 +162,10 @@ endif()
 
 add_executable(modem_decode tools/modem_decode.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
+
+# SigID over WAV files (TCIdigi's sigid-scan, unmodified): prints hits and candidates as JSON lines.
+add_executable(sigid_scan tools/sigid_scan.cxx)
+target_link_libraries(sigid_scan PRIVATE simpledigi_modems)
 
 include(CTest)
 if(BUILD_TESTING)

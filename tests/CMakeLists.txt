@@ -38,3 +38,23 @@ add_test(NAME image_thor_grey
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_check.py --size 160x120 --grey
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/image_thor_grey
   THOR44)
+
+# RSID: the corpus has none, so send each mode's RSID with modem_decode tx -rsid
+# and check the detector (running beside another modem) names it, clean and at 0 dB.
+set(rsid_modes BPSK31 CW MFSK16 THOR22 DOMX22 MT63-1KL PSK125R 8PSK250 THROB2 OLIVIA-8/500 Cont-16/500 OLIVIA)
+add_test(NAME rsid_loop
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rsid_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/rsid ${rsid_modes})
+add_test(NAME rsid_loop_0db
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rsid_check.py --snr 0
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/rsid0 ${rsid_modes})
+
+# SigID: identification rate (exact / look-alike group / family) against tests/sigid/baseline.json.
+add_test(NAME sigid_subset
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sigid/check_sigid.py
+  --scan $<TARGET_FILE:sigid_scan> --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus --sets clean,awgn3 --key subset)
+# The full corpus (about 5 minutes); skipped when $SIGID_CORPUS / ~/src/sigid-corpus is absent.
+add_test(NAME sigid_full
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sigid/check_sigid.py
+  --scan $<TARGET_FILE:sigid_scan> --key full)
+set_tests_properties(sigid_full PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)

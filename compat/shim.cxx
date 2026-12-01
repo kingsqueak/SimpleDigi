@@ -33,6 +33,17 @@
 #include "serial.h"
 #include "field_def.h"
 #include "picture.h"
+#include "confdialog.h"
+#include "winkeyer.h"
+#include "nanoIO.h"
+#include "KYkeying.h"
+#include "ICOMkeying.h"
+#include "YAESUkeying.h"
+#include "ptt.h"
+#include <chrono>
+#include "notify.h"
+#include "sigid.h"
+#include "data_io.h"
 #include "poc.h"
 
 // ---- 1. global state ------------------------------------------------------
@@ -175,7 +186,12 @@ namespace poc {
 	"start_deadman", "stop_deadman", "nano_send_char", "Nav_send_char", "WKFSK_send_char", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
 	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
 	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item",
-	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "activate_thor_image_item" };
+	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "activate_thor_image_item",
+	"WK_send_char", "nano/KY/ICOM/FT keyer", "set_CWwpm", "put_cwRcvWPM", "flrig_cwio_send_text",
+	"set_scope_xaxis_1", "zmsec",
+	"notify_rsid", "init_modem", "toggleRSID", "note_qrg", "set_rtty/dominoex_tab_widgets", "rsid misc", "note_sigid" };
+	std::vector<sigid_mark> sigid_marks;
+	std::vector<rsid_event> rsid_heard;
 	image_rx image;
 }
 using namespace poc;
@@ -309,4 +325,96 @@ void debug::log(level_e, const char *func, const char *, int, const char *fmt, .
 	va_list ap; va_start(ap, fmt);
 	fprintf(stderr, "log %s: ", func); vfprintf(stderr, fmt, ap); fputc('\n', stderr);
 	va_end(ap);
+}
+
+// ---- CW -------------------------------------------------------------------------
+// Hardware CW keying is left out: WinKeyer, nanoIO, Kenwood/Elecraft, Icom and
+// Yaesu CAT keying, FLRIG, GPIO, and DTR/RTS on a serial port (the dummy
+// Cserial above never opens). These hooks are no-ops; with the default
+// settings CW keys only the audio tone (modem::ModulateXmtr).
+bool use_nanoIO = false;
+PTT *push2talk = 0;   // PTT device; CW keys DTR/RTS on its port only if CW_KEYLINE_on_ptt_port
+void WK_reset_timing() { HOOK(45); }
+void WK_set_comp() { HOOK(45); }
+int  WK_send_char(int) { HOOK(45); return 0; }
+void WK_set_wpm() { HOOK(45); }
+void set_nanoCW() { HOOK(46); }
+void set_nanoWPM(int) { HOOK(46); }
+void set_nano_dash2dot(float) { HOOK(46); }
+void set_KYkeyer() { HOOK(46); }
+void KYkeyer_send_char(int) { HOOK(46); }
+void set_ICOMkeyer() { HOOK(46); }
+void ICOMkeyer_send_char(int) { HOOK(46); }
+void set_FTkeyer() { HOOK(46); }
+void FTkeyer_send_char(int) { HOOK(46); }
+void flrig_cwio_send_text(std::string) { HOOK(49); }
+// UI: the speed slider, the received speed, the scope's threshold line
+void set_CWwpm() { HOOK(47); }
+void put_cwRcvWPM(double wpm) { HOOK(48); if (verbose) fprintf(stderr, "cw: %.0f wpm\n", wpm); }
+void set_scope_xaxis_1(double) { HOOK(50); }
+const unsigned long zmsec(void)   // wall-clock milliseconds (keying calibration only)
+{
+	HOOK(51);
+	return (unsigned long)std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::system_clock::now().time_since_epoch()).count();
+}
+// fldigi's serial-port baud rate table (configuration.cxx), for the CW key line
+int configuration::BaudRate(size_t n)
+{
+	static const int rates[] = { 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800 };
+	return n < sizeof rates / sizeof *rates ? rates[n] : 1200;
+}
+// Settings-dialog widgets CW writes to: invisible, keep the last value
+static PocValuator w_cntCWbandwidth, w_cntcwsbandwidth, w_cntCW_WPM, w_cntr_nanoCW_WPM, w_sldrCWxmtWPM, w_btn_cw_dtr_calibrate;
+static PocOutput w_out1, w_out2, w_out3;
+Fl_Counter2 *cntCWbandwidth = &w_cntCWbandwidth, *cntcwsbandwidth = &w_cntcwsbandwidth,
+	*cntCW_WPM = &w_cntCW_WPM, *cntr_nanoCW_WPM = &w_cntr_nanoCW_WPM;
+Fl_Value_Slider2 *sldrCWxmtWPM = &w_sldrCWxmtWPM;
+PocValuator *btn_cw_dtr_calibrate = &w_btn_cw_dtr_calibrate;
+PocOutput *cwio_test_result = &w_out1, *out_CATkeying_compensation = &w_out2, *out_CATkeying_test_result = &w_out3;
+
+// ---- RSID -------------------------------------------------------------------------
+// cRsId::apply() reports an RSID through these. In the engine they become the
+// rsid event; switching modem is the modem host's decision. Here they are
+// recorded (modem_decode -rsid prints them) and nothing switches.
+static void rsid_record(trx_mode mode, int freq, bool eot, bool sw)
+{
+	if (!rsid_heard.empty()) {   // apply() reports one RSID through several of these
+		rsid_event &l = rsid_heard.back();
+		if (l.mode == mode && l.freq == freq && l.eot == eot) { l.switch_requested |= sw; return; }
+	}
+	rsid_heard.push_back({ (long)mode, freq, eot, sw });
+}
+void notify_rsid(trx_mode mode, int afreq) { HOOK(52); rsid_record(mode, afreq, false, false); }
+void notify_rsid_eot(trx_mode mode, int afreq) { HOOK(52); rsid_record(mode, afreq, true, false); }
+void init_modem(trx_mode mode, int freq) { HOOK(53); rsid_record(mode, freq, false, true); }
+void init_modem_squelch(trx_mode mode, int freq) { HOOK(53); rsid_record(mode, freq, false, true); }
+// rsid_auto_disable: RSID receive switches itself off after one RSID (a setting)
+void toggleRSID() { HOOK(54); progdefaults.rsid = !progdefaults.rsid; }
+void note_qrg(bool, const char *, const char *, trx_mode, unsigned long long, int) { HOOK(55); }   // log "before RSID" frequency
+void set_rtty_tab_widgets() { HOOK(56); }        // RTTY/DominoEX settings tabs: display only
+void set_dominoex_tab_widgets() { HOOK(56); }
+void rsid_eot_squelch() { HOOK(57); }
+void pskmail_notify_rsid(trx_mode) { HOOK(57); }
+bool bcast_rsid_kiss_frame(int, int, int, int, int) { HOOK(57); return false; }
+int data_io_enabled = DISABLED_IO;   // ARQ/KISS data interfaces (kiss_io.cxx): none here
+
+// fldigi sets these when it starts (configuration::readDefaultsXML), not in the
+// settings defaults: which modes RSID listens for and sends, video ID, CW ID.
+void fldigi_startup_defaults()
+{
+	progdefaults.rsid_rx_modes.set();
+	progdefaults.rsid_tx_modes.set().reset(MODE_CW).reset(MODE_PSK31).reset(MODE_RTTY);
+	progdefaults.videoid_modes = progdefaults.rsid_tx_modes;
+	progdefaults.cwid_modes.set().reset(MODE_CW);
+	progdefaults.visible_modes.set();
+}
+
+// ---- SigID ------------------------------------------------------------------------
+// sigid_trx.cxx reports each newly identified signal here (fldigi: a clickable
+// mark in the receive pane). In the engine: a sigid event.
+void note_sigid(trx_mode mode, std::string label, double audio_freq, int confidence)
+{
+	HOOK(58);
+	sigid_marks.push_back({ (long)mode, label, audio_freq, confidence });
 }

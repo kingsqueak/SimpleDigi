@@ -2146,6 +2146,28 @@
     "good": 605,
     "chars": 627
    }
+  },
+  "CW": {
+   "clean": {
+    "match": 100.0,
+    "good": 29,
+    "chars": 29
+   },
+   "awgn10": {
+    "match": 96.55,
+    "good": 28,
+    "chars": 29
+   },
+   "awgn3": {
+    "match": 96.55,
+    "good": 28,
+    "chars": 29
+   },
+   "awgn0": {
+    "match": 96.3,
+    "good": 26,
+    "chars": 27
+   }
   }
  }
 }

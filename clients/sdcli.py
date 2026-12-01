@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""sdcli.py -- command-line client for simpledigi-engine.
+
+Connects to the engine's WebSocket, optionally sets things, then prints what
+the engine decodes. Decoded text goes to stdout; everything else (status,
+levels, rig state, replies) goes to stderr. Python standard library only.
+
+    sdcli.py                                   watch decodes from a running engine
+    sdcli.py --modes                           list the engine's modes
+    sdcli.py --mode RTTY --carrier 1500        set mode and carrier, then watch
+    sdcli.py --tci 192.168.16.1:50001 -s       take audio from a TCI server, show status lines
+    sdcli.py --wav clip.wav --fast --until-ended
+    sdcli.py --send '{"cmd":"settings.get","key":"modem.rtty_shift"}'
+    sdcli.py -i                                type commands while watching
+
+With -i, lines on stdin are commands: mode NAME, carrier HZ, afc on|off,
+sql on|off|LEVEL, rev on|off, modes, state, history, tci HOST:PORT,
+wav PATH, close, json {...}, quit (leave), shutdown (stop the engine).
+
+This client cannot transmit: the engine it talks to is receive only, and
+answers not_implemented to every transmit command (docs/PROTOCOL.md).
+"""
+import argparse, base64, hashlib, json, os, queue, socket, struct, sys, threading, time
+from urllib.parse import urlparse
+
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+PROTOCOL_VERSION = 1
+
+
+class WebSocket:
+    """A minimal RFC 6455 client: text and binary messages, ping, close."""
+
+    def __init__(self, url, timeout=5):
+        u = urlparse(url)
+        if u.scheme != "ws":
+            raise ValueError("only ws:// URLs are supported")
+        host, port = u.hostname, u.port or 80
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
+                           "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+                           "Sec-WebSocket-Version: 13\r\n\r\n" % (u.path or "/", host, port, key)).encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            d = self.sock.recv(4096)
+            if not d:
+                raise ConnectionError("connection closed during the handshake")
+            self.buf += d
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        lines = head.decode("latin-1").split("\r\n")
+        if " 101" not in lines[0]:
+            raise ConnectionError("not a WebSocket server: " + lines[0])
+        want = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+        got = [l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("sec-websocket-accept:")]
+        if got != [want]:
+            raise ConnectionError("bad Sec-WebSocket-Accept from the server")
+        self.frag_op, self.frag = None, b""
+        self.lock = threading.Lock()
+
+    def _send(self, opcode, payload):
+        n, mask = len(payload), os.urandom(4)
+        if n < 126:
+            hdr = bytes([0x80 | opcode, 0x80 | n])
+        elif n <= 0xFFFF:
+            hdr = bytes([0x80 | opcode, 0x80 | 126]) + struct.pack(">H", n)
+        else:
+            hdr = bytes([0x80 | opcode, 0x80 | 127]) + struct.pack(">Q", n)
+        body = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        with self.lock:
+            self.sock.sendall(hdr + mask + body)
+
+    def send_json(self, obj):
+        self._send(1, json.dumps(obj).encode())
+
+    def close(self):
+        try:
+            self._send(8, struct.pack(">H", 1000))
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _frame(self):
+        """One frame from the buffer: (fin, opcode, payload), or None if more bytes are needed."""
+        b = self.buf
+        if len(b) < 2:
+            return None
+        n, pos = b[1] & 0x7F, 2
+        if n == 126:
+            if len(b) < 4:
+                return None
+            n, pos = struct.unpack(">H", b[2:4])[0], 4
+        elif n == 127:
+            if len(b) < 10:
+                return None
+            n, pos = struct.unpack(">Q", b[2:10])[0], 10
+        masked = b[1] & 0x80
+        if masked:
+            pos += 4
+        if len(b) < pos + n:
+            return None
+        payload = b[pos:pos + n]
+        if masked:
+            m = b[pos - 4:pos]
+            payload = bytes(x ^ m[i & 3] for i, x in enumerate(payload))
+        self.buf = b[pos + n:]
+        return bool(b[0] & 0x80), b[0] & 0x0F, payload
+
+    def recv(self, timeout=None):
+        """Next message: ("text", str), ("binary", bytes), ("closed", None), or None on timeout."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            f = self._frame()
+            if f is None:
+                left = None if deadline is None else deadline - time.monotonic()
+                if left is not None and left <= 0:
+                    return None
+                self.sock.settimeout(left)
+                try:
+                    d = self.sock.recv(65536)
+                except socket.timeout:
+                    return None
+                except OSError:
+                    return ("closed", None)
+                if not d:
+                    return ("closed", None)
+                self.buf += d
+                continue
+            fin, op, payload = f
+            if op == 9:
+                self._send(10, payload)
+                continue
+            if op == 10:
+                continue
+            if op == 8:
+                return ("closed", None)
+            if op == 0:
+                if self.frag_op is None:
+                    continue
+                self.frag += payload
+                if not fin:
+                    continue
+                op, payload, self.frag_op, self.frag = self.frag_op, self.frag, None, b""
+            elif not fin:
+                self.frag_op, self.frag = op, payload
+                continue
+            if op == 1:
+                return ("text", payload.decode("utf-8", "replace"))
+            if op == 2:
+                return ("binary", payload)
+
+
+def parse_binary(data):
+    """Decode a binary frame's headers (docs/PROTOCOL.md). Returns a dict, payload under "data"."""
+    if len(data) < 16:
+        return None
+    typ, flags, hlen, seq, t = struct.unpack_from("<BBHId", data, 0)
+    out = {"type": typ, "flags": flags, "seq": seq, "timeMs": t, "data": data[hlen:]}
+    if typ == 1 and hlen >= 36:
+        fmt, _, bins, start, per, ref, step = struct.unpack_from("<BBHffff", data, 16)
+        out.update(format=fmt, bins=bins, startHz=start, hzPerBin=per, refDb=ref, dbPerStep=step)
+    elif typ == 2 and hlen >= 24:
+        kind, f2, count, _ = struct.unpack_from("<BBHI", data, 16)
+        out.update(kind=kind, scopeFlags=f2, count=count)
+    return out
+
+
+class Client:
+    def __init__(self, url, show_status=False, as_json=False, out=sys.stdout, err=sys.stderr):
+        self.ws = WebSocket(url)
+        self.show_status, self.as_json, self.out, self.err = show_status, as_json, out, err
+        self.next_id = 1
+        self.audio_state = None
+        self.hello = None
+        self.spectrum_rows = 0
+        self.at_line_start = True
+
+    def note(self, text):
+        print(text, file=self.err, flush=True)
+
+    def handle(self, kind, payload):
+        """Process one message. Returns the decoded JSON object for text frames."""
+        if kind == "binary":
+            b = parse_binary(payload)
+            if b and b["type"] == 1:
+                self.spectrum_rows += 1
+                if self.show_status and self.spectrum_rows % 16 == 1:
+                    d = b["data"]
+                    peak = max(range(len(d)), key=d.__getitem__) if d else 0
+                    self.note("[spectrum] row %d: %d bins from %.0f Hz, peak %.0f Hz at %.1f dBFS" % (
+                        b["seq"], b["bins"], b["startHz"], b["startHz"] + peak * b["hzPerBin"],
+                        b["refDb"] - (255 - d[peak]) * b["dbPerStep"] if d else 0))
+            return None
+        try:
+            j = json.loads(payload)
+        except ValueError:
+            self.note("not JSON from the engine: %r" % payload[:80])
+            return None
+        if self.as_json:
+            print(payload, file=self.out, flush=True)
+        ev = j.get("event")
+        if ev == "hello":
+            self.hello = j
+            if j.get("version", 0) > PROTOCOL_VERSION:
+                self.note("note: the engine speaks protocol %s, this client knows %d" % (j.get("version"), PROTOCOL_VERSION))
+        elif ev == "state":
+            self.audio_state = j.get("audio", {}).get("state")
+        elif ev == "audio":
+            self.audio_state = j.get("state")
+        if self.as_json:
+            return j
+        if ev == "rx.text":
+            if j.get("channel") == "rx":
+                self.out.write(j.get("text", ""))
+                self.out.flush()
+            elif self.show_status:
+                self.note("[%s] %s" % (j.get("channel"), j.get("text", "")))
+        elif ev == "rx.message":
+            print("%s %6.1f Hz %+5.1f dB  %s" % (time.strftime("%H:%M:%S", time.gmtime(j.get("timeMs", 0) / 1000)),
+                  j.get("freqHz", 0), j.get("snrDb", 0), j.get("text", "")), file=self.out, flush=True)
+        elif self.show_status and ev:
+            if ev == "hello":
+                self.note("[hello] engine %s, protocol %s, can: %s" % (j.get("engine"), j.get("version"), " ".join(j.get("capabilities", []))))
+            elif ev == "rx.metric":
+                pass   # too many; see rx.status for S/N
+            else:
+                rest = {k: v for k, v in j.items() if k != "event"}
+                self.note("[%s] %s" % (ev, json.dumps(rest)))
+        return j
+
+    def pump(self, timeout):
+        """Handle messages for up to timeout seconds. False once the connection is closed."""
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return True
+            m = self.ws.recv(left)
+            if m is None:
+                return True
+            if m[0] == "closed":
+                return False
+            self.handle(*m)
+
+    def command(self, cmd, timeout=10, **fields):
+        """Send a command and wait for its reply, handling events meanwhile."""
+        cid = self.next_id
+        self.next_id += 1
+        self.ws.send_json(dict(fields, cmd=cmd, id=cid))
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("no reply to " + cmd)
+            m = self.ws.recv(left)
+            if m is None:
+                continue
+            if m[0] == "closed":
+                raise ConnectionError("the engine closed the connection")
+            j = self.handle(*m)
+            if j and j.get("id") == cid and "reply" in j:
+                return j
+
+    def must(self, cmd, **fields):
+        r = self.command(cmd, **fields)
+        if not r.get("ok"):
+            raise RuntimeError("%s: %s (%s)" % (cmd, r.get("message"), r.get("error")))
+        return r
+
+
+def on_off(s):
+    if s.lower() in ("on", "true", "1", "yes"):
+        return True
+    if s.lower() in ("off", "false", "0", "no"):
+        return False
+    raise ValueError("expected on or off, got " + s)
+
+
+def host_port(s, default_port=50001):
+    host, _, port = s.rpartition(":")
+    if not host:
+        return s, default_port
+    return host, int(port)
+
+
+def interactive_line(c, line):
+    """One typed command. Returns False to leave."""
+    w = line.split(None, 1)
+    if not w:
+        return True
+    verb, arg = w[0].lower(), (w[1].strip() if len(w) > 1 else "")
+    try:
+        if verb == "quit":
+            return False
+        elif verb == "shutdown":
+            c.command("engine.quit")
+            return False
+        elif verb == "mode":
+            r = c.command("mode.set", mode=arg)
+        elif verb == "carrier":
+            r = c.command("rx.set", carrierHz=float(arg))
+        elif verb == "afc":
+            r = c.command("rx.set", afc=on_off(arg))
+        elif verb == "rev":
+            r = c.command("rx.set", reverse=on_off(arg))
+        elif verb == "sql":
+            r = c.command("rx.set", squelchLevel=float(arg)) if arg.replace(".", "").isdigit() else c.command("rx.set", squelch=on_off(arg))
+        elif verb == "modes":
+            r = c.command("mode.list")
+            c.note(" ".join(m["name"] for m in r.get("modes", [])))
+        elif verb == "state":
+            r = c.command("state.get")
+            c.note(json.dumps(r.get("state"), indent=1))
+        elif verb == "history":
+            r = c.command("rx.history")
+            c.note(r.get("text", ""))
+        elif verb == "tci":
+            h, p = host_port(arg)
+            r = c.command("audio.open", source="tci", host=h, port=p)
+        elif verb == "wav":
+            r = c.command("audio.open", source="wav", path=arg)
+        elif verb == "close":
+            r = c.command("audio.close")
+        elif verb == "json":
+            r = c.command(**json.loads(arg))
+            c.note(json.dumps(r))
+        else:
+            c.note("commands: mode carrier afc sql rev modes state history tci wav close json quit shutdown")
+            return True
+        if not r.get("ok"):
+            c.note("error: %s (%s)" % (r.get("message"), r.get("error")))
+    except (ValueError, TypeError, TimeoutError) as e:
+        c.note("error: %s" % e)
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog="See the top of this file for examples.")
+    ap.add_argument("--url", default="ws://127.0.0.1:52701", help="engine address (default %(default)s)")
+    ap.add_argument("--mode", help="set the mode (a name from --modes)")
+    ap.add_argument("--carrier", type=float, help="set the audio carrier, Hz")
+    ap.add_argument("--afc", help="on or off")
+    ap.add_argument("--squelch", help="on, off, or a level 0-100")
+    ap.add_argument("--reverse", help="on or off")
+    ap.add_argument("--tci", metavar="HOST:PORT", help="take audio and rig state from this TCI server")
+    ap.add_argument("--receiver", type=int, default=0, help="TCI receiver number")
+    ap.add_argument("--wav", metavar="PATH", help="play this recording as the audio source (path as the engine sees it)")
+    ap.add_argument("--fast", action="store_true", help="with --wav: as fast as the decoder goes, not real time")
+    ap.add_argument("--close-audio", action="store_true", help="close the audio source")
+    ap.add_argument("--spectrum", action="store_true", help="ask for spectrum rows (summarised with -s)")
+    ap.add_argument("--modes", action="store_true", help="list modes and leave")
+    ap.add_argument("--state", action="store_true", help="print the engine's state and leave")
+    ap.add_argument("--history", action="store_true", help="first print the text the engine already decoded")
+    ap.add_argument("--send", action="append", default=[], metavar="JSON", help="send a raw command, print its reply (repeatable)")
+    ap.add_argument("--until-ended", action="store_true", help="leave when the recording has been played to its end")
+    ap.add_argument("--seconds", type=float, help="leave after this many seconds")
+    ap.add_argument("--no-watch", action="store_true", help="leave once the options above are done")
+    ap.add_argument("--quit-engine", action="store_true", help="stop the engine when leaving")
+    ap.add_argument("-s", "--status", action="store_true", help="show status, level, rig and other events on stderr")
+    ap.add_argument("--json", action="store_true", help="print every event as a JSON line on stdout instead")
+    ap.add_argument("-i", "--interactive", action="store_true", help="read commands from stdin while watching")
+    a = ap.parse_args()
+
+    try:
+        c = Client(a.url, show_status=a.status, as_json=a.json)
+    except (OSError, ConnectionError, ValueError) as e:
+        sys.exit("sdcli: cannot connect to %s: %s" % (a.url, e))
+    code = 0
+    try:
+        c.pump(0.2)   # hello and state
+        if a.modes:
+            for m in c.must("mode.list")["modes"]:
+                print(m["name"])
+            return 0
+        if a.state:
+            print(json.dumps(c.must("state.get")["state"], indent=1))
+            return 0
+        if a.history:
+            sys.stdout.write(c.must("rx.history")["text"])
+            sys.stdout.flush()
+        if a.mode:
+            c.must("mode.set", mode=a.mode)
+        rx = {}
+        if a.carrier is not None:
+            rx["carrierHz"] = a.carrier
+        if a.afc:
+            rx["afc"] = on_off(a.afc)
+        if a.reverse:
+            rx["reverse"] = on_off(a.reverse)
+        if a.squelch:
+            if a.squelch.replace(".", "").isdigit():
+                rx["squelchLevel"] = float(a.squelch)
+            else:
+                rx["squelch"] = on_off(a.squelch)
+        if rx:
+            c.must("rx.set", **rx)
+        if a.spectrum:
+            c.must("stream.set", spectrum={"enabled": True})
+        for raw in a.send:
+            r = c.command(**json.loads(raw))
+            print(json.dumps(r), file=sys.stderr if not a.no_watch else sys.stdout, flush=True)
+        if a.close_audio:
+            c.must("audio.close")
+        if a.tci:
+            h, p = host_port(a.tci)
+            c.must("audio.open", source="tci", host=h, port=p, receiver=a.receiver)
+        if a.wav:
+            c.audio_state = None
+            c.must("audio.open", source="wav", path=os.path.abspath(a.wav), pace="fast" if a.fast else "realtime")
+
+        if not a.no_watch:
+            lines = queue.Queue()
+            if a.interactive:
+                def reader():
+                    for line in sys.stdin:
+                        lines.put(line)
+                    lines.put(None)
+                threading.Thread(target=reader, daemon=True).start()
+            end = None if a.seconds is None else time.monotonic() + a.seconds
+            while True:
+                if not c.pump(0.1):
+                    c.note("sdcli: the engine closed the connection")
+                    code = 1
+                    break
+                if a.until_ended and c.audio_state in ("ended", "error"):
+                    code = 0 if c.audio_state == "ended" else 1
+                    break
+                if end is not None and time.monotonic() >= end:
+                    break
+                try:
+                    while True:
+                        line = lines.get_nowait()
+                        if line is None or not interactive_line(c, line):
+                            raise EOFError
+                except queue.Empty:
+                    pass
+        if a.quit_engine:
+            c.command("engine.quit")
+    except EOFError:
+        pass
+    except KeyboardInterrupt:
+        pass
+    except (RuntimeError, ConnectionError, TimeoutError, ValueError) as e:
+        print("sdcli: %s" % e, file=sys.stderr)
+        code = 1
+    finally:
+        c.ws.close()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

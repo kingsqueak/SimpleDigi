@@ -1,0 +1,97 @@
+// host.h -- the modem host: owns the modem, the receive loop, the spectrum
+// service and the settings, all on one thread (the modem thread). Other
+// threads talk to it in three ways only:
+//   post(fn)        run fn on the modem thread (commands)
+//   push_audio()    hand it receive audio
+//   the EventQueue  everything it has to say comes out there
+// No fldigi types here, so the network side can include it.
+#ifndef SIMPLEDIGI_HOST_H
+#define SIMPLEDIGI_HOST_H
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include "events.h"
+#include "json.h"
+
+struct Err { std::string code, message; };   // code: an error word of docs/PROTOCOL.md
+
+class Host {
+public:
+	Host(EventQueue &events, const std::string &settings_path, bool verbose);
+	~Host();
+
+	bool start(std::string &err);   // loads settings, starts the modem thread in the saved mode
+	void stop();                    // stops it and saves settings
+
+	void post(std::function<void()> fn);
+
+	// ---- audio in: any thread ------------------------------------------
+	// A source calls audio_begin() once, then push_audio() with the number it
+	// got; audio from an earlier source is thrown away. Samples are mono, at
+	// the source's own rate, full scale = 1.0.
+	unsigned audio_begin();
+	void push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room);
+	void push_end(unsigned source);   // a finite source ended: flush the decoder, report "ended"
+	// Tell everyone what the audio source is doing (event "audio").
+	void audio_status(const char *source, const char *state, const std::string &detail, int rate);
+
+	// A recording as the audio source. Call from one thread only (the network thread).
+	bool open_wav(const std::string &path, bool fast, bool loop, std::string &err);
+	void close_wav();
+
+	std::atomic<bool> spectrum_wanted{false};
+	std::atomic<bool> scope_wanted{false};
+
+	// ---- modem thread only (call these inside post()) ------------------
+	Json mode_list();
+	bool set_mode(const std::string &name, Err &err);
+	bool set_rx(const Json &fields, Err &err);
+	bool set_gain(double db, Err &err);
+	void set_rig(unsigned long long rf_hz, bool usb);
+	bool set_setting(const std::string &key, const Json &value, Err &err);
+	bool save_settings(std::string &err);
+	Json mode_json();
+	Json rx_json();
+	void emit(Event &&e) { batch.push_back(std::move(e)); }
+
+private:
+	struct Chunk { unsigned source; int rate; bool end; std::vector<float> s; };
+
+	void run();
+	void process(Chunk &c);
+	void block(double *buf, int n);   // 512 samples at 8 kHz (fewer only at the end of a recording)
+	void measure(const std::vector<float> &s, int rate);
+	void report_tracking(bool force);
+
+	EventQueue &events;
+	std::string path;
+	bool verbose;
+
+	std::thread thread;
+	std::mutex m;
+	std::condition_variable cv, room;
+	std::deque<std::function<void()> > tasks;
+	std::deque<Chunk> chunks;
+	size_t queued = 0;              // samples waiting in chunks
+	bool quit = false;
+	std::atomic<unsigned> source_now{0};
+
+	std::mutex status_m;
+	std::string st_source = "none", st_state = "closed", st_detail;
+	int st_rate = 0;
+	std::atomic<double> gain_db{0.0};
+
+	std::thread wav_thread;
+	std::atomic<bool> wav_quit{false};
+
+	// modem thread state
+	struct Impl;
+	Impl *d;
+	std::vector<Event> batch;
+};
+#endif

@@ -1,0 +1,79 @@
+// events.h -- the typed events of docs/INTERFACE.md, and the queue that
+// carries them from the modem thread (and the audio sources) to the network
+// thread. This queue is what stands where fldigi's REQ() queue stood: modem
+// code puts an event in and returns; it never calls into a client.
+#ifndef SIMPLEDIGI_EVENTS_H
+#define SIMPLEDIGI_EVENTS_H
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "json.h"
+
+struct Event {
+	enum Type {
+		// from a modem
+		TEXT,            // a = channel (0 rx, 1 echo, 2 secondary), b = style, s = text
+		MESSAGE,         // json = {timeMs, freqHz, snrDb, dtS, text, fields}
+		STATUS,          // a = slot (0 main, 1 s1, 2 s2, 3 mode), s = text, x = timeout s, flag = dim
+		METRIC,          // x = value, flag = squelch open
+		FREQUENCY,       // x = audio Hz, y = bandwidth Hz
+		SCOPE,           // a = kind (1 phase, 2 trace, 3 video, 4 xy), flag, f = values
+		CHANNEL_TEXT,    // a = channel, x = audio Hz, s = text
+		CHANNEL_CLEAR,   // a = channel
+		// from the host
+		SPECTRUM,        // bytes = one byte per Hz from 0, 0.5 dB steps below 0 dBFS
+		STATE,           // s = event name (mode, rx, audio, audio.level, rig, tx, settings), json = fields
+		REPLY,           // a = client id, json = the whole reply
+		QUIT             // the engine was asked to stop
+	};
+	Type type;
+	int a = 0, b = 0;
+	double x = 0, y = 0;
+	bool flag = false;
+	double time_ms = 0;
+	std::string s;
+	std::vector<float> f;
+	std::vector<uint8_t> bytes;
+	Json json;
+
+	explicit Event(Type t) : type(t) {}
+	static Event state(const char *name, const Json &fields) { Event e(STATE); e.s = name; e.json = fields; return e; }
+	static Event reply(int client, const Json &j) { Event e(REPLY); e.a = client; e.json = j; return e; }
+};
+
+class EventQueue {
+public:
+	// Called (from the pushing thread) after events were added.
+	void on_push(std::function<void()> fn) { wake = fn; }
+
+	void push(Event &&e)
+	{
+		{ std::lock_guard<std::mutex> l(m); q.push_back(std::move(e)); }
+		if (wake) wake();
+	}
+	void push_all(std::vector<Event> &batch)
+	{
+		if (batch.empty()) return;
+		{
+			std::lock_guard<std::mutex> l(m);
+			for (Event &e : batch) q.push_back(std::move(e));
+		}
+		batch.clear();
+		if (wake) wake();
+	}
+	void take(std::vector<Event> &out)
+	{
+		out.clear();
+		std::lock_guard<std::mutex> l(m);
+		out.swap(q);
+	}
+private:
+	std::mutex m;
+	std::vector<Event> q;
+	std::function<void()> wake;
+};
+
+double now_ms();   // Unix time in milliseconds (host.cxx)
+#endif

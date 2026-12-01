@@ -1,0 +1,41 @@
+// ws.h -- WebSocket (RFC 6455) framing, for both ends: the engine's server
+// and its TCI client. No extensions, no TLS. Works on byte strings; the
+// caller owns the sockets.
+#ifndef SIMPLEDIGI_WS_H
+#define SIMPLEDIGI_WS_H
+#include <cstddef>
+#include <string>
+
+namespace ws {
+
+enum { OP_CONT = 0, OP_TEXT = 1, OP_BINARY = 2, OP_CLOSE = 8, OP_PING = 9, OP_PONG = 10 };
+
+// Appends one unfragmented frame to out. A client must mask; a server must not.
+void encode(std::string &out, int opcode, const void *data, size_t len, bool mask);
+
+// Takes whole messages out of a receive buffer, joining fragments.
+class Parser {
+public:
+	explicit Parser(size_t max_message = 16u << 20) : limit(max_message), frag_op(-1) {}
+	// 1 = a message was removed from buf into payload; 0 = need more bytes;
+	// -1 = protocol error or message too large (close the connection)
+	int next(std::string &buf, int &opcode, std::string &payload);
+private:
+	size_t limit;
+	int frag_op;
+	std::string frag;
+};
+
+// Server side. request = the HTTP request up to and including the blank
+// line. Returns the 101 response, or "" when it is not a WebSocket upgrade.
+std::string server_handshake(const std::string &request);
+
+// Client side.
+std::string client_request(const std::string &host, int port, std::string &key_out);
+bool client_check(const std::string &response_head, const std::string &key);
+
+std::string sha1(const std::string &data);       // 20 raw bytes
+std::string base64(const std::string &data);
+
+}
+#endif

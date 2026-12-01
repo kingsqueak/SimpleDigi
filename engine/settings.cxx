@@ -1,0 +1,235 @@
+// settings.cxx -- see settings.h
+#include <config.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// configuration.h's list of defaults names constants from these headers
+#include <samplerate.h>
+#include "configuration.h"
+#include "soundconf.h"
+#include "arq_io.h"
+#include "macros.h"
+#include "main.h"
+#include "rtty.h"
+#include "settings.h"
+
+namespace {
+
+enum Kind { K_BOOL, K_INT, K_DOUBLE, K_STRING, K_OTHER };
+struct Entry { const char *name; const char *doc; Kind kind; void *ptr; void *dflt; };
+
+// The defaults: a second copy of the struct, filled from the same list.
+#undef ELEM_
+#define ELEM_(type_, var_, tag_, doc_, ...) __VA_ARGS__,
+configuration defaults = { CONFIG_LIST };
+#undef ELEM_
+
+Entry entry(const char *n, const char *d, bool *p, bool *q) { return { n, d, K_BOOL, p, q }; }
+Entry entry(const char *n, const char *d, int *p, int *q) { return { n, d, K_INT, p, q }; }
+Entry entry(const char *n, const char *d, double *p, double *q) { return { n, d, K_DOUBLE, p, q }; }
+Entry entry(const char *n, const char *d, std::string *p, std::string *q) { return { n, d, K_STRING, p, q }; }
+template <class T> Entry entry(const char *n, const char *d, T *p, T *q) { return { n, d, K_OTHER, p, q }; }
+
+const std::vector<Entry> &table()
+{
+#define ELEM_(type_, var_, tag_, doc_, ...) entry(#var_, doc_, &progdefaults.var_, &defaults.var_),
+	static const std::vector<Entry> t = { CONFIG_LIST };
+#undef ELEM_
+	return t;
+}
+
+const Entry *find(const std::string &name)
+{
+	for (const Entry &e : table())
+		if (e.kind != K_OTHER && name == e.name) return &e;
+	return 0;
+}
+
+Json read(Kind k, const void *p)
+{
+	switch (k) {
+	case K_BOOL: return Json(*(const bool *)p);
+	case K_INT: return Json(*(const int *)p);
+	case K_DOUBLE: return Json(*(const double *)p);
+	case K_STRING: return Json(*(const std::string *)p);
+	default: return Json();
+	}
+}
+
+bool write(const Entry &e, const Json &v)
+{
+	switch (e.kind) {
+	case K_BOOL: if (!v.is_bool()) return false; *(bool *)e.ptr = v.boolean(); return true;
+	case K_INT: if (!v.is_num()) return false; *(int *)e.ptr = (int)v.num(); return true;
+	case K_DOUBLE: if (!v.is_num()) return false; *(double *)e.ptr = v.num(); return true;
+	case K_STRING: if (!v.is_str()) return false; *(std::string *)e.ptr = v.str(); return true;
+	default: return false;
+	}
+}
+
+const char *kind_name(Kind k)
+{
+	return k == K_BOOL ? "bool" : k == K_INT ? "int" : k == K_DOUBLE ? "double" : "string";
+}
+
+// The engine's own settings, as a table of the same shape.
+struct EngEntry { const char *name; const char *doc; Kind kind; void *ptr; void *dflt; };
+EngineSettings engine_defaults;
+const std::vector<EngEntry> &engine_table()
+{
+	EngineSettings &e = settings::engine, &d = engine_defaults;
+	static const std::vector<EngEntry> t = {
+		{ "port", "WebSocket port clients connect to (takes effect at the next start)", K_INT, &e.port, &d.port },
+		{ "bind", "loopback: this machine only; lan: all interfaces (next start)", K_STRING, &e.bind, &d.bind },
+		{ "mode", "Mode the engine starts in", K_STRING, &e.mode, &d.mode },
+		{ "carrierHz", "Audio carrier frequency", K_INT, &e.carrierHz, &d.carrierHz },
+		{ "afc", "Automatic frequency control", K_BOOL, &e.afc, &d.afc },
+		{ "squelch", "Squelch on", K_BOOL, &e.squelch, &d.squelch },
+		{ "squelchLevel", "Squelch level, 0 to 100", K_DOUBLE, &e.squelchLevel, &d.squelchLevel },
+		{ "reverse", "Reverse sideband sense", K_BOOL, &e.reverse, &d.reverse },
+		{ "gainDb", "Gain applied to receive audio before the modem", K_DOUBLE, &e.gainDb, &d.gainDb },
+		{ "audioSource", "Audio source opened at start: none, tci or wav", K_STRING, &e.audioSource, &d.audioSource },
+		{ "tciHost", "TCI server host", K_STRING, &e.tciHost, &d.tciHost },
+		{ "tciPort", "TCI server port", K_INT, &e.tciPort, &d.tciPort },
+		{ "tciReceiver", "TCI receiver number", K_INT, &e.tciReceiver, &d.tciReceiver },
+		{ "wavPath", "Recording to play when audioSource is wav", K_STRING, &e.wavPath, &d.wavPath },
+	};
+	return t;
+}
+
+} // namespace
+
+namespace settings {
+
+EngineSettings engine;
+
+std::string default_path()
+{
+	std::string dir;
+#if defined(_WIN32)
+	const char *app = getenv("APPDATA");
+	dir = std::string(app ? app : ".") + "\\SimpleDigi";
+	return dir + "\\engine.json";
+#elif defined(__APPLE__)
+	const char *home = getenv("HOME");
+	return std::string(home ? home : ".") + "/Library/Application Support/SimpleDigi/engine.json";
+#else
+	const char *xdg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	dir = (xdg && *xdg) ? std::string(xdg) : std::string(home ? home : ".") + "/.config";
+	return dir + "/simpledigi/engine.json";
+#endif
+}
+
+bool load(const std::string &path, std::string &err)
+{
+	std::ifstream in(path, std::ios::binary);
+	if (!in) return true;   // first run
+	std::stringstream ss;
+	ss << in.rdbuf();
+	Json j;
+	if (!Json::parse(ss.str(), j, err)) { err = path + ": " + err; return false; }
+	for (const auto &kv : j["engine"].items()) {
+		std::string e;
+		set("engine." + kv.first, kv.second, e);     // unknown or mistyped keys are skipped
+	}
+	for (const auto &kv : j["modem"].items()) {
+		std::string e;
+		set("modem." + kv.first, kv.second, e);
+	}
+	return true;
+}
+
+bool save(const std::string &path, std::string &err)
+{
+	Json j = Json::object();
+	j["version"] = 1;
+	Json eng = Json::object();
+	for (const EngEntry &e : engine_table()) eng[e.name] = read(e.kind, e.ptr);
+	j["engine"] = eng;
+	Json mod = Json::object();
+	for (const Entry &e : table()) {
+		if (e.kind == K_OTHER) continue;
+		Json now = read(e.kind, e.ptr), was = read(e.kind, e.dflt);
+		if (now.dump() != was.dump()) mod[e.name] = now;
+	}
+	j["modem"] = mod;
+
+	std::error_code ec;
+	std::filesystem::path p = std::filesystem::u8path(path);
+	if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+	std::filesystem::path tmp = p;
+	tmp += ".tmp";
+	{
+		std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+		if (!out) { err = "cannot write " + tmp.u8string(); return false; }
+		out << j.dump(2) << "\n";
+		if (!out.good()) { err = "cannot write " + tmp.u8string(); return false; }
+	}
+	std::filesystem::rename(tmp, p, ec);   // replaces the old file in one step
+	if (ec) { err = "cannot replace " + path + ": " + ec.message(); return false; }
+	return true;
+}
+
+bool get(const std::string &key, Json &value)
+{
+	if (key.compare(0, 7, "engine.") == 0) {
+		for (const EngEntry &e : engine_table())
+			if (key.substr(7) == e.name) { value = read(e.kind, e.ptr); return true; }
+		return false;
+	}
+	if (key.compare(0, 6, "modem.") == 0) {
+		const Entry *e = find(key.substr(6));
+		if (!e) return false;
+		value = read(e->kind, e->ptr);
+		return true;
+	}
+	return false;
+}
+
+bool set(const std::string &key, const Json &value, std::string &err)
+{
+	if (key.compare(0, 7, "engine.") == 0) {
+		for (const EngEntry &e : engine_table()) {
+			if (key.substr(7) != e.name) continue;
+			Entry x = { e.name, e.doc, e.kind, e.ptr, e.dflt };
+			if (!write(x, value)) { err = "wrong type: " + key + " is " + kind_name(e.kind); return false; }
+			return true;
+		}
+	} else if (key.compare(0, 6, "modem.") == 0) {
+		const Entry *e = find(key.substr(6));
+		if (e) {
+			if (!write(*e, value)) { err = "wrong type: " + key + " is " + kind_name(e->kind); return false; }
+			return true;
+		}
+	}
+	err = "no setting named " + key;
+	return false;
+}
+
+Json list(const std::string &prefix)
+{
+	Json out = Json::array();
+	auto add = [&](const std::string &key, Kind k, const void *p, const void *d, const char *doc) {
+		if (key.compare(0, prefix.size(), prefix) != 0) return;
+		Json e = Json::object();
+		e["key"] = key;
+		e["type"] = kind_name(k);
+		e["value"] = read(k, p);
+		e["default"] = read(k, d);
+		e["doc"] = doc;
+		out.push(e);
+	};
+	for (const EngEntry &e : engine_table()) add(std::string("engine.") + e.name, e.kind, e.ptr, e.dflt, e.doc);
+	for (const Entry &e : table())
+		if (e.kind != K_OTHER) add(std::string("modem.") + e.name, e.kind, e.ptr, e.dflt, e.doc);
+	return out;
+}
+
+}

@@ -33,6 +33,10 @@
 #include "serial.h"
 #include "field_def.h"
 #include "poc.h"
+#include "hooksink.h"
+
+simpledigi::HookSink *simpledigi::hook_sink = 0;
+#define SINK if (simpledigi::hook_sink) simpledigi::hook_sink
 
 // ---- 1. global state ------------------------------------------------------
 // The settings struct and its defaults come from the same macro list fldigi
@@ -171,30 +175,31 @@ namespace poc {
 using namespace poc;
 #define HOOK(n) calls[n]++
 
-void put_rx_char(unsigned int c, int) { HOOK(0); if (c) rx_text += (char)c; }   // Throb prints NUL for idle symbols; a text widget shows nothing
-void put_echo_char(unsigned int, int) { HOOK(1); }
-int  get_tx_char() { HOOK(2); return tx_pos < tx_text.size() ? (unsigned char)tx_text[tx_pos++] : GET_TX_CHAR_ETX; }
-void put_status(const char *m, double, status_timeout) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); }
-void put_Status1(const char *m, double, status_timeout) { HOOK(4); if (verbose) fprintf(stderr, "status1: %s\n", m); }
-void put_Status2(const char *m, double, status_timeout) { HOOK(5); if (verbose) fprintf(stderr, "status2: %s\n", m); }
-void put_MODEstatus(trx_mode) { HOOK(6); }
-void put_freq(double f) { HOOK(7); last_freq = f; }
-void put_Bandwidth(int) { HOOK(8); }
+void put_rx_char(unsigned int c, int style) { HOOK(0); if (c) rx_text += (char)c; SINK->text(0, c, style); }   // Throb prints NUL for idle symbols; a text widget shows nothing
+void put_echo_char(unsigned int c, int style) { HOOK(1); SINK->text(1, c, style); }
+int  get_tx_char() { HOOK(2); if (simpledigi::hook_sink) return simpledigi::hook_sink->tx_char(); return tx_pos < tx_text.size() ? (unsigned char)tx_text[tx_pos++] : GET_TX_CHAR_ETX; }
+void put_status(const char *m, double t, status_timeout a) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); SINK->status(0, m, t, a == STATUS_DIM); }
+void put_Status1(const char *m, double t, status_timeout a) { HOOK(4); if (verbose) fprintf(stderr, "status1: %s\n", m); SINK->status(1, m, t, a == STATUS_DIM); }
+void put_Status2(const char *m, double t, status_timeout a) { HOOK(5); if (verbose) fprintf(stderr, "status2: %s\n", m); SINK->status(2, m, t, a == STATUS_DIM); }
+void put_MODEstatus(trx_mode m) { HOOK(6); SINK->mode_status((int)m); }
+void put_freq(double f) { HOOK(7); last_freq = f; SINK->frequency(f); }
+void put_Bandwidth(int bw) { HOOK(8); SINK->bandwidth(bw); }
 void set_scope_mode(Digiscope::scope_mode) { HOOK(9); }
-void set_phase(double, double, bool) { HOOK(10); }
-void callback_set_metric(double m) { HOOK(11); last_metric = m; }
+void set_phase(double p, double q, bool h) { HOOK(10); SINK->phase(p, q, h); }
+void callback_set_metric(double m) { HOOK(11); last_metric = m; SINK->metric(m); }
 void viewaddchr(int ch, int freq, char c, int)
 {
 	HOOK(12);
+	SINK->channel_char(ch, freq, c);
 	if (ch < 0 || ch >= MAX_VIEW) return;
 	if (freq > 0 && freq < 4000) view_freq[ch] = freq;
 	if (c >= 32 || c == '\n') view_text[ch] += (c == '\n' ? ' ' : c);
 }
-void viewclearchannel(int) { HOOK(13); }
+void viewclearchannel(int ch) { HOOK(13); SINK->channel_clear(ch); }
 void center_rxfilt_at_track() { HOOK(14); }
 void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
-void put_sec_char(char) { HOOK(18); }   // DominoEX secondary channel text
+void put_sec_char(char c) { HOOK(18); SINK->text(2, (unsigned char)c, 0); }   // DominoEX secondary channel text
 void start_tx() { HOOK(21); }   // NAVTEX: its transmit queue asks the UI to switch to transmit
 // logbook records (NAVTEX bulletins, SYNOP weather reports): dropped
 QsoHelper::QsoHelper(int) : qso_rec(0) { HOOK(31); }
@@ -216,7 +221,7 @@ void Cserial::SetRTS(bool) { HOOK(35); }
 Cserial rigio;
 bool bHighSpeed = false;   // set by the history/high-speed receive loop, which is not here
 void MilliSleep(long) { HOOK(36); }   // modems pace themselves with this; audio time is not wall time here
-void set_zdata(cmplx *, int) { HOOK(37); }
+void set_zdata(cmplx *d, int n) { HOOK(37); SINK->scope_xy(d, n); }
 bool use_Nav = false;
 void flrig_fskio_send_text(std::string) { HOOK(22); }
 void flrig_get_idles() { HOOK(23); }
@@ -227,15 +232,20 @@ void stop_deadman() { HOOK(27); }
 void nano_send_char(int) { HOOK(28); }
 void Nav_send_char(int) { HOOK(29); }
 void WKFSK_send_char(int) { HOOK(30); }
-void set_scope(double *, int, bool) { HOOK(19); }   // oscilloscope trace
-void set_video(double *, int, bool) { HOOK(20); }   // video (signal picture) trace
+void set_scope(double *d, int n, bool a) { HOOK(19); SINK->scope(2, d, n, a); }   // oscilloscope trace
+void set_video(double *d, int n, bool a) { HOOK(20); SINK->scope(3, d, n, a); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }
 
 debug::level_e debug::level = debug::INFO_LEVEL;
 unsigned int debug::mask = ~0u;
-void debug::log(level_e, const char *func, const char *, int, const char *fmt, ...)
+void debug::log(level_e lvl, const char *func, const char *, int, const char *fmt, ...)
 {
 	HOOK(17);
+	if (simpledigi::hook_sink) {
+		char msg[512];
+		va_list sp; va_start(sp, fmt); vsnprintf(msg, sizeof msg, fmt, sp); va_end(sp);
+		simpledigi::hook_sink->log((int)lvl, func, msg);
+	}
 	if (!verbose) return;
 	va_list ap; va_start(ap, fmt);
 	fprintf(stderr, "log %s: ", func); vfprintf(stderr, fmt, ap); fputc('\n', stderr);

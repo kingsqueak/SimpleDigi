@@ -1,0 +1,255 @@
+# The client protocol
+
+How a client (the Avalonia UI, `clients/sdcli.py`, a script) talks to
+`simpledigi-engine`. Protocol version **1**. Written in session S2a
+(2026-12-01).
+
+Borrowed from what is already in use here:
+
+- From **TCI**: one WebSocket carries everything; text frames for control,
+  binary frames for bulk data; the server speaks first and describes itself.
+- From the **Zeus StationEngine** contract: binary frames are little-endian
+  with a fixed 16-byte header (type, flags, sequence, time); JSON field
+  names are camelCase; the engine binds to loopback unless told otherwise;
+  changes are additive and unknown things are ignored, not errors.
+- Unlike Zeus, commands do not go over a separate HTTP API. A second
+  transport would be a second thing to implement in every client, and the
+  engine has no web server.
+
+## Transport
+
+- One WebSocket (RFC 6455), `ws://HOST:PORT/`. Default port **52701**.
+  Default bind `127.0.0.1`; `--bind lan` (or `"bind": "lan"` in the settings
+  file) listens on all interfaces.
+- No TLS, no compression, no authentication. Like TCI, it is meant for the
+  same machine or a trusted LAN. Do not expose it to the internet.
+- **Text frames** are one JSON object each, UTF-8.
+- **Binary frames** are spectrum and scope data, server to client only.
+  A client never sends a binary frame; the engine closes the connection if
+  one arrives.
+- Several clients may be connected at once. All see the same events.
+  Commands from any of them act on the one engine.
+- The engine answers WebSocket pings. It sends none itself.
+
+## Greeting
+
+The engine sends two text frames as soon as the WebSocket opens:
+
+```json
+{"event":"hello","protocol":"simpledigi","version":1,"engine":"0.1.0",
+ "capabilities":["rx","spectrum","scope","audio.tci","audio.wav","settings"]}
+{"event":"state", ...}
+```
+
+- `version` is the protocol version, an integer. It goes up only for a
+  change that would break an existing client. A client that sees a higher
+  number than it knows should say so and may carry on.
+- `capabilities` lists what this build of the engine can do. A client checks
+  it before offering a feature. `tx` will appear in the list when transmit
+  is implemented (session S2b); while it is absent every `tx.*` command
+  answers `not_implemented`.
+- `state` is the full snapshot described under "State".
+
+## Rules for compatibility
+
+- New fields may be added to any object. Ignore fields you do not know.
+- New events, commands and binary frame types may be added. Ignore events
+  and binary types you do not know. An unknown command gets
+  `unknown_command`.
+- Fields are never renamed or given a new meaning within a version.
+- Binary type numbers are never reused.
+
+## Commands and replies
+
+A command is `{"cmd": NAME, ...fields}`. A client may add `"id"`, any JSON
+value; the reply carries it back so replies can be matched to commands.
+
+Every command gets exactly one reply, sent only to the client that asked:
+
+```json
+{"reply":"mode.set","id":7,"ok":true}
+{"reply":"mode.set","id":7,"ok":false,"error":"unknown_mode","message":"no mode named BPSK32"}
+```
+
+`error` is one of a fixed set of words (below); `message` is text for a
+person. A reply may carry more fields; they are listed with each command.
+A change made by a command is also announced to **all** clients as an event,
+so a client updates its display from events, not from replies. The event
+may arrive before or after the reply.
+
+Error words: `bad_json`, `bad_request` (a field is missing or of the wrong
+type), `unknown_command`, `unknown_mode`, `unknown_setting`, `out_of_range`,
+`not_implemented`, `tx_locked`, `failed` (the engine tried and could not;
+see `message`).
+
+### Engine
+
+| Command | Fields | Reply fields | Does |
+|---|---|---|---|
+| `ping` | | | Nothing. For checking the link. |
+| `state.get` | | `state` | Returns the snapshot. |
+| `engine.quit` | | | Saves settings and stops the engine. |
+
+### Modes and receive
+
+| Command | Fields | Does |
+|---|---|---|
+| `mode.list` | | Reply has `modes`: a list of `{"name"}`, with `bandwidthHz` and `sampleRate` for modes the engine has already run. **Clients take the list of modes from here and do not hard-code it.** Every entry will carry bandwidth, family, long name and ADIF names once the mode registry is merged. |
+| `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the current carrier. Event `mode`. |
+| `rx.set` | any of `carrierHz` (number, 0 to 4000), `afc` (bool), `squelch` (bool), `squelchLevel` (0 to 100), `reverse` (bool) | Sets the receive controls. Event `rx`. |
+| `rx.history` | `maxChars` (optional) | Reply has `text`: the most recent received text the engine kept (up to 64,000 characters, channel `rx` only). For a client that connects after decoding began. |
+| `rx.clear` | | Empties that history. |
+
+### Audio
+
+| Command | Fields | Does |
+|---|---|---|
+| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0); or `"wav"` with `path`, `pace` (`"realtime"` or `"fast"`, default realtime), `loop` (bool) | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered: the engine reconnects to it the next time it starts. A recording is not remembered. |
+| `audio.close` | | Event `audio` with state `closed`. |
+| `audio.set` | `gainDb` (-60 to 60) | Gain applied to receive audio before the modem. Event `audio`. |
+
+### High-rate streams
+
+| Command | Fields | Does |
+|---|---|---|
+| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}` | Per client. Both streams are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000); `every` sends one row in N (default 1). The reply repeats the settings in force. |
+
+### Settings
+
+| Command | Fields | Does |
+|---|---|---|
+| `settings.list` | `prefix` (optional) | Reply has `settings`: a list of `{"key","type","value","default","doc"}`. `type` is `bool`, `int`, `double` or `string`. |
+| `settings.get` | `key` | Reply has `value`. |
+| `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so the value takes effect. |
+| `settings.save` | | Writes the settings file now. It is also written when the engine stops. |
+
+Keys are `modem.NAME` for the modems', where `NAME` is the fldigi variable
+name (`modem.rtty_shift`, `modem.PSKsweetspot`), and `engine.NAME` for the
+engine's own (port, bind, start-up audio source, mode, carrier). The
+`engine.` values are what the engine starts with: `mode.set`, `rx.set` and
+`audio.open` keep them up to date, and setting one with `settings.set`
+changes the file, not the running engine.
+
+### Rig and transmit: defined, not implemented
+
+These are part of version 1 so that clients can be written against them.
+Until session S2b they all answer `not_implemented`, and the engine sends
+nothing to the radio that could change its state.
+
+| Command | Fields | Will do |
+|---|---|---|
+| `rig.set` | `frequencyHz`, `modulation` | Tune the radio, set its mode. |
+| `tx.unlock` | | Allow transmitting. The engine starts locked. Event `tx`. |
+| `tx.lock` | | Forbid transmitting; stops a transmission in progress. |
+| `tx.send` | `text` | Append to the transmit text queue. |
+| `tx.start` | | Key the radio and send the queue. Answers `tx_locked` if locked. |
+| `tx.stop` | | Finish the current character or frame, then unkey. |
+| `tx.abort` | | Unkey now and empty the queue. |
+| `tx.tune` | `on` (bool) | Carrier for tuning. Answers `tx_locked` if locked. |
+
+## Events
+
+An event is `{"event": NAME, ...fields}`, sent to every client.
+
+| Event | Fields | When |
+|---|---|---|
+| `hello` | see Greeting | Once, first. |
+| `state` | see State | Once after `hello`. |
+| `mode` | `mode`, `bandwidthHz`, `sampleRate` | The mode changed. |
+| `rx` | `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | A receive control changed. |
+| `rx.text` | `channel` (`rx`, `echo`, `secondary`), `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded text. Characters that arrive close together are sent as one event. |
+| `rx.message` | `timeMs`, `freqHz`, `snrDb`, `dtS`, `text`, `fields` | One whole decoded frame from a slot-based or packet protocol. No mode emits it yet. |
+| `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. |
+| `rx.metric` | `value` (0 to 100), `squelchOpen` | Signal quality, at most 5 a second. |
+| `rx.frequency` | `audioHz`, `bandwidthHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second. |
+| `rx.channelText` | `channel`, `audioHz`, `text` | Text from the multi-signal scanner. |
+| `rx.channelClear` | `channel` | That scanner channel went quiet. |
+| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
+| `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping` | Once a second while audio runs, measured on the source's own samples before gain. `clippedPct` is the share of samples at or beyond full scale; `clipping` is true above 0.1 %. |
+| `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting` | Rig state as the radio reports it. |
+| `tx` | `locked`, `state` (`rx`, `tx`, `tune`) | Transmit state. Until S2b always `locked: true`, `state: "rx"`. |
+| `settings` | `key`, `value` | A setting changed. |
+| `image.start`, `image.row`, `image.end` | reserved | Received pictures (Group B and C modems). |
+
+### State
+
+The `state` event, and the reply to `state.get`, hold the latest of each:
+
+```json
+{"event":"state",
+ "mode":  {"mode":"BPSK31","bandwidthHz":31.25,"sampleRate":8000},
+ "rx":    {"carrierHz":1000,"afc":true,"squelch":true,"squelchLevel":5,"reverse":false},
+ "audio": {"source":"tci","state":"running","detail":"192.168.16.1:50001","sampleRate":48000,"gainDb":0},
+ "rig":   {"connected":true,"protocol":"ExpertSDR3,2.0","device":"SimpleHPSDR","frequencyHz":14070000,
+           "modulation":"DIGU","sideband":"usb","filterLoHz":100,"filterHiHz":3000,"transmitting":false},
+ "tx":    {"locked":true,"state":"rx"}}
+```
+
+Received text is not in the snapshot; ask for it with `rx.history`.
+
+## Binary frames
+
+All numbers little-endian. Every frame starts with the same 16 bytes:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u8 | `type`: 1 spectrum row, 2 scope. 3 is reserved for image rows. |
+| 1 | u8 | `flags`: 0 for now |
+| 2 | u16 | `headerLen`: bytes before the payload, counting these 16 |
+| 4 | u32 | `seq`: counts up per type; a gap means rows were dropped |
+| 8 | f64 | `timeMs`: Unix time in milliseconds |
+
+A client reads `headerLen` and starts the payload there, so fields can be
+added to a header later without breaking it.
+
+### Type 1: spectrum row (`headerLen` 36)
+
+| Offset | Type | Field |
+|---|---|---|
+| 16 | u8 | `format`: 1 = one unsigned byte per bin |
+| 17 | u8 | reserved, 0 |
+| 18 | u16 | `bins`: number of bins in the payload |
+| 20 | f32 | `startHz`: audio frequency of the first bin |
+| 24 | f32 | `hzPerBin` |
+| 28 | f32 | `refDb`: level in dBFS that byte value 255 stands for |
+| 32 | f32 | `dbPerStep`: dB per byte step |
+
+Level of a bin in dBFS = `refDb - (255 - value) * dbPerStep`. The engine
+sends 1 Hz bins, `refDb` 0 and `dbPerStep` 0.5, so a byte covers 0 to
+-127.5 dBFS, and a full-scale sine reads 0. A row is made every 512 samples
+at 8 kHz: 15.6 rows a second, about 62 kB a second for the full 4000 bins.
+This is the same spectrum the modems use for squelch and AFC.
+
+### Type 2: scope (`headerLen` 24)
+
+| Offset | Type | Field |
+|---|---|---|
+| 16 | u8 | `kind`: 1 phase, 2 trace, 3 video, 4 xy |
+| 17 | u8 | `flags`: bit 0 = highlight (phase), autoscale (trace, video) |
+| 18 | u16 | `count`: number of values |
+| 20 | u32 | reserved, 0 |
+
+Payload: `count` f32 values; for `xy`, `count` pairs of f32 (real,
+imaginary). For `phase`, `count` is 2: phase in radians, then quality 0 to 1.
+
+## A session, start to finish
+
+```
+client                                   engine
+  | <------------------------------------ {"event":"hello","version":1,...}
+  | <------------------------------------ {"event":"state",...}
+  | {"cmd":"mode.list","id":1} --------->
+  | <------------------------------------ {"reply":"mode.list","id":1,"ok":true,"modes":[...]}
+  | {"cmd":"mode.set","mode":"BPSK31"} ->
+  | <------------------------------------ {"reply":"mode.set","ok":true}
+  | <------------------------------------ {"event":"mode","mode":"BPSK31",...}
+  | {"cmd":"rx.set","carrierHz":1500} -->
+  | <------------------------------------ {"reply":"rx.set","ok":true}
+  | <------------------------------------ {"event":"rx","carrierHz":1500,...}
+  | {"cmd":"audio.open","source":"tci","host":"127.0.0.1","port":50701} ->
+  | <------------------------------------ {"event":"audio","state":"connecting",...}
+  | <------------------------------------ {"event":"rig","connected":true,...}
+  | <------------------------------------ {"event":"audio","state":"running",...}
+  | <------------------------------------ {"event":"audio.level","peakDbfs":-9.1,...}
+  | <------------------------------------ {"event":"rx.text","channel":"rx","text":"CQ CQ de "}
+```

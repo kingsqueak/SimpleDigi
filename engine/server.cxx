@@ -1,0 +1,613 @@
+// server.cxx -- see server.h. One thread, one select() loop: the listening
+// socket, the clients, and a wake-up socket the event queue pokes.
+#include "net.h"
+#include "server.h"
+#include "ws.h"
+#include "host.h"
+#include "tci.h"
+#include "settings.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <list>
+#include <map>
+
+namespace {
+
+struct Client {
+	int id = 0;
+	sock_t s = SOCK_NONE;
+	std::string in, out;
+	bool open = false;      // WebSocket handshake done
+	bool dead = false;
+	bool closing = false;   // drop once out is sent
+	ws::Parser parser{1u << 20};
+	bool spectrum = false, scope = false;
+	int lo = 0, hi = 4000, every = 1;
+	long rows = 0;
+};
+
+const size_t SOFT_LIMIT = 1u << 20;   // more than this waiting: skip spectrum and scope frames
+const size_t HARD_LIMIT = 8u << 20;   // more than this waiting: the client is gone
+
+void put16(std::string &o, uint16_t v) { o += (char)(v & 0xFF); o += (char)(v >> 8); }
+void put32(std::string &o, uint32_t v) { for (int i = 0; i < 4; i++) o += (char)((v >> (i * 8)) & 0xFF); }
+void putf32(std::string &o, float v) { uint32_t u; memcpy(&u, &v, 4); put32(o, u); }
+void putf64(std::string &o, double v) { uint64_t u; memcpy(&u, &v, 8); for (int i = 0; i < 8; i++) o += (char)((u >> (i * 8)) & 0xFF); }
+
+void binary_header(std::string &o, int type, int header_len, uint32_t seq, double time_ms)
+{
+	o += (char)type;
+	o += (char)0;
+	put16(o, (uint16_t)header_len);
+	put32(o, seq);
+	putf64(o, time_ms);
+}
+
+class Server {
+public:
+	Server(Host &h, EventQueue &q, const ServerOptions &o, std::atomic<bool> &st)
+		: host(h), events(q), opt(o), stop(st), tci(h, q) {}
+
+	int run()
+	{
+		std::string err;
+		int port = opt.port;
+		lsock = net::listen_tcp(opt.bind, port, err);
+		if (lsock == SOCK_NONE) {
+			fprintf(stderr, "simpledigi-engine: cannot listen on %s:%d: %s\n", opt.bind.c_str(), opt.port, err.c_str());
+			return 1;
+		}
+		net::set_nonblocking(lsock, true);
+		if (!net::wake_pair(wake_rd, wake_wr)) {
+			fprintf(stderr, "simpledigi-engine: cannot make the wake-up socket: %s\n", net::last_error().c_str());
+			return 1;
+		}
+		sock_t w = wake_wr;
+		events.on_push([w] { char b = 1; send(w, &b, 1, 0); });
+
+		Json tx = Json::object();
+		tx["locked"] = true;
+		tx["state"] = "rx";
+		cache["tx"] = tx;
+		Json rig = Json::object();
+		rig["connected"] = false;
+		cache["rig"] = rig;
+
+		// The line a program that starts the engine waits for.
+		printf("simpledigi-engine %s listening on ws://%s:%d\n", SIMPLEDIGI_ENGINE_VERSION, opt.bind.c_str(), port);
+		fflush(stdout);
+
+		open_saved_source();
+
+		while (!stop && !quit) {
+			fd_set rd, wr;
+			FD_ZERO(&rd); FD_ZERO(&wr);
+			sock_t top = lsock > wake_rd ? lsock : wake_rd;
+			FD_SET(lsock, &rd);
+			FD_SET(wake_rd, &rd);
+			for (Client &c : clients) {
+				FD_SET(c.s, &rd);
+				if (!c.out.empty()) FD_SET(c.s, &wr);
+				if (c.s > top) top = c.s;
+			}
+			timeval tv = { 0, 250000 };
+			int n = select((int)top + 1, &rd, &wr, 0, &tv);
+			if (n > 0) {
+				if (FD_ISSET(wake_rd, &rd)) { char b[256]; while (recv(wake_rd, b, sizeof b, 0) > 0) {} }
+				if (FD_ISSET(lsock, &rd)) accept_client();
+				for (Client &c : clients) {
+					if (FD_ISSET(c.s, &rd)) read_client(c);
+				}
+			}
+			drain_events();
+			for (Client &c : clients) flush(c);
+			reap();
+		}
+
+		// stopping: say goodbye, close the sources, let the host save settings
+		for (Client &c : clients) {
+			if (c.open) ws::encode(c.out, ws::OP_CLOSE, "\x03\xe9", 2, false);   // 1001 going away
+			net::set_nonblocking(c.s, false);
+			if (!c.out.empty()) net::send_all(c.s, c.out.data(), c.out.size());
+			net::close(c.s);
+		}
+		tci.close();
+		host.stop();
+		net::close(lsock);
+		net::close(wake_rd);
+		net::close(wake_wr);
+		return 0;
+	}
+
+private:
+	Host &host;
+	EventQueue &events;
+	ServerOptions opt;
+	std::atomic<bool> &stop;
+	TciClient tci;
+	sock_t lsock = SOCK_NONE, wake_rd = SOCK_NONE, wake_wr = SOCK_NONE;
+	std::list<Client> clients;
+	int next_id = 1;
+	bool quit = false;
+	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx
+	std::string history;                 // recent received text
+	uint32_t seq_spectrum = 0, seq_scope = 0;
+
+	// ---- connections -----------------------------------------------------
+	void accept_client()
+	{
+		for (;;) {
+			sock_t s = accept(lsock, 0, 0);
+			if (s == SOCK_NONE) return;
+			net::set_nonblocking(s, true);
+			net::set_nodelay(s);
+			clients.emplace_back();
+			clients.back().id = next_id++;
+			clients.back().s = s;
+		}
+	}
+
+	void read_client(Client &c)
+	{
+		char buf[16384];
+		for (;;) {
+			int r = net::recv_some(c.s, buf, sizeof buf);
+			if (r == -2) break;
+			if (r <= 0) { c.dead = true; return; }
+			c.in.append(buf, (size_t)r);
+			if (c.in.size() > (2u << 20)) { c.dead = true; return; }
+		}
+		if (!c.open) {
+			size_t end = c.in.find("\r\n\r\n");
+			if (end == std::string::npos) {
+				if (c.in.size() > 16384) c.dead = true;
+				return;
+			}
+			std::string resp = ws::server_handshake(c.in.substr(0, end + 2));
+			c.in.erase(0, end + 4);
+			if (resp.empty()) {
+				c.out += "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"
+				         "simpledigi-engine speaks WebSocket only. See docs/PROTOCOL.md.\n";
+				c.closing = true;
+				return;
+			}
+			c.out += resp;
+			c.open = true;
+			greet(c);
+		}
+		int op;
+		std::string payload;
+		int r;
+		while (!c.closing && (r = c.parser.next(c.in, op, payload)) != 0) {
+			if (r < 0) { c.dead = true; return; }
+			if (op == ws::OP_TEXT) on_command(c, payload);
+			else if (op == ws::OP_PING) ws::encode(c.out, ws::OP_PONG, payload.data(), payload.size(), false);
+			else if (op == ws::OP_CLOSE) { ws::encode(c.out, ws::OP_CLOSE, payload.data(), payload.size() < 2 ? 0 : 2, false); c.closing = true; }
+			else if (op == ws::OP_BINARY) {   // clients never send binary
+				ws::encode(c.out, ws::OP_CLOSE, "\x03\xeb", 2, false);   // 1003 unsupported data
+				c.closing = true;
+			}
+		}
+	}
+
+	void flush(Client &c)
+	{
+		while (!c.dead && !c.out.empty()) {
+			int r = net::send_some(c.s, c.out.data(), (int)(c.out.size() > 262144 ? 262144 : c.out.size()));
+			if (r == -2) break;
+			if (r < 0) { c.dead = true; break; }
+			c.out.erase(0, (size_t)r);
+		}
+		if (c.out.size() > HARD_LIMIT) c.dead = true;
+		if (c.closing && c.out.empty()) c.dead = true;
+	}
+
+	void reap()
+	{
+		bool changed = false;
+		for (auto it = clients.begin(); it != clients.end();) {
+			if (it->dead) { net::close(it->s); it = clients.erase(it); changed = true; }
+			else ++it;
+		}
+		if (changed) update_wanted();
+	}
+
+	void update_wanted()
+	{
+		bool sp = false, sc = false;
+		for (Client &c : clients) { sp = sp || c.spectrum; sc = sc || c.scope; }
+		host.spectrum_wanted = sp;
+		host.scope_wanted = sc;
+	}
+
+	// ---- sending ---------------------------------------------------------
+	void send_json(Client &c, const Json &j)
+	{
+		if (!c.open || c.closing) return;
+		std::string s = j.dump();
+		ws::encode(c.out, ws::OP_TEXT, s.data(), s.size(), false);
+	}
+	void broadcast(const Json &j)
+	{
+		std::string s = j.dump(), frame;
+		ws::encode(frame, ws::OP_TEXT, s.data(), s.size(), false);
+		for (Client &c : clients) if (c.open && !c.closing) c.out += frame;
+		if (opt.verbose) fprintf(stderr, "event %s\n", s.c_str());
+	}
+
+	Json snapshot()
+	{
+		Json j = Json::object();
+		for (const char *k : { "mode", "rx", "audio", "rig", "tx" }) {
+			auto it = cache.find(k);
+			j[k] = it != cache.end() ? it->second : Json::object();
+		}
+		return j;
+	}
+
+	void greet(Client &c)
+	{
+		Json h = Json::object();
+		h["event"] = "hello";
+		h["protocol"] = "simpledigi";
+		h["version"] = SIMPLEDIGI_PROTOCOL_VERSION;
+		h["engine"] = SIMPLEDIGI_ENGINE_VERSION;
+		Json caps = Json::array();
+		for (const char *k : { "rx", "spectrum", "scope", "audio.tci", "audio.wav", "settings" }) caps.push(k);
+		h["capabilities"] = caps;
+		send_json(c, h);
+		Json st = Json::object();
+		st["event"] = "state";
+		const Json snap = snapshot();
+		for (const auto &kv : snap.items()) st[kv.first] = kv.second;
+		send_json(c, st);
+	}
+
+	// ---- events from the host ----------------------------------------------
+	void drain_events()
+	{
+		std::vector<Event> evs;
+		events.take(evs);
+		static const char *const CHANNEL[] = { "rx", "echo", "secondary" };
+		static const char *const STYLE[] = { "recv", "xmit", "ctrl", "skip", "altr" };
+		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
+		for (Event &e : evs) {
+			Json j = Json::object();
+			switch (e.type) {
+			case Event::TEXT:
+				j["event"] = "rx.text";
+				j["channel"] = CHANNEL[e.a < 0 || e.a > 2 ? 0 : e.a];
+				j["text"] = e.s;
+				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
+				if (e.a == 0) {
+					history += e.s;
+					if (history.size() > 64000) {
+						size_t cut = history.size() - 64000;
+						while (cut < history.size() && ((unsigned char)history[cut] & 0xC0) == 0x80) cut++;   // not inside a character
+						history.erase(0, cut);
+					}
+				}
+				broadcast(j);
+				break;
+			case Event::MESSAGE:
+				j["event"] = "rx.message";
+				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
+				broadcast(j);
+				break;
+			case Event::STATUS:
+				j["event"] = "rx.status";
+				j["slot"] = SLOT[e.a < 0 || e.a > 3 ? 0 : e.a];
+				j["text"] = e.s;
+				j["timeoutS"] = e.x;
+				j["dim"] = e.flag;
+				broadcast(j);
+				break;
+			case Event::METRIC:
+				j["event"] = "rx.metric";
+				j["value"] = e.x;
+				j["squelchOpen"] = e.flag;
+				broadcast(j);
+				break;
+			case Event::FREQUENCY:
+				j["event"] = "rx.frequency";
+				j["audioHz"] = e.x;
+				j["bandwidthHz"] = e.y;
+				broadcast(j);
+				break;
+			case Event::CHANNEL_TEXT:
+				j["event"] = "rx.channelText";
+				j["channel"] = e.a;
+				j["audioHz"] = e.x;
+				j["text"] = e.s;
+				broadcast(j);
+				break;
+			case Event::CHANNEL_CLEAR:
+				j["event"] = "rx.channelClear";
+				j["channel"] = e.a;
+				broadcast(j);
+				break;
+			case Event::STATE:
+				j["event"] = e.s;
+				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
+				if (e.s == "mode" || e.s == "rx" || e.s == "audio" || e.s == "rig" || e.s == "tx") cache[e.s] = e.json;
+				broadcast(j);
+				break;
+			case Event::REPLY:
+				for (Client &c : clients) if (c.id == e.a) send_json(c, e.json);
+				break;
+			case Event::SPECTRUM:
+				send_spectrum(e);
+				break;
+			case Event::SCOPE:
+				send_scope(e);
+				break;
+			case Event::QUIT:
+				quit = true;
+				break;
+			}
+		}
+	}
+
+	void send_spectrum(const Event &e)
+	{
+		uint32_t seq = seq_spectrum++;
+		for (Client &c : clients) {
+			if (!c.open || c.closing || !c.spectrum) continue;
+			if (c.rows++ % c.every != 0) continue;
+			if (c.out.size() > SOFT_LIMIT) continue;    // a slow client misses rows; seq shows the gap
+			int lo = c.lo, hi = c.hi;
+			if (hi > (int)e.bytes.size()) hi = (int)e.bytes.size();
+			if (lo >= hi) continue;
+			std::string f;
+			binary_header(f, 1, 36, seq, e.time_ms);
+			f += (char)1;                // format: one byte per bin
+			f += (char)0;
+			put16(f, (uint16_t)(hi - lo));
+			putf32(f, (float)lo);        // startHz
+			putf32(f, 1.0f);             // hzPerBin
+			putf32(f, 0.0f);             // refDb
+			putf32(f, 0.5f);             // dbPerStep
+			f.append((const char *)e.bytes.data() + lo, (size_t)(hi - lo));
+			ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);
+		}
+	}
+
+	void send_scope(const Event &e)
+	{
+		uint32_t seq = seq_scope++;
+		std::string f;
+		binary_header(f, 2, 24, seq, now_ms());
+		f += (char)e.a;
+		f += (char)(e.flag ? 1 : 0);
+		put16(f, (uint16_t)(e.a == 4 ? e.f.size() / 2 : e.f.size()));
+		put32(f, 0);
+		for (float v : e.f) putf32(f, v);
+		std::string frame;
+		ws::encode(frame, ws::OP_BINARY, f.data(), f.size(), false);
+		for (Client &c : clients)
+			if (c.open && !c.closing && c.scope && c.out.size() <= SOFT_LIMIT) c.out += frame;
+	}
+
+	// ---- commands ----------------------------------------------------------
+	static Json reply_ok(const std::string &cmd, const Json &id)
+	{
+		Json r = Json::object();
+		r["reply"] = cmd;
+		if (!id.is_null()) r["id"] = id;
+		r["ok"] = true;
+		return r;
+	}
+	static Json reply_fail(const std::string &cmd, const Json &id, const std::string &code, const std::string &message)
+	{
+		Json r = Json::object();
+		r["reply"] = cmd;
+		if (!id.is_null()) r["id"] = id;
+		r["ok"] = false;
+		r["error"] = code;
+		r["message"] = message;
+		return r;
+	}
+
+	void close_sources()
+	{
+		tci.close();
+		host.close_wav();
+		host.audio_begin();   // drop audio still waiting
+	}
+
+	bool open_source(const Json &j, std::string &code, std::string &message)
+	{
+		std::string source = j["source"].str();
+		if (source == "tci") {
+			std::string h = j["host"].str("127.0.0.1");
+			double port = j["port"].num(50001), rx = j["receiver"].num(0);
+			if (h.empty() || port < 1 || port > 65535) { code = "bad_request"; message = "tci needs host and port"; return false; }
+			close_sources();
+			tci.open(h, (int)port, (int)rx);
+			int p = (int)port, r = (int)rx;
+			host.post([h, p, r] {
+				settings::engine.audioSource = "tci";
+				settings::engine.tciHost = h;
+				settings::engine.tciPort = p;
+				settings::engine.tciReceiver = r;
+			});
+			return true;
+		}
+		if (source == "wav") {
+			std::string path = j["path"].str();
+			std::string pace = j["pace"].str("realtime");
+			if (path.empty() || (pace != "realtime" && pace != "fast")) {
+				code = "bad_request"; message = "wav needs path; pace is realtime or fast"; return false;
+			}
+			close_sources();
+			if (!host.open_wav(path, pace == "fast", j["loop"].boolean(false), message)) {
+				code = "failed";
+				host.audio_status("wav", "error", message, 0);
+				return false;
+			}
+			// Not remembered as the start-up source: a recording opened by a
+			// command is a one-off. Set engine.audioSource and engine.wavPath
+			// to have the engine play a file every time it starts.
+			return true;
+		}
+		code = "bad_request";
+		message = "source must be tci or wav";
+		return false;
+	}
+
+	void open_saved_source()
+	{
+		// settings were loaded before the modem thread started; these are start-up values
+		const EngineSettings &es = settings::engine;
+		Json j = Json::object();
+		j["source"] = es.audioSource;
+		j["host"] = es.tciHost;
+		j["port"] = es.tciPort;
+		j["receiver"] = es.tciReceiver;
+		j["path"] = es.wavPath;
+		std::string code, message;
+		if (es.audioSource == "tci" || es.audioSource == "wav") {
+			if (!open_source(j, code, message))
+				fprintf(stderr, "simpledigi-engine: saved audio source: %s\n", message.c_str());
+		} else {
+			host.audio_status("none", "closed", "", 0);
+		}
+	}
+
+	void on_command(Client &c, const std::string &text)
+	{
+		Json j;
+		std::string perr;
+		if (!Json::parse(text, j, perr) || !j.is_obj()) {
+			send_json(c, reply_fail("", Json(), "bad_json", perr.empty() ? "a command is a JSON object" : perr));
+			return;
+		}
+		const Json id = j["id"];
+		if (!j["cmd"].is_str()) { send_json(c, reply_fail("", id, "bad_request", "no cmd")); return; }
+		const std::string cmd = j["cmd"].str();
+		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, text.c_str());
+		const int cid = c.id;
+		Host *h = &host;
+
+		if (cmd == "ping") {
+			send_json(c, reply_ok(cmd, id));
+		} else if (cmd == "state.get") {
+			Json r = reply_ok(cmd, id);
+			r["state"] = snapshot();
+			send_json(c, r);
+		} else if (cmd == "engine.quit") {
+			send_json(c, reply_ok(cmd, id));
+			quit = true;
+		} else if (cmd == "rx.history") {
+			Json r = reply_ok(cmd, id);
+			size_t max = j["maxChars"].is_num() && j["maxChars"].num() >= 0 ? (size_t)j["maxChars"].num() : history.size();
+			size_t at = history.size() > max ? history.size() - max : 0;
+			while (at < history.size() && ((unsigned char)history[at] & 0xC0) == 0x80) at++;
+			r["text"] = history.substr(at);
+			send_json(c, r);
+		} else if (cmd == "rx.clear") {
+			history.clear();
+			send_json(c, reply_ok(cmd, id));
+		} else if (cmd == "stream.set") {
+			const Json &sp = j["spectrum"], &sc = j["scope"];
+			if (sp.is_obj()) {
+				if (sp.has("enabled")) c.spectrum = sp["enabled"].boolean();
+				int lo = (int)sp["loHz"].num(c.lo), hi = (int)sp["hiHz"].num(c.hi), every = (int)sp["every"].num(c.every);
+				if (lo < 0 || hi > 4000 || lo >= hi || every < 1 || every > 1000) {
+					send_json(c, reply_fail(cmd, id, "out_of_range", "need 0 <= loHz < hiHz <= 4000 and every from 1 to 1000"));
+					return;
+				}
+				c.lo = lo; c.hi = hi; c.every = every;
+			}
+			if (sc.is_obj() && sc.has("enabled")) c.scope = sc["enabled"].boolean();
+			update_wanted();
+			Json r = reply_ok(cmd, id);
+			Json a = Json::object();
+			a["enabled"] = c.spectrum; a["loHz"] = c.lo; a["hiHz"] = c.hi; a["every"] = c.every;
+			r["spectrum"] = a;
+			Json b = Json::object();
+			b["enabled"] = c.scope;
+			r["scope"] = b;
+			send_json(c, r);
+		} else if (cmd == "audio.open") {
+			std::string code, message;
+			if (open_source(j, code, message)) send_json(c, reply_ok(cmd, id));
+			else send_json(c, reply_fail(cmd, id, code, message));
+		} else if (cmd == "audio.close") {
+			close_sources();
+			host.audio_status("none", "closed", "", 0);
+			host.post([] { settings::engine.audioSource = "none"; });
+			send_json(c, reply_ok(cmd, id));
+		} else if (cmd == "audio.set") {
+			if (!j["gainDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "gainDb must be a number")); return; }
+			double db = j["gainDb"].num();
+			host.post([h, cid, cmd, id, db] {
+				Err e;
+				h->emit(Event::reply(cid, h->set_gain(db, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "mode.list") {
+			host.post([h, cid, cmd, id] {
+				Json r = reply_ok(cmd, id);
+				r["modes"] = h->mode_list();
+				h->emit(Event::reply(cid, r));
+			});
+		} else if (cmd == "mode.set") {
+			if (!j["mode"].is_str()) { send_json(c, reply_fail(cmd, id, "bad_request", "mode must be a name")); return; }
+			std::string mode = j["mode"].str();
+			host.post([h, cid, cmd, id, mode] {
+				Err e;
+				h->emit(Event::reply(cid, h->set_mode(mode, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "rx.set") {
+			host.post([h, cid, cmd, id, j] {
+				Err e;
+				h->emit(Event::reply(cid, h->set_rx(j, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "settings.list") {
+			std::string prefix = j["prefix"].str("");
+			host.post([h, cid, cmd, id, prefix] {
+				Json r = reply_ok(cmd, id);
+				r["settings"] = settings::list(prefix);
+				h->emit(Event::reply(cid, r));
+			});
+		} else if (cmd == "settings.get") {
+			std::string key = j["key"].str("");
+			host.post([h, cid, cmd, id, key] {
+				Json v;
+				if (!settings::get(key, v)) { h->emit(Event::reply(cid, reply_fail(cmd, id, "unknown_setting", "no setting named " + key))); return; }
+				Json r = reply_ok(cmd, id);
+				r["key"] = key;
+				r["value"] = v;
+				h->emit(Event::reply(cid, r));
+			});
+		} else if (cmd == "settings.set") {
+			std::string key = j["key"].str("");
+			Json value = j["value"];
+			host.post([h, cid, cmd, id, key, value] {
+				Err e;
+				h->emit(Event::reply(cid, h->set_setting(key, value, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "settings.save") {
+			host.post([h, cid, cmd, id] {
+				std::string err;
+				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
+			});
+		} else if (cmd == "rig.set" || cmd == "tx.unlock" || cmd == "tx.lock" || cmd == "tx.send" || cmd == "tx.start" ||
+		           cmd == "tx.stop" || cmd == "tx.abort" || cmd == "tx.tune") {
+			// Defined in the protocol; the engine cannot transmit or steer the radio yet (session S2b).
+			send_json(c, reply_fail(cmd, id, "not_implemented", "this engine is receive only"));
+		} else {
+			send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd));
+		}
+	}
+};
+
+} // namespace
+
+int run_server(Host &host, EventQueue &events, const ServerOptions &opt, std::atomic<bool> &stop)
+{
+	Server s(host, events, opt, stop);
+	return s.run();
+}

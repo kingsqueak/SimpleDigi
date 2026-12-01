@@ -1,0 +1,648 @@
+// host.cxx -- see host.h and docs/INTERFACE.md section 3.
+#include <config.h>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <sndfile.h>
+#include <samplerate.h>
+
+#include "modem.h"
+#include "globals.h"
+#include "trx.h"
+#include "status.h"
+#include "configuration.h"
+#include "waterfall.h"
+#include "threads.h"
+#include "fl_digi.h"
+#include "hooksink.h"
+
+#include "host.h"
+#include "modes.h"
+#include "settings.h"
+
+double now_ms()
+{
+	using namespace std::chrono;
+	return (double)duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+namespace {
+
+enum { BLOCK = 512, BASE_RATE = 8000 };
+
+// fldigi hands text over a byte at a time. Bytes that form UTF-8 are kept as
+// they are; any other byte above 127 is taken as Latin-1, which is what the
+// PSK varicode table means by it. The result is always valid UTF-8.
+struct Utf8 {
+	std::string pending;
+	int need = 0;
+	static void latin1(std::string &out, unsigned char c)
+	{
+		if (c < 0x80) out += (char)c;
+		else { out += (char)(0xC0 | (c >> 6)); out += (char)(0x80 | (c & 0x3F)); }
+	}
+	void flush(std::string &out)
+	{
+		for (unsigned char c : pending) latin1(out, c);
+		pending.clear();
+		need = 0;
+	}
+	void feed(std::string &out, unsigned char c)
+	{
+		if (need > 0 && (c & 0xC0) == 0x80) {
+			pending += (char)c;
+			if (--need == 0) { out += pending; pending.clear(); }
+			return;
+		}
+		flush(out);
+		if (c < 0x80) out += (char)c;
+		else if (c >= 0xC2 && c <= 0xDF) { pending = (char)c; need = 1; }
+		else if (c >= 0xE0 && c <= 0xEF) { pending = (char)c; need = 2; }
+		else if (c >= 0xF0 && c <= 0xF4) { pending = (char)c; need = 3; }
+		else latin1(out, c);
+	}
+};
+
+double dbfs(double v) { return v > 1e-6 ? 20.0 * log10(v) : -120.0; }
+
+} // namespace
+
+struct Host::Impl : simpledigi::HookSink {
+	Host &h;
+	const ModeInfo *cur = 0;
+	std::map<int, modem *> made;        // one modem object per mode, kept (as fldigi does)
+	SRC_STATE *in_src = 0;              // source rate -> 8 kHz
+	int in_rate = 0;
+	SRC_STATE *modem_src = 0;           // 8 kHz -> the modem's rate, when it is not 8 kHz
+	double modem_ratio = 1.0;
+	unsigned seen_source = 0;
+	std::vector<double> acc;            // 8 kHz samples not yet a full block
+	long blocks = 0;
+
+	// level meter, on the source's own samples
+	double lv_peak = 0, lv_sumsq = 0;
+	long lv_n = 0, lv_clipped = 0;
+
+	// latest values from the modem, reported a few times a second
+	double cur_metric = 0, freq = 0, bw = 0;
+	double sent_metric = -1, sent_freq = -1, sent_bw = -1;
+	std::string last_status[3];
+	Utf8 utf[3];
+	bool usb = true;
+
+	explicit Impl(Host &host) : h(host) {}
+
+	// ---- HookSink: called by the shim, on the modem thread ---------------
+	void text(int channel, unsigned int c, int style) override
+	{
+		if (c == 0 || channel < 0 || channel > 2) return;   // Throb sends NUL for an idle symbol
+		std::string out;
+		utf[channel].feed(out, (unsigned char)c);
+		if (out.empty()) return;
+		if (!h.batch.empty()) {
+			Event &last = h.batch.back();
+			if (last.type == Event::TEXT && last.a == channel && last.b == style) { last.s += out; return; }
+		}
+		Event e(Event::TEXT);
+		e.a = channel; e.b = style; e.s = out;
+		h.batch.push_back(std::move(e));
+	}
+	void status(int slot, const char *msg, double timeout_s, bool dim) override
+	{
+		if (slot < 0 || slot > 2 || !msg) return;
+		if (last_status[slot] == msg) return;
+		last_status[slot] = msg;
+		Event e(Event::STATUS);
+		e.a = slot; e.x = timeout_s; e.flag = dim;
+		for (const char *p = msg; *p; p++) Utf8::latin1(e.s, (unsigned char)*p);
+		h.batch.push_back(std::move(e));
+	}
+	void metric(double m) override { cur_metric = m; }
+	void frequency(double hz) override { freq = hz; }
+	void bandwidth(int hz) override { bw = hz; }
+	void phase(double ph, double quality, bool highlight) override
+	{
+		if (!h.scope_wanted) return;
+		Event e(Event::SCOPE);
+		e.a = 1; e.flag = highlight;
+		e.f = { (float)ph, (float)quality };
+		h.batch.push_back(std::move(e));
+	}
+	void scope(int kind, const double *data, int len, bool autoscale) override
+	{
+		if (!h.scope_wanted || len <= 0 || len > 65535) return;
+		Event e(Event::SCOPE);
+		e.a = kind; e.flag = autoscale;
+		e.f.assign(data, data + len);
+		h.batch.push_back(std::move(e));
+	}
+	void scope_xy(const std::complex<double> *data, int len) override
+	{
+		if (!h.scope_wanted || len <= 0 || len > 32767) return;
+		Event e(Event::SCOPE);
+		e.a = 4;
+		e.f.reserve((size_t)len * 2);
+		for (int i = 0; i < len; i++) { e.f.push_back((float)data[i].real()); e.f.push_back((float)data[i].imag()); }
+		h.batch.push_back(std::move(e));
+	}
+	void channel_char(int channel, int f, char c) override
+	{
+		if (!(c >= 32 || c == '\n')) return;
+		if (!h.batch.empty()) {
+			Event &last = h.batch.back();
+			if (last.type == Event::CHANNEL_TEXT && last.a == channel) {
+				Utf8::latin1(last.s, (unsigned char)c);
+				if (f > 0) last.x = f;
+				return;
+			}
+		}
+		Event e(Event::CHANNEL_TEXT);
+		e.a = channel; e.x = f;
+		Utf8::latin1(e.s, (unsigned char)c);
+		h.batch.push_back(std::move(e));
+	}
+	void channel_clear(int channel) override
+	{
+		Event e(Event::CHANNEL_CLEAR);
+		e.a = channel;
+		h.batch.push_back(std::move(e));
+	}
+	void log(int level, const char *func, const char *msg) override
+	{
+		if (h.verbose) fprintf(stderr, "modem log %d %s: %s\n", level, func, msg);
+	}
+	// tx_char(): the default (end of text). Transmit is session S2b.
+};
+
+Host::Host(EventQueue &q, const std::string &settings_path, bool v)
+	: events(q), path(settings_path), verbose(v), d(new Impl(*this)) {}
+
+Host::~Host() { stop(); delete d; }
+
+bool Host::start(std::string &err)
+{
+	if (!settings::load(path, err)) return false;
+	gain_db = settings::engine.gainDb;
+	CREATE_THREAD_ID();
+	thread = std::thread([this] { run(); });
+	return true;
+}
+
+void Host::stop()
+{
+	close_wav();
+	if (!thread.joinable()) return;
+	{ std::lock_guard<std::mutex> l(m); quit = true; }
+	cv.notify_all();
+	room.notify_all();
+	thread.join();
+}
+
+void Host::post(std::function<void()> fn)
+{
+	{ std::lock_guard<std::mutex> l(m); tasks.push_back(std::move(fn)); }
+	cv.notify_all();
+}
+
+unsigned Host::audio_begin()
+{
+	std::lock_guard<std::mutex> l(m);
+	chunks.clear();
+	queued = 0;
+	room.notify_all();
+	return ++source_now;
+}
+
+void Host::push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room)
+{
+	if (n == 0 || rate < 1000) return;
+	std::unique_lock<std::mutex> l(m);
+	if (wait_for_room) {
+		// a file played faster than real time waits here for the decoder
+		room.wait(l, [&] { return quit || source != source_now || queued < (size_t)rate; });
+	} else if (queued > (size_t)rate * 5) {
+		// a live source the decoder cannot keep up with: drop the oldest audio
+		while (!chunks.empty() && queued > (size_t)rate * 2) {
+			queued -= chunks.front().s.size();
+			chunks.pop_front();
+		}
+	}
+	if (quit || source != source_now) return;
+	chunks.push_back(Chunk{ source, rate, false, std::vector<float>(mono, mono + n) });
+	queued += n;
+	l.unlock();
+	cv.notify_all();
+}
+
+void Host::push_end(unsigned source)
+{
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (source != source_now) return;
+		chunks.push_back(Chunk{ source, 0, true, {} });
+	}
+	cv.notify_all();
+}
+
+void Host::audio_status(const char *source, const char *state, const std::string &detail, int rate)
+{
+	Json j = Json::object();
+	{
+		std::lock_guard<std::mutex> l(status_m);
+		if (source) { st_source = source; st_state = state; st_detail = detail; st_rate = rate; }
+		j["source"] = st_source;
+		j["state"] = st_state;
+		j["detail"] = st_detail;
+		j["sampleRate"] = st_rate;
+		j["gainDb"] = gain_db.load();
+	}
+	events.push(Event::state("audio", j));
+}
+
+// ---- WAV source ------------------------------------------------------------
+
+bool Host::open_wav(const std::string &file, bool fast, bool loop, std::string &err)
+{
+	close_wav();
+	SF_INFO si;
+	memset(&si, 0, sizeof si);
+	SNDFILE *f = sf_open(file.c_str(), SFM_READ, &si);
+	if (!f) { err = std::string("cannot read ") + file + ": " + sf_strerror(0); return false; }
+	if (si.channels < 1 || si.samplerate < 1000) { sf_close(f); err = "not an audio file this engine can use"; return false; }
+	unsigned source = audio_begin();
+	wav_quit = false;
+	audio_status("wav", "running", file, si.samplerate);
+	wav_thread = std::thread([this, f, si, fast, loop, source] {
+		const int frames = si.samplerate / 20;   // 50 ms
+		std::vector<float> in((size_t)frames * si.channels), mono((size_t)frames);
+		auto due = std::chrono::steady_clock::now();
+		while (!wav_quit) {
+			sf_count_t n = sf_readf_float(f, in.data(), frames);
+			if (n <= 0) {
+				if (loop && sf_seek(f, 0, SEEK_SET) == 0) continue;
+				push_end(source);
+				break;
+			}
+			for (sf_count_t i = 0; i < n; i++) {
+				float a = 0;
+				for (int c = 0; c < si.channels; c++) a += in[(size_t)i * si.channels + c];
+				mono[(size_t)i] = a / si.channels;
+			}
+			push_audio(source, mono.data(), (size_t)n, si.samplerate, fast);
+			if (!fast) {
+				due += std::chrono::microseconds((long long)(1e6 * n / si.samplerate));
+				std::this_thread::sleep_until(due);
+			}
+		}
+		sf_close(f);
+	});
+	return true;
+}
+
+void Host::close_wav()
+{
+	if (!wav_thread.joinable()) return;
+	wav_quit = true;
+	audio_begin();            // releases a reader waiting for room, and drops its audio
+	wav_thread.join();
+}
+
+// ---- the modem thread --------------------------------------------------------
+
+void Host::run()
+{
+	// As in modem_decode: this thread is "the UI thread" as far as fldigi's
+	// REQ() is concerned, so a modem's REQ(put_rx_char, c) calls the shim
+	// hook directly, which calls the sink above, which adds to batch.
+	SET_THREAD_ID(FLMAIN_TID);
+	simpledigi::hook_sink = d;
+
+	EngineSettings &es = settings::engine;
+	progStatus.sqlonoff = es.squelch;
+	progStatus.sldrSquelchValue = es.squelchLevel;
+	progStatus.afconoff = es.afc;
+	progStatus.txlevel = -6.0;
+	progStatus.VIEWER_psksquelch = 3.0;
+	progStatus.carrier = es.carrierHz;
+	wf = new waterfall;
+	wf->Carrier(es.carrierHz);
+	wf->Reverse(es.reverse);
+
+	Err e;
+	if (!set_mode(es.mode, e)) {
+		fprintf(stderr, "simpledigi-engine: %s; starting in BPSK31\n", e.message.c_str());
+		set_mode("BPSK31", e);
+	}
+	emit(Event::state("rx", rx_json()));
+	events.push_all(batch);
+
+	for (;;) {
+		std::deque<std::function<void()> > todo;
+		Chunk c{ 0, 0, false, {} };
+		bool have = false;
+		{
+			std::unique_lock<std::mutex> l(m);
+			cv.wait(l, [&] { return quit || !tasks.empty() || !chunks.empty(); });
+			if (quit) break;
+			todo.swap(tasks);
+			if (!chunks.empty()) {
+				c = std::move(chunks.front());
+				chunks.pop_front();
+				queued -= c.s.size();
+				have = true;
+			}
+		}
+		if (have) room.notify_all();
+		for (auto &fn : todo) fn();
+		if (have) process(c);
+		events.push_all(batch);
+	}
+
+	std::string err;
+	if (!save_settings(err)) fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
+	simpledigi::hook_sink = 0;
+}
+
+void Host::measure(const std::vector<float> &s, int rate)
+{
+	for (float v : s) {
+		double a = fabs(v);
+		if (a > d->lv_peak) d->lv_peak = a;
+		if (a >= 0.999) d->lv_clipped++;
+		d->lv_sumsq += (double)v * v;
+	}
+	d->lv_n += (long)s.size();
+	if (d->lv_n < rate) return;
+	double pct = 100.0 * d->lv_clipped / d->lv_n;
+	Json j = Json::object();
+	j["peakDbfs"] = round(dbfs(d->lv_peak) * 10) / 10;
+	j["rmsDbfs"] = round(dbfs(sqrt(d->lv_sumsq / d->lv_n)) * 10) / 10;
+	j["clippedPct"] = round(pct * 100) / 100;
+	j["clipping"] = pct > 0.1;
+	emit(Event::state("audio.level", j));
+	d->lv_peak = d->lv_sumsq = 0;
+	d->lv_n = d->lv_clipped = 0;
+}
+
+void Host::process(Chunk &c)
+{
+	if (c.source != source_now) return;
+	if (c.source != d->seen_source) {      // a new source: start clean
+		d->seen_source = c.source;
+		d->acc.clear();
+		if (d->in_src) src_reset(d->in_src);
+		d->lv_peak = d->lv_sumsq = 0;
+		d->lv_n = d->lv_clipped = 0;
+	}
+	if (c.end) {
+		// The last part block as it is (as modem_decode does), then the
+		// silence this mode needs to print what is still in its interleaver.
+		if (!d->acc.empty()) block(d->acc.data(), (int)d->acc.size());
+		d->acc.clear();
+		double tail = d->cur ? d->cur->flush_s : 0;
+		double zero[BLOCK] = { 0 };
+		for (long k = 0; k < (long)(tail * BASE_RATE / BLOCK); k++) block(zero, BLOCK);
+		report_tracking(true);
+		events.push_all(batch);
+		std::string detail;
+		{ std::lock_guard<std::mutex> l(status_m); detail = st_detail; }
+		audio_status("wav", "ended", detail, 0);
+		return;
+	}
+
+	measure(c.s, c.rate);
+	double g = pow(10.0, gain_db / 20.0);
+
+	if (c.rate == BASE_RATE) {
+		for (float v : c.s) d->acc.push_back(v * g);
+	} else {
+		if (!d->in_src || d->in_rate != c.rate) {
+			if (d->in_src) src_delete(d->in_src);
+			int err = 0;
+			d->in_src = src_new(SRC_SINC_MEDIUM_QUALITY, 1, &err);
+			d->in_rate = c.rate;
+		}
+		if (!d->in_src) return;
+		if (g != 1.0) for (float &v : c.s) v = (float)(v * g);
+		std::vector<float> out(c.s.size() * BASE_RATE / (size_t)c.rate + 64);
+		SRC_DATA sd;
+		memset(&sd, 0, sizeof sd);
+		sd.data_in = c.s.data(); sd.input_frames = (long)c.s.size();
+		sd.data_out = out.data(); sd.output_frames = (long)out.size();
+		sd.src_ratio = (double)BASE_RATE / c.rate;
+		if (src_process(d->in_src, &sd) != 0) return;
+		for (long i = 0; i < sd.output_frames_gen; i++) d->acc.push_back(out[(size_t)i]);
+	}
+	size_t at = 0;
+	for (; at + BLOCK <= d->acc.size(); at += BLOCK) block(&d->acc[at], BLOCK);
+	d->acc.erase(d->acc.begin(), d->acc.begin() + (long)at);
+}
+
+// One block through the modem and the spectrum service: the receive loop.
+void Host::block(double *buf, int n)
+{
+	if (active_modem) {
+		if (!d->modem_src) {
+			active_modem->rx_process(buf, n);
+		} else {
+			// the same conversion modem_decode does, so decodes match the corpus baseline
+			float in[BLOCK], out[4096];
+			double dbl[4096];
+			for (int i = 0; i < n; i++) in[i] = (float)buf[i];
+			SRC_DATA sd;
+			memset(&sd, 0, sizeof sd);
+			sd.data_in = in; sd.input_frames = n;
+			sd.data_out = out; sd.output_frames = 4096;
+			sd.src_ratio = d->modem_ratio;
+			if (src_process(d->modem_src, &sd) == 0) {
+				for (long i = 0; i < sd.output_frames_gen; i++) dbl[i] = out[i];
+				active_modem->rx_process(dbl, (int)sd.output_frames_gen);
+			}
+		}
+	}
+	wf->sig_data(buf, n);
+	d->blocks++;
+
+	if (spectrum_wanted && n == BLOCK) {
+		// The shim's spectrum is |FFT|^2 of the Blackman-windowed block scaled
+		// by 2/N: a full-scale sine reads 0.42^2. Add that back (7.54 dB) so
+		// a full-scale sine is 0 dBFS.
+		Event e(Event::SPECTRUM);
+		e.time_ms = now_ms();
+		e.bytes.resize(IMAGE_WIDTH);
+		for (int i = 0; i < IMAGE_WIDTH; i++) {
+			double p = wf->Pwr(i);
+			int v = p > 0 ? (int)lround(255.0 + 2.0 * (10.0 * log10(p) + 7.535)) : 0;
+			e.bytes[(size_t)i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+		}
+		batch.push_back(std::move(e));
+	}
+	if (d->blocks % 3 == 0) report_tracking(false);   // about five times a second
+	if (batch.size() > 64) events.push_all(batch);
+}
+
+void Host::report_tracking(bool force)
+{
+	double mt = round(d->cur_metric * 10) / 10;
+	if (force || mt != d->sent_metric) {
+		Event e(Event::METRIC);
+		e.x = d->sent_metric = mt;
+		e.flag = !progStatus.sqlonoff || d->cur_metric >= progStatus.sldrSquelchValue;
+		batch.push_back(std::move(e));
+	}
+	if (active_modem) d->bw = active_modem->get_bandwidth();
+	double f = round(d->freq * 10) / 10;   // AFC moves it by thousandths of a hertz all the time
+	if (force || f != d->sent_freq || d->bw != d->sent_bw) {
+		Event e(Event::FREQUENCY);
+		e.x = d->sent_freq = f;
+		e.y = d->sent_bw = d->bw;
+		batch.push_back(std::move(e));
+	}
+}
+
+// ---- commands, on the modem thread ---------------------------------------------
+
+Json Host::mode_list()
+{
+	Json out = Json::array();
+	for (const ModeInfo &mi : all_modes()) {
+		Json j = Json::object();
+		j["name"] = mi.name;
+		auto it = d->made.find(mi.mode);
+		if (it != d->made.end()) {       // known once the modem has been made
+			j["bandwidthHz"] = it->second->get_bandwidth();
+			j["sampleRate"] = it->second->get_samplerate();
+		}
+		out.push(j);
+	}
+	return out;
+}
+
+bool Host::set_mode(const std::string &name, Err &err)
+{
+	const ModeInfo *mi = find_mode(name);
+	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
+	// As fldigi's trx loop changes modem: shut the old one down, init the new.
+	if (active_modem) active_modem->shutdown();
+	modem *&slot = d->made[mi->mode];
+	if (!slot) slot = mi->make(mi->mode);
+	active_modem = slot;
+	trx_state = STATE_RX;
+	active_modem->init();
+	active_modem->set_freq(settings::engine.carrierHz);
+	d->cur = mi;
+	d->freq = active_modem->get_freq();
+	for (std::string &s : d->last_status) s.clear();
+
+	if (d->modem_src) { src_delete(d->modem_src); d->modem_src = 0; }
+	int rate = active_modem->get_samplerate();
+	if (rate != BASE_RATE) {
+		int e = 0;
+		d->modem_src = src_new(progdefaults.sample_converter, 1, &e);
+		d->modem_ratio = (double)rate / BASE_RATE;
+	}
+	settings::engine.mode = mi->name;
+	emit(Event::state("mode", mode_json()));
+	report_tracking(true);
+	return true;
+}
+
+Json Host::mode_json()
+{
+	Json j = Json::object();
+	j["mode"] = d->cur ? d->cur->name : "";
+	j["bandwidthHz"] = active_modem ? active_modem->get_bandwidth() : 0.0;
+	j["sampleRate"] = active_modem ? active_modem->get_samplerate() : 0;
+	return j;
+}
+
+Json Host::rx_json()
+{
+	Json j = Json::object();
+	j["carrierHz"] = settings::engine.carrierHz;
+	j["afc"] = settings::engine.afc;
+	j["squelch"] = settings::engine.squelch;
+	j["squelchLevel"] = settings::engine.squelchLevel;
+	j["reverse"] = settings::engine.reverse;
+	return j;
+}
+
+bool Host::set_rx(const Json &f, Err &err)
+{
+	EngineSettings &es = settings::engine;
+	// check everything first, so a bad field changes nothing
+	if (f.has("carrierHz") && (!f["carrierHz"].is_num() || f["carrierHz"].num() < 0 || f["carrierHz"].num() > 4000)) {
+		err = { f["carrierHz"].is_num() ? "out_of_range" : "bad_request", "carrierHz must be a number from 0 to 4000" }; return false;
+	}
+	if (f.has("squelchLevel") && (!f["squelchLevel"].is_num() || f["squelchLevel"].num() < 0 || f["squelchLevel"].num() > 100)) {
+		err = { f["squelchLevel"].is_num() ? "out_of_range" : "bad_request", "squelchLevel must be a number from 0 to 100" }; return false;
+	}
+	for (const char *k : { "afc", "squelch", "reverse" })
+		if (f.has(k) && !f[k].is_bool()) { err = { "bad_request", std::string(k) + " must be true or false" }; return false; }
+
+	if (f.has("afc")) progStatus.afconoff = es.afc = f["afc"].boolean();
+	if (f.has("squelch")) progStatus.sqlonoff = es.squelch = f["squelch"].boolean();
+	if (f.has("squelchLevel")) progStatus.sldrSquelchValue = es.squelchLevel = f["squelchLevel"].num();
+	if (f.has("reverse")) {
+		es.reverse = f["reverse"].boolean();
+		wf->Reverse(es.reverse);
+		if (active_modem) active_modem->set_reverse(es.reverse);
+	}
+	if (f.has("carrierHz")) {
+		es.carrierHz = (int)lround(f["carrierHz"].num());
+		progStatus.carrier = es.carrierHz;
+		wf->Carrier(es.carrierHz);
+		if (active_modem) {
+			active_modem->set_freq(es.carrierHz);
+			d->freq = active_modem->get_freq();
+		}
+	}
+	emit(Event::state("rx", rx_json()));
+	report_tracking(true);
+	return true;
+}
+
+bool Host::set_gain(double db, Err &err)
+{
+	if (!(db >= -60 && db <= 60)) { err = { "out_of_range", "gainDb must be from -60 to 60" }; return false; }
+	settings::engine.gainDb = db;
+	gain_db = db;
+	audio_status(0, 0, "", 0);
+	return true;
+}
+
+void Host::set_rig(unsigned long long rf_hz, bool usb)
+{
+	wf->rfcarrier(rf_hz);
+	if (usb != d->usb) {
+		d->usb = usb;
+		wf->USB(usb);
+		if (active_modem) active_modem->set_reverse(settings::engine.reverse);
+	}
+}
+
+bool Host::set_setting(const std::string &key, const Json &value, Err &err)
+{
+	std::string msg;
+	if (!settings::set(key, value, msg)) {
+		err = { msg.compare(0, 10, "wrong type") == 0 ? "bad_request" : "unknown_setting", msg };
+		return false;
+	}
+	Json j = Json::object();
+	j["key"] = key;
+	j["value"] = value;
+	emit(Event::state("settings", j));
+	// A modem reads some settings only when it starts.
+	if (key.compare(0, 6, "modem.") == 0 && active_modem) {
+		active_modem->restart();
+		active_modem->set_freq(settings::engine.carrierHz);
+	}
+	return true;
+}
+
+bool Host::save_settings(std::string &err)
+{
+	return settings::save(path, err);
+}

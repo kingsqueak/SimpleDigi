@@ -128,6 +128,7 @@ add_executable(modem_decode tools/modem_decode.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
 
 include(CTest)
+add_subdirectory(engine)
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()

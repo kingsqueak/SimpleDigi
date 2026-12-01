@@ -2,7 +2,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(check
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check.py
-  --decoder $<TARGET_FILE:psk_decode>
+  --decoder $<TARGET_FILE:modem_decode>
   --baseline ${CMAKE_CURRENT_SOURCE_DIR}/baseline.json)
 
 # The few recordings committed in tests/corpus: always runs, also in CI.

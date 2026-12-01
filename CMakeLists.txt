@@ -94,8 +94,8 @@ if(WIN32)
   target_link_libraries(simpledigi_modems PUBLIC ws2_32)
 endif()
 
-add_executable(psk_decode tools/psk_decode.cxx)
-target_link_libraries(psk_decode PRIVATE simpledigi_modems)
+add_executable(modem_decode tools/modem_decode.cxx)
+target_link_libraries(modem_decode PRIVATE simpledigi_modems)
 
 include(CTest)
 if(BUILD_TESTING)

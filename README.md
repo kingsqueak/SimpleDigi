@@ -6,7 +6,7 @@ modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
 TCIdigi; fldigi upstream is no longer tracked.
 
 Status: milestone 0. The PSK modem builds and decodes with no FLTK and no
-Qt. There is no engine process yet, only the `psk_decode` tool.
+Qt. There is no engine process yet, only the `modem_decode` tool.
 
 Licence: GPL-3.0-or-later (see `COPYING`). `dsp/gfft.h` is LGPL-3.0-or-later
 and `compat/fldigi/ringbuffer.h` carries the PortAudio permissive licence;
@@ -22,7 +22,7 @@ each file's header says which applies.
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
 | `compat/shim.cxx` | global state, spectrum service and UI hooks the modems call |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
-| `tools/` | `psk_decode`, and `tci_rx.py` (records receive audio over TCI; receive only) |
+| `tools/` | `modem_decode`, and `tci_rx.py` (records receive audio over TCI; receive only) |
 | `tests/` | `check.py`, its baseline, and a corpus subset |
 
 `compat/include` comes first on the include path. Never copy a real fldigi
@@ -47,12 +47,12 @@ cmake --build build
 
 The default build type is `RelWithDebInfo` (`-O2`).
 
-## psk_decode
+## modem_decode
 
 ```
-psk_decode rx MODE CARRIER_HZ in.wav          decode an 8 kHz mono recording to stdout
-psk_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin
-psk_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission to a file
+modem_decode rx MODE CARRIER_HZ in.wav          decode an 8 kHz mono recording to stdout
+modem_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin
+modem_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission to a file
 ```
 
 `MODE` is `BPSK31`, `QPSK31`, `BPSK63` or `PSK125R`. `-v` shows status and
@@ -93,7 +93,7 @@ After a change that is meant to alter the scores, rewrite the baseline from
 the full corpus and review the diff:
 
 ```bash
-python3 tests/check.py --decoder build/psk_decode --baseline tests/baseline.json --update
+python3 tests/check.py --decoder build/modem_decode --baseline tests/baseline.json --update
 ```
 
 The baseline was recorded on macOS arm64 (Apple clang) by this engine, and
@@ -134,7 +134,7 @@ concept (`engine-poc/`, not committed in TCIdigi). `compat.h` and
 
 The MSYS2 UCRT64 build passes in CI (2026-12-01). The CMake file adds what fldigi's configure script would
 (`__WOE32__`, `_WINDOWS`, `-mthreads`, `ws2_32`), refuses MSVC, and
-`psk_decode` switches stdin and stdout to binary mode. These places in the
+`modem_decode` switches stdin and stdout to binary mode. These places in the
 copied code did not break the current MinGW-w64 build, but they are the
 first to look at if it changes:
 

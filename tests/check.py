@@ -13,7 +13,7 @@ It also fails if good drops by more than GOOD_SLACK (at least GOOD_SLACK_MIN
 characters): without that, a decoder that printed three correct characters
 and then stopped would still score 100 % match.
 
-    check.py --decoder build/psk_decode --baseline tests/baseline.json
+    check.py --decoder build/modem_decode --baseline tests/baseline.json
              [--corpus DIR] [--update]
 
 The corpus is --corpus, else $SIGID_CORPUS, else ~/src/sigid-corpus.

@@ -1,10 +1,12 @@
-// psk_decode -- fldigi's PSK modem with no GUI toolkit.
+// modem_decode -- fldigi's modems with no GUI toolkit.
 //
-//   psk_decode rx MODE CARRIER_HZ in.wav          decode a recording to stdout
-//   psk_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission
-//   psk_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin, live
+//   modem_decode rx MODE CARRIER_HZ in.wav          decode a recording to stdout
+//   modem_decode tx MODE CARRIER_HZ out.wav "text"  write a transmission
+//   modem_decode rx MODE CARRIER_HZ -               decode raw 8 kHz s16le from stdin, live
+//   modem_decode modes                              list the modes
 //
-// MODE is BPSK31, QPSK31, BPSK63 or PSK125R. Options after the mode args:
+// MODE is a name from the table below (the names the SigID corpus uses).
+// Options after the mode args:
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
 #include <config.h>
 #include <cstdio>
@@ -19,6 +21,7 @@
 #endif
 
 #include "psk.h"
+#include "globals.h"
 #include "trx.h"
 #include "status.h"
 #include "configuration.h"
@@ -26,13 +29,29 @@
 #include "threads.h"
 #include "poc.h"
 
-static trx_mode mode_from(const char *s)
+// One row per mode: corpus name, fldigi mode number, which modem class runs it.
+enum family { F_PSK };
+struct mode_row { const char *name; trx_mode mode; family fam; };
+static const mode_row MODE_TABLE[] = {
+	{ "BPSK31",  MODE_PSK31,   F_PSK },
+	{ "BPSK63",  MODE_PSK63,   F_PSK },
+	{ "QPSK31",  MODE_QPSK31,  F_PSK },
+	{ "PSK125R", MODE_PSK125R, F_PSK },
+};
+
+static const mode_row *find_mode(const char *s)
 {
-	if (!strcmp(s, "BPSK31")) return MODE_PSK31;
-	if (!strcmp(s, "BPSK63")) return MODE_PSK63;
-	if (!strcmp(s, "QPSK31")) return MODE_QPSK31;
-	if (!strcmp(s, "PSK125R")) return MODE_PSK125R;
-	fprintf(stderr, "unknown mode %s\n", s); exit(2);
+	for (const mode_row &r : MODE_TABLE) if (!strcmp(s, r.name)) return &r;
+	fprintf(stderr, "unknown mode %s (modem_decode modes lists them)\n", s); exit(2);
+}
+
+// Same switch as fldigi's init_modem().
+static modem *make_modem(const mode_row *r)
+{
+	switch (r->fam) {
+	case F_PSK: return new psk(r->mode);
+	}
+	return 0;
 }
 
 static void feed(double *buf, int n)
@@ -49,9 +68,13 @@ int main(int argc, char **argv)
 	_setmode(_fileno(stdin), _O_BINARY);
 	_setmode(_fileno(stdout), _O_BINARY);
 #endif
-	if (argc < 5) { fprintf(stderr, "usage: psk_decode rx|tx MODE CARRIER file [text] [-v] [-nosql] [-noafc]\n"); return 2; }
+	if (argc == 2 && !strcmp(argv[1], "modes")) {
+		for (const mode_row &r : MODE_TABLE) puts(r.name);
+		return 0;
+	}
+	if (argc < 5) { fprintf(stderr, "usage: modem_decode rx|tx MODE CARRIER file [text] [-v] [-nosql] [-noafc]\n"); return 2; }
 	bool tx = !strcmp(argv[1], "tx");
-	trx_mode mode = mode_from(argv[2]);
+	const mode_row *row = find_mode(argv[2]);
 	int carrier = atoi(argv[3]);
 	const char *path = argv[4];
 
@@ -71,7 +94,7 @@ int main(int argc, char **argv)
 
 	wf = new waterfall;
 	wf->Carrier(carrier);
-	active_modem = new psk(mode);
+	active_modem = make_modem(row);
 	active_modem->init();
 	active_modem->set_freq(carrier);
 

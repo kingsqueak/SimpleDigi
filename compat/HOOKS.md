@@ -35,6 +35,7 @@ is marked `SimpleDigi:` in a comment at the change.
 | File | Change | Why |
 |---|---|---|
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Demodulator`) | spectrum bins outside `0..SpectraLen-1` read as zero energy (`BinEnergy`) | the decode window plus sync margin runs past the last FFT bin when the signal sits high in the band (OLIVIA-8/2K at 2125 Hz): fldigi reads past the array, and the text printed varied from run to run |
+| `modems/mt63/dsp.h` (`dspSeq::EnsureSpace`) | the new buffer is zeroed (`new type[n]()`) | fldigi leaves it uninitialised and the MT63 receiver reads part of it before writing it. A fresh process gets zeroed memory, so `modem_decode` never showed it; in the engine, after another modem had run, MT63 decoded nothing (Windows CI). To check a modem for this: make `malloc` return memory filled with 0xFF and compare the decode |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
 
 Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and

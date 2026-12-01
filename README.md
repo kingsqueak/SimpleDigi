@@ -1,7 +1,7 @@
 # SimpleDigi
 
 A standalone modem engine for amateur-radio digital modes, with no GUI
-toolkit in it. A separate Avalonia UI will talk to it over a socket. The
+toolkit in it. A separate Avalonia UI will talk to it over a WebSocket. The
 modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
 TCIdigi; fldigi upstream is no longer tracked.
 
@@ -9,8 +9,18 @@ Status: milestone 1, groups A and B. PSK, MT63, DominoEX, Throb,
 NAVTEX/SITOR-B, SCAMP, RTTY, MFSK, Olivia, Contestia, THOR and CW build and
 decode with no FLTK and no Qt, and so do RSID and the SigID signal
 identifier. MFSK and THOR pictures come out row by row (`image-row`). Modes
-are listed in a registry each modem adds itself to. There is no engine
-process yet, only the `modem_decode` and `sigid_scan` tools.
+are listed in a registry each modem adds itself to.
+
+Milestone 2, receive side: `simpledigi-engine` is the engine process. It
+takes audio and rig state from a TCI server (or a recording), runs one
+modem with RSID and SigID beside it, and serves clients over one WebSocket:
+decoded text, status, spectrum rows, pictures. `clients/sdcli.py` is a
+command-line client. It cannot transmit yet, and cannot key, tune or retune
+a radio. Start with `engine/README.md`; `docs/PROTOCOL.md` is what a client
+sends and receives, `docs/INTERFACE.md` what a modem is handed and emits.
+The `modem_decode` and `sigid_scan` tools work on recordings without the
+engine.
+
 `compat/HOOKS.md` lists what each modem needs from the program around it,
 and every change made to copied fldigi code. Packet was not brought in (same file).
 
@@ -25,9 +35,13 @@ each file's header says which applies.
 | `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`; each has a `register.cxx`; `base` holds the modem base class and the mode registry |
 | `sigid/` | SigID, the signal identifier, and its receive-loop hook |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
+| `engine/` | `simpledigi-engine`: modem thread and receive loop, event queue, WebSocket server, settings file, TCI client (receive only), and its end-to-end tests; see `engine/README.md` |
+| `clients/` | `sdcli.py`, a command-line client for the engine (Python standard library only) |
+| `docs/` | `INTERFACE.md` (the modem interface and its typed events) and `PROTOCOL.md` (the client protocol, version 1) |
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
 | `compat/shim.cxx` | global state, spectrum service and UI hooks the modems call |
+| `compat/hooksink.h` | where those hooks go when an engine is listening: one function per kind of UI call, turned into events by `engine/host.cxx` |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
 | `tools/` | `modem_decode`, `sigid_scan`, `hooks_report.sh`, and `tci_rx.py` (records receive audio over TCI; receive only) |
 | `tests/` | `check.py` and its baseline, `image_check.py`, `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
@@ -98,6 +112,10 @@ ctest --test-dir build --output-on-failure
 | `registry` | every registered mode builds and reports its registered bandwidth (`modem_decode --check-registry`) |
 | `image_mfsk`, `image_thor` (and `_grey`) | send a test card and receive it through the image-row hooks (`image_check.py`) |
 | `rsid_loop`, `rsid_loop_0db` | send twelve modes' RSIDs and check the detector names each (`rsid_check.py`) |
+| `engine_protocol` | the engine's greeting, commands, errors, settings file, spectrum frames, two clients |
+| `engine_wav` | twelve recordings of eleven modes through the engine one after another; the text the command-line client prints must equal `modem_decode`'s |
+| `engine_tci` | a recording played in real time by a fake TCI server (`engine/tests/tci_fake.py`) into the engine; text, rig state, level reports, restart from the settings file; about 30 s |
+| `engine_image` | a picture received through the engine equals what `modem_decode` receives; an RSID is reported |
 | `sigid_subset`, `sigid_full` | SigID identification rate against `tests/sigid/baseline.json`; `sigid_full` takes about 5 minutes and is skipped without the corpus |
 
 `tests/check.py` decodes each recording and scores the output against the
@@ -198,7 +216,12 @@ Only the files the build includes were copied.
 | `compat/fldigi/qrunner/fqueue.h` | `qrunner/` |
 | `compat/fldigi/compat/mingw.h` | `compat/` |
 
-Those files are unmodified. `compat/shim.cxx`, `compat/poc.h`,
+Those files are unmodified, except where `compat/HOOKS.md` ("Changes to
+copied fldigi source") says otherwise: three bug fixes so far, in
+`modems/mt63/dsp.h` and Olivia's `pj_mfsk.h`. `engine/`, `clients/` and
+`docs/` are new code, not from fldigi; `engine/tci.cxx` follows TCIdigi's
+`src/rigcontrol/tci.cxx` and `engine/tests/tci_fake.py` is TCIdigi's
+`scripts/sigid/tci_fake.py`, unmodified. `compat/shim.cxx`, `compat/poc.h`,
 `compat/include/`, `tools/` and `tests/check.py` come from the proof of
 concept (`engine-poc/`, not committed in TCIdigi). `compat.h` and
 `compat/mingw.h` are not used on macOS; Windows includes them.

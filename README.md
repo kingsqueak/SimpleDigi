@@ -130,13 +130,13 @@ Those files are unmodified. `compat/shim.cxx`, `compat/poc.h`,
 concept (`engine-poc/`, not committed in TCIdigi). `compat.h` and
 `compat/mingw.h` are not used on macOS; Windows includes them.
 
-## Windows: not yet built
+## Windows
 
-No Windows cross compiler was available, so nothing here has been compiled
-for Windows. The CMake file adds what fldigi's configure script would
+The MSYS2 UCRT64 build passes in CI (2026-12-01). The CMake file adds what fldigi's configure script would
 (`__WOE32__`, `_WINDOWS`, `-mthreads`, `ws2_32`), refuses MSVC, and
-`psk_decode` switches stdin and stdout to binary mode. Places in the copied
-code likely to cause trouble with a current MinGW-w64:
+`psk_decode` switches stdin and stdout to binary mode. These places in the
+copied code did not break the current MinGW-w64 build, but they are the
+first to look at if it changes:
 
 - `compat/fldigi/timeops.cxx` includes `compat.h` and so `compat/mingw.h`,
   an old shim that redefines `mkdir`, `unlink`, `getcwd`, `getenv` and
@@ -157,7 +157,6 @@ code likely to cause trouble with a current MinGW-w64:
 ## CI
 
 `.github/workflows/ci.yml` builds and tests on Linux, macOS and Windows
-(MSYS2 UCRT64). It has never run: the repository has no GitHub remote.
-Linux and Windows are therefore untested, and the baseline may need a
-tolerance or a per-platform file if another CPU or C library decodes the
-noisy recordings differently.
+(MSYS2 UCRT64) on every push. All three passed on 2026-12-01 with the same
+baseline, so the noisy recordings decode alike on x86-64 and arm64. The
+repository is private: `kingsqueak/SimpleDigi`.

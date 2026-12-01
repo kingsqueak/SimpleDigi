@@ -5,11 +5,13 @@ toolkit in it. A separate Avalonia UI will talk to it over a WebSocket. The
 modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
 TCIdigi; fldigi upstream is no longer tracked.
 
-Status: milestone 1, groups A and B. PSK, MT63, DominoEX, Throb,
-NAVTEX/SITOR-B, SCAMP, RTTY, MFSK, Olivia, Contestia, THOR and CW build and
-decode with no FLTK and no Qt, and so do RSID and the SigID signal
-identifier. MFSK and THOR pictures come out row by row (`image-row`). Modes
-are listed in a registry each modem adds itself to.
+Status: milestone 1, groups A, B and C. PSK, MT63, DominoEX, Throb,
+NAVTEX/SITOR-B, SCAMP, RTTY, MFSK, Olivia, Contestia, THOR, CW, Hell, FSQ,
+IFKP and WEFAX build and decode with no FLTK and no Qt, and so do RSID and
+the SigID signal identifier. MFSK, THOR, FSQ, IFKP and WEFAX pictures and
+Hell's raster come out row by row (`image-row`); FSQ's and IFKP's own
+protocols (directed messages, heard list, reply requests) come out as
+`message` events. Modes are listed in a registry each modem adds itself to.
 
 Milestone 2: `simpledigi-engine` is the engine process. It takes audio and
 rig state from a TCI server (or a recording), runs one modem with RSID and
@@ -35,7 +37,7 @@ each file's header says which applies.
 
 | Path | Holds |
 |---|---|
-| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`; each has a `register.cxx`; `base` holds the modem base class and the mode registry |
+| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`, `feld` (Hell), `fsq`, `ifkp`, `wefax`; each has a `register.cxx`; `base` holds the modem base class and the mode registry |
 | `sigid/` | SigID, the signal identifier, and its receive-loop hook |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
 | `engine/` | `simpledigi-engine`: modem thread and receive loop, event queue, WebSocket server, settings file, TCI client, the transmit path with its lock and watchdog, and its end-to-end tests; see `engine/README.md` |
@@ -44,10 +46,11 @@ each file's header says which applies.
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
 | `compat/shim.cxx` | global state, spectrum service and UI hooks the modems call |
+| `compat/shim_c.cxx` | the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX), kept apart from `shim.cxx` |
 | `compat/hooksink.h` | where those hooks go when an engine is listening: one function per kind of UI call, turned into events by `engine/host.cxx` |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
-| `tools/` | `modem_decode`, `sigid_scan`, `hooks_report.sh`, and `tci_rx.py` (records receive audio over TCI; receive only) |
-| `tests/` | `check.py` and its baseline, `image_check.py`, `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
+| `tools/` | `modem_decode` (with `hell_ocr.cxx`, which reads Hell's raster back as text for scoring), `sigid_scan`, `hooks_report.sh`, and `tci_rx.py` (records receive audio over TCI; receive only) |
+| `tests/` | `check.py` and its baseline, `image_check.py`, `proto_check.py` (FSQ, IFKP, WEFAX by loopback), `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
 
 `compat/include` comes first on the include path. Never copy a real fldigi
 header into the tree if a stand-in of the same name is in `compat/include`:
@@ -215,6 +218,7 @@ Only the files the build includes were copied.
 | `modems/{mt63,dominoex,throb,navtex,scamp,rtty}/` | the same directory names in `src/` (`rtty` also holds `fsk.cxx`) |
 | `compat/fldigi/{coordinate,locator,strutil,re,synop}.cxx`, `compat/fldigi/compat/regex.c` | `misc/`, `synop-src/`, `compat/`: helpers NAVTEX and RTTY use |
 | `modems/cw/morse.cxx` | `cw/` |
+| `modems/feld/*.cxx` (the modem and its 15 fonts), `modems/fsq/{fsq,fsq_varicode}.cxx`, `modems/ifkp/{ifkp,ifkp_varicode,tux}.cxx`, `modems/wefax/wefax.cxx` | `feld/`, `fsq/`, `ifkp/`, `wefax/` |
 | `dsp/{filters,fftfilt,viterbi}.cxx` | `filters/` |
 | `dsp/misc.cxx` | `misc/` |
 | `compat/fldigi/{threads,timeops}.cxx` | `misc/` |
@@ -223,8 +227,12 @@ Only the files the build includes were copied.
 | `compat/fldigi/compat/mingw.h` | `compat/` |
 
 Those files are unmodified, except where `compat/HOOKS.md` ("Changes to
-copied fldigi source") says otherwise: three bug fixes so far, in
-`modems/mt63/dsp.h` and Olivia's `pj_mfsk.h`. `engine/`, `clients/` and
+copied fldigi source") says otherwise: three bug fixes in
+`modems/mt63/dsp.h` and Olivia's `pj_mfsk.h`, and the Group C modems, which
+own dialogs or draw pictures and were split into DSP and display
+(`feld.cxx`, `fsq.cxx`, `ifkp.cxx`, `wefax.cxx`, `wefax-pic.h`). The files
+named `*-pic.cxx` in `modems/` and `modems/fsq/fsq_station.cxx` are new
+headless code in place of fldigi's FLTK windows. `engine/`, `clients/` and
 `docs/` are new code, not from fldigi; `engine/tci.cxx` follows TCIdigi's
 `src/rigcontrol/tci.cxx` and `engine/tests/tci_fake.py` is TCIdigi's
 `scripts/sigid/tci_fake.py`, unmodified. `compat/shim.cxx`, `compat/poc.h`,

@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""check.py -- decode the SigID corpus recordings and compare with the baseline.
+
+For every mode in MODES at every noise level in CHANNELS, the decoder's output
+is scored against the known transmitted text:
+
+    match  share (%) of the decoded text that matches the transmitted text
+           (longest matching blocks, difflib)
+    good   number of characters in those matching blocks
+
+The run fails if match drops more than MATCH_SLACK points below the baseline.
+It also fails if good drops by more than GOOD_SLACK (at least GOOD_SLACK_MIN
+characters): without that, a decoder that printed three correct characters
+and then stopped would still score 100 % match.
+
+    check.py --decoder build/psk_decode --baseline tests/baseline.json
+             [--corpus DIR] [--update]
+
+The corpus is --corpus, else $SIGID_CORPUS, else ~/src/sigid-corpus.
+--update writes the measured scores to the baseline instead of comparing.
+Exit status: 0 pass, 1 fail, 77 skipped (no corpus).
+"""
+import argparse, difflib, json, math, os, subprocess, sys
+
+TEXT = ("CQ CQ CQ de KC2RGW KC2RGW pse k  The quick brown fox jumps over the "
+        "lazy dog 0123456789. Rig is a TS-590SG at 50 W into a dipole, WX is fair "
+        "and 15 C here in FN30. Name Chris, QTH Long Island NY. 73 and good DX. ") * 4
+MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R"]
+CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
+
+MATCH_SLACK = 1.0       # points
+GOOD_SLACK = 0.01       # share of the baseline's good characters
+GOOD_SLACK_MIN = 2      # characters
+SKIP = 77
+
+
+def read_manifest(path):
+    with open(path, encoding="utf-8") as f:
+        return {e["mode"]: e for e in map(json.loads, f)}
+
+
+def decode(decoder, mode, carrier, wav):
+    r = subprocess.run([decoder, "rx", mode, str(carrier), wav],
+                       capture_output=True, timeout=300)
+    if r.returncode != 0:
+        raise RuntimeError("decoder exit status %d: %s" % (
+            r.returncode, r.stderr.decode("latin-1").strip()[-400:]))
+    out = r.stdout.decode("latin-1").strip("\n")
+    blocks = difflib.SequenceMatcher(None, out, TEXT, autojunk=False).get_matching_blocks()
+    good = sum(b.size for b in blocks)
+    match = round(100.0 * good / len(out), 2) if out else 0.0
+    return {"match": match, "good": good, "chars": len(out)}, out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--decoder", required=True)
+    ap.add_argument("--baseline", required=True)
+    ap.add_argument("--corpus", default=os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus")
+    ap.add_argument("--update", action="store_true")
+    args = ap.parse_args()
+
+    corpus = os.path.expanduser(args.corpus)
+    if not os.path.isdir(corpus):
+        print("SKIPPED: no corpus at %s (set SIGID_CORPUS to its directory)" % corpus)
+        return SKIP
+
+    baseline = {}
+    if not args.update:
+        with open(args.baseline, encoding="utf-8") as f:
+            baseline = json.load(f)["scores"]
+
+    print("corpus: %s" % corpus)
+    print("%-8s %-7s %6s %6s %7s %9s  %s" % (
+        "mode", "channel", "chars", "good", "match", "baseline", "result"))
+    scores, failures = {}, []
+    for mode in MODES:
+        for chan in CHANNELS:
+            where = "%s %s" % (mode, chan)
+            try:
+                e = read_manifest(os.path.join(corpus, chan, "manifest.jsonl"))[mode]
+                got, out = decode(args.decoder, mode, e["carrier_hz"],
+                                  os.path.join(corpus, chan, e["file"]))
+            except (OSError, KeyError, ValueError, RuntimeError, subprocess.TimeoutExpired) as ex:
+                failures.append("%s: %s: %s" % (where, type(ex).__name__, ex))
+                continue
+            scores.setdefault(mode, {})[chan] = got
+            base = baseline.get(mode, {}).get(chan)
+            why = []
+            if args.update:
+                result = "recorded"
+            elif base is None:
+                why.append("no baseline entry")
+            else:
+                if got["match"] < base["match"] - MATCH_SLACK:
+                    why.append("match %.2f%% < baseline %.2f%%" % (got["match"], base["match"]))
+                slack = max(GOOD_SLACK_MIN, math.floor(base["good"] * GOOD_SLACK))
+                if got["good"] < base["good"] - slack:
+                    why.append("good characters %d < baseline %d" % (got["good"], base["good"]))
+                if not why:
+                    better = got["match"] > base["match"] + MATCH_SLACK or got["good"] > base["good"] + slack
+                    result = "ok (better)" if better else "ok"
+            if why:
+                result = "FAIL"
+                failures.append("%s: %s\n    decoded: %r" % (where, "; ".join(why), out[:100]))
+            print("%-8s %-7s %6d %6d %6.1f%% %9s  %s" % (
+                mode, chan, got["chars"], got["good"], got["match"],
+                "-" if base is None else "%.1f%%" % base["match"], result))
+
+    if failures:
+        print("\n%d failure(s):" % len(failures))
+        for f in failures:
+            print("  " + f)
+        return 1
+    if args.update:
+        doc = {"about": "Decode scores check.py compares against. Rewrite with check.py --update.",
+               "scores": scores}
+        with open(args.baseline, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(doc, f, indent=1)
+            f.write("\n")
+        print("wrote %s" % args.baseline)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

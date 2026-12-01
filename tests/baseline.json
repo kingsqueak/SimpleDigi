@@ -1,0 +1,93 @@
+{
+ "about": "Decode scores check.py compares against. Rewrite with check.py --update.",
+ "scores": {
+  "BPSK31": {
+   "clean": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 84,
+    "chars": 84
+   }
+  },
+  "QPSK31": {
+   "clean": {
+    "match": 100.0,
+    "good": 78,
+    "chars": 78
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 78,
+    "chars": 78
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 78,
+    "chars": 78
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 78,
+    "chars": 78
+   }
+  },
+  "BPSK63": {
+   "clean": {
+    "match": 100.0,
+    "good": 176,
+    "chars": 176
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 176,
+    "chars": 176
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 176,
+    "chars": 176
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 176,
+    "chars": 176
+   }
+  },
+  "PSK125R": {
+   "clean": {
+    "match": 95.63,
+    "good": 175,
+    "chars": 183
+   },
+   "awgn10": {
+    "match": 96.15,
+    "good": 175,
+    "chars": 182
+   },
+   "awgn3": {
+    "match": 96.15,
+    "good": 175,
+    "chars": 182
+   },
+   "awgn0": {
+    "match": 97.77,
+    "good": 175,
+    "chars": 179
+   }
+  }
+ }
+}

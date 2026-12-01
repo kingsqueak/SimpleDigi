@@ -1,0 +1,181 @@
+// shim.cxx -- everything the unmodified PSK modem needs from the rest of
+// fldigi, with no FLTK and no Qt.
+//
+// Three kinds of thing live here:
+//   1. global state the modem reads (settings, status, current modem)
+//   2. the spectrum service the modem borrows from the waterfall widget
+//   3. the UI hooks, which here just collect text (in an engine: events)
+#include <config.h>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "configuration.h"
+#include "status.h"
+#include "modem.h"
+#include "trx.h"
+#include "main.h"
+#include "fl_digi.h"
+#include "Viewer.h"
+#include "testsigs.h"
+#include "test_signal.h"
+#include "psk_browser.h"
+#include "rxmon.h"
+#include "macros.h"
+#include "arq_io.h"
+#include "debug.h"
+#include "qrunner.h"
+#include "gfft.h"
+#include "rtty.h"
+#include "soundconf.h"
+#include "poc.h"
+
+// ---- 1. global state ------------------------------------------------------
+// The settings struct and its defaults come from the same macro list fldigi
+// uses, so every default is the real one.
+#undef ELEM_
+#define ELEM_(type_, var_, tag_, doc_, ...) __VA_ARGS__,
+configuration progdefaults = { CONFIG_LIST };
+#undef ELEM_
+
+status progStatus = {};
+
+modem *active_modem = 0;
+state_t trx_state = STATE_RX;
+bool bHistory = false;
+bool mailclient = false, mailserver = false;
+bool PERFORM_CPS_TEST = false;
+qrunner *cbq[NUM_QRUNNER_THREADS];
+const struct mode_info_t mode_info[NUM_MODES] = {};
+const double rtty::BAUD[] = { 45.45 };
+const int rtty::BITS[] = { 5 };
+
+static PocWidget hidden;
+Fl_Double_Window *dlgViewer = &hidden;
+Fl_Double_Window *test_signal_window = 0;
+PocWidget *btn_imd_on = &hidden, *xmtimd = &hidden, *btnNoiseOn = &hidden, *noiseDB = &hidden;
+
+// ---- transmit audio sink --------------------------------------------------
+SoundBase::SoundBase() : sample_frequency(8000) {}
+SoundBase::~SoundBase() {}
+class SoundCapture : public SoundBase {
+public:
+	int    Open(int, int) { return 0; }
+	void   Close(unsigned) {}
+	void   Abort(unsigned) {}
+	size_t Write(double *b, size_t n) { poc::tx_audio.insert(poc::tx_audio.end(), b, b + n); return n; }
+	size_t Write_stereo(double *l, double *, size_t n) { return Write(l, n); }
+	size_t Read(float *, size_t) { return 0; }
+	void   flush(unsigned) {}
+	bool   must_close(int) { return false; }
+};
+static SoundCapture capture;
+SoundBase *TXscard = &capture;
+SoundBase *RXscard = 0;
+
+// ---- 2. spectrum service --------------------------------------------------
+waterfall *wf = 0;
+static g_fft<double> *wfft = 0;
+static std::complex<double> *wfbuf = 0;
+
+waterfall::waterfall() : fill(0), carrier(1000), usb(true), reverse(false)
+{
+	circ = new double[WF_FFTLEN]();
+	win  = new double[WF_FFTLEN];
+	pwr  = new double[IMAGE_WIDTH + 1]();
+	for (int i = 0; i < WF_FFTLEN; i++) {   // Blackman
+		double x = 2.0 * M_PI * i / (WF_FFTLEN - 1);
+		win[i] = 0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x);
+	}
+	wfft = new g_fft<double>(WF_FFTLEN);
+	wfbuf = new std::complex<double>[WF_FFTLEN];
+}
+waterfall::~waterfall() { delete [] circ; delete [] win; delete [] pwr; }
+
+void waterfall::sig_data(double *sig, int len)
+{
+	for (int n = 0; n < len; n++) {
+		circ[WF_FFTLEN - WF_BLOCKSIZE + fill] = sig[n];
+		if (++fill < WF_BLOCKSIZE) continue;
+		fft();
+		memmove(circ, circ + WF_BLOCKSIZE, (WF_FFTLEN - WF_BLOCKSIZE) * sizeof(double));
+		fill = 0;
+	}
+}
+
+void waterfall::fft()
+{
+	const double vscale = 2.0 / WF_FFTLEN, scale = WF_FFTLEN / 8000.0;
+	memset((void *)wfbuf, 0, WF_FFTLEN * sizeof(*wfbuf));
+	double *p = reinterpret_cast<double *>(wfbuf);
+	for (int i = 0; i < WF_FFTLEN; i++) p[i] = win[i] * circ[i] * vscale;
+	wfft->RealFFT(wfbuf);
+	for (int i = 1; i < IMAGE_WIDTH; i++)
+		pwr[i] = norm(wfbuf[(int)round(scale * i)]);
+}
+
+double waterfall::powerDensity(double f0, double bw)
+{
+	int lo = (int)(f0 - bw / 2), hi = (int)(f0 + bw / 2);
+	if (lo < 0 || hi > IMAGE_WIDTH) return 0.0;
+	double s = 0;
+	for (int i = lo; i <= hi; i++) s += pwr[i];
+	return s / (bw + 1);
+}
+
+// ---- 3. UI hooks ----------------------------------------------------------
+namespace poc {
+	std::string rx_text, tx_text;
+	size_t tx_pos = 0;
+	std::vector<double> tx_audio;
+	bool verbose = false;
+	double last_metric = 0, last_freq = 0;
+	int calls[N_HOOKS];
+	int view_freq[MAX_VIEW];
+	std::string view_text[MAX_VIEW];
+	const char *hook_names[N_HOOKS] = { "put_rx_char", "put_echo_char", "get_tx_char",
+		"put_status", "put_Status1", "put_Status2", "put_MODEstatus", "put_freq",
+		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
+		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
+		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log" };
+}
+using namespace poc;
+#define HOOK(n) calls[n]++
+
+void put_rx_char(unsigned int c, int) { HOOK(0); rx_text += (char)c; }
+void put_echo_char(unsigned int, int) { HOOK(1); }
+int  get_tx_char() { HOOK(2); return tx_pos < tx_text.size() ? (unsigned char)tx_text[tx_pos++] : GET_TX_CHAR_ETX; }
+void put_status(const char *m, double, status_timeout) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); }
+void put_Status1(const char *m, double, status_timeout) { HOOK(4); if (verbose) fprintf(stderr, "status1: %s\n", m); }
+void put_Status2(const char *m, double, status_timeout) { HOOK(5); if (verbose) fprintf(stderr, "status2: %s\n", m); }
+void put_MODEstatus(trx_mode) { HOOK(6); }
+void put_freq(double f) { HOOK(7); last_freq = f; }
+void put_Bandwidth(int) { HOOK(8); }
+void set_scope_mode(Digiscope::scope_mode) { HOOK(9); }
+void set_phase(double, double, bool) { HOOK(10); }
+void callback_set_metric(double m) { HOOK(11); last_metric = m; }
+void viewaddchr(int ch, int freq, char c, int)
+{
+	HOOK(12);
+	if (ch < 0 || ch >= MAX_VIEW) return;
+	if (freq > 0 && freq < 4000) view_freq[ch] = freq;
+	if (c >= 32 || c == '\n') view_text[ch] += (c == '\n' ? ' ' : c);
+}
+void viewclearchannel(int) { HOOK(13); }
+void center_rxfilt_at_track() { HOOK(14); }
+void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
+void pskmail_notify_s2n(double, double, double) { HOOK(16); }
+bool psk_browser_keeps_text() { return false; }
+
+debug::level_e debug::level = debug::INFO_LEVEL;
+unsigned int debug::mask = ~0u;
+void debug::log(level_e, const char *func, const char *, int, const char *fmt, ...)
+{
+	HOOK(17);
+	if (!verbose) return;
+	va_list ap; va_start(ap, fmt);
+	fprintf(stderr, "log %s: ", func); vfprintf(stderr, fmt, ap); fputc('\n', stderr);
+	va_end(ap);
+}

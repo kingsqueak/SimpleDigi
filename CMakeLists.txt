@@ -1,0 +1,94 @@
+cmake_minimum_required(VERSION 3.20)
+project(SimpleDigi VERSION 0.0.1 LANGUAGES CXX)
+
+# gnu++17: the code copied from fldigi relies on GNU extensions (M_PI and others).
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# -O2, as fldigi and TCIdigi are built.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
+
+# compat/config.h.in -> <build>/generated/config.h
+include(CheckCXXSymbolExists)
+include(CheckIncludeFileCXX)
+set(CMAKE_REQUIRED_LIBRARIES Threads::Threads)
+check_cxx_symbol_exists(clock_gettime "time.h"      HAVE_CLOCK_GETTIME)
+check_cxx_symbol_exists(sem_timedwait "semaphore.h" HAVE_SEM_TIMEDWAIT)
+check_cxx_symbol_exists(gmtime_r      "time.h"      HAVE_GMTIME_R)
+check_cxx_symbol_exists(strnlen       "string.h"    HAVE_STRNLEN)
+check_cxx_symbol_exists(strcasestr    "string.h"    HAVE_STRCASESTR)
+check_cxx_symbol_exists(strlcpy       "string.h"    HAVE_STRLCPY)
+check_cxx_symbol_exists(setenv        "stdlib.h"    HAVE_SETENV)
+check_cxx_symbol_exists(unsetenv      "stdlib.h"    HAVE_UNSETENV)
+check_include_file_cxx(sys/time.h HAVE_SYS_TIME_H)
+check_include_file_cxx(termios.h  HAVE_TERMIOS_H)
+unset(CMAKE_REQUIRED_LIBRARIES)
+configure_file(compat/config.h.in generated/config.h)
+
+# The modems, their DSP code and the headless stand-ins for the rest of fldigi.
+# No GUI toolkit belongs on any include or link line here.
+add_library(simpledigi_modems STATIC
+  modems/base/modem.cxx
+  modems/cw/morse.cxx
+  modems/mfsk/interleave.cxx
+  modems/mfsk/mfskvaricode.cxx
+  modems/psk/psk.cxx
+  modems/psk/pskcoeff.cxx
+  modems/psk/pskeval.cxx
+  modems/psk/pskvaricode.cxx
+  modems/psk/viewpsk.cxx
+  dsp/fftfilt.cxx
+  dsp/filters.cxx
+  dsp/misc.cxx
+  dsp/viterbi.cxx
+  compat/fldigi/threads.cxx
+  compat/fldigi/timeops.cxx
+  compat/shim.cxx
+)
+
+# Order matters: the stand-in headers in compat/include come first.
+target_include_directories(simpledigi_modems PUBLIC
+  compat/include
+  ${CMAKE_CURRENT_BINARY_DIR}/generated
+  compat
+  compat/fldigi
+  modems/base
+  modems/cw
+  modems/mfsk
+  modems/psk
+  dsp
+)
+target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI)
+# The code copied from fldigi is not warning-clean.
+target_compile_options(simpledigi_modems PUBLIC -w)
+target_link_libraries(simpledigi_modems PUBLIC
+  PkgConfig::SNDFILE PkgConfig::SAMPLERATE Threads::Threads)
+
+if(WIN32)
+  if(NOT MINGW)
+    message(FATAL_ERROR "On Windows, build with MSYS2 MinGW-w64 (not MSVC).")
+  endif()
+  # Defined by fldigi's configure script on Windows.
+  target_compile_definitions(simpledigi_modems PUBLIC __WOE32__ _WINDOWS)
+  target_compile_options(simpledigi_modems PUBLIC -mthreads)
+  target_link_options(simpledigi_modems PUBLIC -mthreads)
+  target_link_libraries(simpledigi_modems PUBLIC ws2_32)
+endif()
+
+add_executable(psk_decode tools/psk_decode.cxx)
+target_link_libraries(psk_decode PRIVATE simpledigi_modems)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()

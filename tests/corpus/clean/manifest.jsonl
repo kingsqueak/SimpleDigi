@@ -1,0 +1,4 @@
+{"file": "BPSK31.wav", "mode": "BPSK31", "carrier_hz": 2985, "bandwidth_hz": 31.0, "seconds": 20.9, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "BPSK63.wav", "mode": "BPSK63", "carrier_hz": 2658, "bandwidth_hz": 63.0, "seconds": 20.9, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "QPSK31.wav", "mode": "QPSK31", "carrier_hz": 2587, "bandwidth_hz": 31.0, "seconds": 20.9, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "PSK125R.wav", "mode": "PSK125R", "carrier_hz": 540, "bandwidth_hz": 125.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}

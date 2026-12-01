@@ -14,6 +14,7 @@
 #include "configuration.h"
 #include "fl_digi.h"
 #include "confdialog.h"
+#include "testsigs.h"
 #include "poc.h"
 #include "poc_c.h"
 #include "hooksink.h"
@@ -23,7 +24,7 @@ namespace poc {
 	size_t max_hell_columns = 200000;   // about 3 hours of Feld Hell, 20 minutes of Hell X9
 	std::vector<proto_msg> proto_msgs;
 	int calls_c[N_HOOKS_C];
-	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "display_fsq_rx_text", "display_fsq_mon_text", "fsq queue line", "enableSELCAL" };
+	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "display_fsq_rx_text", "display_fsq_mon_text", "fsq queue line", "enableSELCAL", "activate_ifkp_image_item" };
 }
 using namespace poc;
 #define HOOK_C(n) calls_c[n]++
@@ -145,3 +146,10 @@ const char *zshowtime(void) { zfill(); ztbuf[13] = 0; return ztbuf + 9; }
 // switched on (settings fsq_enable_heard_log, fsq_enable_audit_log; off by
 // default). Empty: the current folder.
 std::string TempDir;
+
+// ---- IFKP ------------------------------------------------------------------------
+void activate_ifkp_image_item(bool) { HOOK_C(7); }   // the "send picture" menu item
+static PocWidget w_btnOffsetOn;
+PocWidget *btnOffsetOn = &w_btnOffsetOn;
+static PocOffset w_ctrl_freq_offset;
+PocOffset *ctrl_freq_offset = &w_ctrl_freq_offset;

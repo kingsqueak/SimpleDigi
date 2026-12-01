@@ -56,7 +56,7 @@ HELL = ["FELDHELL", "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105", "HELL8
 MODES += HELL
 # FSQ: the corpus clip holds only FSQ's header (fldigi's generator sent no text
 # from FSQ's own transmit pane). tests/proto_check.py tests the protocol.
-MODES += ["FSQ"]
+MODES += ["FSQ", "IFKP"]   # IFKP: the clip is idle tone, no text (as FSQ)
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.

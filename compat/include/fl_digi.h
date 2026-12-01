@@ -8,6 +8,7 @@
 #include "complex.h"
 #include "digiscope.h"
 #include "waterfall.h"
+#include "re.h"   // as fldigi's fl_digi.h (IFKP relies on it)
 
 struct FTextBase { enum { RECV, XMIT, CTRL, SKIP, ALTR, FSQ_TX, FSQ_DIR, FSQ_UND, NATTR }; };
 enum status_timeout { STATUS_CLEAR, STATUS_DIM, STATUS_NUM };
@@ -97,4 +98,5 @@ extern PocSwitch *btn_SELCAL;   // FSQ "ACTIVE/ASLEEP": value() 1 = answer direc
 extern const char *zdate(void);   // UTC "YYYYMMDD"
 extern const char *ztime(void);   // UTC "HHMMSS"
 extern const char *zshowtime(void);   // UTC "HHMM"
+extern void activate_ifkp_image_item(bool b);   // IFKP: the "send picture" menu item
 #endif

@@ -67,6 +67,9 @@ add_library(simpledigi_modems OBJECT
   modems/fsq/fsq.cxx
   modems/fsq/fsq_station.cxx
   modems/fsq/register.cxx
+  modems/ifkp/ifkp.cxx
+  modems/ifkp/register.cxx
+  modems/ifkp/tux.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfsk.cxx
   modems/mfsk/register.cxx
@@ -134,6 +137,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/dominoex
   modems/feld
   modems/fsq
+  modems/ifkp
   modems/mfsk
   modems/mt63
   modems/navtex

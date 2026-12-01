@@ -28,6 +28,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Packet | not built | see below |
 | Hell | 3 (+1 stub header) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx` |
 | FSQ | 9 + message | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`) |
+| IFKP | 3 | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); uses FSQ's heard list and `message`; `ifkp-pic.cxx` replaced; `re.h` now comes with the `fl_digi.h` stand-in, as in fldigi |
 
 ## Changes to copied fldigi source
 
@@ -41,6 +42,7 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
 | `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
 | `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; heard/audit log files only when the host sets `TempDir`; received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
+| `modems/ifkp/ifkp.cxx` | the avatar picker (FLTK picture with a file dialog: `load_default_ifkp_image`, `select_ifkp_avatar`, `init_def_ifkp_avatar`) removed; `m_ifkp_send_avatar` uses the `<AvatarDir><call>.png` name it builds (fldigi built it and then loaded the bare call sign), and sends Tux when there is no file (fldigi sent nothing); heard/audit log files only when the host sets `TempDir` | the picker is UI; the file name was a bug; logs as FSQ |
 
 Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
 `modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
@@ -543,6 +545,33 @@ Inherited, not changed: a received picture starts late by a fixed amount
 it by hand with its phase and slant controls, which are left out.
 
 Settings read: `progStatus.fsq_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.add_fsq_msg_dt`, `progdefaults.always_append`, `progdefaults.fsqQTCtext`, `progdefaults.fsq_audit_log`, `progdefaults.fsq_directed`, `progdefaults.fsq_enable_audit_log`, `progdefaults.fsq_enable_heard_log`, `progdefaults.fsq_heard_aging`, `progdefaults.fsq_heard_log`, `progdefaults.fsq_lowercase`, `progdefaults.fsq_movavg`, `progdefaults.fsq_notify_time_out`, `progdefaults.fsq_sounder`, `progdefaults.fsqbaud`, `progdefaults.fsqhits`, `progdefaults.myCall`, `progdefaults.myQth`
+
+## IFKP
+
+`ifkp.cxx` (changed, see the changes table), `ifkp.h`, `ifkp_varicode.cxx` and
+`tux.cxx` (the default avatar, a 59x74 picture of Tux) are copied.
+`ifkp-pic.cxx` is a new headless file (replaces fldigi's FLTK picture windows):
+received pictures and avatars go to the image-row hooks; a PPM/PGM can be
+sent as a 160x120 picture, or as the station's avatar when it is 59x74.
+
+IFKP's text is ordinary receive text (`put_rx_char`). Its protocol is lighter
+than FSQ's: "de CALL" in the text puts CALL on the heard list (the same list
+code as FSQ, `modems/fsq/fsq_station.cxx`, a separate list; a `heard` event
+with `mode` IFKP), and `pic%X` in the text announces a picture (`X` gives size
+and colour; `A` is an avatar). Neither needs the host to do anything.
+
+New hooks: `activate_ifkp_image_item` (the "send picture" menu item),
+`btnOffsetOn` and `ctrl_freq_offset` (fldigi's test-signal window offset;
+never on here). The `fl_digi.h` stand-in now includes `re.h`, as fldigi's does
+(IFKP's call-sign regular expression relies on it).
+
+Testing: the corpus IFKP clip is the idle tone only (fldigi's generator put the
+text in the main transmit pane, which IFKP does not read); one character
+decodes, as in TCIdigi's baseline. `tests/proto_check.py` (ctest `proto_ifkp`)
+sends and receives text with "de K1ABC" (text and heard event), a 160x120
+colour picture and a 59x74 avatar. Both pictures land in place.
+
+Settings read: `progStatus.ifkp_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.ifkp_audit_log`, `progdefaults.ifkp_avatar_image_file`, `progdefaults.ifkp_baud`, `progdefaults.ifkp_enable_audit_log`, `progdefaults.ifkp_enable_heard_log`, `progdefaults.ifkp_freqlock`, `progdefaults.ifkp_heard_log`, `progdefaults.ifkp_lowercase`, `progdefaults.ifkp_xmtfilter`, `progdefaults.myCall`, `progdefaults.operCall`
 
 ## Packet (pkt.cxx): not brought in
 

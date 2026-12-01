@@ -17,7 +17,9 @@ only tests of that logic. Checks (default: all):
                  matches the one sent once its start is lined up (FSQ's picture
                  start is late by a fixed amount; fldigi has a manual phase
                  control for it, which is not brought in)
-  ifkp_text, ifkp_directed, ifkp_picture   the same for IFKP
+  ifkp_text      plain IFKP text arrives, and "de CALL" puts CALL on the heard list
+  ifkp_picture   a 160x120 colour picture arrives in place
+  ifkp_avatar    a 59x74 picture goes out as the station's avatar and arrives
 
 Exit status 0 when every check passes.
 """
@@ -147,8 +149,28 @@ def fsq_picture(a):
     return picture(a, "FSQ", "fsq_picture", "allcall% S", 160, 120, (2, 1, 0), FSQ_TX, FSQ_RX)
 
 
+def ifkp_text(a):
+    text = "CQ CQ de K1ABC K1ABC the quick brown fox 0123456789 "
+    out, err, msgs = loop(a, "IFKP", "ifkp_text", text, IFKP_TX, IFKP_RX)
+    ok = text.strip() in out and has(msgs, "heard", "mode=IFKP", "call=k1abc")
+    return ok, repr(out.strip()[-70:]) + "; " + "; ".join("%s: %s" % m for m in msgs)[:150]
+
+
+def ifkp_picture(a):
+    # IFKP sends each row as its red, green, blue lines; the picture lands in place
+    return picture(a, "IFKP", "ifkp_picture", "  de K1ABC  ", 160, 120, (0, 1, 2), IFKP_TX, IFKP_RX,
+                   limit=10.0, max_shift=200)
+
+
+def ifkp_avatar(a):
+    # a 59x74 picture goes out as the station's avatar ("pic%A")
+    return picture(a, "IFKP", "ifkp_avatar", "  de K1ABC  ", 59, 74, (0, 1, 2), IFKP_TX, IFKP_RX,
+                   limit=10.0, max_shift=200)
+
+
 CHECKS = {"fsq_text": fsq_text, "fsq_directed": fsq_directed,
-          "fsq_message": fsq_message, "fsq_picture": fsq_picture}
+          "fsq_message": fsq_message, "fsq_picture": fsq_picture,
+          "ifkp_text": ifkp_text, "ifkp_picture": ifkp_picture, "ifkp_avatar": ifkp_avatar}
 
 
 def main():

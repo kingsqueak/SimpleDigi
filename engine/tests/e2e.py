@@ -248,6 +248,9 @@ def test_protocol():
         check(err_of("rx.set", afc="yes") == "bad_request", "afc as text -> bad_request")
         check(err_of("settings.get", key="modem.nope") == "unknown_setting", "unknown setting -> unknown_setting")
         check(err_of("audio.open", source="wav", path="/no/such/file.wav") == "failed", "missing recording -> failed")
+        check(err_of("mode.set", mode="RTTY", instance=1) == "out_of_range", "instance 1 -> out_of_range (one modem)")
+        check(err_of("ping", instance=0) is None, "instance 0 is accepted")
+        check(err_of("settings.set", key="modem.rtty_shift", value=2.5) == "bad_request", "a fractional value for an int setting -> bad_request")
         for cmd in ("tx.unlock", "tx.lock", "tx.send", "tx.start", "tx.stop", "tx.abort", "tx.tune", "rig.set"):
             if err_of(cmd) != "not_implemented":
                 fail(cmd + " should answer not_implemented")
@@ -255,6 +258,9 @@ def test_protocol():
         c.ws._send(1, b"{not json")
         m = c.ws.recv(5)
         check(m and m[0] == "text" and json.loads(m[1]).get("error") == "bad_json", "broken JSON -> bad_json")
+        c.ws._send(1, b'{"cmd":"rx.set","carrierHz":1e999}')
+        m = c.ws.recv(5)
+        check(m and m[0] == "text" and json.loads(m[1]).get("error") == "bad_json", "a number too large to hold -> bad_json")
 
         # settings: read a default, change it, read it back, find it in the file
         check(c.must("settings.get", key="modem.rtty_shift")["value"] == 3, "settings.get modem.rtty_shift is fldigi's default (3)")
@@ -312,7 +318,9 @@ def test_protocol():
         peak = max(range(1500), key=f["data"].__getitem__)
         level = f["refDb"] - (255 - f["data"][peak]) * f["dbPerStep"]
         check(abs(2000 + peak - carrier) <= 20 and -30 < level < 0, "spectrum peak at %d Hz, %.1f dBFS (carrier %d)" % (2000 + peak, level, carrier))
-        check([x["seq"] for x in frames] == list(range(frames[0]["seq"], frames[0]["seq"] + len(frames))), "spectrum seq counts up without gaps")
+        check([x["seq"] for x in frames] == list(range(len(frames))), "spectrum seq counts up from 0 without gaps")
+        dt = [b["timeMs"] - a["timeMs"] for a, b in zip(frames, frames[1:])]
+        check(all(abs(x - 64.0) < 0.01 for x in dt), "spectrum rows are stamped 64 ms apart by the audio clock (played fast)")
         check(norm(text) == reference(mode, carrier, wav), "text over the same connection equals modem_decode's")
 
         # a binary frame from a client is refused

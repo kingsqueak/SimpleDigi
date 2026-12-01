@@ -46,22 +46,25 @@ struct Event {
 class EventQueue {
 public:
 	// Called (from the pushing thread) after events were added.
-	void on_push(std::function<void()> fn) { wake = fn; }
+	void on_push(std::function<void()> fn) { std::lock_guard<std::mutex> l(m); wake = fn; }
 
 	void push(Event &&e)
 	{
-		{ std::lock_guard<std::mutex> l(m); q.push_back(std::move(e)); }
-		if (wake) wake();
+		std::function<void()> w;
+		{ std::lock_guard<std::mutex> l(m); q.push_back(std::move(e)); w = wake; }
+		if (w) w();
 	}
 	void push_all(std::vector<Event> &batch)
 	{
 		if (batch.empty()) return;
+		std::function<void()> w;
 		{
 			std::lock_guard<std::mutex> l(m);
 			for (Event &e : batch) q.push_back(std::move(e));
+			w = wake;
 		}
 		batch.clear();
-		if (wake) wake();
+		if (w) w();
 	}
 	void take(std::vector<Event> &out)
 	{

@@ -38,7 +38,7 @@ std::string last_error();
 // port; the port in use is returned through port.
 sock_t listen_tcp(const std::string &host, int &port, std::string &err);
 
-// TCP connect with a time limit. Returns a blocking socket.
+// TCP connect with a time limit. Returns a non-blocking socket.
 sock_t connect_tcp(const std::string &host, int port, int timeout_ms, std::string &err);
 
 // A pair of connected loopback UDP sockets: writing a byte to one makes the
@@ -48,8 +48,11 @@ bool wake_pair(sock_t &rd, sock_t &wr);
 // >0 bytes, 0 = closed by the other side, -1 = error, -2 = would block or timed out
 int recv_some(sock_t s, void *buf, int cap);
 int send_some(sock_t s, const void *buf, int len);
-bool send_all(sock_t s, const void *buf, size_t len);   // blocking socket
+// Sends everything or gives up after timeout_ms in total. Works on blocking
+// and non-blocking sockets; never waits longer than the limit.
+bool send_all(sock_t s, const void *buf, size_t len, int timeout_ms);
 bool wait_readable(sock_t s, int timeout_ms);
+bool wait_writable(sock_t s, int timeout_ms);
 
 }
 #endif

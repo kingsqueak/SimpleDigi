@@ -6,7 +6,7 @@ and global the seven unmodified modems reach for.
 
 There are two halves to this document:
 
-- **The interface**: five things handed to a modem, and eight kinds of event
+- **The interface**: six things handed to a modem, and eight kinds of event
   it emits. This is the contract new modems are written against.
 - **The adapter**: how today's unmodified fldigi modems, which use globals
   and call UI functions, are made to look like that. The adapter is real
@@ -44,6 +44,7 @@ WebSocket (`docs/PROTOCOL.md`). A modem never sees a client.
 | **Event sink** | Where every result goes. One call per event; the call returns at once and never blocks. Section 2. | `put_rx_char`, `put_status`, `set_phase`, `viewaddchr`, ... |
 | **Transmit text source** | `next()` returns the next character to send, "nothing yet" or "end of transmission". The modem pulls; it never sees where text comes from. | `get_tx_char` |
 | **Transmit audio sink** | `write(samples, n)` at the modem's sample rate. May block until the radio wants more: that is what paces a transmission. | `TXscard->Write` |
+| **Audio clock** | The time (UTC, milliseconds) of the first sample of the block being handed over, and a count of gaps (audio lost between source and modem). Taken from the source's time stamps, not from when the decoder runs. A slot-based protocol needs it to find the slot edges and to fill in `timeMs` and `dtS`. A recording gets a time line that starts when it is opened, also when played faster than real time. | nothing: fldigi's modems do not ask what time it is |
 
 The host keeps for itself, and the modem must not touch: which modem is
 running, receive or transmit state, PTT, the audio device, the sample-rate
@@ -76,7 +77,7 @@ whether any is connected.
 |---|---|---|
 | `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
 | `message` | `timeMs` (UTC start of the frame or slot, Unix ms), `freqHz` (audio frequency), `snrDb`, `dtS` (time offset from the slot edge, seconds), `text`, `fields` (protocol's own key and value pairs, such as `call`, `grid`, `crcOk`) | One whole decoded frame. For protocols that decode a time slot at once (FT8, FT4, JS8, WSPR) and for packet-like ones (a NAVTEX bulletin, an AX.25 frame). A slot with 30 decodes is 30 `message` events. |
-| `status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
+| `status` | `slot` (`main`, `s1`, `s2`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
 | `metric` | `value` (0 to 100), `squelchOpen` | Signal quality as the modem measures it: what the squelch compares with its level. |
 | `frequency` | `audioHz`, `bandwidthHz` | The modem moved its carrier (AFC, signal search) or changed its width. The host sets the carrier; this reports where the modem then tracked to. |
 | `scope` | `kind` (`phase`, `trace`, `video`, `xy`), samples | Data for an oscilloscope or phase display. `phase` is one phase and one quality value; `trace` and `video` are a row of real values; `xy` is a row of complex values. High rate: only produced while a client asks for it. |
@@ -110,7 +111,6 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `put_echo_char(c, style)` | `text`, channel `echo` |
 | `put_sec_char(c)` | `text`, channel `secondary` |
 | `put_status`, `put_Status1`, `put_Status2` | `status`, slot `main`, `s1`, `s2` |
-| `put_MODEstatus(mode)` | `status`, slot `mode` |
 | `callback_set_metric(m)` | `metric` |
 | `put_freq(f)`, `put_Bandwidth(bw)` | `frequency` |
 | `set_phase(phase, quality, highlight)` | `scope`, kind `phase` |
@@ -121,6 +121,7 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `wf->...` | spectrum service (the shim's `waterfall` class is the service) |
 | `debug::log()` | engine log |
 | `start_tx()` | a request from the modem to the host to start transmitting (S2b; ignored now) |
+| `put_MODEstatus(mode)` | dropped: it only repeats the mode, which the host announces itself |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
 | `QsoHelper` (NAVTEX, SYNOP log records), KML output | dropped for now; later a `message` event with fields |
 | `pskmail_notify_s2n`, `start_deadman`, `stop_deadman`, `MilliSleep`, FSK keying outputs, `Cserial` | host business; no-ops until transmit (S2b) |
@@ -156,12 +157,16 @@ around it.
   reads it, which for some settings is only at restart. The host restarts
   the modem after a settings change to be sure.
 - `image-row` and `message` have no producer.
+- The audio clock is kept by the host (`engine/host.cxx`, `clock_ms`) and
+  stamps the spectrum rows, but no unmodified modem can be handed it.
+- While an engine is listening, the shim does not collect text in its own
+  buffers (`poc::rx_text`), which would grow for as long as it ran.
 
 ## 4. What changes when a modem is modernised
 
 Per modem, in milestone 4, checked by the corpus at each step:
 
-1. The modem's constructor takes a context object holding the five things
+1. The modem's constructor takes a context object holding the six things
    in section 1. The host builds it.
 2. `progdefaults.x` and `progStatus.x` become reads from the settings view.
    The modem declares its settings (name, type, default, range, text), so
@@ -178,8 +183,10 @@ Per modem, in milestone 4, checked by the corpus at each step:
 
 When a modem has no global left, the host can run two of them at once (two
 decoders on one receiver, or one per receiver), each with its own context
-and its own channel id on its events. The event types, the queue and the
-client protocol stay as they are; that is the point of fixing them now.
+and its own instance number on its events. The event types and the queue
+stay as they are. The client protocol already has the `instance` field for
+this (`docs/PROTOCOL.md`); what it will still need then is a way to start
+and stop instances and a per-instance part in the state snapshot.
 
 A new protocol that was never in fldigi is written straight against
 section 1 and 2 and needs no shim.

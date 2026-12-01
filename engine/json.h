@@ -270,7 +270,7 @@ private:
 			while (p < end && (strchr("+-.eE", *p) || (*p >= '0' && *p <= '9'))) num += *p++;
 			char *stop = 0;
 			double v = strtod(num.c_str(), &stop);
-			if (!stop || *stop) { err = "bad number"; return false; }
+			if (!stop || *stop || !std::isfinite(v)) { err = "bad number"; return false; }
 			out = Json(v);
 			return true;
 		}

@@ -103,7 +103,7 @@ struct TciClient::Session {
 		}
 		std::string frame;
 		ws::encode(frame, ws::OP_TEXT, cmds.data(), cmds.size(), true);
-		return net::send_all(s, frame.data(), frame.size());
+		return net::send_all(s, frame.data(), frame.size(), 2000);
 	}
 
 	void subscribe()
@@ -241,7 +241,8 @@ struct TciClient::Session {
 			snprintf(detail, sizeof detail, "%s:%d", c.server.c_str(), c.port);
 			c.host.audio_status("tci", "running", detail, (int)rate);
 		}
-		c.host.push_audio(source, mono.data(), mono.size(), (int)rate, false);
+		// time of the block's first sample: now, less its own length
+		c.host.push_audio(source, mono.data(), mono.size(), (int)rate, false, now_ms() - 1000.0 * mono.size() / rate);
 	}
 };
 
@@ -277,7 +278,7 @@ void TciClient::run()
 		std::string buf;
 		if (ss.s != SOCK_NONE) {
 			std::string key, req = ws::client_request(server, port, key);
-			net::send_all(ss.s, req.data(), req.size());
+			net::send_all(ss.s, req.data(), req.size(), 2000);
 			auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 			char tmp[8192];
 			while (!quit && buf.find("\r\n\r\n") == std::string::npos && std::chrono::steady_clock::now() < until) {
@@ -294,7 +295,7 @@ void TciClient::run()
 			} else err = "the server did not accept the WebSocket";
 		}
 		if (up) {
-			ws::Parser parser;
+			ws::Parser parser(false);
 			auto connected_at = std::chrono::steady_clock::now();
 			char tmp[65536];
 			bool alive = true;
@@ -308,7 +309,7 @@ void TciClient::run()
 					else if (op == ws::OP_PING) {
 						std::string pong;
 						ws::encode(pong, ws::OP_PONG, payload.data(), payload.size(), true);
-						net::send_all(ss.s, pong.data(), pong.size());
+						if (!net::send_all(ss.s, pong.data(), pong.size(), 2000)) { alive = false; break; }
 					} else if (op == ws::OP_CLOSE) { alive = false; break; }
 				}
 				if (r < 0) alive = false;

@@ -16,12 +16,15 @@ void encode(std::string &out, int opcode, const void *data, size_t len, bool mas
 // Takes whole messages out of a receive buffer, joining fragments.
 class Parser {
 public:
-	explicit Parser(size_t max_message = 16u << 20) : limit(max_message), frag_op(-1) {}
+	// from_client: frames must be masked (a server reading a client). Otherwise
+	// they must not be (a client reading a server).
+	explicit Parser(bool from_client, size_t max_message = 16u << 20) : limit(max_message), client(from_client), frag_op(-1) {}
 	// 1 = a message was removed from buf into payload; 0 = need more bytes;
 	// -1 = protocol error or message too large (close the connection)
 	int next(std::string &buf, int &opcode, std::string &payload);
 private:
 	size_t limit;
+	bool client;
 	int frag_op;
 	std::string frag;
 };

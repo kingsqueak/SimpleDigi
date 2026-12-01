@@ -1,5 +1,6 @@
 // net.cxx -- see net.h
 #include "net.h"
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -118,7 +119,6 @@ sock_t connect_tcp(const std::string &host, int port, int timeout_ms, std::strin
 	}
 	freeaddrinfo(res);
 	if (s == SOCK_NONE) { err = "cannot connect"; return SOCK_NONE; }
-	set_nonblocking(s, false);
 	set_nodelay(s);
 	return s;
 }
@@ -162,17 +162,30 @@ int send_some(sock_t s, const void *buf, int len)
 	return would_block() ? -2 : -1;
 }
 
-bool send_all(sock_t s, const void *buf, size_t len)
+bool send_all(sock_t s, const void *buf, size_t len, int timeout_ms)
 {
+	using namespace std::chrono;
+	auto until = steady_clock::now() + milliseconds(timeout_ms);
 	const char *p = (const char *)buf;
 	while (len > 0) {
-		int r = send_some(s, p, (int)(len > 65536 ? 65536 : len));
-		if (r == -2) { continue; }
-		if (r < 0) return false;
+		int left = (int)duration_cast<milliseconds>(until - steady_clock::now()).count();
+		if (left <= 0) return false;
+		if (!wait_writable(s, left)) return false;
+		int r = send_some(s, p, (int)(len > 16384 ? 16384 : len));
+		if (r == -2) continue;
+		if (r <= 0) return false;
 		p += r;
 		len -= (size_t)r;
 	}
 	return true;
+}
+
+bool wait_writable(sock_t s, int timeout_ms)
+{
+	fd_set wr;
+	FD_ZERO(&wr); FD_SET(s, &wr);
+	timeval tv = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
+	return select((int)s + 1, 0, &wr, 0, &tv) > 0;
 }
 
 bool wait_readable(sock_t s, int timeout_ms)

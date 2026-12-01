@@ -117,6 +117,11 @@ int Parser::next(std::string &buf, int &opcode, std::string &payload)
 			hlen = 10;
 		}
 		bool masked = (b[1] & 0x80) != 0;
+		int op0 = b[0] & 0x0F;
+		if (b[0] & 0x70) return -1;                                   // reserved bits: no extensions here
+		if (!(op0 <= 2 || (op0 >= 8 && op0 <= 10))) return -1;         // unknown opcode
+		if (op0 >= 8 && (plen > 125 || !(b[0] & 0x80))) return -1;     // control frames are short and whole
+		if (masked != client) return -1;                              // clients mask, servers do not
 		if (masked) hlen += 4;
 		if (plen > limit) return -1;
 		if (buf.size() < hlen + plen) return 0;
@@ -146,6 +151,7 @@ int Parser::next(std::string &buf, int &opcode, std::string &payload)
 			frag_op = -1;
 			return 1;
 		}
+		if (frag_op >= 0) return -1;   // a new message inside an unfinished one
 		if (!fin) {                // first piece of a fragmented message
 			frag_op = op;
 			frag.swap(data);
@@ -176,8 +182,11 @@ static std::string header_value(const std::string &head, const char *name)
 std::string server_handshake(const std::string &request)
 {
 	if (request.compare(0, 4, "GET ") != 0) return "";
+	std::string up = header_value(request, "upgrade");
+	for (char &c : up) c = (char)tolower((unsigned char)c);
+	if (up != "websocket" || header_value(request, "sec-websocket-version") != "13") return "";
 	std::string key = header_value(request, "sec-websocket-key");
-	if (key.empty()) return "";
+	if (key.size() != 24) return "";   // 16 bytes in base64
 	std::string accept = base64(sha1(key + GUID));
 	return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
 	       "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
@@ -198,10 +207,7 @@ bool client_check(const std::string &head, const std::string &key)
 {
 	size_t eol = head.find("\r\n");
 	if (eol == std::string::npos || head.substr(0, eol).find(" 101") == std::string::npos) return false;
-	std::string accept = header_value(head, "sec-websocket-accept");
-	// tci.cxx in TCIdigi never checked the accept key, so it is not known that
-	// every TCI server sends one. Accept a missing key, refuse a wrong one.
-	return accept.empty() || accept == base64(sha1(key + GUID));
+	return header_value(head, "sec-websocket-accept") == base64(sha1(key + GUID));
 }
 
 }

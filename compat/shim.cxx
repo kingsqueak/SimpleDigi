@@ -175,7 +175,7 @@ namespace poc {
 using namespace poc;
 #define HOOK(n) calls[n]++
 
-void put_rx_char(unsigned int c, int style) { HOOK(0); if (c) rx_text += (char)c; SINK->text(0, c, style); }   // Throb prints NUL for idle symbols; a text widget shows nothing
+void put_rx_char(unsigned int c, int style) { HOOK(0); if (simpledigi::hook_sink) { simpledigi::hook_sink->text(0, c, style); return; } if (c) rx_text += (char)c; }   // Throb prints NUL for idle symbols; a text widget shows nothing
 void put_echo_char(unsigned int c, int style) { HOOK(1); SINK->text(1, c, style); }
 int  get_tx_char() { HOOK(2); if (simpledigi::hook_sink) return simpledigi::hook_sink->tx_char(); return tx_pos < tx_text.size() ? (unsigned char)tx_text[tx_pos++] : GET_TX_CHAR_ETX; }
 void put_status(const char *m, double t, status_timeout a) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); SINK->status(0, m, t, a == STATUS_DIM); }
@@ -190,7 +190,7 @@ void callback_set_metric(double m) { HOOK(11); last_metric = m; SINK->metric(m);
 void viewaddchr(int ch, int freq, char c, int)
 {
 	HOOK(12);
-	SINK->channel_char(ch, freq, c);
+	if (simpledigi::hook_sink) { simpledigi::hook_sink->channel_char(ch, freq, c); return; }   // an engine keeps its own text; do not pile it up here
 	if (ch < 0 || ch >= MAX_VIEW) return;
 	if (freq > 0 && freq < 4000) view_freq[ch] = freq;
 	if (c >= 32 || c == '\n') view_text[ch] += (c == '\n' ? ' ' : c);

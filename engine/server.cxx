@@ -22,10 +22,11 @@ struct Client {
 	bool open = false;      // WebSocket handshake done
 	bool dead = false;
 	bool closing = false;   // drop once out is sent
-	ws::Parser parser{1u << 20};
+	ws::Parser parser{true, 1u << 20};
 	bool spectrum = false, scope = false;
 	int lo = 0, hi = 4000, every = 1;
 	long rows = 0;
+	uint32_t seq_spectrum = 0, seq_scope = 0;   // count per client: a gap is a frame this client missed
 };
 
 const size_t MAX_CLIENTS = 32;
@@ -110,8 +111,7 @@ public:
 		// stopping: say goodbye, close the sources, let the host save settings
 		for (Client &c : clients) {
 			if (c.open) ws::encode(c.out, ws::OP_CLOSE, "\x03\xe9", 2, false);   // 1001 going away
-			net::set_nonblocking(c.s, false);
-			if (!c.out.empty()) net::send_all(c.s, c.out.data(), c.out.size());
+			if (!c.out.empty()) net::send_all(c.s, c.out.data(), c.out.size(), 500);   // a client that is not reading does not hold up the exit
 			net::close(c.s);
 		}
 		tci.close();
@@ -134,7 +134,6 @@ private:
 	bool quit = false;
 	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx
 	std::string history;                 // recent received text
-	uint32_t seq_spectrum = 0, seq_scope = 0;
 
 	// ---- connections -----------------------------------------------------
 	void accept_client()
@@ -354,10 +353,10 @@ private:
 
 	void send_spectrum(const Event &e)
 	{
-		uint32_t seq = seq_spectrum++;
 		for (Client &c : clients) {
 			if (!c.open || c.closing || !c.spectrum) continue;
 			if (c.rows++ % c.every != 0) continue;
+			uint32_t seq = c.seq_spectrum++;
 			if (c.out.size() > SOFT_LIMIT) continue;    // a slow client misses rows; seq shows the gap
 			int lo = c.lo, hi = c.hi;
 			if (hi > (int)e.bytes.size()) hi = (int)e.bytes.size();
@@ -378,18 +377,22 @@ private:
 
 	void send_scope(const Event &e)
 	{
-		uint32_t seq = seq_scope++;
-		std::string f;
-		binary_header(f, 2, 24, seq, now_ms());
-		f += (char)e.a;
-		f += (char)(e.flag ? 1 : 0);
-		put16(f, (uint16_t)(e.a == 4 ? e.f.size() / 2 : e.f.size()));
-		put32(f, 0);
-		for (float v : e.f) putf32(f, v);
-		std::string frame;
-		ws::encode(frame, ws::OP_BINARY, f.data(), f.size(), false);
-		for (Client &c : clients)
-			if (c.open && !c.closing && c.scope && c.out.size() <= SOFT_LIMIT) c.out += frame;
+		std::string body;
+		body += (char)e.a;
+		body += (char)(e.flag ? 1 : 0);
+		put16(body, (uint16_t)(e.a == 4 ? e.f.size() / 2 : e.f.size()));
+		put32(body, 0);
+		for (float v : e.f) putf32(body, v);
+		const double t = now_ms();
+		for (Client &c : clients) {
+			if (!c.open || c.closing || !c.scope) continue;
+			uint32_t seq = c.seq_scope++;
+			if (c.out.size() > SOFT_LIMIT) continue;
+			std::string f;
+			binary_header(f, 2, 24, seq, t);
+			f += body;
+			ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);
+		}
 	}
 
 	// ---- commands ----------------------------------------------------------
@@ -425,7 +428,7 @@ private:
 		if (source == "tci") {
 			std::string h = j["host"].str("127.0.0.1");
 			double port = j["port"].num(50001), rx = j["receiver"].num(0);
-			if (h.empty() || port < 1 || port > 65535) { code = "bad_request"; message = "tci needs host and port"; return false; }
+			if (h.empty() || h.size() > 253 || !(port >= 1 && port <= 65535) || !(rx >= 0 && rx <= 15)) { code = "bad_request"; message = "tci needs host and port"; return false; }
 			close_sources();
 			tci.open(h, (int)port, (int)rx);
 			int p = (int)port, r = (int)rx;
@@ -491,6 +494,12 @@ private:
 		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, text.c_str());
 		const int cid = c.id;
 		Host *h = &host;
+		// One modem for now. The field is in the protocol so that a second
+		// one can be added without changing the shape of any command.
+		if (j.has("instance") && !(j["instance"].is_num() && j["instance"].num() == 0)) {
+			send_json(c, reply_fail(cmd, id, "out_of_range", "this engine has one modem: instance 0"));
+			return;
+		}
 
 		if (cmd == "ping") {
 			send_json(c, reply_ok(cmd, id));
@@ -503,7 +512,8 @@ private:
 			quit = true;
 		} else if (cmd == "rx.history") {
 			Json r = reply_ok(cmd, id);
-			size_t max = j["maxChars"].is_num() && j["maxChars"].num() >= 0 ? (size_t)j["maxChars"].num() : history.size();
+			double want = j["maxChars"].num(-1);
+			size_t max = want >= 0 && want < (double)history.size() ? (size_t)want : history.size();
 			size_t at = history.size() > max ? history.size() - max : 0;
 			while (at < history.size() && ((unsigned char)history[at] & 0xC0) == 0x80) at++;
 			r["text"] = history.substr(at);
@@ -515,8 +525,11 @@ private:
 			const Json &sp = j["spectrum"], &sc = j["scope"];
 			if (sp.is_obj()) {
 				if (sp.has("enabled")) c.spectrum = sp["enabled"].boolean();
-				int lo = (int)sp["loHz"].num(c.lo), hi = (int)sp["hiHz"].num(c.hi), every = (int)sp["every"].num(c.every);
-				if (lo < 0 || hi > 4000 || lo >= hi || every < 1 || every > 1000) {
+				double dlo = sp["loHz"].num(c.lo), dhi = sp["hiHz"].num(c.hi), dev = sp["every"].num(c.every);
+				int lo = 0, hi = 0, every = 0;
+				bool ok = dlo >= 0 && dhi <= 4000 && dlo < dhi && dev >= 1 && dev <= 1000;
+				if (ok) { lo = (int)dlo; hi = (int)dhi; every = (int)dev; ok = lo < hi; }
+				if (!ok) {
 					send_json(c, reply_fail(cmd, id, "out_of_range", "need 0 <= loHz < hiHz <= 4000 and every from 1 to 1000"));
 					return;
 				}

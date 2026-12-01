@@ -37,9 +37,11 @@ public:
 	// ---- audio in: any thread ------------------------------------------
 	// A source calls audio_begin() once, then push_audio() with the number it
 	// got; audio from an earlier source is thrown away. Samples are mono, at
-	// the source's own rate, full scale = 1.0.
+	// the source's own rate, full scale = 1.0. t0_ms is the time (Unix ms) of
+	// the first sample: wall clock for a live source, a made-up time line for
+	// a recording. The host keeps an audio clock from it (docs/INTERFACE.md).
 	unsigned audio_begin();
-	void push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room);
+	void push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room, double t0_ms);
 	void push_end(unsigned source);   // a finite source ended: flush the decoder, report "ended"
 	// Tell everyone what the audio source is doing (event "audio").
 	void audio_status(const char *source, const char *state, const std::string &detail, int rate);
@@ -64,7 +66,7 @@ public:
 	void emit(Event &&e) { batch.push_back(std::move(e)); }
 
 private:
-	struct Chunk { unsigned source; int rate; bool end; std::vector<float> s; };
+	struct Chunk { unsigned source; int rate; bool end; double t0; std::vector<float> s; };
 
 	void run();
 	void process(Chunk &c);

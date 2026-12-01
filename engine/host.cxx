@@ -80,6 +80,11 @@ struct Host::Impl : simpledigi::HookSink {
 	unsigned seen_source = 0;
 	std::vector<double> acc;            // 8 kHz samples not yet a full block
 	long blocks = 0;
+	// The audio clock: the time (Unix ms) of acc[0], i.e. of the first sample
+	// of the next block. It follows the sources' time stamps, not the time
+	// the decoder happens to run. gaps counts jumps (dropped or missing audio).
+	double clock_ms = 0;
+	long gaps = 0;
 
 	// level meter, on the source's own samples
 	double lv_peak = 0, lv_sumsq = 0;
@@ -89,6 +94,8 @@ struct Host::Impl : simpledigi::HookSink {
 	double cur_metric = 0, freq = 0, bw = 0;
 	double sent_metric = -1, sent_freq = -1, sent_bw = -1;
 	std::string last_status[3];
+	double last_timeout[3] = { -1, -1, -1 };
+	bool last_dim[3] = { false, false, false };
 	Utf8 utf[3];
 	bool usb = true;
 
@@ -112,8 +119,10 @@ struct Host::Impl : simpledigi::HookSink {
 	void status(int slot, const char *msg, double timeout_s, bool dim) override
 	{
 		if (slot < 0 || slot > 2 || !msg) return;
-		if (last_status[slot] == msg) return;
+		if (last_status[slot] == msg && last_timeout[slot] == timeout_s && last_dim[slot] == dim) return;
 		last_status[slot] = msg;
+		last_timeout[slot] = timeout_s;
+		last_dim[slot] = dim;
 		Event e(Event::STATUS);
 		e.a = slot; e.x = timeout_s; e.flag = dim;
 		for (const char *p = msg; *p; p++) Utf8::latin1(e.s, (unsigned char)*p);
@@ -216,7 +225,7 @@ unsigned Host::audio_begin()
 	return ++source_now;
 }
 
-void Host::push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room)
+void Host::push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room, double t0_ms)
 {
 	if (n == 0 || rate < 1000) return;
 	std::unique_lock<std::mutex> l(m);
@@ -231,7 +240,7 @@ void Host::push_audio(unsigned source, const float *mono, size_t n, int rate, bo
 		}
 	}
 	if (quit || source != source_now) return;
-	chunks.push_back(Chunk{ source, rate, false, std::vector<float>(mono, mono + n) });
+	chunks.push_back(Chunk{ source, rate, false, t0_ms, std::vector<float>(mono, mono + n) });
 	queued += n;
 	l.unlock();
 	cv.notify_all();
@@ -242,7 +251,7 @@ void Host::push_end(unsigned source)
 	{
 		std::lock_guard<std::mutex> l(m);
 		if (source != source_now) return;
-		chunks.push_back(Chunk{ source, 0, true, {} });
+		chunks.push_back(Chunk{ source, 0, true, 0, {} });
 	}
 	cv.notify_all();
 }
@@ -279,10 +288,12 @@ bool Host::open_wav(const std::string &file, bool fast, bool loop, std::string &
 		const int frames = si.samplerate / 20;   // 50 ms
 		std::vector<float> in((size_t)frames * si.channels), mono((size_t)frames);
 		auto due = std::chrono::steady_clock::now();
+		const double start_ms = now_ms();   // the recording's time line starts now, also when played fast
+		sf_count_t pos = 0;
 		while (!wav_quit) {
 			sf_count_t n = sf_readf_float(f, in.data(), frames);
 			if (n <= 0) {
-				if (loop && sf_seek(f, 0, SEEK_SET) == 0) continue;
+				if (loop && pos > 0 && sf_seek(f, 0, SEEK_SET) == 0) continue;
 				push_end(source);
 				break;
 			}
@@ -291,7 +302,8 @@ bool Host::open_wav(const std::string &file, bool fast, bool loop, std::string &
 				for (int c = 0; c < si.channels; c++) a += in[(size_t)i * si.channels + c];
 				mono[(size_t)i] = a / si.channels;
 			}
-			push_audio(source, mono.data(), (size_t)n, si.samplerate, fast);
+			push_audio(source, mono.data(), (size_t)n, si.samplerate, fast, start_ms + 1000.0 * pos / si.samplerate);
+			pos += n;
 			if (!fast) {
 				due += std::chrono::microseconds((long long)(1e6 * n / si.samplerate));
 				std::this_thread::sleep_until(due);
@@ -341,7 +353,7 @@ void Host::run()
 
 	for (;;) {
 		std::deque<std::function<void()> > todo;
-		Chunk c{ 0, 0, false, {} };
+		Chunk c{ 0, 0, false, 0, {} };
 		bool have = false;
 		{
 			std::unique_lock<std::mutex> l(m);
@@ -396,6 +408,15 @@ void Host::process(Chunk &c)
 		if (d->in_src) src_reset(d->in_src);
 		d->lv_peak = d->lv_sumsq = 0;
 		d->lv_n = d->lv_clipped = 0;
+		d->clock_ms = c.t0;
+	} else if (!c.end) {
+		// Where the clock says this chunk should start, against where its
+		// time stamp says it does. Follow small differences slowly (the
+		// source's clock and ours drift); jump on a big one (audio was lost).
+		double expected = d->clock_ms + d->acc.size() * 1000.0 / BASE_RATE;
+		double diff = c.t0 - expected;
+		if (fabs(diff) > 250) { d->clock_ms += diff; d->gaps++; }
+		else d->clock_ms += diff * 0.02;
 	}
 	if (c.end) {
 		// The last part block as it is (as modem_decode does), then the
@@ -465,13 +486,15 @@ void Host::block(double *buf, int n)
 	}
 	wf->sig_data(buf, n);
 	d->blocks++;
+	const double block_ms = d->clock_ms;
+	d->clock_ms += n * 1000.0 / BASE_RATE;
 
 	if (spectrum_wanted && n == BLOCK) {
 		// The shim's spectrum is |FFT|^2 of the Blackman-windowed block scaled
 		// by 2/N: a full-scale sine reads 0.42^2. Add that back (7.54 dB) so
 		// a full-scale sine is 0 dBFS.
 		Event e(Event::SPECTRUM);
-		e.time_ms = now_ms();
+		e.time_ms = block_ms;
 		e.bytes.resize(IMAGE_WIDTH);
 		for (int i = 0; i < IMAGE_WIDTH; i++) {
 			double p = wf->Pwr(i);
@@ -535,7 +558,7 @@ bool Host::set_mode(const std::string &name, Err &err)
 	active_modem->set_freq(settings::engine.carrierHz);
 	d->cur = mi;
 	d->freq = active_modem->get_freq();
-	for (std::string &s : d->last_status) s.clear();
+	for (int i = 0; i < 3; i++) { d->last_status[i].clear(); d->last_timeout[i] = -1; }
 
 	if (d->modem_src) { src_delete(d->modem_src); d->modem_src = 0; }
 	int rate = active_modem->get_samplerate();

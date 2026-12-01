@@ -61,8 +61,16 @@ The engine sends two text frames as soon as the WebSocket opens:
 
 ## Commands and replies
 
-A command is `{"cmd": NAME, ...fields}`. A client may add `"id"`, any JSON
-value; the reply carries it back so replies can be matched to commands.
+A command is `{"cmd": NAME, ...fields}`. A client may add `"id"`: a string,
+or a whole number up to 2^53 (the engine keeps numbers as 64-bit floating
+point, so a larger integer would come back rounded). The reply carries it
+back so replies can be matched to commands. `"id": null` is the same as no id.
+
+`"instance"` (a whole number, default 0) says which modem a command is for,
+and events from a modem other than 0 will carry it. This engine runs one
+modem, instance 0, and answers `out_of_range` to any other. The field is
+reserved now so that a second decoder can be added later without changing
+the shape of any command or event.
 
 Every command gets exactly one reply, sent only to the client that asked:
 
@@ -159,7 +167,7 @@ An event is `{"event": NAME, ...fields}`, sent to every client.
 | `rx` | `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | A receive control changed. |
 | `rx.text` | `channel` (`rx`, `echo`, `secondary`), `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded text. Characters that arrive close together are sent as one event. |
 | `rx.message` | `timeMs`, `freqHz`, `snrDb`, `dtS`, `text`, `fields` | One whole decoded frame from a slot-based or packet protocol. No mode emits it yet. |
-| `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. |
+| `rx.status` | `slot` (`main`, `s1`, `s2`), `text`, `timeoutS`, `dim` | A status line changed. |
 | `rx.metric` | `value` (0 to 100), `squelchOpen` | Signal quality, at most 5 a second. |
 | `rx.frequency` | `audioHz`, `bandwidthHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second. |
 | `rx.channelText` | `channel`, `audioHz`, `text` | Text from the multi-signal scanner. |
@@ -196,8 +204,8 @@ All numbers little-endian. Every frame starts with the same 16 bytes:
 | 0 | u8 | `type`: 1 spectrum row, 2 scope. 3 is reserved for image rows. |
 | 1 | u8 | `flags`: 0 for now |
 | 2 | u16 | `headerLen`: bytes before the payload, counting these 16 |
-| 4 | u32 | `seq`: counts up per type; a gap means rows were dropped |
-| 8 | f64 | `timeMs`: Unix time in milliseconds |
+| 4 | u32 | `seq`: counts up by one for each frame of this type meant for this client (after `every`); a gap means frames were dropped because the client was reading too slowly. Starts at 0 for each connection and wraps at 2^32. |
+| 8 | f64 | `timeMs`: Unix time in milliseconds. For a spectrum row it is the time of the first audio sample in the row, from the engine's audio clock, not the time the row was sent. |
 
 A client reads `headerLen` and starts the payload there, so fields can be
 added to a header later without breaking it.

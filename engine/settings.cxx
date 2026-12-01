@@ -1,5 +1,6 @@
 // settings.cxx -- see settings.h
 #include <config.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -66,7 +67,10 @@ bool write(const Entry &e, const Json &v)
 {
 	switch (e.kind) {
 	case K_BOOL: if (!v.is_bool()) return false; *(bool *)e.ptr = v.boolean(); return true;
-	case K_INT: if (!v.is_num()) return false; *(int *)e.ptr = (int)v.num(); return true;
+	case K_INT:
+		if (!v.is_num() || v.num() != std::floor(v.num()) || std::fabs(v.num()) > 2147483647.0) return false;
+		*(int *)e.ptr = (int)v.num();
+		return true;
 	case K_DOUBLE: if (!v.is_num()) return false; *(double *)e.ptr = v.num(); return true;
 	case K_STRING: if (!v.is_str()) return false; *(std::string *)e.ptr = v.str(); return true;
 	default: return false;

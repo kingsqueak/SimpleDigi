@@ -180,7 +180,13 @@ template <class type> int dspSeq<type>::EnsureSpace(int ReqSpace)
 { 
 	if (ReqSpace <= Space) 
 		return 0;
-	Data = new type[ReqSpace * sizeof(type)];
+	// SimpleDigi change (2026-12-01), the only one in this file: "()" zeroes
+	// the new buffer. fldigi left it uninitialised, and the MT63 receiver
+	// reads part of it before writing it. In a fresh process new memory
+	// happens to be zero; in a process that ran another modem first it is
+	// not, and MT63 then decodes nothing (seen in CI on Windows, and on any
+	// system when malloc is made to return memory filled with 0xFF).
+	Data = new type[ReqSpace * sizeof(type)]();
 	if (Data == NULL) { 
 		Space = Len = 0; 
 		return -1; 

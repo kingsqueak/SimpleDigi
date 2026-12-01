@@ -7,6 +7,7 @@
 #include <config.h>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,7 @@ namespace poc {
 	size_t max_hell_columns = 200000;   // about 3 hours of Feld Hell, 20 minutes of Hell X9
 	std::vector<proto_msg> proto_msgs;
 	int calls_c[N_HOOKS_C];
-	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "set_HellBW/marquee" };
+	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "display_fsq_rx_text", "display_fsq_mon_text", "fsq queue line", "enableSELCAL" };
 }
 using namespace poc;
 #define HOOK_C(n) calls_c[n]++
@@ -62,3 +63,85 @@ void put_rx_data(int *data, int len)
 	if (hell.columns.size() >= max_hell_columns) return;   // bounded: keep the first ones
 	hell.columns.emplace_back(col, col + n);
 }
+
+// ---- protocol messages (FSQ, IFKP) ---------------------------------------------
+// The modem's protocol logic (who called, which trigger) stays in the modem;
+// what it wants shown or done arrives here as a message (hooksink.h).
+void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields)
+{
+	HOOK_C(2);
+	if (simpledigi::hook_sink) {
+		std::vector<const char *> f;
+		for (const std::string &x : fields) f.push_back(x.c_str());
+		simpledigi::hook_sink->message(kind, text.c_str(), f.data(), (int)f.size() / 2);
+		return;
+	}
+	if (proto_msgs.size() >= 10000) return;   // bounded
+	std::string t;   // one line: line ends written as \n
+	for (char c : text) { if (c == '\n') t += "\\n"; else if (c != '\r') t += c; }
+	for (size_t i = 0; i + 1 < fields.size(); i += 2) t += " [" + fields[i] + "=" + fields[i + 1] + "]";
+	proto_msgs.push_back({ kind, t });
+}
+
+static const char *fsq_style(int style)
+{
+	switch (style) {
+	case FTextBase::FSQ_DIR: return "directed";
+	case FTextBase::FSQ_UND: return "undirected";
+	case FTextBase::ALTR:    return "alert";
+	case FTextBase::CTRL:    return "control";
+	case FTextBase::FSQ_TX:  return "tx";
+	default:                 return "text";
+	}
+}
+
+// FSQ's main pane: directed messages to this station (and, with "directed"
+// off, all text). Each call is one piece of text: a message event.
+void display_fsq_rx_text(std::string text, int style)
+{
+	HOOK_C(3);
+	proto_message("fsq.rx", text, { "style", fsq_style(style) });
+}
+
+// FSQ's monitor pane: the received characters go to the receive text in the
+// modem (put_rx_char); what arrives here is markers (<bot>, time, <eol>,
+// <eot>), the modem's settings dump, alerts, and the characters it sends.
+void display_fsq_mon_text(std::string text, int style)
+{
+	HOOK_C(4);
+	if (style == FTextBase::FSQ_TX) {
+		for (unsigned char c : text) put_echo_char(c);
+		return;
+	}
+	if (simpledigi::hook_sink) {   // markers: text with their style (a display may dim or hide them)
+		for (unsigned char c : text) simpledigi::hook_sink->text(simpledigi::HookSink::TEXT_RX, c, style);
+		return;
+	}
+	if (verbose) fprintf(stderr, "fsq monitor (%s): %s\n", fsq_style(style), text.c_str());
+}
+
+// the transmit queue line ("SEND: ...") and its clearing: the events say it already
+void write_fsq_que(std::string) { HOOK_C(5); }
+void fsq_que_clear() { HOOK_C(5); }
+
+// SELCAL: "ACTIVE" (answer directed messages) or "ASLEEP" (only '*' wakes it).
+// Starts active, as fldigi's button does.
+static PocSwitch w_btn_SELCAL;   // starts at 1
+PocSwitch *btn_SELCAL = &w_btn_SELCAL;
+void enableSELCAL() { HOOK_C(6); w_btn_SELCAL.value(1); }
+
+// UTC date and time strings (fldigi's tod_clock.cxx)
+static char ztbuf[32];
+static void zfill()
+{
+	time_t t = time(0);
+	strftime(ztbuf, sizeof ztbuf, "%Y%m%d %H%M%S", gmtime(&t));
+}
+const char *zdate(void) { zfill(); ztbuf[8] = 0; return ztbuf; }
+const char *ztime(void) { zfill(); return ztbuf + 9; }
+const char *zshowtime(void) { zfill(); ztbuf[13] = 0; return ztbuf + 9; }
+
+// fldigi's temp folder: FSQ writes its heard and audit logs there when they are
+// switched on (settings fsq_enable_heard_log, fsq_enable_audit_log; off by
+// default). Empty: the current folder.
+std::string TempDir;

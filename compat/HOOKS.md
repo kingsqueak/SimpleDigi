@@ -27,6 +27,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
 | Hell | 3 (+1 stub header) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx` |
+| FSQ | 9 + message | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`) |
 
 ## Changes to copied fldigi source
 
@@ -39,6 +40,7 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/mt63/dsp.h` (`dspSeq::EnsureSpace`) | the new buffer is zeroed (`new type[n]()`) | fldigi leaves it uninitialised and the MT63 receiver reads part of it before writing it. A fresh process gets zeroed memory, so `modem_decode` never showed it; in the engine, after another modem had run, MT63 decoded nothing (Windows CI). To check a modem for this: make `malloc` return memory filled with 0xFF and compare the decode |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
 | `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
+| `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; heard/audit log files only when the host sets `TempDir`; received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
 
 Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
 `modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
@@ -480,6 +482,67 @@ default column height (the modem's own transmission loops back the same), and
 Hell 80's FM raster is mostly noise at 10 dB and below.
 
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.HELL_BW*` (written back per mode), `progdefaults.HellBlackboard`, `progdefaults.HellMarquee`, `progdefaults.HellPulseFast`, `progdefaults.HellRcvHeight`, `progdefaults.HellXmtIdle`, `progdefaults.HellXmtWidth`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.feldfontnbr`, `progdefaults.hellagc`
+
+## FSQ
+
+`fsq.cxx` (changed, see the changes table), `fsq.h`, `fsq_varicode.cxx`,
+`crc8.h` are copied. New files: `fsq-pic.cxx` (headless, replaces fldigi's
+FLTK picture windows: received pictures go to the image-row hooks, a PPM/PGM
+can be staged for sending), `fsq_events.h` and `fsq_station.cxx` (the protocol's
+events and the heard list, which fldigi kept in a list widget; IFKP uses the
+same list code). `fsq_monitor.cxx` (the monitor window) and `bitmaps.cxx` are
+not brought in.
+
+FSQ is a station protocol: `name:crc text` frames, directed to a call,
+`allcall` or `cqcqcq`, with a trigger character after the call (`?` asks for
+S/N, `$` the heard list, `@` the QTH, `&` the QTC text, `^` the program
+version, `#` save a message, `+` send a file back, `%` a picture follows,
+`|` an alert, `!`/`~` repeat, `;` relay, `>`/`<` faster/slower, `*` wake).
+That parsing (`parse_rx_text` and the `parse_*` functions) stays in the modem
+unchanged. What it wants done leaves as `message` events
+(`compat/hooksink.h`, `HookSink::message(kind, text, fields)`):
+
+| kind | text | fields | fldigi did |
+|---|---|---|---|
+| `fsq.rx` | the line for the FSQ pane | `style`: `directed`, `alert`, ... | wrote it to the FSQ receive pane |
+| `heard` | | `mode`, `call`, `time` (UTC HH:MM), `snr` | added it to the heard list widget |
+| `heardAged`, `heardClear` | | `mode`, `call` | removed list entries |
+| `fsq.reply` | what the protocol answers | `to`, `delayS` | queued it and transmitted when the squelch closed |
+| `fsq.alert` | the `|` message | | a notifier window |
+| `fsq.file` | the `#` message | `from`, `name`, `append` | wrote it to a file in its temp folder |
+| `fsq.fileRequest` | the request | `from`, `name`, `relay` | read that file and transmitted it |
+| `fsq.imageSend` | the picture header | | |
+
+The modem never transmits on its own: a host that wants fldigi's automatic
+answers sends `fsq.reply` text through its transmit path, after `delayS`
+seconds and once the channel is quiet, subject to its transmit lock. The
+sounder (a transmission every 1 to 60 minutes, setting `fsq_sounder`) is the
+host's too. The FSQ receive characters are the receive text (`put_rx_char`);
+the monitor pane's markers (`<bot>`, time, `<eol>`, `<eot>`) reach an engine
+as text with the `CTRL` style; the settings dump the modem prints on start
+(style `ALTR`) too. SELCAL ("ACTIVE"/"ASLEEP": answer directed messages or
+only the `*` wake-up) is `btn_SELCAL`, starting active.
+
+New hooks: `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`,
+`fsq_que_clear` (the queue status line: the events say it), `btn_SELCAL`,
+`enableSELCAL`, `zdate`/`ztime`/`zshowtime` (UTC strings, fldigi's clock
+dialog), `TempDir`, `proto_message` (the `message` hook). `fl_filename_name`
+in the `FL/filename.H` stand-in.
+
+Testing: the corpus FSQ clip holds only the frame header (`KC2RGW:`): fldigi's
+generator put the text in the main transmit pane, which FSQ does not read.
+It decodes as TCIdigi's audit log shows it. `tests/proto_check.py` (ctest
+`proto_fsq`) sends and receives plain text, a directed `?` query (heard, a
+reply request with the S/N, the directed line), a directed message, and a
+160x120 colour picture. `modem_decode -set NAME=VALUE` sets any setting
+(here `myCall`, `fsq_directed`, `fsq_lowercase`), and modem_decode prints
+each protocol message as `message KIND: text [key=value]`.
+
+Inherited, not changed: a received picture starts late by a fixed amount
+(about 885 samples at 12 kHz in the test, 1.8 lines of 160); fldigi corrects
+it by hand with its phase and slant controls, which are left out.
+
+Settings read: `progStatus.fsq_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.add_fsq_msg_dt`, `progdefaults.always_append`, `progdefaults.fsqQTCtext`, `progdefaults.fsq_audit_log`, `progdefaults.fsq_directed`, `progdefaults.fsq_enable_audit_log`, `progdefaults.fsq_enable_heard_log`, `progdefaults.fsq_heard_aging`, `progdefaults.fsq_heard_log`, `progdefaults.fsq_lowercase`, `progdefaults.fsq_movavg`, `progdefaults.fsq_notify_time_out`, `progdefaults.fsq_sounder`, `progdefaults.fsqbaud`, `progdefaults.fsqhits`, `progdefaults.myCall`, `progdefaults.myQth`
 
 ## Packet (pkt.cxx): not brought in
 

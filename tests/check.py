@@ -54,6 +54,9 @@ MODES += ["CW"]
 # columns back as text with the transmitter's font (tools/hell_ocr.cxx).
 HELL = ["FELDHELL", "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105", "HELL80"]
 MODES += HELL
+# FSQ: the corpus clip holds only FSQ's header (fldigi's generator sent no text
+# from FSQ's own transmit pane). tests/proto_check.py tests the protocol.
+MODES += ["FSQ"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.

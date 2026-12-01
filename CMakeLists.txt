@@ -64,6 +64,9 @@ add_library(simpledigi_modems OBJECT
   modems/feld/feld.cxx
   modems/feld/feldfonts.cxx
   modems/feld/register.cxx
+  modems/fsq/fsq.cxx
+  modems/fsq/fsq_station.cxx
+  modems/fsq/register.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfsk.cxx
   modems/mfsk/register.cxx
@@ -130,6 +133,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/cw
   modems/dominoex
   modems/feld
+  modems/fsq
   modems/mfsk
   modems/mt63
   modems/navtex

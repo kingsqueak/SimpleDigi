@@ -56,6 +56,12 @@ struct HookSink {
 		for (int i = 0; i < width; i++) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = grey[i];
 		image_row(row, width, rgb);
 	}
+	// A message from a modem's own protocol (FSQ, IFKP): directed text, a
+	// station heard, a reply the protocol asks the host to send, a file or
+	// picture request. kind names it ("fsq.reply", "heard", ...); fields are
+	// key/value pairs (nfields pairs: fields[2i] key, fields[2i+1] value).
+	// The modem never transmits by itself: a reply is a request to the host.
+	virtual void message(const char *kind, const char *text, const char *const *fields, int nfields) {}
 	// Transmit text. The rule every sink must keep: the text, then
 	// GET_TX_CHAR_ETX (-3) ONCE, then GET_TX_CHAR_NODATA (-1) for ever. A sink
 	// that goes on answering ETX makes NAVTEX build a string without end.

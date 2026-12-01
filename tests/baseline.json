@@ -2325,6 +2325,28 @@
     "good": 37,
     "chars": 202
    }
+  },
+  "FSQ": {
+   "clean": {
+    "match": 72.73,
+    "good": 8,
+    "chars": 11
+   },
+   "awgn10": {
+    "match": 72.73,
+    "good": 8,
+    "chars": 11
+   },
+   "awgn3": {
+    "match": 72.73,
+    "good": 8,
+    "chars": 11
+   },
+   "awgn0": {
+    "match": 72.73,
+    "good": 8,
+    "chars": 11
+   }
   }
  }
 }

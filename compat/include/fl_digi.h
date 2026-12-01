@@ -85,4 +85,16 @@ extern void activate_thor_image_item(bool b);
 struct Raster { void set_marquee(bool) {} };   // the scrolling display: not here
 extern Raster *FHdisp;
 extern void put_rx_data(int *data, int len);
+// FSQ and IFKP: their receive panes, transmit queue line, SELCAL button
+// (compat/shim_c.cxx). Text reaching these becomes events.
+extern void display_fsq_rx_text(std::string text, int style = FTextBase::FSQ_DIR);
+extern void display_fsq_mon_text(std::string text, int style = FTextBase::RECV);
+extern void write_fsq_que(std::string s);
+extern void fsq_que_clear();
+extern void enableSELCAL();
+struct PocSwitch : PocWidget { int v = 1; int value() const { return v; } void value(int x) { v = x; } };
+extern PocSwitch *btn_SELCAL;   // FSQ "ACTIVE/ASLEEP": value() 1 = answer directed messages
+extern const char *zdate(void);   // UTC "YYYYMMDD"
+extern const char *ztime(void);   // UTC "HHMMSS"
+extern const char *zshowtime(void);   // UTC "HHMM"
 #endif

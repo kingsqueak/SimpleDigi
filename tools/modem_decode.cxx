@@ -22,6 +22,8 @@
 //   -maxtext N  stop with status 3 past N characters of received text (default 4 MB)
 //   -lead S  feed S seconds of quiet input before the recording (default 0)
 //   -sql N  squelch level (default 5; a fresh fldigi uses 30 for most modes)
+//   -set NAME=VALUE  set one of fldigi's settings (configuration.h CONFIG_LIST), e.g.
+//            -set myCall=KC2RGW -set fsq_directed=1; may be repeated
 //   -ocr     Hell: print the received columns read back as text (tools/hell_ocr.cxx)
 //            instead of the (empty) text stream; -image F writes the raster as a picture
 #include <config.h>
@@ -94,6 +96,29 @@ static int check_registry()
 	}
 	printf("%d modes, %d mismatched\n", n, bad);
 	return bad ? 1 : 0;
+}
+
+// ---- -set NAME=VALUE: any setting in fldigi's CONFIG_LIST (configuration.h) --------
+// Numbers, booleans (0/1/true/false) and strings; other types are refused.
+static bool set_value(int *p, const char *v) { *p = atoi(v); return true; }
+static bool set_value(bool *p, const char *v) { *p = !strcmp(v, "1") || !strcasecmp(v, "true"); return true; }
+static bool set_value(double *p, const char *v) { *p = atof(v); return true; }
+static bool set_value(float *p, const char *v) { *p = atof(v); return true; }
+static bool set_value(std::string *p, const char *v) { *p = v; return true; }
+template <class T> static bool set_value(T *, const char *) { return false; }
+static void set_setting(const char *arg)
+{
+	const char *eq = strchr(arg, '=');
+	std::string name = eq ? std::string(arg, eq - arg) : arg;
+	if (!eq) { fprintf(stderr, "-set %s: need NAME=VALUE\n", arg); exit(2); }
+	bool found = false, ok = false;
+#undef ELEM_
+#define ELEM_(type_, var_, tag_, doc_, ...) \
+	if (!found && name == #var_) { found = true; ok = set_value(&progdefaults.var_, eq + 1); }
+	CONFIG_LIST
+#undef ELEM_
+	if (!found) { fprintf(stderr, "-set: no setting %s\n", name.c_str()); exit(2); }
+	if (!ok) { fprintf(stderr, "-set: %s is not a number, boolean or string\n", name.c_str()); exit(2); }
 }
 
 // ---- writing a received picture ----------------------------------------------
@@ -251,6 +276,7 @@ int main(int argc, char **argv)
 	const char *image_path = 0;
 	bool image_grey = false;
 	bool use_rsid = false, use_sigid = false, use_ocr = false;
+	std::vector<const char *> sets;
 	double tail = row->flush_s;
 	double lead = 0;
 	double max_tx_s = 300;   // longest transmission written, seconds   // only the long interleavers need it
@@ -268,10 +294,12 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-rsid")) use_rsid = true;
 		else if (!strcmp(argv[i], "-sigid")) use_sigid = true;
 		else if (!strcmp(argv[i], "-ocr")) use_ocr = true;
+		else if (!strcmp(argv[i], "-set") && i + 1 < argc) sets.push_back(argv[++i]);
 		else if (tx) poc::tx_text = argv[i];
 	}
 
 	fldigi_startup_defaults();
+	for (const char *x : sets) set_setting(x);   // before the modem is made: it reads them then
 
 	// Run as "the UI thread": REQ() then calls hooks directly, no queue.
 	CREATE_THREAD_ID();
@@ -395,6 +423,8 @@ int main(int argc, char **argv)
 		const mode_entry *m = simpledigi::find_mode((trx_mode)e.mode);
 		fprintf(stderr, "rsid: %s at %d Hz%s\n", m ? m->name : mode_info[e.mode].sname, e.freq, e.eot ? " (end of transmission)" : "");
 	}
+	for (const poc::proto_msg &m : poc::proto_msgs)   // FSQ, IFKP: their protocol's messages
+		fprintf(stderr, "message %s: %s\n", m.kind.c_str(), m.text.c_str());
 	for (const poc::sigid_mark &m : poc::sigid_marks)
 		fprintf(stderr, "sigid: %s at %.0f Hz, %d%%\n", m.label.c_str(), m.freq, m.conf);
 	fprintf(stderr, "final frequency %.1f Hz, metric %.0f\nUI hook calls:", (double)poc::last_freq, poc::last_metric);

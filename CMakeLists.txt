@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SimpleDigi VERSION 0.0.1 LANGUAGES CXX)
+project(SimpleDigi VERSION 0.0.1 LANGUAGES C CXX)
 
 # gnu++17: the code copied from fldigi relies on GNU extensions (M_PI and others).
 set(CMAKE_CXX_STANDARD 17)
@@ -56,6 +56,7 @@ add_library(simpledigi_modems STATIC
   modems/mt63/dsp.cxx
   modems/mt63/mt63.cxx
   modems/mt63/mt63base.cxx
+  modems/navtex/navtex.cxx
   modems/psk/psk.cxx
   modems/psk/pskcoeff.cxx
   modems/psk/pskeval.cxx
@@ -66,6 +67,11 @@ add_library(simpledigi_modems STATIC
   dsp/filters.cxx
   dsp/misc.cxx
   dsp/viterbi.cxx
+  compat/fldigi/compat/regex.c
+  compat/fldigi/coordinate.cxx
+  compat/fldigi/locator.cxx
+  compat/fldigi/re.cxx
+  compat/fldigi/strutil.cxx
   compat/fldigi/threads.cxx
   compat/fldigi/timeops.cxx
   compat/shim.cxx
@@ -82,6 +88,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/dominoex
   modems/mfsk
   modems/mt63
+  modems/navtex
   modems/psk
   modems/throb
   dsp

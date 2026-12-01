@@ -28,6 +28,7 @@
 #include "mt63.h"
 #include "dominoex.h"
 #include "throb.h"
+#include "navtex.h"
 #include "trx.h"
 #include "status.h"
 #include "configuration.h"
@@ -36,7 +37,7 @@
 #include "poc.h"
 
 // One row per mode: corpus name, fldigi mode number, which modem class runs it.
-enum family { F_PSK, F_MT63, F_DOMINOEX, F_THROB };
+enum family { F_PSK, F_MT63, F_DOMINOEX, F_THROB, F_NAVTEX };
 struct mode_row { const char *name; trx_mode mode; family fam; };
 static const mode_row MODE_TABLE[] = {
 	{ "BPSK31",  MODE_PSK31,   F_PSK },
@@ -64,6 +65,8 @@ static const mode_row MODE_TABLE[] = {
 	{ "THRBX1", MODE_THROBX1, F_THROB },
 	{ "THRBX2", MODE_THROBX2, F_THROB },
 	{ "THRBX4", MODE_THROBX4, F_THROB },
+	{ "NAVTEX", MODE_NAVTEX, F_NAVTEX },
+	{ "SITORB", MODE_SITORB, F_NAVTEX },
 };
 
 static const mode_row *find_mode(const char *s)
@@ -80,6 +83,7 @@ static modem *make_modem(const mode_row *r)
 	case F_MT63: return new mt63(r->mode);
 	case F_DOMINOEX: return new dominoex(r->mode);
 	case F_THROB: return new throb(r->mode);
+	case F_NAVTEX: return new navtex(r->mode);
 	}
 	return 0;
 }

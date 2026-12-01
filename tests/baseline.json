@@ -550,6 +550,50 @@
     "good": 73,
     "chars": 73
    }
+  },
+  "NAVTEX": {
+   "clean": {
+    "match": 94.9,
+    "good": 186,
+    "chars": 196
+   },
+   "awgn10": {
+    "match": 94.9,
+    "good": 186,
+    "chars": 196
+   },
+   "awgn3": {
+    "match": 94.9,
+    "good": 186,
+    "chars": 196
+   },
+   "awgn0": {
+    "match": 94.9,
+    "good": 186,
+    "chars": 196
+   }
+  },
+  "SITORB": {
+   "clean": {
+    "match": 100.0,
+    "good": 262,
+    "chars": 262
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 262,
+    "chars": 262
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 262,
+    "chars": 262
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 262,
+    "chars": 262
+   }
   }
  }
 }

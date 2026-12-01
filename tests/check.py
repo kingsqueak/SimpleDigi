@@ -28,7 +28,8 @@ TEXT = ("CQ CQ CQ de KC2RGW KC2RGW pse k  The quick brown fox jumps over the "
 MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "MT63-500S", "MT63-500L", "MT63-1KS", "MT63-1KL", "MT63-2KS", "MT63-2KL",
          "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88",
-         "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4"]
+         "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
+         "NAVTEX", "SITORB"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.

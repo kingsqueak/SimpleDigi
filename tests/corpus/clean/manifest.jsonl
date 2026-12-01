@@ -6,3 +6,5 @@
 {"file": "MT63-1KL.wav", "mode": "MT63-1KL", "carrier_hz": 781, "bandwidth_hz": 1000.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
 {"file": "DOMX16.wav", "mode": "DOMX16", "carrier_hz": 2859, "bandwidth_hz": 281.0, "seconds": 20.9, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
 {"file": "THROB4.wav", "mode": "THROB4", "carrier_hz": 931, "bandwidth_hz": 128.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "NAVTEX.wav", "mode": "NAVTEX", "carrier_hz": 2915, "bandwidth_hz": 170.0, "seconds": 40.96, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "SITORB.wav", "mode": "SITORB", "carrier_hz": 2244, "bandwidth_hz": 170.0, "seconds": 40.96, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}

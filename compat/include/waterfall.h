@@ -18,6 +18,9 @@ public:
 	void   sig_data(double *sig, int len);   // 8 kHz samples in
 	double Pwr(int i) { return (i > 0 && i < IMAGE_WIDTH) ? pwr[i] : 0.0; }
 	double powerDensity(double f0, double bw);
+	double powerDensityMaximum(int bw_nb, const int (*bw)[2]) const;
+	unsigned long long rfcarrier() { return rfc; }
+	void   rfcarrier(unsigned long long f) { rfc = f; }
 	int    Carrier() { return carrier; }
 	void   Carrier(int f) { carrier = f; }
 	bool   USB() { return usb; }
@@ -30,6 +33,7 @@ private:
 	double *circ, *win, *pwr;
 	int    fill;
 	int    carrier;
+	unsigned long long rfc = 0;   // RF carrier in Hz, from the rig; 0 here
 	bool   usb, reverse;
 };
 extern waterfall *wf;

@@ -125,6 +125,30 @@ double waterfall::powerDensity(double f0, double bw)
 	return s / (bw + 1);
 }
 
+// Frequency of the maximum power in each band, weighted by power. Used for
+// AFC. Same arithmetic as WFdisp::powerDensityMaximum (waterfall.cxx).
+double waterfall::powerDensityMaximum(int bw_nb, const int (*bw)[2]) const
+{
+	if (bw_nb < 1) return carrier;
+	std::vector<int> fmax(bw_nb, carrier);
+	std::vector<double> pnbw(bw_nb, 0.0);
+	for (int i = 0; i < bw_nb; i++) {
+		int lo = carrier + bw[i][0]; if (lo <= 0) lo = 0;
+		int hi = carrier + bw[i][1]; if (hi > IMAGE_WIDTH) hi = IMAGE_WIDTH;
+		double mx = 0;
+		for (int n = lo; n < hi; n++) {
+			if (pwr[n] > mx) { mx = pwr[n]; fmax[i] = n; }
+			pnbw[i] += pwr[n];
+		}
+		if (pnbw[i] == 0) return carrier;
+	}
+	int fmid = 0;
+	double total = 0;
+	for (int i = 0; i < bw_nb; i++) total += pnbw[i];
+	for (int i = 0; i < bw_nb; i++) fmid += fmax[i] * pnbw[i] / total;
+	return fmid;
+}
+
 // ---- 3. UI hooks ----------------------------------------------------------
 namespace poc {
 	std::string rx_text, tx_text;
@@ -139,7 +163,7 @@ namespace poc {
 		"put_status", "put_Status1", "put_Status2", "put_MODEstatus", "put_freq",
 		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
 		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
-		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video" };
+		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx" };
 }
 using namespace poc;
 #define HOOK(n) calls[n]++
@@ -168,6 +192,7 @@ void center_rxfilt_at_track() { HOOK(14); }
 void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char) { HOOK(18); }   // DominoEX secondary channel text
+void start_tx() { HOOK(21); }   // NAVTEX: its transmit queue asks the UI to switch to transmit
 void set_scope(double *, int, bool) { HOOK(19); }   // oscilloscope trace
 void set_video(double *, int, bool) { HOOK(20); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }

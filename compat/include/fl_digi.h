@@ -16,6 +16,7 @@ enum status_timeout { STATUS_CLEAR, STATUS_DIM, STATUS_NUM };
 extern void put_rx_char(unsigned int data, int style = FTextBase::RECV);
 extern void put_echo_char(unsigned int data, int style = FTextBase::XMIT);
 extern void put_sec_char(char chr);
+extern void start_tx();
 extern int  get_tx_char();
 #define GET_TX_CHAR_NODATA -1
 #define GET_TX_CHAR_ETX    -3

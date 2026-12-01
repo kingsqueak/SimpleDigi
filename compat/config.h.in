@@ -12,6 +12,7 @@
 #define BENCHMARK_MODE 0
 #define USE_TLS        0
 #define HAVE_STD_BIND  1
+#define HAVE_STD_HASH  1
 
 #cmakedefine01 HAVE_CLOCK_GETTIME
 #cmakedefine01 HAVE_SEM_TIMEDWAIT

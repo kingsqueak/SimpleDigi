@@ -26,23 +26,23 @@
   "QPSK31": {
    "clean": {
     "match": 100.0,
-    "good": 78,
-    "chars": 78
+    "good": 80,
+    "chars": 80
    },
    "awgn10": {
     "match": 100.0,
-    "good": 78,
-    "chars": 78
+    "good": 80,
+    "chars": 80
    },
    "awgn3": {
     "match": 100.0,
-    "good": 78,
-    "chars": 78
+    "good": 80,
+    "chars": 80
    },
    "awgn0": {
     "match": 100.0,
-    "good": 78,
-    "chars": 78
+    "good": 80,
+    "chars": 80
    }
   },
   "BPSK63": {
@@ -69,24 +69,156 @@
   },
   "PSK125R": {
    "clean": {
-    "match": 95.63,
-    "good": 175,
-    "chars": 183
+    "match": 95.52,
+    "good": 192,
+    "chars": 201
    },
    "awgn10": {
-    "match": 96.15,
-    "good": 175,
-    "chars": 182
+    "match": 96.06,
+    "good": 195,
+    "chars": 203
    },
    "awgn3": {
-    "match": 96.15,
-    "good": 175,
-    "chars": 182
+    "match": 96.06,
+    "good": 195,
+    "chars": 203
    },
    "awgn0": {
-    "match": 97.77,
-    "good": 175,
-    "chars": 179
+    "match": 97.46,
+    "good": 192,
+    "chars": 197
+   }
+  },
+  "MT63-500S": {
+   "clean": {
+    "match": 100.0,
+    "good": 59,
+    "chars": 59
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 59,
+    "chars": 59
+   },
+   "awgn3": {
+    "match": 98.33,
+    "good": 59,
+    "chars": 60
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 59,
+    "chars": 59
+   }
+  },
+  "MT63-500L": {
+   "clean": {
+    "match": 100.0,
+    "good": 27,
+    "chars": 27
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 27,
+    "chars": 27
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 27,
+    "chars": 27
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 27,
+    "chars": 27
+   }
+  },
+  "MT63-1KS": {
+   "clean": {
+    "match": 100.0,
+    "good": 162,
+    "chars": 162
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 162,
+    "chars": 162
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 161,
+    "chars": 161
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 159,
+    "chars": 159
+   }
+  },
+  "MT63-1KL": {
+   "clean": {
+    "match": 100.0,
+    "good": 152,
+    "chars": 152
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 152,
+    "chars": 152
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 150,
+    "chars": 150
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 147,
+    "chars": 147
+   }
+  },
+  "MT63-2KS": {
+   "clean": {
+    "match": 100.0,
+    "good": 333,
+    "chars": 333
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 331,
+    "chars": 331
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 329,
+    "chars": 329
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 324,
+    "chars": 324
+   }
+  },
+  "MT63-2KL": {
+   "clean": {
+    "match": 100.0,
+    "good": 312,
+    "chars": 312
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 321,
+    "chars": 321
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 317,
+    "chars": 317
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 305,
+    "chars": 305
    }
   }
  }

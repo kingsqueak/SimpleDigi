@@ -9,4 +9,6 @@ enum { FL_BLACK = 56, FL_RED = 88, FL_GREEN = 63, FL_BLUE = 216, FL_WHITE = 255 
 // A widget nobody sees: never visible, value 0.
 struct PocWidget { bool visible() const { return false; } double value() const { return 0; } };
 typedef PocWidget Fl_Double_Window;
+// Fl:: static calls the modems make (all no-ops here).
+struct Fl { static void awake() {} };
 #endif

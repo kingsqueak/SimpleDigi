@@ -7,6 +7,8 @@
 //
 // MODE is a name from the table below (the names the SigID corpus uses).
 // Options after the mode args:
+//   -tail S  after a recording ends, feed S seconds of silence (default 8) so
+//            modems with long interleavers (MT63 long, Olivia) print their last text
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
 #include <config.h>
 #include <cstdio>
@@ -22,6 +24,7 @@
 
 #include "psk.h"
 #include "globals.h"
+#include "mt63.h"
 #include "trx.h"
 #include "status.h"
 #include "configuration.h"
@@ -30,13 +33,19 @@
 #include "poc.h"
 
 // One row per mode: corpus name, fldigi mode number, which modem class runs it.
-enum family { F_PSK };
+enum family { F_PSK, F_MT63 };
 struct mode_row { const char *name; trx_mode mode; family fam; };
 static const mode_row MODE_TABLE[] = {
 	{ "BPSK31",  MODE_PSK31,   F_PSK },
 	{ "BPSK63",  MODE_PSK63,   F_PSK },
 	{ "QPSK31",  MODE_QPSK31,  F_PSK },
 	{ "PSK125R", MODE_PSK125R, F_PSK },
+	{ "MT63-500S",  MODE_MT63_500S,  F_MT63 },
+	{ "MT63-500L",  MODE_MT63_500L,  F_MT63 },
+	{ "MT63-1KS",   MODE_MT63_1000S, F_MT63 },
+	{ "MT63-1KL",   MODE_MT63_1000L, F_MT63 },
+	{ "MT63-2KS",   MODE_MT63_2000S, F_MT63 },
+	{ "MT63-2KL",   MODE_MT63_2000L, F_MT63 },
 };
 
 static const mode_row *find_mode(const char *s)
@@ -50,6 +59,7 @@ static modem *make_modem(const mode_row *r)
 {
 	switch (r->fam) {
 	case F_PSK: return new psk(r->mode);
+	case F_MT63: return new mt63(r->mode);
 	}
 	return 0;
 }
@@ -81,8 +91,10 @@ int main(int argc, char **argv)
 	progStatus.sqlonoff = true;  progStatus.sldrSquelchValue = 5.0;
 	progStatus.afconoff = true;  progStatus.txlevel = -6.0;
 	progStatus.VIEWER_psksquelch = 3.0;
+	double tail = 8.0;
 	for (int i = 5; i < argc; i++) {
-		if (!strcmp(argv[i], "-v")) poc::verbose = true;
+		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-v")) poc::verbose = true;
 		else if (!strcmp(argv[i], "-nosql")) progStatus.sqlonoff = false;
 		else if (!strcmp(argv[i], "-noafc")) progStatus.afconoff = false;
 		else if (tx) poc::tx_text = argv[i];
@@ -127,6 +139,8 @@ int main(int argc, char **argv)
 		sf_count_t n;
 		while ((n = sf_read_double(f, buf, 512)) > 0) feed(buf, n);
 		sf_close(f);
+		memset(buf, 0, sizeof buf);
+		for (long k = 0; k < (long)(tail * 8000 / 512); k++) feed(buf, 512);
 		fputs(poc::rx_text.c_str(), stdout); fputc('\n', stdout);
 	}
 	fprintf(stderr, "final frequency %.1f Hz, metric %.0f\nUI hook calls:", (double)poc::last_freq, poc::last_metric);

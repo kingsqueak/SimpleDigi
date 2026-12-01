@@ -25,7 +25,8 @@ import argparse, difflib, json, math, os, subprocess, sys
 TEXT = ("CQ CQ CQ de KC2RGW KC2RGW pse k  The quick brown fox jumps over the "
         "lazy dog 0123456789. Rig is a TS-590SG at 50 W into a dipole, WX is fair "
         "and 15 C here in FN30. Name Chris, QTH Long Island NY. 73 and good DX. ") * 4
-MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R"]
+MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
+         "MT63-500S", "MT63-500L", "MT63-1KS", "MT63-1KL", "MT63-2KS", "MT63-2KL"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 MATCH_SLACK = 1.0       # points
@@ -58,6 +59,8 @@ def main():
     ap.add_argument("--baseline", required=True)
     ap.add_argument("--corpus", default=os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus")
     ap.add_argument("--update", action="store_true")
+    ap.add_argument("--subset", action="store_true",
+                    help="the corpus is the committed subset: skip modes and levels it lacks")
     args = ap.parse_args()
 
     corpus = os.path.expanduser(args.corpus)
@@ -78,7 +81,10 @@ def main():
         for chan in CHANNELS:
             where = "%s %s" % (mode, chan)
             try:
-                e = read_manifest(os.path.join(corpus, chan, "manifest.jsonl"))[mode]
+                man = read_manifest(os.path.join(corpus, chan, "manifest.jsonl"))
+                if args.subset and mode not in man:
+                    continue
+                e = man[mode]
                 got, out = decode(args.decoder, mode, e["carrier_hz"],
                                   os.path.join(corpus, chan, e["file"]))
             except (OSError, KeyError, ValueError, RuntimeError, subprocess.TimeoutExpired) as ex:

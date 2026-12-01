@@ -7,7 +7,7 @@ set(check
 
 # The few recordings committed in tests/corpus: always runs, also in CI.
 add_test(NAME corpus_subset
-  COMMAND ${check} --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+  COMMAND ${check} --subset --corpus ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 
 # The full corpus: $SIGID_CORPUS, or ~/src/sigid-corpus. Skipped when absent.
 add_test(NAME corpus_full COMMAND ${check})

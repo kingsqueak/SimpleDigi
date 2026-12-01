@@ -51,6 +51,9 @@ add_library(simpledigi_modems STATIC
   modems/cw/morse.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfskvaricode.cxx
+  modems/mt63/dsp.cxx
+  modems/mt63/mt63.cxx
+  modems/mt63/mt63base.cxx
   modems/psk/psk.cxx
   modems/psk/pskcoeff.cxx
   modems/psk/pskeval.cxx
@@ -74,6 +77,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/base
   modems/cw
   modems/mfsk
+  modems/mt63
   modems/psk
   dsp
 )

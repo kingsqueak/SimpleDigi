@@ -185,6 +185,7 @@ bool Host::start(std::string &err)
 {
 	if (!settings::load(path, err)) return false;
 	gain_db = settings::engine.gainDb;
+	at_start = settings::engine;
 	CREATE_THREAD_ID();
 	thread = std::thread([this] { run(); });
 	return true;

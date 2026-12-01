@@ -20,6 +20,7 @@
 #include "host.h"
 #include "events.h"
 
+#include <cctype>
 #include <chrono>
 #include <ctime>
 #include <cstdint>

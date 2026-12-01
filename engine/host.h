@@ -17,6 +17,7 @@
 #include <vector>
 #include "events.h"
 #include "json.h"
+#include "settings.h"
 
 struct Err { std::string code, message; };   // code: an error word of docs/PROTOCOL.md
 
@@ -27,6 +28,9 @@ public:
 
 	bool start(std::string &err);   // loads settings, starts the modem thread in the saved mode
 	void stop();                    // stops it and saves settings
+	// The settings as loaded, for the thread that called start(): the live
+	// copy (settings::engine) belongs to the modem thread from then on.
+	const EngineSettings &startup() const { return at_start; }
 
 	void post(std::function<void()> fn);
 
@@ -69,6 +73,7 @@ private:
 	void report_tracking(bool force);
 
 	EventQueue &events;
+	EngineSettings at_start;
 	std::string path;
 	bool verbose;
 

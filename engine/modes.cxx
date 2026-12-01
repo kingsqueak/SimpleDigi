@@ -6,6 +6,7 @@
 // with a loop over simpledigi::all_modes(): the fields map one to one
 // (name, mode, flush_s, make).
 #include <config.h>
+#include <cctype>
 #include <cstring>
 #include "modes.h"
 

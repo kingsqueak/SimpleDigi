@@ -28,6 +28,7 @@ struct Client {
 	long rows = 0;
 };
 
+const size_t MAX_CLIENTS = 32;
 const size_t SOFT_LIMIT = 1u << 20;   // more than this waiting: skip spectrum and scope frames
 const size_t HARD_LIMIT = 8u << 20;   // more than this waiting: the client is gone
 
@@ -141,6 +142,7 @@ private:
 		for (;;) {
 			sock_t s = accept(lsock, 0, 0);
 			if (s == SOCK_NONE) return;
+			if (clients.size() >= MAX_CLIENTS) { net::close(s); continue; }   // select() has a limit; so do we
 			net::set_nonblocking(s, true);
 			net::set_nodelay(s);
 			clients.emplace_back();
@@ -459,8 +461,7 @@ private:
 
 	void open_saved_source()
 	{
-		// settings were loaded before the modem thread started; these are start-up values
-		const EngineSettings &es = settings::engine;
+		const EngineSettings &es = host.startup();
 		Json j = Json::object();
 		j["source"] = es.audioSource;
 		j["host"] = es.tciHost;

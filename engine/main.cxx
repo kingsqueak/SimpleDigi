@@ -56,8 +56,8 @@ int main(int argc, char **argv)
 
 	ServerOptions opt;
 	opt.verbose = verbose;
-	opt.port = port >= 0 ? port : settings::engine.port;
-	if (bind.empty()) bind = settings::engine.bind;
+	opt.port = port >= 0 ? port : host.startup().port;
+	if (bind.empty()) bind = host.startup().bind;
 	opt.bind = bind == "loopback" ? "127.0.0.1" : bind == "lan" ? "0.0.0.0" : bind;
 	return run_server(host, events, opt, stop_flag);
 }

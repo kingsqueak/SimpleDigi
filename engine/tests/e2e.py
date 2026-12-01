@@ -121,11 +121,15 @@ def test_wav():
             wav = os.path.join(A.corpus, rows[mode]["file"])
             carrier = rows[mode]["carrier_hz"]
             want = reference(mode, carrier, wav)
-            out, _ = cli(eng.url, "--mode", mode, "--carrier", str(carrier), "--wav", wav, "--fast", "--until-ended")
+            out, err = cli(eng.url, "-s", "--mode", mode, "--carrier", str(carrier), "--wav", wav, "--fast", "--until-ended")
             got = norm(out)
             if got != want:
                 log("modem_decode: %r" % want)
                 log("engine:       %r" % got)
+                log("what the client saw (rx.channelText left out):")
+                for line in err.splitlines():
+                    if "rx.channelText" not in line:
+                        log("  " + line[:300])
                 fail("%s: the client's text differs from modem_decode's" % mode)
             check(len(got) > 20, "%s: %d characters, same as modem_decode" % (mode, len(got)))
         # a client that connects afterwards can still fetch the text

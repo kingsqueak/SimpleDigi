@@ -21,6 +21,7 @@ public:
 	double powerDensityMaximum(int bw_nb, const int (*bw)[2]) const;
 	unsigned long long rfcarrier() { return rfc; }
 	void   rfcarrier(unsigned long long f) { rfc = f; }
+	void   redraw_marker() {}   // repaint the carrier marker: nothing to paint
 	int    Carrier() { return carrier; }
 	void   Carrier(int f) { carrier = f; }
 	bool   USB() { return usb; }

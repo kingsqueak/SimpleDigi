@@ -29,12 +29,14 @@ MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "MT63-500S", "MT63-500L", "MT63-1KS", "MT63-1KL", "MT63-2KS", "MT63-2KL",
          "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88",
          "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
-         "NAVTEX", "SITORB"]
+         "NAVTEX", "SITORB",
+         "SCAMPFSK", "SCAMPOOK", "SCFSKFST", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
 UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
-              "NAVTEX", "SITORB", "RTTY"}
+              "NAVTEX", "SITORB", "RTTY", "SCAMPFSK", "SCAMPOOK", "SCFSKFST",
+              "SCFSKSLW", "SCOOKSLW", "SCFSKVSL"}
 
 MATCH_SLACK = 1.0       # points
 GOOD_SLACK = 0.01       # share of the baseline's good characters
@@ -78,10 +80,13 @@ def main():
         print("SKIPPED: no corpus at %s (set SIGID_CORPUS to its directory)" % corpus)
         return SKIP
 
-    baseline = {}
-    if not args.update:
+    baseline, known_poor = {}, {}
+    if os.path.exists(args.baseline):
         with open(args.baseline, encoding="utf-8") as f:
-            baseline = json.load(f)["scores"]
+            doc = json.load(f)
+        known_poor = doc.get("known_poor", {})
+        if not args.update:
+            baseline = doc["scores"]
 
     print("corpus: %s" % corpus)
     print("%-8s %-7s %6s %6s %7s %9s  %s" % (
@@ -116,6 +121,8 @@ def main():
                 if not why:
                     better = got["match"] > base["match"] + MATCH_SLACK or got["good"] > base["good"] + slack
                     result = "ok (better)" if better else "ok"
+                    if mode in known_poor:
+                        result += " [known poor]"
             if why:
                 result = "FAIL"
                 failures.append("%s: %s\n    decoded: %r" % (where, "; ".join(why), out[:100]))
@@ -130,6 +137,7 @@ def main():
         return 1
     if args.update:
         doc = {"about": "Decode scores check.py compares against. Rewrite with check.py --update.",
+               "known_poor": known_poor,
                "scores": scores}
         with open(args.baseline, "w", encoding="utf-8", newline="\n") as f:
             json.dump(doc, f, indent=1)

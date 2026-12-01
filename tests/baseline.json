@@ -1,5 +1,9 @@
 {
  "about": "Decode scores check.py compares against. Rewrite with check.py --update.",
+ "known_poor": {
+  "SCAMPOOK": "decodes nothing, and so does the modem decoding its own transmission (modem_decode tx, then rx); the SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists.",
+  "SCFSKFST": "decodes nothing, and so does the modem decoding its own transmission; the other SCAMP FSK modes loop back. Compare with TCIdigi's baseline when it exists."
+ },
  "scores": {
   "BPSK31": {
    "clean": {
@@ -593,6 +597,138 @@
     "match": 100.0,
     "good": 262,
     "chars": 262
+   }
+  },
+  "SCAMPFSK": {
+   "clean": {
+    "match": 100.0,
+    "good": 40,
+    "chars": 40
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 40,
+    "chars": 40
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 40,
+    "chars": 40
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 40,
+    "chars": 40
+   }
+  },
+  "SCAMPOOK": {
+   "clean": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   },
+   "awgn10": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   },
+   "awgn3": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   },
+   "awgn0": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   }
+  },
+  "SCFSKFST": {
+   "clean": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   },
+   "awgn10": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   },
+   "awgn3": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   },
+   "awgn0": {
+    "match": 0.0,
+    "good": 0,
+    "chars": 0
+   }
+  },
+  "SCFSKSLW": {
+   "clean": {
+    "match": 100.0,
+    "good": 12,
+    "chars": 12
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 12,
+    "chars": 12
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 12,
+    "chars": 12
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 12,
+    "chars": 12
+   }
+  },
+  "SCOOKSLW": {
+   "clean": {
+    "match": 100.0,
+    "good": 6,
+    "chars": 6
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 6,
+    "chars": 6
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 6,
+    "chars": 6
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 6,
+    "chars": 6
+   }
+  },
+  "SCFSKVSL": {
+   "clean": {
+    "match": 100.0,
+    "good": 14,
+    "chars": 14
+   },
+   "awgn10": {
+    "match": 100.0,
+    "good": 14,
+    "chars": 14
+   },
+   "awgn3": {
+    "match": 100.0,
+    "good": 14,
+    "chars": 14
+   },
+   "awgn0": {
+    "match": 100.0,
+    "good": 14,
+    "chars": 14
    }
   }
  }

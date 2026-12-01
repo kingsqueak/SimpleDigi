@@ -51,6 +51,7 @@ qrunner *cbq[NUM_QRUNNER_THREADS];
 const struct mode_info_t mode_info[NUM_MODES] = {};
 const double rtty::BAUD[] = { 45.45 };
 const int rtty::BITS[] = { 5 };
+const int rtty::numshifts = 10;   // the length of rtty.cxx's SHIFT table; goes when rtty.cxx is built
 
 static PocWidget hidden;
 Fl_Double_Window *dlgViewer = &hidden;

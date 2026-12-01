@@ -8,3 +8,5 @@
 {"file": "THROB4.wav", "mode": "THROB4", "carrier_hz": 931, "bandwidth_hz": 128.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
 {"file": "NAVTEX.wav", "mode": "NAVTEX", "carrier_hz": 2915, "bandwidth_hz": 170.0, "seconds": 40.96, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
 {"file": "SITORB.wav", "mode": "SITORB", "carrier_hz": 2244, "bandwidth_hz": 170.0, "seconds": 40.96, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "SCAMPFSK.wav", "mode": "SCAMPFSK", "carrier_hz": 1537, "bandwidth_hz": 133.0, "seconds": 20.9, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}
+{"file": "SCFSKSLW.wav", "mode": "SCFSKSLW", "carrier_hz": 2965, "bandwidth_hz": 69.0, "seconds": 20.95, "rate": 8000, "snr_db": null, "channel": "clean", "source": "fldigi 4.2.13"}

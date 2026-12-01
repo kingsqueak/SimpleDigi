@@ -62,6 +62,9 @@ add_library(simpledigi_modems STATIC
   modems/psk/pskeval.cxx
   modems/psk/pskvaricode.cxx
   modems/psk/viewpsk.cxx
+  modems/scamp/scamp.cxx
+  modems/scamp/scamp_protocol.cxx
+  modems/scamp/view_scamp.cxx
   modems/throb/throb.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx
@@ -90,6 +93,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/mt63
   modems/navtex
   modems/psk
+  modems/scamp
   modems/throb
   dsp
 )

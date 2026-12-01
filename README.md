@@ -78,7 +78,9 @@ at another sample rate than 8 kHz (DominoEX 5/11/22/44/88) gets the audio
 converted. `-image FILE` writes the last picture received (MFSK, THOR) to a `.png`,
 `.pgm` (grey) or `.ppm` file with `rx`, and with `tx` sends the picture in a
 binary PPM or PGM file before the text (`-grey` sends it grey). `tx` writes
-8 kHz audio whatever rate the modem runs at. `-rsid` listens for RSIDs (rx)
+8 kHz audio whatever rate the modem runs at. `-maxtx S` (default 300) and
+`-maxtext N` (default 4 MB) cap transmitted audio and received text; hitting a
+cap exits with status 3. `-rsid` listens for RSIDs (rx)
 or sends the mode's RSID first (tx); `-sigid` runs SigID on the received
 audio and prints each signal it identifies. `tx` only writes a file; nothing
 here can key a radio.

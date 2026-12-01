@@ -41,6 +41,16 @@ Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
 `modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
 windows of the same names; see MFSK and THOR).
 
+## Transmit text: ETX once, then NODATA
+
+`get_tx_char()` gives the text, then `GET_TX_CHAR_ETX` once, then `GET_TX_CHAR_NODATA`,
+as fldigi's transmit queue does. NAVTEX's `process_tx` reads until NODATA: when the
+shim returned ETX for ever, it appended to a string without end (2026-12-01, tens of
+GB until the kernel killed `modem_decode`). `modem_decode` also caps transmitted audio
+(`-maxtx`, default 300 s), received text (`-maxtext`, default 4 MB), the scanner's
+per-channel text (64 kB), calls for text after its end, and `-tail`/`-lead` (600 s);
+hitting a cap exits with status 3 and says which. Every ctest has a TIMEOUT.
+
 ## Services the engine must provide (not hooks the modem calls out to)
 
 - **Spectrum service** (`waterfall` in the PoC): `sig_data`, `powerDensity(f, bw)`, `powerDensityMaximum`, `Pwr(i)`, `Carrier()`, `Reverse()`, `USB()`, `rfcarrier()`. The modems use it for squelch, AFC and signal search. The shim computes it from the 8 kHz input with an 8192-point FFT.
@@ -335,8 +345,9 @@ registered modes: 136 have an RSID code at default settings and all 136 are name
 correctly, at the right frequency, clean, at 0 dB and at -10 dB S/N (3 kHz). No code:
 MFSK4, QPSK500, OLIVIA-64/500, OLIVIA-64/1K, SCAMP (6), and RTTY at its default
 settings (fldigi has codes only for 45/50/75 baud with particular shift and bits).
-NAVTEX and SITOR-B were not tested: their transmit never finishes in `modem_decode`
-(open, from S1a).
+NAVTEX and SITOR-B transmit (fixed in S1b, see "Transmit text" below), but their RSID
+is not heard by the detector (open: NAVTEX builds its whole message in one
+`tx_process` call through its own transmit path).
 
 Functions and globals it needs from the shim (symbols the object files leave undefined):
 

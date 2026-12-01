@@ -18,6 +18,8 @@
 //   -sigid    rx: run SigID (signal identification) on the audio too and print
 //             each signal it marks ("sigid: MODE at F Hz, C%")
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
+//   -maxtx S    stop with status 3 if a transmission runs past S seconds (default 300)
+//   -maxtext N  stop with status 3 past N characters of received text (default 4 MB)
 //   -lead S  feed S seconds of quiet input before the recording (default 0)
 //   -sql N  squelch level (default 5; a fresh fldigi uses 30 for most modes)
 #include <config.h>
@@ -247,10 +249,13 @@ int main(int argc, char **argv)
 	bool image_grey = false;
 	bool use_rsid = false, use_sigid = false;
 	double tail = row->flush_s;
-	double lead = 0;   // only the long interleavers need it
+	double lead = 0;
+	double max_tx_s = 300;   // longest transmission written, seconds   // only the long interleavers need it
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-lead") && i + 1 < argc) lead = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-maxtx") && i + 1 < argc) max_tx_s = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-maxtext") && i + 1 < argc) poc::max_text = (size_t)atof(argv[++i]);
 		else if (!strcmp(argv[i], "-v")) poc::verbose = true;
 		else if (!strcmp(argv[i], "-nosql")) progStatus.sqlonoff = false;
 		else if (!strcmp(argv[i], "-sql") && i + 1 < argc) progStatus.sldrSquelchValue = atof(argv[++i]);
@@ -274,6 +279,8 @@ int main(int argc, char **argv)
 	active_modem->init();
 	active_modem->set_freq(carrier);
 	int rate = active_modem->get_samplerate();
+	poc::max_tx_samples = (size_t)(max_tx_s * rate);
+	if (tail > 600 || lead > 600) { fprintf(stderr, "-tail and -lead: at most 600 s\n"); return 2; }
 	if (use_sigid && !tx) {   // as fldigi's trx loop: sigid_start(), then sigid_receive() per block
 		progdefaults.sigid = true;
 		sigid_start();
@@ -304,7 +311,7 @@ int main(int argc, char **argv)
 		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
 			if (!send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
-		while (active_modem->tx_process() >= 0) ;
+		while (active_modem->tx_process() >= 0) ;   // ends, or the -maxtx limit stops it (shim)
 		// written at 8 kHz, like the recordings, whatever rate the modem runs at
 		std::vector<double> &a = poc::tx_audio;
 		std::vector<float> out8;

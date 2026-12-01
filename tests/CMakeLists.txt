@@ -58,3 +58,9 @@ add_test(NAME sigid_full
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sigid/check_sigid.py
   --scan $<TARGET_FILE:sigid_scan> --key full)
 set_tests_properties(sigid_full PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+
+# Every test has a time limit (modem_decode also caps transmit audio and text).
+set_tests_properties(registry PROPERTIES TIMEOUT 60)
+set_tests_properties(image_mfsk image_mfsk_grey image_thor image_thor_grey PROPERTIES TIMEOUT 300)
+set_tests_properties(rsid_loop rsid_loop_0db PROPERTIES TIMEOUT 600)
+set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)

@@ -7,6 +7,7 @@
 //   3. the UI hooks, which here just collect text (in an engine: events)
 #include <config.h>
 #include <cstdarg>
+#include <unistd.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -83,7 +84,13 @@ public:
 	int    Open(int, int) { return 0; }
 	void   Close(unsigned) {}
 	void   Abort(unsigned) {}
-	size_t Write(double *b, size_t n) { poc::tx_audio.insert(poc::tx_audio.end(), b, b + n); return n; }
+	size_t Write(double *b, size_t n)
+	{
+		if (poc::tx_audio.size() + n > poc::max_tx_samples)
+			poc::limit_hit("transmitted audio", "-maxtx");   // a modem that never stops transmitting
+		poc::tx_audio.insert(poc::tx_audio.end(), b, b + n);
+		return n;
+	}
 	size_t Write_stereo(double *l, double *, size_t n) { return Write(l, n); }
 	size_t Read(float *, size_t) { return 0; }
 	void   flush(unsigned) {}
@@ -193,13 +200,40 @@ namespace poc {
 	std::vector<sigid_mark> sigid_marks;
 	std::vector<rsid_event> rsid_heard;
 	image_rx image;
+	size_t max_tx_samples = 300 * 48000;   // set from the modem's rate and -maxtx by modem_decode
+	size_t max_text = 4 << 20;             // 4 MB of received text
+	void limit_hit(const char *what, const char *option)
+	{
+		fprintf(stderr, "modem_decode: stopped: %s over the limit%s%s%s\n", what,
+			option ? " (raise it with " : "", option ? option : "", option ? ")" : "");
+		fflush(stderr);
+		_exit(3);
+	}
 }
 using namespace poc;
 #define HOOK(n) calls[n]++
 
-void put_rx_char(unsigned int c, int) { HOOK(0); if (c) rx_text += (char)c; }   // Throb prints NUL for idle symbols; a text widget shows nothing
+void put_rx_char(unsigned int c, int)
+{
+	HOOK(0);
+	if (!c) return;   // Throb prints NUL for idle symbols; a text widget shows nothing
+	if (rx_text.size() >= max_text) limit_hit("received text", "-maxtext");
+	rx_text += (char)c;
+}   // Throb prints NUL for idle symbols; a text widget shows nothing
 void put_echo_char(unsigned int, int) { HOOK(1); }
-int  get_tx_char() { HOOK(2); return tx_pos < tx_text.size() ? (unsigned char)tx_text[tx_pos++] : GET_TX_CHAR_ETX; }
+// The text, then ETX once (end of transmission), then NODATA: fldigi's
+// transmit queue says "nothing waiting" after the end. NAVTEX reads until
+// NODATA; returning ETX for ever made it build an endless string (2026-12-01:
+// tens of GB, the kernel killed modem_decode). The call count is capped too.
+int  get_tx_char()
+{
+	HOOK(2);
+	static size_t after_end = 0;
+	if (tx_pos < tx_text.size()) return (unsigned char)tx_text[tx_pos++];
+	if (after_end++ == 0) return GET_TX_CHAR_ETX;
+	if (after_end > 10000000) limit_hit("calls for transmit text after its end", 0);
+	return GET_TX_CHAR_NODATA;
+}
 void put_status(const char *m, double, status_timeout) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); }
 void put_Status1(const char *m, double, status_timeout) { HOOK(4); if (verbose) fprintf(stderr, "status1: %s\n", m); }
 void put_Status2(const char *m, double, status_timeout) { HOOK(5); if (verbose) fprintf(stderr, "status2: %s\n", m); }
@@ -222,6 +256,7 @@ void viewaddchr(int ch, int freq, char c, int)
 	HOOK(12);
 	if (ch < 0 || ch >= MAX_VIEW) return;
 	if (freq > 0 && freq < 4000) view_freq[ch] = freq;
+	if (view_text[ch].size() >= 65536) return;   // the scanner's per-channel text: bounded
 	if (c >= 32 || c == '\n') view_text[ch] += (c == '\n' ? ' ' : c);
 }
 void viewclearchannel(int) { HOOK(13); }

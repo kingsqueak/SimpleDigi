@@ -932,6 +932,13 @@ bool Host::tx_begin(int state, int client, unsigned abort_seq, bool stop_when_em
 
 bool Host::tx_start(int client, unsigned abort_seq, bool stop_when_empty, Err &err)
 {
+	// WEFAX sends pictures and nothing else, and the protocol has no command
+	// for sending a picture yet. Started without one, fldigi's WEFAX code
+	// reads picture state that was never set (and may call exit()).
+	if (active_modem && (active_modem->get_mode() == MODE_WEFAX_576 || active_modem->get_mode() == MODE_WEFAX_288)) {
+		err = { "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" };
+		return false;
+	}
 	int limit = clamp_int(settings::engine.txMaxSeconds, 1, TxControl::MAX_SECONDS);
 	if (!tx_begin(TxControl::TX, client, abort_seq, stop_when_empty, limit, err)) return false;
 	// As fldigi's transmit loop (trx.cxx): tx_init, an RSID first if the setting asks for one.

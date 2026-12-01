@@ -11,12 +11,15 @@ decode with no FLTK and no Qt, and so do RSID and the SigID signal
 identifier. MFSK and THOR pictures come out row by row (`image-row`). Modes
 are listed in a registry each modem adds itself to.
 
-Milestone 2, receive side: `simpledigi-engine` is the engine process. It
-takes audio and rig state from a TCI server (or a recording), runs one
-modem with RSID and SigID beside it, and serves clients over one WebSocket:
-decoded text, status, spectrum rows, pictures. `clients/sdcli.py` is a
-command-line client. It cannot transmit yet, and cannot key, tune or retune
-a radio. Start with `engine/README.md`; `docs/PROTOCOL.md` is what a client
+Milestone 2: `simpledigi-engine` is the engine process. It takes audio and
+rig state from a TCI server (or a recording), runs one modem with RSID and
+SigID beside it, and serves clients over one WebSocket: decoded text,
+status, spectrum rows, pictures. `clients/sdcli.py` is a command-line
+client. It also transmits over TCI (text in every mode but WEFAX, a tuning
+carrier) and sets the radio's frequency and mode. Transmit is locked every
+time the engine starts, until a client unlocks it, and a watchdog unkeys
+when that client goes away or a transmission runs too long. Start with
+`engine/README.md`; `docs/PROTOCOL.md` is what a client
 sends and receives, `docs/INTERFACE.md` what a modem is handed and emits.
 The `modem_decode` and `sigid_scan` tools work on recordings without the
 engine.
@@ -35,7 +38,7 @@ each file's header says which applies.
 | `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`; each has a `register.cxx`; `base` holds the modem base class and the mode registry |
 | `sigid/` | SigID, the signal identifier, and its receive-loop hook |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
-| `engine/` | `simpledigi-engine`: modem thread and receive loop, event queue, WebSocket server, settings file, TCI client (receive only), and its end-to-end tests; see `engine/README.md` |
+| `engine/` | `simpledigi-engine`: modem thread and receive loop, event queue, WebSocket server, settings file, TCI client, the transmit path with its lock and watchdog, and its end-to-end tests; see `engine/README.md` |
 | `clients/` | `sdcli.py`, a command-line client for the engine (Python standard library only) |
 | `docs/` | `INTERFACE.md` (the modem interface and its typed events) and `PROTOCOL.md` (the client protocol, version 1) |
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
@@ -116,6 +119,9 @@ ctest --test-dir build --output-on-failure
 | `engine_wav` | twelve recordings of eleven modes through the engine one after another; the text the command-line client prints must equal `modem_decode`'s |
 | `engine_tci` | a recording played in real time by a fake TCI server (`engine/tests/tci_fake.py`) into the engine; text, rig state, level reports, restart from the settings file; about 30 s |
 | `engine_image` | a picture received through the engine equals what `modem_decode` receives; an RSID is reported |
+| `engine_tx` | transmit against the fake TCI server: the lock and the holder rule, every `tx.*` command, `rig.set`, tune, the time limits, one transmission received back over TCI, `sdcli --tx`; about 30 s |
+| `engine_tx_watchdog` | PTT drops when the client that holds transmit is killed mid-send, when the radio stops taking audio, when the TCI link breaks, on SIGTERM, on a crash, and when the modem thread hangs; about 30 s |
+| `engine_tx_modes_1` to `_4` | every mode transmits a text through the fake TCI server; the audio the server received is decoded by a second engine (Hell: by `modem_decode -ocr`) and must hold the text |
 | `sigid_subset`, `sigid_full` | SigID identification rate against `tests/sigid/baseline.json`; `sigid_full` takes about 5 minutes and is skipped without the corpus |
 
 `tests/check.py` decodes each recording and scores the output against the

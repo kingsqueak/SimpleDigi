@@ -171,7 +171,8 @@ not key the radio.
 from the holder: `tx_locked` while the engine is locked, `not_holder` from
 any other client. `tx.start` and `tx.tune` also answer `no_radio` when no
 TCI server is connected and `busy` when a transmission or tune is already
-running.
+running. `tx.start` answers `not_implemented` in a mode that sends only
+pictures (WEFAX): there is no command for sending a picture yet.
 
 While the engine transmits it does not receive (the decoder is not fed),
 and `mode.set`, `rx.set` with `carrierHz` or `reverse`, `settings.set` of a
@@ -223,8 +224,9 @@ The radio is unkeyed by the engine's TCI client, on its own thread, as soon
 as the lock closes, an abort is asked for, or its own clock says the
 transmission has run a few seconds past the limit; it does not wait for the
 modem. When the engine stops (also on SIGINT and SIGTERM) it unkeys before
-closing the connection. If the engine crashes, a handler sends the unkey
-command and closes the TCI connection before the process dies. If the
+closing the connection. If the engine crashes, or code in it calls
+`exit()`, a handler sends the unkey command and closes the TCI connection
+before the process dies. If the
 engine is killed outright (SIGKILL, power loss) nothing in it can run: then
 only the TCI server's own handling of a lost client, and the radio's own
 transmit time-out, stop the transmitter. **Set the radio's transmit

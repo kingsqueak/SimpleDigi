@@ -449,6 +449,12 @@ TX_TEXT = "ryry ryry CQ CQ de SD1TEST SD1TEST pse k 73 73 sk sk sk sk sk"
 TX_WANT = "CQ CQ DE SD1TEST SD1TEST PSE K"    # block modes do not print their last block: the text ends in filler
 # Modes whose own transmission modem_decode cannot read back either (tx to a
 # file, rx from it: nothing). They transmit; what comes back is not checked.
+# Hell sends pictures of characters: no text comes out of the decoder. The
+# recording goes to modem_decode -ocr, which reads the received columns back
+# with the transmitter's font (tools/hell_ocr.cxx), as the corpus check does.
+TX_HELL = {"FELDHELL", "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105", "HELL80"}
+# WEFAX sends pictures only; the protocol cannot send one yet, so tx.start is refused.
+TX_PICTURES_ONLY = {"WEFAX576", "WEFAX288"}
 TX_KNOWN_POOR = {
     "SCAMPOOK": "decodes nothing from its own transmission in modem_decode either",
     "SCFSKFST": "decodes nothing from its own transmission in modem_decode either (known poor since S1a)",
@@ -919,7 +925,7 @@ def test_txmodes():
     tx_eng, rx_eng = Engine("txmodes%d-tx" % k), Engine("txmodes%d-rx" % k)
     work = os.path.join(A.work, "e2e-txmodes")
     os.makedirs(work, exist_ok=True)
-    wav = os.path.join(work, "shard%d.wav" % k)
+    wav, wav8 = os.path.join(work, "shard%d.wav" % k), os.path.join(work, "shard%d-8k.wav" % k)
     failed, total_s, t_start = [], 0.0, time.time()
     try:
         a, b = make_client(sd, tx_eng.url), make_client(sd, rx_eng.url)
@@ -929,8 +935,15 @@ def test_txmodes():
         open_radio(a, fake)
         a.must("tx.unlock")
         a.must("rx.set", carrierHz=1500)
+        keyed = 0
         for mode in mine:
             a.must("mode.set", mode=mode)
+            if mode in TX_PICTURES_ONLY:
+                before = len(fake.ptt_log)
+                check(err_of(a, "tx.start") == "not_implemented" and len(fake.ptt_log) == before,
+                      "%s sends pictures only: tx.start answers not_implemented and keys nothing" % mode)
+                continue
+            keyed += 1
             fake.start_recording()
             n = len(a.events)
             a.must("tx.send", text=TX_TEXT)
@@ -938,6 +951,8 @@ def test_txmodes():
             ev = wait_tx_end(a, 240, mode + " to finish transmitting", n)
             wait_ptt(fake, False, 2, "PTT off")
             rec = fake.stop_recording()
+            if a.tx.get("queued"):
+                a.must("tx.abort")   # a mode that did not take all the text: not into the next one
             if ev.get("reason") != "done":
                 failed.append(mode)
                 log("FAIL: %s: the transmission ended with reason %s" % (mode, ev.get("reason")))
@@ -948,21 +963,44 @@ def test_txmodes():
                 failed.append(mode)
                 log("FAIL: %s: only %.2f s of audio reached the radio" % (mode, secs))
                 continue
-            b.must("mode.set", mode=mode)
-            b.must("rx.set", carrierHz=1500)
-            n = len(b.events)
-            b.must("audio.open", source="wav", path=wav, pace="fast")
-            wait_for(b, lambda j: j.get("event") == "audio" and j.get("state") in ("ended", "error"), 240, mode + " to be decoded", n)
-            got = norm(rx_since(b, n)).upper()
+            if mode in TX_HELL:
+                r = subprocess.run([A.wav8k, wav, wav8], capture_output=True, timeout=60)
+                if r.returncode != 0:
+                    fail("wav8k: " + r.stderr.decode("utf-8", "replace"))
+                r = subprocess.run([A.decoder, "rx", mode, "1500", wav8, "-ocr"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
+                got = norm(r.stdout.decode("utf-8", "replace")).upper()
+                if TX_WANT not in got:
+                    # HELLX5, HELLX9 and HELL80 do not read back cleanly from their
+                    # own transmission (tests/baseline.json, known_poor: fldigi's
+                    # receive raster is blurred). Then the engine's transmission
+                    # must read as modem_decode's own does.
+                    subprocess.run([A.decoder, "tx", mode, "1500", wav8, TX_TEXT], capture_output=True, timeout=240)
+                    r = subprocess.run([A.decoder, "rx", mode, "1500", wav8, "-ocr"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
+                    native = norm(r.stdout.decode("utf-8", "replace")).upper()
+                    ratio = difflib.SequenceMatcher(None, native, got, autojunk=False).ratio()
+                    if len(got) > 20 and ratio >= 0.8:
+                        log("ok: %-14s %5.1f s on the air; the columns read as those of modem_decode's own transmission do (similarity %.2f; the text itself is not readable either way)" % (mode, secs, ratio))
+                        continue
+                    log("modem_decode's own transmission reads %r (similarity %.2f)" % (native[:200], ratio))
+            else:
+                b.must("mode.set", mode=mode)
+                b.must("rx.set", carrierHz=1500)
+                n = len(b.events)
+                b.must("audio.open", source="wav", path=wav, pace="fast")
+                wait_for(b, lambda j: j.get("event") == "audio" and j.get("state") in ("ended", "error"), 240, mode + " to be decoded", n)
+                got = norm(rx_since(b, n)).upper()
             if TX_WANT in got:
-                log("ok: %-14s %5.1f s on the air, decoded" % (mode, secs))
+                log("ok: %-14s %5.1f s on the air, decoded%s" % (mode, secs, " (columns read back by modem_decode -ocr)" if mode in TX_HELL else ""))
             elif mode in TX_KNOWN_POOR:
                 log("known poor: %-14s %5.1f s on the air, not decoded: %s" % (mode, secs, TX_KNOWN_POOR[mode]))
             else:
                 failed.append(mode)
                 log("FAIL: %-14s %5.1f s on the air; decoded %r" % (mode, secs, got[:200]))
-        check([e[1] for e in fake.ptt_log] == [True, False] * len(mine), "PTT went on and off exactly once per mode")
+        check([e[1] for e in fake.ptt_log] == [True, False] * keyed, "PTT went on and off exactly once per transmission (%d)" % keyed)
     finally:
+        for name, e in (("transmit", tx_eng), ("receive", rx_eng)):
+            if e.proc.poll() is not None:
+                log("the %s engine had already ended, status %s" % (name, e.proc.returncode))
         tx_eng.stop()
         rx_eng.stop()
         fake.stop()
@@ -977,6 +1015,7 @@ def main():
     for name in ("engine", "decoder", "cli", "fake", "corpus", "work"):
         ap.add_argument("--" + name, required=True)
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
+    ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
     ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "tx", "watchdog", "txmodes"])
     A = ap.parse_args()

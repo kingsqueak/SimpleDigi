@@ -50,6 +50,9 @@ int main(int argc, char **argv)
 	}
 
 	net::init();
+	// Code copied from fldigi calls exit() in a few places (WEFAX does when its
+	// picture state makes no sense). Whatever ends the process: unkey first.
+	atexit(tci_emergency_unkey);
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	signal(SIGSEGV, on_crash);

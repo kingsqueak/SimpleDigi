@@ -296,13 +296,16 @@ that asked for it goes). The engine is told to stop: abort, then the TCI
 thread unkeys before it closes the connection. The engine crashes: a signal
 handler (`engine/main.cxx`) writes a ready-made unkey frame to the TCI
 socket and shuts the socket down, using only calls that are safe in a
-signal handler, then lets the crash proceed. The engine is killed with
+signal handler, then lets the crash proceed. Code calls `exit()` (fldigi's
+WEFAX does in one place): the same function runs from `atexit`. The engine
+is killed with
 SIGKILL or the machine loses power: nothing can run; the radio's own
 transmit time-out is the last line.
 
 **Not built.** Transmit to a sound card (there is no sound card output
 yet); the keying outputs; sending pictures (the modems can, `modem_decode`
-does; the protocol has no command for it yet); RSID, CW ID and video ID on
+does; the protocol has no command for it yet, so `tx.start` is refused in
+WEFAX, which sends nothing else); RSID, CW ID and video ID on
 transmit follow the modem settings (`modem.TransmitRSid` and the others,
 all off by default) and count against the time limit like any audio.
 

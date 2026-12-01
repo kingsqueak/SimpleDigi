@@ -69,7 +69,7 @@ hitting a cap exits with status 3 and says which. Every ctest has a TIMEOUT.
 - **`rx_init()` each time receiving starts**, after `init()` and `set_freq()`, as fldigi's receive loop (`trx.cxx`) does. Olivia sets its escape flag only there; without it the first characters depended on leftover memory.
 - **A few seconds of trailing input** after the end of a recording, for long interleavers (MT63, MFSK64L/128L, Olivia, Contestia; the registry's `flush_s`). It must be quiet noise, not digital zero: on exact zeros Olivia's decoder divides 0 by 0. `modem_decode` feeds noise at about -100 dBFS from a fixed seed.
 - **Settings**: `progdefaults` (the real defaults come from `configuration.h`'s `CONFIG_LIST`) and `progStatus`; the fields each modem reads are listed below.
-- **Transmit**: `get_tx_char()` supplies text, `TXscard->Write` takes audio; `put_echo_char` reports sent characters.
+- **Transmit**: `get_tx_char()` supplies text, `TXscard->Write` takes audio; `put_echo_char` reports sent characters. In the engine both go through the sink (`HookSink::tx_char`, `HookSink::tx_audio`): the host supplies the text and takes the audio, and the shim keeps none (`docs/INTERFACE.md` section 4).
 
 ## Pictures: the image-row hooks
 

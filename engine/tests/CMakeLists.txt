@@ -5,6 +5,10 @@
 # engine_tx and engine_tx_watchdog transmit in real time (about a minute each).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+# Any WAV to 8 kHz mono, for handing a recording to modem_decode (Hell, read back by -ocr).
+add_executable(wav8k wav8k.cxx)
+target_link_libraries(wav8k PRIVATE PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
+
 set(e2e
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e2e.py
   --engine $<TARGET_FILE:simpledigi-engine>
@@ -13,6 +17,7 @@ set(e2e
   --fake ${CMAKE_CURRENT_SOURCE_DIR}/tci_fake.py
   --corpus ${PROJECT_SOURCE_DIR}/tests/corpus/clean
   --decoder-tests ${PROJECT_SOURCE_DIR}/tests/image_check.py
+  --wav8k $<TARGET_FILE:wav8k>
   --work ${CMAKE_CURRENT_BINARY_DIR})
 
 add_test(NAME engine_protocol COMMAND ${e2e} protocol)

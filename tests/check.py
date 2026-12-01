@@ -24,9 +24,10 @@ import argparse, difflib, json, math, os, subprocess, sys
 
 TEXT = ("CQ CQ CQ de KC2RGW KC2RGW pse k  The quick brown fox jumps over the "
         "lazy dog 0123456789. Rig is a TS-590SG at 50 W into a dipole, WX is fair "
-        "and 15 C here in FN30. Name Chris, QTH Long Island NY. 73 and good DX. ") * 4
+        "and 15 C here in FN30. Name Chris, QTH Long Island NY. 73 and good DX. ") * 8
 MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
-         "MT63-500S", "MT63-500L", "MT63-1KS", "MT63-1KL", "MT63-2KS", "MT63-2KL"]
+         "MT63-500S", "MT63-500L", "MT63-1KS", "MT63-1KL", "MT63-2KS", "MT63-2KL",
+         "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88"]
 CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 MATCH_SLACK = 1.0       # points

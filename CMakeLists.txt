@@ -49,6 +49,8 @@ configure_file(compat/config.h.in generated/config.h)
 add_library(simpledigi_modems STATIC
   modems/base/modem.cxx
   modems/cw/morse.cxx
+  modems/dominoex/dominoex.cxx
+  modems/dominoex/dominovar.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfskvaricode.cxx
   modems/mt63/dsp.cxx
@@ -76,6 +78,7 @@ target_include_directories(simpledigi_modems PUBLIC
   compat/fldigi
   modems/base
   modems/cw
+  modems/dominoex
   modems/mfsk
   modems/mt63
   modems/psk

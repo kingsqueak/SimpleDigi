@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include <sndfile.h>
+#include <samplerate.h>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -25,6 +26,7 @@
 #include "psk.h"
 #include "globals.h"
 #include "mt63.h"
+#include "dominoex.h"
 #include "trx.h"
 #include "status.h"
 #include "configuration.h"
@@ -33,7 +35,7 @@
 #include "poc.h"
 
 // One row per mode: corpus name, fldigi mode number, which modem class runs it.
-enum family { F_PSK, F_MT63 };
+enum family { F_PSK, F_MT63, F_DOMINOEX };
 struct mode_row { const char *name; trx_mode mode; family fam; };
 static const mode_row MODE_TABLE[] = {
 	{ "BPSK31",  MODE_PSK31,   F_PSK },
@@ -46,6 +48,15 @@ static const mode_row MODE_TABLE[] = {
 	{ "MT63-1KL",   MODE_MT63_1000L, F_MT63 },
 	{ "MT63-2KS",   MODE_MT63_2000S, F_MT63 },
 	{ "MT63-2KL",   MODE_MT63_2000L, F_MT63 },
+	{ "DOMEXM", MODE_DOMINOEXMICRO, F_DOMINOEX },
+	{ "DOMEX4", MODE_DOMINOEX4,  F_DOMINOEX },
+	{ "DOMEX5", MODE_DOMINOEX5,  F_DOMINOEX },
+	{ "DOMEX8", MODE_DOMINOEX8,  F_DOMINOEX },
+	{ "DOMX11", MODE_DOMINOEX11, F_DOMINOEX },
+	{ "DOMX16", MODE_DOMINOEX16, F_DOMINOEX },
+	{ "DOMX22", MODE_DOMINOEX22, F_DOMINOEX },
+	{ "DOMX44", MODE_DOMINOEX44, F_DOMINOEX },
+	{ "DOMX88", MODE_DOMINOEX88, F_DOMINOEX },
 };
 
 static const mode_row *find_mode(const char *s)
@@ -60,14 +71,35 @@ static modem *make_modem(const mode_row *r)
 	switch (r->fam) {
 	case F_PSK: return new psk(r->mode);
 	case F_MT63: return new mt63(r->mode);
+	case F_DOMINOEX: return new dominoex(r->mode);
 	}
 	return 0;
 }
 
+// Recordings are 8 kHz. A modem that runs at another rate (DominoEX at 11025
+// Hz, for one) gets the audio converted, as fldigi's sound card layer does.
+static SRC_STATE *resampler = 0;
+static double resample_ratio = 1.0;
+
 static void feed(double *buf, int n)
 {
-	// same order as fldigi's receive loop: modem first, then the spectrum
-	active_modem->rx_process(buf, n);
+	if (!resampler) {
+		// same order as fldigi's receive loop: modem first, then the spectrum
+		active_modem->rx_process(buf, n);
+		wf->sig_data(buf, n);
+		return;
+	}
+	static float in[512];
+	static float out[4096];
+	static double dbl[4096];
+	for (int i = 0; i < n; i++) in[i] = buf[i];
+	SRC_DATA d = {};
+	d.data_in = in; d.input_frames = n;
+	d.data_out = out; d.output_frames = 4096;
+	d.src_ratio = resample_ratio;
+	if (src_process(resampler, &d) != 0) { fprintf(stderr, "resampler error\n"); exit(1); }
+	for (long i = 0; i < d.output_frames_gen; i++) dbl[i] = out[i];
+	active_modem->rx_process(dbl, d.output_frames_gen);
 	wf->sig_data(buf, n);
 }
 
@@ -109,17 +141,24 @@ int main(int argc, char **argv)
 	active_modem = make_modem(row);
 	active_modem->init();
 	active_modem->set_freq(carrier);
+	int rate = active_modem->get_samplerate();
+	if (!tx && rate != 8000) {
+		int err = 0;
+		resampler = src_new(progdefaults.sample_converter, 1, &err);
+		if (!resampler) { fprintf(stderr, "cannot create resampler: %s\n", src_strerror(err)); return 1; }
+		resample_ratio = rate / 8000.0;
+	}
 
 	if (tx) {
 		trx_state = STATE_TX;
 		active_modem->tx_init();
 		while (active_modem->tx_process() >= 0) ;
-		SF_INFO si = {}; si.samplerate = 8000; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+		SF_INFO si = {}; si.samplerate = rate; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
 		SNDFILE *f = sf_open(path, SFM_WRITE, &si);
 		if (!f) { fprintf(stderr, "cannot write %s\n", path); return 1; }
 		sf_write_double(f, poc::tx_audio.data(), poc::tx_audio.size());
 		sf_close(f);
-		fprintf(stderr, "wrote %.1f s to %s\n", poc::tx_audio.size() / 8000.0, path);
+		fprintf(stderr, "wrote %.1f s to %s\n", poc::tx_audio.size() / (double)rate, path);
 		return 0;
 	}
 

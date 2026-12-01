@@ -139,7 +139,7 @@ namespace poc {
 		"put_status", "put_Status1", "put_Status2", "put_MODEstatus", "put_freq",
 		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
 		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
-		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log" };
+		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video" };
 }
 using namespace poc;
 #define HOOK(n) calls[n]++
@@ -167,6 +167,9 @@ void viewclearchannel(int) { HOOK(13); }
 void center_rxfilt_at_track() { HOOK(14); }
 void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
+void put_sec_char(char) { HOOK(18); }   // DominoEX secondary channel text
+void set_scope(double *, int, bool) { HOOK(19); }   // oscilloscope trace
+void set_video(double *, int, bool) { HOOK(20); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }
 
 debug::level_e debug::level = debug::INFO_LEVEL;

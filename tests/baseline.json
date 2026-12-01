@@ -220,6 +220,204 @@
     "good": 305,
     "chars": 305
    }
+  },
+  "DOMEXM": {
+   "clean": {
+    "match": 98.65,
+    "good": 73,
+    "chars": 74
+   },
+   "awgn10": {
+    "match": 90.14,
+    "good": 64,
+    "chars": 71
+   },
+   "awgn3": {
+    "match": 98.65,
+    "good": 73,
+    "chars": 74
+   },
+   "awgn0": {
+    "match": 94.74,
+    "good": 72,
+    "chars": 76
+   }
+  },
+  "DOMEX4": {
+   "clean": {
+    "match": 75.0,
+    "good": 33,
+    "chars": 44
+   },
+   "awgn10": {
+    "match": 91.67,
+    "good": 44,
+    "chars": 48
+   },
+   "awgn3": {
+    "match": 89.8,
+    "good": 44,
+    "chars": 49
+   },
+   "awgn0": {
+    "match": 88.0,
+    "good": 44,
+    "chars": 50
+   }
+  },
+  "DOMEX5": {
+   "clean": {
+    "match": 95.52,
+    "good": 64,
+    "chars": 67
+   },
+   "awgn10": {
+    "match": 94.12,
+    "good": 64,
+    "chars": 68
+   },
+   "awgn3": {
+    "match": 91.3,
+    "good": 63,
+    "chars": 69
+   },
+   "awgn0": {
+    "match": 92.75,
+    "good": 64,
+    "chars": 69
+   }
+  },
+  "DOMEX8": {
+   "clean": {
+    "match": 97.0,
+    "good": 97,
+    "chars": 100
+   },
+   "awgn10": {
+    "match": 96.97,
+    "good": 96,
+    "chars": 99
+   },
+   "awgn3": {
+    "match": 97.0,
+    "good": 97,
+    "chars": 100
+   },
+   "awgn0": {
+    "match": 97.0,
+    "good": 97,
+    "chars": 100
+   }
+  },
+  "DOMX11": {
+   "clean": {
+    "match": 95.14,
+    "good": 137,
+    "chars": 144
+   },
+   "awgn10": {
+    "match": 96.58,
+    "good": 141,
+    "chars": 146
+   },
+   "awgn3": {
+    "match": 93.53,
+    "good": 130,
+    "chars": 139
+   },
+   "awgn0": {
+    "match": 97.18,
+    "good": 138,
+    "chars": 142
+   }
+  },
+  "DOMX16": {
+   "clean": {
+    "match": 98.57,
+    "good": 207,
+    "chars": 210
+   },
+   "awgn10": {
+    "match": 98.1,
+    "good": 207,
+    "chars": 211
+   },
+   "awgn3": {
+    "match": 98.56,
+    "good": 206,
+    "chars": 209
+   },
+   "awgn0": {
+    "match": 97.63,
+    "good": 206,
+    "chars": 211
+   }
+  },
+  "DOMX22": {
+   "clean": {
+    "match": 98.62,
+    "good": 286,
+    "chars": 290
+   },
+   "awgn10": {
+    "match": 98.28,
+    "good": 286,
+    "chars": 291
+   },
+   "awgn3": {
+    "match": 98.96,
+    "good": 286,
+    "chars": 289
+   },
+   "awgn0": {
+    "match": 98.62,
+    "good": 286,
+    "chars": 290
+   }
+  },
+  "DOMX44": {
+   "clean": {
+    "match": 99.32,
+    "good": 582,
+    "chars": 586
+   },
+   "awgn10": {
+    "match": 98.81,
+    "good": 582,
+    "chars": 589
+   },
+   "awgn3": {
+    "match": 98.98,
+    "good": 582,
+    "chars": 588
+   },
+   "awgn0": {
+    "match": 98.46,
+    "good": 577,
+    "chars": 586
+   }
+  },
+  "DOMX88": {
+   "clean": {
+    "match": 99.49,
+    "good": 1163,
+    "chars": 1169
+   },
+   "awgn10": {
+    "match": 99.49,
+    "good": 1163,
+    "chars": 1169
+   },
+   "awgn3": {
+    "match": 99.23,
+    "good": 1158,
+    "chars": 1167
+   },
+   "awgn0": {
+    "match": 99.22,
+    "good": 1150,
+    "chars": 1159
+   }
   }
  }
 }

@@ -4,7 +4,7 @@ Every function and global variable the modem code calls or reads that is **not**
 modem or DSP code: the UI and the program around it (fldigi's, which the
 engine has to replace). This is the input to the engine interface design.
 Counted from the object files (`nm -u` against `compat/shim.cxx`) plus the stand-in headers in
-`compat/include/`; `compat/shim.cxx` has one stub for each, and `modem_decode -v`
+`compat/include/` (method: `tools/hooks_report.sh build <modem dir>...`); `compat/shim.cxx` has one stub for each, and `modem_decode -v`
 prints how often each hook was called.
 
 Counts of new hooks (functions and globals not needed by an earlier modem in this list):

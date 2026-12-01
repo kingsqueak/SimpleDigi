@@ -121,7 +121,7 @@ if(WIN32)
   target_compile_definitions(simpledigi_modems PUBLIC __WOE32__ _WINDOWS)
   target_compile_options(simpledigi_modems PUBLIC -mthreads)
   target_link_options(simpledigi_modems PUBLIC -mthreads)
-  target_link_libraries(simpledigi_modems PUBLIC ws2_32)
+  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in rtty, scamp, fsk
 endif()
 
 add_executable(modem_decode tools/modem_decode.cxx)

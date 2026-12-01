@@ -40,11 +40,17 @@ WebSocket (`docs/PROTOCOL.md`). A modem never sees a client.
 | Handed to the modem | What it is | Replaces (fldigi global) |
 |---|---|---|
 | **Settings** | Read-only view of named values: the modem's own (`rtty.shift`), the shared receive controls (squelch on, squelch level, AFC on, reverse) and station data (callsign, locator). The modem is told when a value it uses changes. | `progdefaults`, `progStatus` |
-| **Spectrum service** | Power per Hz of the receive audio, 0 to 4000 Hz, updated every 512 samples at 8 kHz (15.6 times a second): `power(hz)`, `power_density(centre, bandwidth)`, `peak(bands)`. Also the audio carrier the host has set, the sideband (USB or LSB) and the radio's dial frequency in Hz (0 if unknown). | `wf->Pwr`, `powerDensity`, `powerDensityMaximum`, `Carrier`, `USB`, `Reverse`, `rfcarrier` |
+| **Spectrum service** | Power per frequency bin of the audio this modem is decoding: `power(hz)`, `power_density(centre, bandwidth)`, `peak(bands)`, with its span and bin width as properties to read. Today that is 0 to 4000 Hz in 1 Hz bins, updated every 512 samples at 8 kHz (15.6 times a second); a modem must not assume those numbers. Also the audio carrier the host has set, the sideband (USB or LSB) and the radio's dial frequency in Hz (0 if unknown). | `wf->Pwr`, `powerDensity`, `powerDensityMaximum`, `Carrier`, `USB`, `Reverse`, `rfcarrier` |
 | **Event sink** | Where every result goes. One call per event; the call returns at once and never blocks. Section 2. | `put_rx_char`, `put_status`, `set_phase`, `viewaddchr`, ... |
 | **Transmit text source** | `next()` returns the next character to send, "nothing yet" or "end of transmission". The modem pulls; it never sees where text comes from. | `get_tx_char` |
 | **Transmit audio sink** | `write(samples, n)` at the modem's sample rate. May block until the radio wants more: that is what paces a transmission. | `TXscard->Write` |
 | **Audio clock** | The time (UTC, milliseconds) of the first sample of the block being handed over, and a count of gaps (audio lost between source and modem). Taken from the source's time stamps, not from when the decoder runs. A slot-based protocol needs it to find the slot edges and to fill in `timeMs` and `dtS`. A recording gets a time line that starts when it is opened, also when played faster than real time. | nothing: fldigi's modems do not ask what time it is |
+
+A modem is one **decoder**: one signal, one mode, one place in the
+passband. Nothing in this interface says there is only one. The host may
+run many at once, each with its own six things and its own decoder number,
+which the host puts on every event the decoder emits. A modem never knows
+its own number or that it has neighbours.
 
 The host keeps for itself, and the modem must not touch: which modem is
 running, receive or transmit state, PTT, the audio device, the sample-rate
@@ -68,14 +74,16 @@ What the host promises a modem:
 
 ## 2. Events
 
-Every event has a type and the fields below. Events are plain data: they are
+Every event has a type and the fields below. The host adds two more to
+each: the number of the decoder it came from, and the audio-clock time of
+the block being decoded when it was emitted. Events are plain data: they are
 copied into a queue on the modem thread and taken out on the network thread
 (`engine/events.h`). A modem never waits for a client and cannot tell
 whether any is connected.
 
 | Event | Fields | Meaning |
 |---|---|---|
-| `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
+| `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. The host numbers the characters of each channel (section 4, "Decoded text as structured data"). `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
 | `message` | `timeMs` (UTC start of the frame or slot, Unix ms), `freqHz` (audio frequency), `snrDb`, `dtS` (time offset from the slot edge, seconds), `text`, `fields` (protocol's own key and value pairs, such as `call`, `grid`, `crcOk`) | One whole decoded frame. For protocols that decode a time slot at once (FT8, FT4, JS8, WSPR) and for packet-like ones (a NAVTEX bulletin, an AX.25 frame). A slot with 30 decodes is 30 `message` events. |
 | `status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
 | `metric` | `value` (0 to 100), `squelchOpen` | Signal quality as the modem measures it: what the squelch compares with its level. |
@@ -163,7 +171,84 @@ around it.
 - While an engine is listening, the shim does not collect text in its own
   buffers (`poc::rx_text`), which would grow for as long as it ran.
 
-## 4. What changes when a modem is modernised
+## 4. Room for what comes later
+
+Five things the engine is meant to do later. None is built; this section
+says where each fits, so that building it changes the host and not the
+contract in sections 1 and 2. The client's side of each is in
+`docs/PROTOCOL.md` under the same five headings.
+
+**Many decoders at once.** A decoder on every signal in the passband, of
+different modes, chosen by signal identification. The interface allows it
+as it stands: a modem gets everything through its context and emits
+through its sink, and the host adds the decoder number (`Event::decoder`
+in `engine/events.h`, always 0 today). Signal identification is itself a
+module on this interface: it reads the spectrum service and emits
+`message` events ("a signal of mode X at frequency F"), and the host
+answers by creating a decoder. What cannot do it is the adapter of
+section 3: the unmodified modems share `progdefaults`, `active_modem`,
+`wf` and `trx_state`, so one process runs one of them at a time. That is a
+limit of the shim, to be removed modem by modem in milestone 4, and not a
+property of the interface. Settings are part of the same limit: a setting
+is global today; with a settings view per decoder, two RTTY decoders can
+have two shifts.
+
+**A rolling audio buffer.** The host will keep the last few minutes of
+input. For a modem nothing changes, and that is the point: it is handed
+blocks and the audio clock says when each block is from. Whether that is
+now, or four minutes ago and arriving faster than real time, the modem
+cannot tell and must not care. Three rules follow, and they hold already:
+a modem never reads the wall clock; it takes time only from the audio
+clock; and every event is stamped by the host with the audio time of the
+block being decoded (`Event::time_ms`). The spectrum service for a decoder
+running in the past must be the spectrum of that past audio, so the
+service is handed per decoder and not as one global "what the waterfall
+shows now". Sources already stamp what they deliver (`Host::push_audio`,
+`t0_ms`) and the host counts gaps.
+
+**Wideband IQ input.** The source may be complex samples at 48 to 192 kHz
+around a centre frequency, in place of real audio. Between source and
+modem the host then puts a channeliser: it shifts and filters one signal
+out and hands the modem real audio at the modem's own rate. So:
+
+- A modem's audio is its own channel. Frequencies a modem uses (its
+  carrier, what it asks the spectrum service, the `frequency` event) are
+  offsets within that channel. The host knows where the channel sits and
+  turns them into frequencies on the air.
+- The spectrum service handed to a modem covers that modem's channel. Its
+  span and resolution are properties the modem reads (`span_hz`,
+  `hz_per_bin`), not the constants 0 to 4000 Hz and 1 Hz that the shim's
+  `waterfall` class has. The wide spectrum of the whole input is a
+  different thing, for clients and for signal identification.
+- The radio's dial frequency, sideband, and from them the frequency on the
+  air of any offset, come from the spectrum service, as `rfcarrier()` and
+  `USB()` do today.
+
+Today the host brings every source to real 8 kHz first
+(`engine/host.cxx`), because that is what the shim's spectrum and the
+corpus baseline assume. That 8 kHz stage is the adapter's, and is what a
+channeliser replaces.
+
+**Several clients, and clients on other machines.** A modem never sees a
+client, so nothing here changes. The host side (who receives which events,
+who may transmit) is in the protocol document.
+
+**Decoded text as structured data.** Two additions to section 2, neither
+of which changes an existing event:
+
+- Text has stable positions. The host counts the characters of each
+  decoder's text stream per channel; the count is the offset of the next
+  character and never goes back.
+- A ninth event, `annotation`: `channel`, `start` and `end` (offsets),
+  `kind` (`callsign`, `grid`, `name`, `report`, ...), `value`,
+  `confidence`. It says what a span of text already emitted is. The first
+  producer will be a text analyser in the host, the same for every mode;
+  a modem that knows more (a protocol with a callsign field) may emit
+  annotations itself, with offsets relative to the text it has emitted
+  since it started. A slot-based protocol puts the same facts in the
+  `fields` of its `message` events.
+
+## 5. What changes when a modem is modernised
 
 Per modem, in milestone 4, checked by the corpus at each step:
 
@@ -182,12 +267,11 @@ Per modem, in milestone 4, checked by the corpus at each step:
 6. `active_modem` and `trx_state` go: the host tells the modem what to do
    by calling it.
 
-When a modem has no global left, the host can run two of them at once (two
-decoders on one receiver, or one per receiver), each with its own context
-and its own instance number on its events. The event types and the queue
-stay as they are. The client protocol already has the `instance` field for
-this (`docs/PROTOCOL.md`); what it will still need then is a way to start
-and stop instances and a per-instance part in the state snapshot.
+When a modem has no global left, the host can run many of them at once,
+each with its own context and its own decoder number on its events. The
+event types and the queue stay as they are, and the client protocol
+already carries `decoder` on every event and command
+(`docs/PROTOCOL.md`).
 
 A new protocol that was never in fldigi is written straight against
 section 1 and 2 and needs no shim.

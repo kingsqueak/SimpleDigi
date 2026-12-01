@@ -134,6 +134,7 @@ private:
 	bool quit = false;
 	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx
 	std::string history;                 // recent received text
+	unsigned long long text_count[3] = { 0, 0, 0 };   // characters sent so far per text channel: the stream offsets
 
 	// ---- connections -----------------------------------------------------
 	void accept_client()
@@ -255,6 +256,7 @@ private:
 		h["protocol"] = "simpledigi";
 		h["version"] = SIMPLEDIGI_PROTOCOL_VERSION;
 		h["engine"] = SIMPLEDIGI_ENGINE_VERSION;
+		h["clientId"] = c.id;
 		Json caps = Json::array();
 		for (const char *k : { "rx", "spectrum", "scope", "audio.tci", "audio.wav", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
@@ -276,12 +278,22 @@ private:
 		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
 		for (Event &e : evs) {
 			Json j = Json::object();
+			// every event from a decoder says which one, and when on the audio time line
+			auto from_decoder = [&](const char *name) {
+				j["event"] = name;
+				j["decoder"] = e.decoder;
+				j["timeMs"] = e.time_ms;
+			};
 			switch (e.type) {
-			case Event::TEXT:
-				j["event"] = "rx.text";
-				j["channel"] = CHANNEL[e.a < 0 || e.a > 2 ? 0 : e.a];
+			case Event::TEXT: {
+				int ch = e.a < 0 || e.a > 2 ? 0 : e.a;
+				from_decoder("rx.text");
+				j["channel"] = CHANNEL[ch];
+				j["offset"] = (double)text_count[ch];   // position of the first character in this stream
+				j["audioHz"] = e.x;
 				j["text"] = e.s;
 				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
+				for (unsigned char b : e.s) if ((b & 0xC0) != 0x80) text_count[ch]++;   // characters, not bytes
 				if (e.a == 0) {
 					history += e.s;
 					if (history.size() > 64000) {
@@ -292,13 +304,14 @@ private:
 				}
 				broadcast(j);
 				break;
+			}
 			case Event::MESSAGE:
-				j["event"] = "rx.message";
+				from_decoder("rx.message");
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
 				broadcast(j);
 				break;
 			case Event::STATUS:
-				j["event"] = "rx.status";
+				from_decoder("rx.status");
 				j["slot"] = SLOT[e.a < 0 || e.a > 3 ? 0 : e.a];
 				j["text"] = e.s;
 				j["timeoutS"] = e.x;
@@ -306,26 +319,26 @@ private:
 				broadcast(j);
 				break;
 			case Event::METRIC:
-				j["event"] = "rx.metric";
+				from_decoder("rx.metric");
 				j["value"] = e.x;
 				j["squelchOpen"] = e.flag;
 				broadcast(j);
 				break;
 			case Event::FREQUENCY:
-				j["event"] = "rx.frequency";
+				from_decoder("rx.frequency");
 				j["audioHz"] = e.x;
 				j["bandwidthHz"] = e.y;
 				broadcast(j);
 				break;
 			case Event::CHANNEL_TEXT:
-				j["event"] = "rx.channelText";
+				from_decoder("rx.channelText");
 				j["channel"] = e.a;
 				j["audioHz"] = e.x;
 				j["text"] = e.s;
 				broadcast(j);
 				break;
 			case Event::CHANNEL_CLEAR:
-				j["event"] = "rx.channelClear";
+				from_decoder("rx.channelClear");
 				j["channel"] = e.a;
 				broadcast(j);
 				break;
@@ -494,10 +507,10 @@ private:
 		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, text.c_str());
 		const int cid = c.id;
 		Host *h = &host;
-		// One modem for now. The field is in the protocol so that a second
-		// one can be added without changing the shape of any command.
-		if (j.has("instance") && !(j["instance"].is_num() && j["instance"].num() == 0)) {
-			send_json(c, reply_fail(cmd, id, "out_of_range", "this engine has one modem: instance 0"));
+		// One decoder for now. The field is in the protocol so that more
+		// can be added without changing the shape of any command.
+		if (j.has("decoder") && !(j["decoder"].is_num() && j["decoder"].num() == 0)) {
+			send_json(c, reply_fail(cmd, id, "out_of_range", "this engine has one decoder: 0"));
 			return;
 		}
 
@@ -516,12 +529,20 @@ private:
 			size_t max = want >= 0 && want < (double)history.size() ? (size_t)want : history.size();
 			size_t at = history.size() > max ? history.size() - max : 0;
 			while (at < history.size() && ((unsigned char)history[at] & 0xC0) == 0x80) at++;
-			r["text"] = history.substr(at);
+			std::string part = history.substr(at);
+			unsigned long long chars = 0;
+			for (unsigned char b : part) if ((b & 0xC0) != 0x80) chars++;
+			r["offset"] = (double)(text_count[0] - chars);   // stream offset of the first character returned
+			r["text"] = part;
 			send_json(c, r);
 		} else if (cmd == "rx.clear") {
 			history.clear();
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "stream.set") {
+			if (j.has("events")) {   // per-client choice of events: reserved
+				send_json(c, reply_fail(cmd, id, "not_implemented", "choosing events per client is not in this engine yet"));
+				return;
+			}
 			const Json &sp = j["spectrum"], &sc = j["scope"];
 			if (sp.is_obj()) {
 				if (sp.has("enabled")) c.spectrum = sp["enabled"].boolean();
@@ -609,9 +630,12 @@ private:
 				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
 			});
 		} else if (cmd == "rig.set" || cmd == "tx.unlock" || cmd == "tx.lock" || cmd == "tx.send" || cmd == "tx.start" ||
-		           cmd == "tx.stop" || cmd == "tx.abort" || cmd == "tx.tune") {
-			// Defined in the protocol; the engine cannot transmit or steer the radio yet (session S2b).
-			send_json(c, reply_fail(cmd, id, "not_implemented", "this engine is receive only"));
+		           cmd == "tx.stop" || cmd == "tx.abort" || cmd == "tx.tune" ||
+		           cmd == "decoder.create" || cmd == "decoder.destroy" || cmd == "decoder.list" ||
+		           cmd == "audio.buffer" || cmd == "audio.export" || cmd == "auth") {
+			// Defined or reserved in the protocol and not built yet: transmit and
+			// rig control (session S2b), several decoders, the audio buffer.
+			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
 		} else {
 			send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd));
 		}

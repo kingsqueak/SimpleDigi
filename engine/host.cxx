@@ -349,7 +349,7 @@ void Host::run()
 		set_mode("BPSK31", e);
 	}
 	emit(Event::state("rx", rx_json()));
-	events.push_all(batch);
+	push_batch();
 
 	for (;;) {
 		std::deque<std::function<void()> > todo;
@@ -370,7 +370,7 @@ void Host::run()
 		if (have) room.notify_all();
 		for (auto &fn : todo) fn();
 		if (have) process(c);
-		events.push_all(batch);
+		push_batch();
 	}
 
 	std::string err;
@@ -427,7 +427,7 @@ void Host::process(Chunk &c)
 		double zero[BLOCK] = { 0 };
 		for (long k = 0; k < (long)(tail * BASE_RATE / BLOCK); k++) block(zero, BLOCK);
 		report_tracking(true);
-		events.push_all(batch);
+		push_batch();
 		std::string detail;
 		{ std::lock_guard<std::mutex> l(status_m); detail = st_detail; }
 		audio_status("wav", "ended", detail, 0);
@@ -460,6 +460,18 @@ void Host::process(Chunk &c)
 	size_t at = 0;
 	for (; at + BLOCK <= d->acc.size(); at += BLOCK) block(&d->acc[at], BLOCK);
 	d->acc.erase(d->acc.begin(), d->acc.begin() + (long)at);
+}
+
+// Hands the collected events to the queue. An event that has no time yet
+// gets the audio clock: the time of the audio being decoded, not of the
+// moment the decoder ran (docs/INTERFACE.md, "Audio clock").
+void Host::push_batch()
+{
+	for (Event &e : batch) {
+		if (e.time_ms == 0) e.time_ms = d->clock_ms > 0 ? d->clock_ms : now_ms();
+		if (e.type == Event::TEXT) e.x = d->freq;
+	}
+	events.push_all(batch);
 }
 
 // One block through the modem and the spectrum service: the receive loop.
@@ -504,7 +516,7 @@ void Host::block(double *buf, int n)
 		batch.push_back(std::move(e));
 	}
 	if (d->blocks % 3 == 0) report_tracking(false);   // about five times a second
-	if (batch.size() > 64) events.push_all(batch);
+	if (batch.size() > 64) push_batch();
 }
 
 void Host::report_tracking(bool force)

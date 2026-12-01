@@ -14,7 +14,7 @@
 struct Event {
 	enum Type {
 		// from a modem
-		TEXT,            // a = channel (0 rx, 1 echo, 2 secondary), b = style, s = text
+		TEXT,            // a = channel (0 rx, 1 echo, 2 secondary), b = style, s = text, x = audio Hz
 		MESSAGE,         // json = {timeMs, freqHz, snrDb, dtS, text, fields}
 		STATUS,          // a = slot (0 main, 1 s1, 2 s2, 3 mode), s = text, x = timeout s, flag = dim
 		METRIC,          // x = value, flag = squelch open
@@ -32,7 +32,8 @@ struct Event {
 	int a = 0, b = 0;
 	double x = 0, y = 0;
 	bool flag = false;
-	double time_ms = 0;
+	double time_ms = 0;         // audio-clock time of what the event is about; set by the host if left 0
+	int decoder = 0;            // which decoder it came from; one decoder (0) for now
 	std::string s;
 	std::vector<float> f;
 	std::vector<uint8_t> bytes;

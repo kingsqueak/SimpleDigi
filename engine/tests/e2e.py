@@ -248,13 +248,16 @@ def test_protocol():
         check(err_of("rx.set", afc="yes") == "bad_request", "afc as text -> bad_request")
         check(err_of("settings.get", key="modem.nope") == "unknown_setting", "unknown setting -> unknown_setting")
         check(err_of("audio.open", source="wav", path="/no/such/file.wav") == "failed", "missing recording -> failed")
-        check(err_of("mode.set", mode="RTTY", instance=1) == "out_of_range", "instance 1 -> out_of_range (one modem)")
-        check(err_of("ping", instance=0) is None, "instance 0 is accepted")
+        check(err_of("mode.set", mode="RTTY", decoder=1) == "out_of_range", "decoder 1 -> out_of_range (one decoder)")
+        check(err_of("ping", decoder=0) is None, "decoder 0 is accepted")
+        check(isinstance(h.get("clientId"), int), "hello gives this client its id")
+        check(err_of("stream.set", events=["rx.text"]) == "not_implemented", "choosing events per client -> not_implemented")
         check(err_of("settings.set", key="modem.rtty_shift", value=2.5) == "bad_request", "a fractional value for an int setting -> bad_request")
-        for cmd in ("tx.unlock", "tx.lock", "tx.send", "tx.start", "tx.stop", "tx.abort", "tx.tune", "rig.set"):
+        for cmd in ("tx.unlock", "tx.lock", "tx.send", "tx.start", "tx.stop", "tx.abort", "tx.tune", "rig.set",
+                    "decoder.create", "decoder.destroy", "decoder.list", "audio.buffer", "audio.export", "auth"):
             if err_of(cmd) != "not_implemented":
                 fail(cmd + " should answer not_implemented")
-        log("ok: every tx.* command and rig.set answers not_implemented")
+        log("ok: every tx.* command, rig.set and the reserved decoder.*, audio.buffer, audio.export, auth answer not_implemented")
         c.ws._send(1, b"{not json")
         m = c.ws.recv(5)
         check(m and m[0] == "text" and json.loads(m[1]).get("error") == "bad_json", "broken JSON -> bad_json")
@@ -296,7 +299,7 @@ def test_protocol():
         r = c.must("stream.set", spectrum={"enabled": True, "loHz": 2000, "hiHz": 3500})
         check(r["spectrum"] == {"enabled": True, "loHz": 2000, "hiHz": 3500, "every": 1}, "stream.set repeats the settings in force")
         c.must("audio.open", source="wav", path=wav, pace="fast")
-        frames, text, ended = [], "", False
+        frames, text, ended, texts = [], "", False, []
         end = time.time() + 30
         while time.time() < end and not ended:
             m = c.ws.recv(0.5)
@@ -308,10 +311,12 @@ def test_protocol():
                 j = json.loads(m[1])
                 if j.get("event") == "rx.text" and j["channel"] == "rx":
                     text += j["text"]
+                    texts.append(j)
                 ended = j.get("event") == "audio" and j.get("state") == "ended"
         check(ended, "audio event 'ended' after the recording")
         n_rows = int(rows[mode]["seconds"] * 8000 / 512)
         check(abs(len(frames) - n_rows) <= 2, "one spectrum row per 512 samples (%d rows)" % len(frames))
+        f0, f1 = frames[0]["timeMs"], frames[-1]["timeMs"]
         f = frames[len(frames) // 2]
         check(f["type"] == 1 and f["bins"] == 1500 and len(f["data"]) == 1500 and f["startHz"] == 2000 and f["hzPerBin"] == 1
               and f["refDb"] == 0 and f["dbPerStep"] == 0.5, "spectrum header: 1500 one-hertz bins from 2000 Hz, 0.5 dB steps")
@@ -322,6 +327,15 @@ def test_protocol():
         dt = [b["timeMs"] - a["timeMs"] for a, b in zip(frames, frames[1:])]
         check(all(abs(x - 64.0) < 0.01 for x in dt), "spectrum rows are stamped 64 ms apart by the audio clock (played fast)")
         check(norm(text) == reference(mode, carrier, wav), "text over the same connection equals modem_decode's")
+        pos, good = texts[0]["offset"], True
+        for t in texts:
+            good = good and t["offset"] == pos and t["decoder"] == 0 and abs(t["audioHz"] - carrier) < 5
+            pos += len(t["text"])
+        check(good, "rx.text carries decoder 0, the tracked frequency, and offsets that add up")
+        t0, t1 = texts[0]["timeMs"], texts[-1]["timeMs"]
+        check(f0 - 100 <= t0 <= t1 <= f1 + 100, "rx.text timeMs lies on the audio time line of the recording")
+        hist = c.must("rx.history", maxChars=10)
+        check(hist["offset"] + len(hist["text"]) == pos and text.endswith(hist["text"]), "rx.history gives the stream offset of what it returns")
 
         # a binary frame from a client is refused
         c.ws._send(2, b"\x00\x01")

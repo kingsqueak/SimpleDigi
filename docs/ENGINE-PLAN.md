@@ -25,17 +25,20 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S3c and its tests on a radio)
+## Resume here (state on 2026-12-02, after S3b and S3c were merged)
 
 A new session should read this section first.
 
 Where things stand:
 
-- `main` is at `3997217`, pushed to the private GitHub repository
-  `kingsqueak/SimpleDigi`: everything up to and including S3a. S3b and
-  S3c are on their own branches, both pushed, neither merged (below).
-  The old branch `review-fixes` holds nothing that is not in `main` or
-  in S3c and can be deleted.
+- `main` holds everything up to and including S3c: S3b and S3c were
+  merged on 2026-12-02 (fast-forward to `157a822`) and pushed to the
+  private GitHub repository `kingsqueak/SimpleDigi`. Checked on that
+  code before the merge: GitHub's Linux and Windows jobs green; on the
+  Mac Studio `ctest` 29 of 29 and `dotnet test` 38 of 38. The branches
+  `s3b-settings-packaging`, `claude/s3c-wideband-iq-b5c317`, `ui-shell`
+  and `review-fixes` hold nothing that is not in `main` and can be
+  deleted.
 - Session S2c is finished and merged (2026-12-02): all 20 findings of the
   design review are fixed, and so are the points of Kimi's second and
   third reviews. The protocol is version 2 and breaks version 1. Summary
@@ -77,17 +80,15 @@ Where things stand:
   2026-12-02, three different checks, while the same commit passed all
   27 tests on the Mac Studio. One of the three is answered: the test held
   a start for a fixed time and now holds it until it has seen the
-  reconnect (`f1adec0`, the first commit of the S3c branch; S3b's macOS
-  run on GitHub failed on exactly that check). S3c's own safety tests
+  reconnect (`f1adec0`; S3b's macOS run on GitHub failed on exactly that
+  check). S3c's own safety tests
   wait on events, not on times. The unkey limit has not been looked at.
 - **macOS CI runs on the Mac Studio for now** (user, 2026-12-02): build
   and test locally (a throwaway worktree and build folder) and count that
   as the macOS result; GitHub's Linux and Windows jobs still count. Until
   there is a CI job for public DMG packages (S3b).
-- **S3b (settings pages and packaging) is written (2026-12-02), on the
-  branch `s3b-settings-packaging`** in the worktree `~/src/SimpleDigi-s3b`,
-  committed (`818c802`) and pushed; GitHub's Linux and Windows jobs
-  passed. Settings: `settings.list` gives
+- **S3b (settings pages and packaging) is in `main`** (written
+  2026-12-02, `818c802`). Settings: `settings.list` gives
   each setting a `group`, some `choices`, and lists the `pages`
   (PROTOCOL.md, "Settings pages"; an addition, still version 2); the UI's
   Settings window is built from that list alone, with a search and a
@@ -101,10 +102,9 @@ Where things stand:
   Packages workflow does that. It is started by hand only, when the user
   says so (2026-12-02: no package builds on a push; there is more work
   to do before any release), so S3b's packaging stays unchecked on Linux
-  and Windows until then. It does not hold up the merge.
-- **S3c (wideband IQ, section 3b) is written and tried on a radio
-  (2026-12-02), on the branch `claude/s3c-wideband-iq-b5c317`**, on top
-  of S3b, pushed. Section 3b has the detail. On the Anan through
+  and Windows until then.
+- **S3c (wideband IQ, section 3b) is in `main`**, written and tried on
+  a radio on 2026-12-02. Section 3b has the detail. On the Anan through
   SimpleHPSDR: receive right with `iq.swap` off; a transmission into a
   dummy load keyed only after the radio reported the VFO, and a second
   receiver (ExpertSDR3 on a coupler) measured it within 1.7 Hz of the
@@ -115,13 +115,15 @@ Where things stand:
   from local test builds, not yet merged or released. Vault:
   `Projects/SimpleHPSDR/TCI transmit dropouts 2026-12-02.md`.
 - **Next, in this order:**
-  1. Merge S3b into `main`, then S3c (S3c is cut from S3b), on the
-     user's word.
-  2. With a SimpleHPSDR that has the transmit fix, send text again into
-     the dummy load and decode it on the second receiver: the one check
-     of S3c that failed, for a reason outside SimpleDigi. The user has to
-     confirm the dummy load in that session.
-  3. S4a (modernise PSK), per `ENGINE-SESSIONS.md`.
+  1. The user releases SimpleHPSDR with its transmit fix (the reminder at
+     the end of this document).
+  2. With that SimpleHPSDR, send text again into the dummy load and
+     decode it on the second receiver: the one check of S3c that failed,
+     for a reason outside SimpleDigi. The user has to confirm the dummy
+     load in that session. This can also be done before the release, on
+     the local test build of SimpleHPSDR that is installed here now.
+  3. S4a (modernise PSK, Fable 5.2), per `ENGINE-SESSIONS.md`. It does
+     not wait on 1 or 2.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -136,10 +138,11 @@ Where things stand:
   `clients/sdcli.py`.
 - Sessions S0, S0b, S1a, S1b, S1c, S2a and S2b are finished. Branches
   `engine-host` and `engine-tx` are fully merged and can be deleted.
-- Worktrees: `~/src/SimpleDigi-engine` has `main`, `~/src/SimpleDigi-s3b`
-  has S3b, `~/src/SimpleDigi/.claude/worktrees/s3c-wideband-iq-b5c317` has
-  S3c. The first checkout `~/src/SimpleDigi` is still on `review-fixes`
-  with old uncommitted copies of files that are in `main`.
+- Worktrees: `~/src/SimpleDigi-engine` has `main`. `~/src/SimpleDigi-s3b`
+  and `~/src/SimpleDigi/.claude/worktrees/s3c-wideband-iq-b5c317` are
+  left over from S3b and S3c. The first checkout `~/src/SimpleDigi` is
+  still on `review-fixes` with old uncommitted copies of files that are
+  in `main`.
 - Transmissions into a real radio so far: S3c's, into a dummy load
   (2026-12-02). Every session that transmits asks the user first whether
   the radio is on a dummy load.
@@ -384,8 +387,8 @@ transmission into a dummy load, driven from the command line.
 
 ## 3. Avalonia UI
 
-Status: in progress (S3a done 2026-12-02, `ui/`; S3b written the same day,
-its Linux and Windows packages not yet run). Estimate: 4-6
+Status: in progress (S3a and S3b done 2026-12-02 and in `main`; S3b's
+Linux and Windows packages not yet run). Estimate: 4-6
 weeks to daily use.
 
 - [x] Shell, connection to the engine, engine started as a child process.
@@ -409,9 +412,8 @@ Done when: a normal PSK31 or RTTY contact can be made with it.
 
 ## 3b. Wideband IQ input and tuning by RF frequency
 
-Status: written and tried on a radio in S3c (2026-12-02), on the branch
-`claude/s3c-wideband-iq-b5c317` (cut from `s3b-settings-packaging`),
-pushed, not merged. Tests against the fake TCI server: `engine_iq`,
+Status: written and tried on a radio in S3c (2026-12-02), merged into
+`main`. Tests against the fake TCI server: `engine_iq`,
 `engine_tx_safety` part D, the UI's `WidebandIqWindow`. On the Anan
 through SimpleHPSDR: receive, a dummy-load transmission keyed after the
 VFO report, and the carrier measured by a second receiver within 1.7 Hz.

@@ -79,6 +79,7 @@ class WebSocket:
         if got != [want]:
             raise ConnectionError("bad Sec-WebSocket-Accept from the server")
         self.frag_op, self.frag = None, b""
+        self.close_code = None      # the status of the CLOSE frame the engine sent, if it sent one
         self.lock = threading.Lock()
 
     def _send(self, opcode, payload):
@@ -159,6 +160,8 @@ class WebSocket:
             if op == 10:
                 continue
             if op == 8:
+                if len(payload) >= 2:
+                    self.close_code = struct.unpack(">H", payload[:2])[0]
                 return ("closed", None)
             if op == 0:
                 if self.frag_op is None:

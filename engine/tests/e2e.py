@@ -1435,6 +1435,139 @@ def test_txmodes():
         fail("%d of %d modes did not come back: %s" % (len(failed), len(mine), " ".join(failed)))
 
 
+def test_flow():
+    """Design review 5 and 6: nothing a client needs is left out without a
+    word, and a slow client neither holds anything up nor is left wrong."""
+    sd = load_client_module()
+    rows = manifest()
+    ended = lambda j: j.get("event") == "audio" and j.get("state") == "ended"
+
+    def play(c, mode, pace="fast"):
+        c.must("mode.set", mode=mode)
+        c.must("rx.set", carrierHz=rows[mode]["carrier_hz"])
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=os.path.join(A.corpus, rows[mode]["file"]), pace=pace)
+        return n
+
+    def slow_client(url):
+        """A client with the spectrum on that then reads nothing."""
+        w = sd.WebSocket(url, token=tok(url))
+        w.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        w.send_json({"cmd": "stream.set", "id": "s", "spectrum": {"enabled": True}})
+        while True:
+            m = w.recv(5)
+            if m is None or m[0] == "closed":
+                fail("no reply to stream.set")
+            if m[0] == "text" and json.loads(m[1]).get("id") == "s":
+                return w
+
+    # ---- the queue from the modem thread overflows (5) ---------------------
+    # The engine's queue holds 40 events here, and its network thread is
+    # made to sleep 1.5 s while a recording is decoded at full speed.
+    eng = Engine("flow1", env={"SIMPLEDIGI_TEST_LIMITS": "queue=40,stall=1500"}, keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        n = play(c, "BPSK31")
+        c.ws.send_json({"cmd": "ping", "id": "stall"})
+        wait_for(c, ended, 60, "the end of the recording", n)
+        c.pump(0.5)
+        ev = c.events[n:]
+        at = [i for i, j in enumerate(ev) if j.get("event") == "resync"]
+        check(len(at) >= 1 and all(ev[i].get("lost", 0) >= 1 and ev[i].get("reason") == "overflow" for i in at),
+              "overflow: the client is told (resync, %s events left out)" % "+".join(str(ev[i].get("lost")) for i in at))
+        check(all(i + 1 < len(ev) and ev[i + 1].get("event") == "state" for i in at), "overflow: a new snapshot follows each resync")
+        check(any(j.get("id") == "stall" and j.get("ok") for j in ev), "overflow: a reply is not among what is left out")
+        texts = [j for j in ev if j.get("event") == "rx.text" and j.get("channel") == "rx"]
+        nxt, holes = None, 0
+        for j in texts:
+            if nxt is not None:
+                if j["offset"] < nxt:
+                    fail("text offsets went back: %r after %d" % (j, nxt))
+                holes += j["offset"] > nxt
+            nxt = j["offset"] + len(j["text"])
+        got = sum(len(j["text"]) for j in texts)
+        want = len(reference("BPSK31", rows["BPSK31"]["carrier_hz"], os.path.join(A.corpus, rows["BPSK31"]["file"])))
+        check(texts and got < want, "overflow: text was left out (%d of about %d characters arrived, %d holes in the offsets)" % (got, want, holes))
+        h = c.must("rx.history")
+        check(h["offset"] + len(h["text"]) == nxt, "overflow: rx.history ends where the stream is (%d), and holds no text from before a hole" % nxt)
+        c.must("mode.set", mode="RTTY")
+        st = c.must("state.get")["state"]
+        check(st["mode"]["mode"] == "RTTY" and st["audio"]["state"] == "ended" and st["tx"]["state"] == "rx",
+              "overflow: the state afterwards is right (mode, audio, tx)")
+        check("overflowed" in eng.stderr_text(), "overflow: the engine says so on stderr")
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # ---- a client that does not read (6) ----------------------------------
+    # 200 kB of spectrum may wait for it; the recording makes 2.5 MB.
+    eng = Engine("flow2", env={"SIMPLEDIGI_TEST_LIMITS": "bulk=200000"})
+    try:
+        slow = slow_client(eng.url)
+        c = make_client(sd, eng.url)
+        n = play(c, "NAVTEX")
+        wait_for(c, ended, 60, "the end of the recording", n)
+        c.pump(0.3)
+        # nothing new is made from here on: what arrives was waiting
+        slow.send_json({"cmd": "ping", "id": "after"})
+        order, t_end = [], time.time() + 20
+        while time.time() < t_end:
+            m = slow.recv(1.0)
+            if m is None:
+                break
+            if m[0] == "closed":
+                fail("the slow client was dropped (close code %s): only its spectrum should have gone" % slow.close_code)
+            if m[0] == "binary":
+                b = sd.parse_binary(m[1])
+                if b["type"] == 1:
+                    order.append(b["seq"])
+            elif json.loads(m[1]).get("id") == "after":
+                order.append("reply")
+        check("reply" in order, "slow client: it is still connected and gets its reply")
+        seqs = [x for x in order if x != "reply"]
+        behind = len(order) - 1 - order.index("reply")
+        check(behind > 10, "slow client: the reply overtook %d spectrum rows that were waiting (control goes first)" % behind)
+        missing = (seqs[-1] - seqs[0] + 1) - len(seqs)
+        check(all(b > a for a, b in zip(seqs, seqs[1:])) and missing > 50,
+              "slow client: %d rows arrived, %d were left out, and the row numbers show where" % (len(seqs), missing))
+        ev = c.events[n:]
+        check(not any(j.get("event") == "resync" for j in ev), "slow client: the other client noticed nothing")
+        slow.close()
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # ---- a client too slow even for the events (6) ----------------------------
+    eng = Engine("flow3", env={"SIMPLEDIGI_TEST_LIMITS": "control=8000,bulk=200000"}, keep_log=True)
+    try:
+        slow = slow_client(eng.url)
+        c = make_client(sd, eng.url)
+        n = play(c, "NAVTEX")
+        t_end = time.time() + 60
+        while "4001" not in eng.stderr_text():
+            if time.time() > t_end:
+                fail("the engine never gave up on a client that reads nothing")
+            c.pump(0.05)
+        t_end = time.time() + 10
+        while True:
+            m = slow.recv(1.0)
+            if m is not None and m[0] == "closed":
+                break
+            if time.time() > t_end:
+                fail("the slow client was not closed")
+        check(slow.close_code == 4001, "too slow: the client is closed with code 4001 (got %s), not left with a hole" % slow.close_code)
+        wait_for(c, ended, 60, "the end of the recording", n)
+        check(c.must("ping").get("ok") and not any(j.get("event") == "resync" for j in c.events[n:]),
+              "too slow: the other client is not affected")
+        # it connects again and starts from a snapshot
+        again = make_client(sd, eng.url)
+        check(any(j.get("event") == "state" for j in again.events), "too slow: it reconnects and gets the state")
+        again.ws.close()
+        c.ws.close()
+    finally:
+        eng.stop()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -1443,9 +1576,9 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "tx", "watchdog", "safety", "txmodes"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "tx", "watchdog", "safety", "txmodes"])
     A = ap.parse_args()
-    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image,
+    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes}[A.test]()
     log("PASS")
 

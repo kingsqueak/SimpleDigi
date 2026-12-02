@@ -122,11 +122,20 @@ struct Host::Impl : simpledigi::HookSink {
 		if (out.empty()) return;
 		if (!h.batch.empty()) {
 			Event &last = h.batch.back();
-			if (last.type == Event::TEXT && last.a == channel && last.b == style) { last.s += out; return; }
+			if (last.type == Event::TEXT && last.a == channel && last.b == style) { last.s += out; count_text(channel, out); return; }
 		}
 		Event e(Event::TEXT);
 		e.a = channel; e.b = style; e.s = out;
+		e.n = text_next[channel];
 		h.batch.push_back(std::move(e));
+		count_text(channel, out);
+	}
+	// The offsets of the text streams are counted here, where the text is
+	// made: an event that never reaches a client still moved its stream on.
+	unsigned long long text_next[3] = { 0, 0, 0 };
+	void count_text(int channel, const std::string &added)
+	{
+		for (unsigned char b : added) if ((b & 0xC0) != 0x80) text_next[channel]++;   // characters, not bytes
 	}
 	void status(int slot, const char *msg, double timeout_s, bool dim) override
 	{

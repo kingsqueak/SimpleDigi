@@ -3,6 +3,7 @@
 #ifndef SIMPLEDIGI_SERVER_H
 #define SIMPLEDIGI_SERVER_H
 #include <atomic>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,9 @@ struct ServerOptions {
 };
 
 // Returns the process exit status. stop is set by a signal handler.
+// Test only: other limits on what may wait for one client (control, picture rows, spectrum and scope),
+// and a pause of the network thread on a ping with the id "stall".
+void server_test_limits(size_t control, size_t rows, size_t bulk, int stall_ms);
 int run_server(Host &host, EventQueue &events, const ServerOptions &opt, std::atomic<bool> &stop);
 
 #define SIMPLEDIGI_ENGINE_VERSION "0.1.0"

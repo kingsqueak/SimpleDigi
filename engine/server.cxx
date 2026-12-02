@@ -13,18 +13,30 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <list>
 #include <map>
+#include <thread>
 
 namespace {
 
 struct Client {
 	int id = 0;
 	sock_t s = SOCK_NONE;
-	std::string in, out;
+	std::string in;
+	// Output, in three classes (docs/PROTOCOL.md, "A client that is slow"):
+	// 0 control (events, replies), 1 picture rows, 2 spectrum and scope.
+	// A lower class is always sent first, so a waterfall never stands
+	// between a client and a change of the transmit state.
+	std::string cur;        // the frame being written
+	size_t cur_at = 0;
+	std::deque<std::string> q[3];
+	size_t waiting[3] = { 0, 0, 0 };
 	bool open = false;      // WebSocket handshake done
 	bool dead = false;
-	bool closing = false;   // drop once out is sent
+	bool closing = false;   // drop once the output is sent, or after CLOSE_WAIT_MS
+	std::chrono::steady_clock::time_point close_by;
+	bool pending() const { return cur_at < cur.size() || !q[0].empty() || !q[1].empty() || !q[2].empty(); }
 	bool control = false;   // presented the token: may send every command. Otherwise a monitor.
 	int auth_fails = 0;
 	ws::Parser parser{true, 1u << 20};
@@ -68,8 +80,14 @@ const CommandInfo *find_command(const std::string &name)
 }
 
 const size_t MAX_CLIENTS = 32;
-const size_t SOFT_LIMIT = 1u << 20;   // more than this waiting: skip spectrum and scope frames
-const size_t HARD_LIMIT = 8u << 20;   // more than this waiting: the client is gone
+// What may wait for one client, per class, checked before every frame is
+// added. Control or picture rows over the limit: the client is told it is
+// too slow (close code 4001) and dropped; it reconnects and gets a new
+// snapshot. Spectrum and scope over the limit: the oldest frames go.
+size_t OUT_LIMIT[3] = { 4u << 20, 8u << 20, 1u << 20 };   // (a test makes them smaller: main.cxx)
+int TEST_STALL_MS = 0;                // test only: the network thread sleeps this long on {"cmd":"ping","id":"stall"}
+const int CLOSE_WAIT_MS = 2000;       // a closing client that does not take its last frames is dropped after this
+const size_t EVENTS_A_TURN = 2000;    // events handled before the loop looks at sockets and watchdogs again
 
 void put16(std::string &o, uint16_t v) { o += (char)(v & 0xFF); o += (char)(v >> 8); }
 void put32(std::string &o, uint32_t v) { for (int i = 0; i < 4; i++) o += (char)((v >> (i * 8)) & 0xFF); }
@@ -127,10 +145,10 @@ public:
 			FD_SET(wake_rd, &rd);
 			for (Client &c : clients) {
 				FD_SET(c.s, &rd);
-				if (!c.out.empty()) FD_SET(c.s, &wr);
+				if (c.pending()) FD_SET(c.s, &wr);
 				if (c.s > top) top = c.s;
 			}
-			timeval tv = { 0, 250000 };
+			timeval tv = { 0, more_events() ? 0 : 250000 };
 			int n = select((int)top + 1, &rd, &wr, 0, &tv);
 			if (n > 0) {
 				if (FD_ISSET(wake_rd, &rd)) { char b[256]; while (recv(wake_rd, b, sizeof b, 0) > 0) {} }
@@ -150,8 +168,12 @@ public:
 		// connection), then say goodbye, close the sources, let the host save settings
 		host.tx.lock("engine_exit");
 		for (Client &c : clients) {
-			if (c.open) ws::encode(c.out, ws::OP_CLOSE, "\x03\xe9", 2, false);   // 1001 going away
-			if (!c.out.empty()) net::send_all(c.s, c.out.data(), c.out.size(), 500);   // a client that is not reading does not hold up the exit
+			// 1001 going away. What matters goes: the frame in hand, then control.
+			// A client that is not reading does not hold up the exit.
+			std::string last(c.cur, c.cur_at);
+			for (const std::string &f : c.q[0]) last += f;
+			if (c.open) ws::encode(last, ws::OP_CLOSE, "\x03\xe9", 2, false);
+			if (!last.empty()) net::send_all(c.s, last.data(), last.size(), 500);
 			net::close(c.s);
 		}
 		tci.close();
@@ -173,8 +195,13 @@ private:
 	int next_id = 1;
 	bool quit = false;
 	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx
-	std::string history;                 // recent received text
-	unsigned long long text_count[3] = { 0, 0, 0 };   // characters sent so far per text channel: the stream offsets
+	std::string history;                 // recent received text (channel rx)
+	unsigned long long hist_start = 0;   // stream offset of its first character
+	unsigned long long text_next[3] = { 0, 0, 0 };   // per text channel: the offset the next character will have
+	EventQueue::Taken taken;             // events taken from the queue, handled EVENTS_A_TURN at a time
+	size_t taken_at = 0, bulk_at = 0;
+	bool resync_due = false;
+	unsigned long resync_lost = 0;
 
 	// ---- connections -----------------------------------------------------
 	void accept_client()
@@ -185,6 +212,9 @@ private:
 			if (clients.size() >= MAX_CLIENTS) { net::close(s); continue; }   // select() has a limit; so do we
 			net::set_nonblocking(s, true);
 			net::set_nodelay(s);
+			// A fixed send buffer: what waits for a client waits here, where
+			// the limits and the priorities are, not out of sight in the kernel.
+			net::set_sndbuf(s, 262144);
 			clients.emplace_back();
 			clients.back().id = next_id++;
 			clients.back().s = s;
@@ -210,9 +240,9 @@ private:
 			}
 			const std::string head = c.in.substr(0, end + 2);
 			c.in.erase(0, end + 4);
-			auto refuse = [&c](const char *status, const char *why) {
-				c.out += std::string("HTTP/1.1 ") + status + "\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n" + why + "\n";
-				c.closing = true;
+			auto refuse = [&c, this](const char *status, const char *why) {
+				raw(c, std::string("HTTP/1.1 ") + status + "\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n" + why + "\n");
+				start_close(c);
 			};
 			std::string resp = ws::server_handshake(head);
 			if (resp.empty()) { refuse("400 Bad Request", "simpledigi-engine speaks WebSocket only. See docs/PROTOCOL.md."); return; }
@@ -235,7 +265,7 @@ private:
 				if (scheme != "bearer " || !auth::same(bearer.substr(7), opt.token)) { refuse("401 Unauthorized", "Wrong token."); return; }
 				c.control = true;
 			}
-			c.out += resp;
+			raw(c, resp);
 			c.open = true;
 			greet(c);
 		}
@@ -245,25 +275,86 @@ private:
 		while (!c.closing && (r = c.parser.next(c.in, op, payload)) != 0) {
 			if (r < 0) { c.dead = true; return; }
 			if (op == ws::OP_TEXT) on_command(c, payload);
-			else if (op == ws::OP_PING) ws::encode(c.out, ws::OP_PONG, payload.data(), payload.size(), false);
-			else if (op == ws::OP_CLOSE) { ws::encode(c.out, ws::OP_CLOSE, payload.data(), payload.size() < 2 ? 0 : 2, false); c.closing = true; }
-			else if (op == ws::OP_BINARY) {   // clients never send binary
-				ws::encode(c.out, ws::OP_CLOSE, "\x03\xeb", 2, false);   // 1003 unsupported data
-				c.closing = true;
-			}
+			else if (op == ws::OP_PING) { std::string f; ws::encode(f, ws::OP_PONG, payload.data(), payload.size(), false); enqueue(c, 0, std::move(f)); }
+			else if (op == ws::OP_CLOSE) close_with(c, payload.size() < 2 ? std::string() : payload.substr(0, 2));
+			else if (op == ws::OP_BINARY) close_with(c, "\x03\xeb");   // clients never send binary: 1003 unsupported data
 		}
+	}
+
+	// ---- output ------------------------------------------------------------
+	// Bytes that are not a frame of one of the classes (the handshake's
+	// answer, a CLOSE): straight to the control queue, no limit applied.
+	void raw(Client &c, std::string bytes)
+	{
+		c.waiting[0] += bytes.size();
+		c.q[0].push_back(std::move(bytes));
+	}
+	void start_close(Client &c)
+	{
+		if (c.closing) return;
+		c.closing = true;
+		c.close_by = std::chrono::steady_clock::now() + std::chrono::milliseconds(CLOSE_WAIT_MS);
+	}
+	// Sends CLOSE with this status (two bytes, or none) and a reason, then drops the client.
+	void close_with(Client &c, const std::string &status, const char *reason = "")
+	{
+		if (c.closing) return;
+		std::string body = status, f;
+		if (!status.empty()) body += reason;
+		ws::encode(f, ws::OP_CLOSE, body.data(), body.size(), false);
+		raw(c, std::move(f));
+		start_close(c);
+	}
+	// A client that does not read as fast as the engine has to say things
+	// is not kept at the cost of the others, and not left with a hole it
+	// cannot see either: everything waiting for it is dropped, it gets
+	// CLOSE 4001, and when it connects again it starts from a new snapshot.
+	void too_slow(Client &c, int cls)
+	{
+		fprintf(stderr, "simpledigi-engine: client %d does not read fast enough (%s waiting): closed with 4001\n",
+			c.id, cls == 0 ? "events" : "picture rows");
+		for (int k = 0; k < 3; k++) { c.q[k].clear(); c.waiting[k] = 0; }
+		close_with(c, "\x0f\xa1", "too slow");
+	}
+	void enqueue(Client &c, int cls, std::string &&frame)
+	{
+		if (c.dead || c.closing) return;
+		if (cls == 2) {
+			if (frame.size() > OUT_LIMIT[2]) return;
+			while (c.waiting[2] + frame.size() > OUT_LIMIT[2] && !c.q[2].empty()) {   // the oldest go; the frame numbers show it
+				c.waiting[2] -= c.q[2].front().size();
+				c.q[2].pop_front();
+			}
+		} else if (c.waiting[cls] + frame.size() > OUT_LIMIT[cls]) {
+			too_slow(c, cls);
+			return;
+		}
+		c.waiting[cls] += frame.size();
+		c.q[cls].push_back(std::move(frame));
 	}
 
 	void flush(Client &c)
 	{
-		while (!c.dead && !c.out.empty()) {
-			int r = net::send_some(c.s, c.out.data(), (int)(c.out.size() > 262144 ? 262144 : c.out.size()));
+		while (!c.dead) {
+			if (c.cur_at >= c.cur.size()) {
+				c.cur.clear();
+				c.cur_at = 0;
+				for (int k = 0; k < 3; k++) {
+					if (c.q[k].empty()) continue;
+					c.cur = std::move(c.q[k].front());
+					c.q[k].pop_front();
+					c.waiting[k] -= c.cur.size();
+					break;
+				}
+				if (c.cur.empty()) break;
+			}
+			size_t left = c.cur.size() - c.cur_at;
+			int r = net::send_some(c.s, c.cur.data() + c.cur_at, (int)(left > 262144 ? 262144 : left));
 			if (r == -2) break;
 			if (r < 0) { c.dead = true; break; }
-			c.out.erase(0, (size_t)r);
+			c.cur_at += (size_t)r;
 		}
-		if (c.out.size() > HARD_LIMIT) c.dead = true;
-		if (c.closing && c.out.empty()) c.dead = true;
+		if (c.closing && (!c.pending() || std::chrono::steady_clock::now() > c.close_by)) c.dead = true;
 	}
 
 	// The PTT watchdog's rule for a holder that is still connected as far as
@@ -284,7 +375,9 @@ private:
 				c.dead = true;   // reap() unkeys, empties the queue and locks
 			} else if (now - c.pinged > std::chrono::seconds(HOLDER_PING_S)) {
 				c.pinged = now;
-				ws::encode(c.out, ws::OP_PING, "tx", 2, false);
+				std::string f;
+				ws::encode(f, ws::OP_PING, "tx", 2, false);
+				enqueue(c, 0, std::move(f));
 			}
 		}
 	}
@@ -316,14 +409,15 @@ private:
 	void send_json(Client &c, const Json &j)
 	{
 		if (!c.open || c.closing) return;
-		std::string s = j.dump();
-		ws::encode(c.out, ws::OP_TEXT, s.data(), s.size(), false);
+		std::string s = j.dump(), f;
+		ws::encode(f, ws::OP_TEXT, s.data(), s.size(), false);
+		enqueue(c, 0, std::move(f));
 	}
 	void broadcast(const Json &j)
 	{
 		std::string s = j.dump(), frame;
 		ws::encode(frame, ws::OP_TEXT, s.data(), s.size(), false);
-		for (Client &c : clients) if (c.open && !c.closing) c.out += frame;
+		for (Client &c : clients) if (c.open && !c.closing) enqueue(c, 0, std::string(frame));
 		if (opt.verbose) fprintf(stderr, "event %s\n", s.c_str());
 	}
 
@@ -350,6 +444,10 @@ private:
 		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
+		send_state(c);
+	}
+	void send_state(Client &c)
+	{
 		Json st = Json::object();
 		st["event"] = "state";
 		const Json snap = snapshot();
@@ -358,14 +456,49 @@ private:
 	}
 
 	// ---- events from the host ----------------------------------------------
+	bool more_events() const { return taken_at < taken.events.size() || bulk_at < taken.bulk.size(); }
+
+	// At most EVENTS_A_TURN events, then back to the loop: a long queue does
+	// not keep the engine from its sockets and its watchdogs.
 	void drain_events()
 	{
-		std::vector<Event> evs;
-		events.take(evs);
+		if (!more_events()) {
+			events.take(taken);
+			taken_at = bulk_at = 0;
+			if (taken.lost) { resync_due = true; resync_lost += taken.lost; }
+			// spectrum and scope left out upstream count as frames each client missed
+			for (unsigned long k = 0; k < taken.dropped_spectrum; k++)
+				for (Client &c : clients) if (c.open && c.spectrum && c.rows++ % c.every == 0) c.seq_spectrum++;
+			for (Client &c : clients) if (c.open && c.scope) c.seq_scope += (uint32_t)taken.dropped_scope;
+		}
+		size_t done = 0;
+		for (; taken_at < taken.events.size() && done < EVENTS_A_TURN; taken_at++, done++) handle(taken.events[taken_at]);
+		for (; bulk_at < taken.bulk.size() && done < EVENTS_A_TURN; bulk_at++, done++) {
+			const Event &e = taken.bulk[bulk_at];
+			if (e.type == Event::SPECTRUM) send_spectrum(e); else send_scope(e);
+		}
+		if (!more_events() && resync_due) {
+			// The queue from the modem thread overflowed and decoded data was
+			// left out (events.h). Nobody is left to guess: every client is
+			// told, and gets the state as it is now.
+			Json j = Json::object();
+			j["event"] = "resync";
+			j["reason"] = "overflow";
+			j["lost"] = (double)resync_lost;
+			broadcast(j);
+			for (Client &c : clients) if (c.open && !c.closing) send_state(c);
+			fprintf(stderr, "simpledigi-engine: the event queue overflowed, %lu events left out: clients told to resynchronise\n", resync_lost);
+			resync_due = false;
+			resync_lost = 0;
+		}
+	}
+
+	void handle(Event &e)
+	{
 		static const char *const CHANNEL[] = { "rx", "echo", "secondary" };
 		static const char *const STYLE[] = { "recv", "xmit", "ctrl", "skip", "altr" };
 		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
-		for (Event &e : evs) {
+		{
 			Json j = Json::object();
 			// every event from a decoder says which one, and when on the audio time line
 			auto from_decoder = [&](const char *name) {
@@ -378,19 +511,24 @@ private:
 				int ch = e.a < 0 || e.a > 2 ? 0 : e.a;
 				from_decoder("rx.text");
 				j["channel"] = CHANNEL[ch];
-				j["offset"] = (double)text_count[ch];   // position of the first character in this stream
+				unsigned long long chars = 0;
+				for (unsigned char b : e.s) if ((b & 0xC0) != 0x80) chars++;   // characters, not bytes
+				j["offset"] = (double)e.n;   // position of the first character in this stream, counted by the host
 				j["audioHz"] = e.x;
 				j["text"] = e.s;
 				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
-				for (unsigned char b : e.s) if ((b & 0xC0) != 0x80) text_count[ch]++;   // characters, not bytes
 				if (e.a == 0) {
+					// text was left out before this (the queue overflowed): what is kept starts again here
+					if (e.n != text_next[0]) { history.clear(); hist_start = e.n; }
 					history += e.s;
 					if (history.size() > 64000) {
 						size_t cut = history.size() - 64000;
 						while (cut < history.size() && ((unsigned char)history[cut] & 0xC0) == 0x80) cut++;   // not inside a character
+						for (size_t i = 0; i < cut; i++) if (((unsigned char)history[i] & 0xC0) != 0x80) hist_start++;
 						history.erase(0, cut);
 					}
 				}
+				text_next[ch] = e.n + chars;
 				broadcast(j);
 				break;
 			}
@@ -451,7 +589,6 @@ private:
 				for (Client &c : clients) {
 					if (!c.open || c.closing || !c.images) continue;
 					uint32_t seq = c.seq_image++;
-					if (c.out.size() > SOFT_LIMIT) continue;
 					std::string f;
 					binary_header(f, 3, 28, seq, e.time_ms);
 					put32(f, (uint32_t)e.a);                       // imageId
@@ -460,7 +597,9 @@ private:
 					f += (char)(e.flag ? 2 : 1);                   // format: 1 rgb8, 2 gray8
 					f += (char)0; f += (char)0; f += (char)0;
 					f.append((const char *)e.bytes.data(), e.bytes.size());
-					ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);
+					std::string w;
+					ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
+					enqueue(c, 1, std::move(w));   // never left out: a picture with holes is not the picture
 				}
 				break;
 			case Event::STATE:
@@ -473,11 +612,8 @@ private:
 			case Event::REPLY:
 				for (Client &c : clients) if (c.id == e.a) send_json(c, e.json);
 				break;
-			case Event::SPECTRUM:
-				send_spectrum(e);
-				break;
+			case Event::SPECTRUM:   // these two come through the bulk queue
 			case Event::SCOPE:
-				send_scope(e);
 				break;
 			case Event::QUIT:
 				quit = true;
@@ -492,7 +628,6 @@ private:
 			if (!c.open || c.closing || !c.spectrum) continue;
 			if (c.rows++ % c.every != 0) continue;
 			uint32_t seq = c.seq_spectrum++;
-			if (c.out.size() > SOFT_LIMIT) continue;    // a slow client misses rows; seq shows the gap
 			int lo = c.lo, hi = c.hi;
 			if (hi > (int)e.bytes.size()) hi = (int)e.bytes.size();
 			if (lo >= hi) continue;
@@ -506,7 +641,9 @@ private:
 			putf32(f, 0.0f);             // refDb
 			putf32(f, 0.5f);             // dbPerStep
 			f.append((const char *)e.bytes.data() + lo, (size_t)(hi - lo));
-			ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);
+			std::string w;
+			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
+			enqueue(c, 2, std::move(w));   // a slow client misses rows; seq shows the gap
 		}
 	}
 
@@ -522,11 +659,11 @@ private:
 		for (Client &c : clients) {
 			if (!c.open || c.closing || !c.scope) continue;
 			uint32_t seq = c.seq_scope++;
-			if (c.out.size() > SOFT_LIMIT) continue;
-			std::string f;
+			std::string f, w;
 			binary_header(f, 2, 24, seq, t);
 			f += body;
-			ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);
+			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
+			enqueue(c, 2, std::move(w));
 		}
 	}
 
@@ -645,6 +782,7 @@ private:
 		}
 
 		if (cmd == "ping") {
+			if (TEST_STALL_MS && id.is_str() && id.str() == "stall") std::this_thread::sleep_for(std::chrono::milliseconds(TEST_STALL_MS));
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "auth") {
 			if (j["token"].is_str() && auth::same(j["token"].str(), opt.token)) {
@@ -655,8 +793,7 @@ private:
 			} else {
 				send_json(c, reply_fail(cmd, id, j["token"].is_str() ? "not_authorized" : "bad_request", "wrong token"));
 				if (++c.auth_fails >= 3) {   // no guessing over one connection
-					ws::encode(c.out, ws::OP_CLOSE, "\x03\xf0", 2, false);   // 1008 policy violation
-					c.closing = true;
+					close_with(c, "\x03\xf0");   // 1008 policy violation
 				}
 			}
 		} else if (cmd == "state.get") {
@@ -675,7 +812,7 @@ private:
 			std::string part = history.substr(at);
 			unsigned long long chars = 0;
 			for (unsigned char b : part) if ((b & 0xC0) != 0x80) chars++;
-			r["offset"] = (double)(text_count[0] - chars);   // stream offset of the first character returned
+			r["offset"] = (double)(text_next[0] - chars);   // stream offset of the first character returned
 			r["text"] = part;
 			send_json(c, r);
 		} else if (cmd == "rx.clear") {
@@ -869,6 +1006,12 @@ private:
 };
 
 } // namespace
+
+void server_test_limits(size_t control, size_t rows, size_t bulk, int stall_ms)
+{
+	OUT_LIMIT[0] = control; OUT_LIMIT[1] = rows; OUT_LIMIT[2] = bulk;
+	TEST_STALL_MS = stall_ms;
+}
 
 int run_server(Host &host, EventQueue &events, const ServerOptions &opt, std::atomic<bool> &stop)
 {

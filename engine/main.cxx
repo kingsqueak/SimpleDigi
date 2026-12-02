@@ -100,6 +100,24 @@ int main(int argc, char **argv)
 	}
 
 	EventQueue events;
+	// Test only (engine/tests/e2e.py): SIMPLEDIGI_TEST_LIMITS="queue=N" makes
+	// the event queue hold N events, "control=B", "rows=B", "bulk=B" set what
+	// may wait for one client in bytes, "stall=MS" makes the network thread
+	// sleep on a ping with the id "stall". Several with commas.
+	if (const char *lim = getenv("SIMPLEDIGI_TEST_LIMITS")) {
+		size_t out[3] = { 4u << 20, 8u << 20, 1u << 20 };
+		auto value = [lim](const char *key, size_t &v) {
+			const char *p = strstr(lim, key);
+			if (p) v = (size_t)strtoul(p + strlen(key), 0, 10);
+		};
+		size_t q = 0;
+		value("queue=", q);
+		if (q) events.set_limits(q, 32u << 20, 256);
+		value("control=", out[0]); value("rows=", out[1]); value("bulk=", out[2]);
+		size_t stall = 0;
+		value("stall=", stall);
+		server_test_limits(out[0], out[1], out[2], (int)stall);
+	}
 	Host host(events, config, verbose);
 	if (!host.start(err)) {
 		fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());

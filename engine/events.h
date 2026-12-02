@@ -26,7 +26,8 @@ struct Event {
 		IMAGE_ROW,       // a = image id, b = row, flag = grey; bytes = one byte a pixel if grey, else RGB, 3 bytes a pixel
 		IMAGE_END,       // a = image id, b = rows received, x = height
 		// from the host
-		SPECTRUM,        // bytes = one byte per Hz from 0, 0.5 dB steps below 0 dBFS; rf = the dial frequency then (0: not known), a = +1 usb, -1 lsb
+		SPECTRUM,        // bytes = one byte per Hz from 0, 0.5 dB steps below 0 dBFS; rf = the dial frequency then (0: not known), a = +1 usb, -1 lsb;
+		                 // b = stream: 0 the decoder's audio, 1 the window of an IQ source (bytes from -4500 Hz; rf = the window's centre)
 		STATE,           // s = event name (mode, rx, audio, audio.level, rig, tx, settings), json = fields
 		REPLY,           // a = client id, json = the whole reply
 		QUIT             // the engine was asked to stop
@@ -155,7 +156,7 @@ public:
 		std::vector<Event> bulk;        // spectrum and scope, in order
 		unsigned long lost = 0;         // reliable events left out since the last take
 		unsigned long lost_replies = 0; // replies among them (only when replies alone filled the queue)
-		unsigned long dropped_spectrum = 0, dropped_scope = 0;
+		unsigned long dropped_spectrum = 0, dropped_scope = 0, dropped_wideband = 0;
 	};
 
 	// Called (from the pushing thread) after events were added.
@@ -195,7 +196,8 @@ public:
 		out.events.swap(q);
 		out.bulk.swap(bulk);
 		out.lost = lost; out.lost_replies = lost_replies; out.dropped_spectrum = dropped_spectrum; out.dropped_scope = dropped_scope;
-		lost = lost_replies = dropped_spectrum = dropped_scope = 0;
+		out.dropped_wideband = dropped_wideband;
+		lost = lost_replies = dropped_spectrum = dropped_scope = dropped_wideband = 0;
 		bytes = 0;
 	}
 private:
@@ -204,9 +206,9 @@ private:
 	void add(Event &&e)
 	{
 		if (is_bulk(e)) {
-			if (max_bulk == 0) { (e.type == Event::SPECTRUM ? dropped_spectrum : dropped_scope)++; return; }
+			if (max_bulk == 0) { dropped(e); return; }
 			if (bulk.size() >= max_bulk) {   // the oldest goes: a waterfall wants the newest row
-				(bulk.front().type == Event::SPECTRUM ? dropped_spectrum : dropped_scope)++;
+				dropped(bulk.front());
 				bulk.erase(bulk.begin());
 			}
 			bulk.push_back(std::move(e));
@@ -260,7 +262,8 @@ private:
 	std::vector<Event> q, bulk;
 	size_t bytes = 0;
 	size_t max_events = 20000, max_bytes = 32u << 20, max_bulk = 256;
-	unsigned long lost = 0, lost_replies = 0, dropped_spectrum = 0, dropped_scope = 0;
+	unsigned long lost = 0, lost_replies = 0, dropped_spectrum = 0, dropped_scope = 0, dropped_wideband = 0;
+	void dropped(const Event &e) { (e.type != Event::SPECTRUM ? dropped_scope : e.b == 1 ? dropped_wideband : dropped_spectrum)++; }
 	std::function<void()> wake;
 };
 

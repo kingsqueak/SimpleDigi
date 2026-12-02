@@ -44,8 +44,21 @@ public:
 	unsigned audio_begin();
 	void push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room, double t0_ms);
 	void push_end(unsigned source);   // a finite source ended: flush the decoder, report "ended"
+	// An IQ source: n complex samples (I, Q interleaved) at iq::RATE (16 kHz),
+	// around the window's centre. The decoder hears its channel of it.
+	void push_iq(unsigned source, const float *iq, size_t n, double t0_ms);
 	// Tell everyone what the audio source is doing (event "audio").
 	void audio_status(const char *source, const char *state, const std::string &detail, int rate);
+	// What kind of source it is (iq: a TCI IQ window), its centre on the air
+	// (0: not known) and the I/Q swap in use: reported in the "audio" event
+	// and state. Any thread. audio_center also tells the decoder.
+	void audio_kind(bool iq);
+	void audio_center(double hz);
+	void audio_swap(bool on);
+	// The I/Q swap remembered for a TCI server ("host:port/device"), and
+	// remembering it (kept in the settings file, engine.iqSwapServers). Any thread.
+	bool iq_swap_for(const std::string &server);
+	void remember_swap(const std::string &server, bool on);
 
 	// A recording as the audio source. Call from one thread only (the network thread).
 	bool open_wav(const std::string &path, bool fast, bool loop, std::string &err);
@@ -55,6 +68,7 @@ public:
 	TxControl tx;
 
 	std::atomic<bool> spectrum_wanted{false};
+	std::atomic<bool> wideband_wanted{false};   // stream 1: the IQ window's spectrum
 	std::atomic<bool> scope_wanted{false};
 
 	// ---- modem thread only (call these inside post()) ------------------
@@ -62,7 +76,16 @@ public:
 	bool set_mode(const std::string &name, Err &err);
 	bool set_rx(const Json &fields, Err &err);
 	bool set_gain(double db, Err &err);
-	void set_rig(unsigned long long rf_hz, bool usb);
+	// The radio as it reports itself (TCI thread, through post).
+	struct RigInfo {
+		unsigned long long vfo_hz = 0;   // 0: not known (no radio)
+		bool usb = true;
+		int filter_lo = 0, filter_hi = 0;   // its filter, audio Hz; 0, 0 not known
+		int if_lo = 0, if_hi = 0;           // how far the VFO may be from the DDC centre; 0, 0 not known
+	};
+	void set_rig(const RigInfo &ri);
+	// The source is (iq) or is not a TCI IQ window. Network thread, through post.
+	void set_source_kind(bool iq);
 	bool set_setting(const std::string &key, const Json &value, Err &err);
 	bool save_settings(std::string &err);
 	// Transmit (docs/INTERFACE.md section 4). tx_id is the number the network
@@ -70,6 +93,11 @@ public:
 	// TxControl::begin carries out only that one, if nothing cancelled it.
 	bool tx_start(unsigned tx_id, Err &err);
 	bool tx_tune(unsigned tx_id, Err &err);
+	// tx.start or tx.tune as the network thread hands it over: carried out
+	// now, or, with an IQ source, once the radio has confirmed the VFO that
+	// puts the transmission on the decoder's RF frequency (rf_hz > 0: on that
+	// frequency instead). done is called once, on the modem thread, with the outcome.
+	void tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<void(bool, const Err &)> done);
 	bool set_tx_level(double db, Err &err);
 	Json mode_json();
 	Json rx_json();
@@ -85,7 +113,11 @@ public:
 	void test_messages();
 
 private:
-	struct Chunk { unsigned source; int rate; bool end; double t0; std::vector<float> s; };
+	struct Chunk {
+		unsigned source; int rate; bool end; double t0; std::vector<float> s;
+		bool iq = false;   // s is I, Q interleaved
+		size_t frames() const { return iq ? s.size() / 2 : s.size(); }
+	};
 
 	void run();
 	void process(Chunk &c);
@@ -98,6 +130,9 @@ private:
 	void service_tasks();               // run waiting commands (from inside a transmission)
 	void tx_step();                     // one turn of the transmit loop
 	void tx_finish(const char *why);    // back to receive
+	void tx_poll();                     // a start waiting for the radio's VFO: begin it, or give up
+	bool tx_place(unsigned tx_id, double rf_hz, Err &err);   // work out the VFO and the tone; ask for the VFO
+	void iq_block(Chunk &c);            // the window's spectrum, and the decoder's channel as 8 kHz audio
 
 	EventQueue &events;
 	EngineSettings at_start;
@@ -119,6 +154,10 @@ private:
 	std::mutex status_m;
 	std::string st_source = "none", st_state = "closed", st_detail;
 	int st_rate = 0;
+	bool st_iq = false, st_swap = false;
+	double st_center = 0;
+	std::mutex swap_m;
+	std::string swap_list;   // engine.iqSwapServers: the servers whose I/Q is swapped, separated by ';'
 	std::atomic<double> gain_db{0.0};
 
 	std::thread wav_thread;

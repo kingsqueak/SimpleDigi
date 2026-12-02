@@ -37,6 +37,10 @@ add_test(NAME engine_tx_watchdog COMMAND ${e2e} watchdog)
 # The transmit-safety findings of the design review (2026-12-01): delayed starts, rig commands, a stalled radio.
 add_test(NAME engine_tx_safety COMMAND ${e2e} safety)
 set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TIMEOUT 300)
+# Wideband IQ over TCI (S3c): the window, its spectrum, the centre, iq.swap,
+# decoding by RF frequency, and transmitting on the frequency received on.
+add_test(NAME engine_iq COMMAND ${e2e} iq)
+set_tests_properties(engine_iq PROPERTIES TIMEOUT 300)
 # Every mode transmits through the fake radio and is decoded from what the
 # radio received. Four parts, so that ctest -j can run them side by side.
 foreach(k 1 2 3 4)

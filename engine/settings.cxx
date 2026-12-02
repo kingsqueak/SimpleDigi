@@ -161,10 +161,13 @@ const std::vector<EngEntry> &engine_table()
 		{ "tciHost", "TCI server host", K_STRING, &e.tciHost, &d.tciHost },
 		{ "tciPort", "TCI server port", K_INT, &e.tciPort, &d.tciPort },
 		{ "tciReceiver", "TCI receiver number", K_INT, &e.tciReceiver, &d.tciReceiver },
+		{ "tciKind", "What to take from the TCI server: audio (the receiver's audio) or iq (a 9 kHz IQ window around its DDC centre)", K_STRING, &e.tciKind, &d.tciKind },
+		{ "iqSwapServers", "TCI servers whose I/Q is swapped, host:port/device separated by ';'. Set with the I/Q swap switch while connected", K_STRING, &e.iqSwapServers, &d.iqSwapServers },
 		{ "wavPath", "Recording to play when audioSource is wav", K_STRING, &e.wavPath, &d.wavPath },
 		{ "txMaxSeconds", "Longest transmission, seconds: the engine unkeys after it (1 to 1800; read when a transmission starts)", K_INT, &e.txMaxSeconds, &d.txMaxSeconds },
 		{ "txTuneMaxSeconds", "Longest tune carrier, seconds (1 to 120; read when a tune starts)", K_INT, &e.txTuneMaxSeconds, &d.txTuneMaxSeconds },
 		{ "txLevelDb", "Level of transmit audio, dB (-60 to 0); set it with tx.set", K_DOUBLE, &e.txLevelDb, &d.txLevelDb },
+		{ "txAudioHz", "IQ source: the audio frequency the transmitted tone is placed at, Hz (200 to 3500); the VFO is moved so the signal goes out on the frequency received on", K_INT, &e.txAudioHz, &d.txAudioHz },
 	};
 	return t;
 }

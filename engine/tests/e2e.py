@@ -10,6 +10,11 @@ wav       corpus recordings through the engine's WAV source; the text the
 tci       a corpus recording played by the fake TCI server in real time; the
           text the command-line client prints must match modem_decode's
 
+iq        wideband IQ input over TCI: the 9 kHz window and its spectrum,
+          moving its centre, the I/Q swap remembered per server, decoding a
+          signal clicked by its RF frequency, and transmitting on the
+          frequency received on (measured, within 1 Hz), also from a swapped
+          stream
 tx        the transmit lock and the holder rule, every tx.* command, rig.set,
           tune, the time limits, and one transmission received back over TCI
 watchdog  PTT drops when the client that holds transmit is killed mid-send
@@ -17,7 +22,9 @@ watchdog  PTT drops when the client that holds transmit is killed mid-send
           the engine is stopped or crashes, and when the modem thread hangs
 safety    a start that waits behind a busy modem thread never keys a later
           radio session; the radio is never retuned while keyed; a radio that
-          has stopped reading its socket is unkeyed by resetting the connection
+          has stopped reading its socket is unkeyed by resetting the connection;
+          with an IQ source, a start whose VFO the radio does not confirm
+          never keys, and the VFO is never moved while keyed
 txmodes   every mode transmits a text through the fake TCI server; the audio
           the server received is decoded by a second engine and must hold
           the text (--shard K/N runs every Nth mode)
@@ -835,12 +842,21 @@ def make_client(sd, url, monitor=False):
     # utf-8: Windows' default console encoding cannot take everything a decoder prints
     c = sd.Client(url, token=None if monitor else tok(url), out=open(os.devnull, "w", encoding="utf-8", errors="replace"), err=open(os.devnull, "w", encoding="utf-8", errors="replace"))
     c.events = []
+    c.frames = []           # spectrum rows of stream 1 (the IQ window), kept only when keep_wideband is set
+    c.keep_wideband = False
+    c.frame_count = 0       # how many have arrived (c.frames keeps the latest 50)
     plain = c.handle
 
     def handle(kind, payload):
         j = plain(kind, payload)
         if j is not None:
             c.events.append(j)
+        elif kind == "binary" and c.keep_wideband:
+            b = sd.parse_binary(payload)
+            if b and b["type"] == 1 and b["stream"] == 1:
+                c.frames.append(b)
+                c.frame_count += 1
+                del c.frames[:-50]
         return j
     c.handle = handle
     c.pump(0.3)
@@ -1126,6 +1142,114 @@ def test_safety():
         fake.reading = True
         check(0.8 < dt < 2.5 and fake.ptt_log[-1][2] == "client gone" and ev["reason"] == "radio",
               "the radio stopped reading while keyed: the engine gives up after a second of nothing being taken and resets the connection (%.1f s), reason radio" % dt)
+    finally:
+        eng.stop()
+        fake.stop()
+
+    # ---- D. an IQ source: the VFO is moved before the key, and only a confirmed VFO is keyed
+    fake = start_fake()
+    centre = fake.dds
+    fake.add_tone(centre + 1000, 0.05)
+    eng = Engine("safety-iq", keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        n = len(c.events)
+        c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=fake.port)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre and j.get("state") == "running", 15, "the IQ source", n)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", rfHz=centre + 1000, afc=False)
+        c.must("tx.unlock")
+
+        def start_tune(cid):
+            n = len(c.events)
+            c.ws.send_json({"cmd": "tx.tune", "on": True, "id": cid})
+            ev = wait_for(c, is_tx("starting"), 2, "state starting", n)
+            return n, ev
+
+        def ended(ev):
+            # the end of this start (the tx event of an earlier change may still be on its way)
+            return lambda j: is_tx("rx")(j) and j.get("txId") == ev.get("txId")
+
+        def reply(cid, n, timeout=10):
+            return wait_for(c, lambda j: j.get("id") == cid and "reply" in j, timeout, "the reply to the start", n)
+
+        # 1. a radio that does not take the VFO: the start runs out and never keys
+        fake.ignore_vfo = True
+        mark, k = len(fake.commands), fake.key_cmds
+        n, ev = start_tune(9301)
+        t0 = time.monotonic()
+        check(ev.get("vfoHz") == centre + 1000 - 1500 or wait_for(c, lambda j: is_tx("starting")(j) and j.get("vfoHz"), 2, "the VFO in the tx event", n)["vfoHz"] == centre + 1000 - 1500,
+              "tx.tune with an IQ source: starting, with the VFO it needs (the carrier at engine.txAudioHz)")
+        ev2 = wait_for(c, ended(ev), 8, "the start to run out", n)
+        dt = time.monotonic() - t0
+        r = reply(9301, n)
+        time.sleep(0.5)
+        cmds = fake.commands[mark:]
+        check(ev2["reason"] == "vfo" and 4.5 < dt < 6.0 and r["ok"] is False and fake.key_cmds == k and "trx" not in cmds and cmds.count("vfo") == 1,
+              "a VFO the radio never confirms: the start is cancelled after 5 s, reason vfo (%.1f s); the VFO was asked for once and nothing was keyed" % dt)
+        check(fake.dds == centre, "the DDC centre was not touched")
+
+        # 2. the link breaks while the start waits for the VFO
+        n, ev = start_tune(9302)
+        wait_for(c, lambda j: is_tx("starting")(j) and j.get("vfoHz"), 2, "the VFO asked for", n)
+        time.sleep(0.3)
+        fake.conn.shutdown(socket.SHUT_RDWR)
+        ev2 = wait_for(c, ended(ev), 2, "the cancel", n)
+        check(ev2["reason"] == "radio" and reply(9302, n)["ok"] is False, "the link breaks while the start waits for its VFO: cancelled at once, reason radio")
+        fake.ignore_vfo = False
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", n)
+        time.sleep(1.0)
+        check(fake.key_cmds == k and not fake.tx_on, "the radio that came back was not keyed by that start")
+
+        # 3. tx.abort while it waits
+        fake.ignore_vfo = True
+        n, ev = start_tune(9303)
+        wait_for(c, lambda j: is_tx("starting")(j) and j.get("vfoHz"), 2, "the VFO asked for", n)
+        check(err_of(c, "rig.set", centerRfHz=centre + 500) == "busy" and err_of(c, "rx.set", rfHz=centre) == "busy",
+              "while a start waits for its VFO: rig.set centerRfHz and rx.set rfHz answer busy")
+        c.must("tx.abort")
+        ev2 = wait_for(c, ended(ev), 2, "the cancel", n)
+        check(ev2["reason"] == "aborted" and reply(9303, n)["ok"] is False, "tx.abort while it waits for the VFO: cancelled, reason aborted")
+        fake.ignore_vfo = False
+        time.sleep(0.5)
+        check(fake.key_cmds == k, "nothing keyed")
+
+        # 4. a tone outside the radio's filter is refused before anything is sent
+        mark = len(fake.commands)
+        fake.set_filter(100, 1400)
+        time.sleep(0.5)
+        n, ev = start_tune(9304)
+        ev2 = wait_for(c, ended(ev), 3, "the refusal", n)
+        r = reply(9304, n)
+        check(ev2["reason"] == "tx_filter" and r["ok"] is False and r["error"] == "out_of_range" and "vfo" not in fake.commands[mark:],
+              "the tone at 1500 Hz with the radio's filter at 100 to 1400 Hz: refused (out_of_range, reason tx_filter), no VFO sent: %s" % r.get("message"))
+        fake.set_filter(100, 3000)
+        time.sleep(0.5)
+
+        # 4b. a tone the modem cannot make (above its 3000 Hz limit): placed for the tone it does make
+        c.must("settings.set", key="engine.txAudioHz", value=3400)
+        keys0 = len(fake.key_vfo)
+        n, ev = start_tune(9306)
+        wait_ptt(fake, True, 6, "PTT on")
+        on = wait_for(c, lambda j: is_tx("tune")(j) and j.get("txId") == ev.get("txId"), 3, "the tune", n)
+        c.must("tx.tune", on=False)
+        wait_ptt(fake, False, 3, "PTT off")
+        vfo = fake.key_vfo[keys0][1]
+        check(2950 < centre + 1000 - vfo < 3000 and abs(on["rfHz"] - (centre + 1000)) <= 1,
+              "engine.txAudioHz 3400, past the modem's range: the VFO is placed for the tone it clamps to (%.1f Hz), still on the station's frequency (%.2f Hz)" % (centre + 1000 - vfo, on["rfHz"]))
+        c.must("settings.set", key="engine.txAudioHz", value=1500)
+
+        # 5. and with a radio that takes the VFO: moved first, keyed after its report, never moved while keyed
+        mark, keys0 = len(fake.commands), len(fake.key_vfo)
+        n, ev = start_tune(9305)
+        wait_ptt(fake, True, 6, "PTT on")
+        check(err_of(c, "rig.set", centerRfHz=centre + 500) == "busy", "keyed: rig.set centerRfHz answers busy")
+        time.sleep(0.5)
+        c.must("tx.tune", on=False)
+        wait_ptt(fake, False, 3, "PTT off")
+        cmds = fake.commands[mark:]
+        check(fake.key_vfo[keys0][1] == centre + 1000 - 1500 and cmds.index("vfo") < cmds.index("trx") and not ptt_between(cmds, ("vfo", "dds", "modulation")),
+              "the radio was keyed at the VFO it confirmed (%d), the VFO command before the key, no rig command while keyed" % fake.key_vfo[keys0][1])
     finally:
         eng.stop()
         fake.stop()
@@ -2076,6 +2200,280 @@ def test_v2():
         fake.stop()
 
 
+# ---------------------------------------------------------------------------
+# Wideband IQ input (docs/INTERFACE.md section 3b). All against the fake TCI
+# server, whose IQ holds signals placed by RF frequency around its DDC centre.
+
+def tone_hz(rec, f0, rate=48000, square=False, skip=0.3):
+    """The frequency of the strongest signal near f0 in a recording, to a
+    small fraction of a hertz: the phase of the recording mixed down by f0,
+    averaged over 10 ms blocks, turns at the difference. square: a PSK
+    signal, squared first (its phase reversals are gone at twice f0)."""
+    import cmath, math
+    x = rec[int(skip * rate):len(rec) - int(skip * rate)]
+    if square:
+        x = [v * v for v in x]
+        f0 *= 2
+    w = -2 * math.pi * f0 / rate
+    blk = rate // 100
+    zs = []
+    acc, rot, step = 0j, 1 + 0j, cmath.exp(1j * w)
+    for k, v in enumerate(x):
+        acc += v * rot
+        rot *= step
+        if k % blk == blk - 1:
+            zs.append(acc)
+            acc = 0j
+            rot /= abs(rot)
+    turn = sum(b * a.conjugate() for a, b in zip(zs, zs[1:]))
+    f = f0 + cmath.phase(turn) / (2 * math.pi * blk / rate)
+    return f / 2 if square else f
+
+
+def wideband_peak(c, since, timeout=5, what="a wideband row"):
+    """Offset from the window's centre of the strongest bin in the newest stream 1 row, once more than since have come."""
+    end = time.time() + timeout
+    while c.frame_count <= since:
+        if time.time() > end:
+            fail("timed out waiting for " + what)
+        c.pump(0.05)
+    b = c.frames[-1]
+    d = b["data"]
+    peak = max(range(len(d)), key=d.__getitem__)
+    return b["startHz"] + peak * b["hzPerBin"], b
+
+
+def make_psk_recording(sd, text):
+    """BPSK31 at 1000 Hz, made by an engine transmitting into a fake radio (audio source), as 48 kHz samples."""
+    fake = start_fake(pace="asap")
+    eng = Engine("iq-src")
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1000, afc=False)
+        c.must("tx.unlock")
+        fake.start_recording()
+        n = len(c.events)
+        c.must("tx.send", text=text)
+        c.must("tx.start")
+        wait_tx_end(c, 120, "the source recording", n)
+        rec = fake.stop_recording()
+    finally:
+        eng.stop()
+        fake.stop()
+    return rec
+
+
+def ptt_between(cmds, names):
+    """True when none of names was sent between a trx command and the next one (keyed spans)."""
+    keyed = False
+    for i, nm in enumerate(cmds):
+        if nm == "trx":
+            keyed = not keyed
+        elif keyed and nm in names:
+            return True
+    return False
+
+
+def test_iq():
+    sd = load_client_module()
+    centre = 14071000
+
+    # ---- A. the window, its centre, the swap ----------------------------------
+    fake = start_fake()
+    fake.add_tone(centre + 2000, 0.1)
+    other = start_fake()
+    eng = Engine("iq-a")
+    try:
+        c = make_client(sd, eng.url)
+        check("audio.iq" in c.hello["capabilities"], "hello lists audio.iq")
+        check(err_of(c, "audio.open", source="wav", kind="iq", path="x.wav") == "not_implemented"
+              and err_of(c, "audio.open", source="tci", kind="nope", port=fake.port) == "bad_request",
+              "audio.open: kind iq with a recording is not_implemented; an unknown kind is bad_request")
+        n = len(c.events)
+        c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=fake.port)
+        ev = wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "running" and j.get("centerRfHz") == centre, 15, "the IQ source running, centre known", n)
+        check(ev["kind"] == "iq" and ev["spanHz"] == 9000 and ev["iqSwap"] is False and ev["sampleRate"] == 48000,
+              "audio: kind iq, centre %d (the DDC centre, not the VFO), span 9000 Hz, iqSwap false, 48 kHz" % centre)
+        check({"iq_samplerate", "iq_start", "audio_start"} <= set(fake.commands), "the engine asked for the IQ stream (and the audio stream, for transmit audio)")
+        rx = wait_for(c, lambda j: j.get("event") == "rx" and "rfHz" in j, 5, "the decoder placed in the window", n)
+        check(abs(rx["rfHz"] - centre) < 0.01, "a new window starts with the decoder at its centre (rx.rfHz %.1f)" % rx["rfHz"])
+
+        r = c.must("stream.set", wideband={"enabled": True})
+        check(r["wideband"] == {"enabled": True, "loHz": -4500, "hiHz": 4500, "every": 1}, "stream.set wideband: -4500 to 4500 Hz")
+        check(err_of(c, "stream.set", wideband={"loHz": -5000}) == "out_of_range" and err_of(c, "stream.set", wideband={"loHz": 100, "hiHz": 50}) == "out_of_range",
+              "stream.set wideband refuses a slice outside the window, or upside down")
+        c.keep_wideband = True
+        c.pump(1.5)
+        peak, b = wideband_peak(c, 0)
+        check(b["bins"] == 9000 and b["startHz"] == -4500 and b["refRfHz"] == centre and b["rfDirection"] == 1 and b["hzPerBin"] == 1,
+              "stream 1 rows: 9000 bins of 1 Hz from -4500 Hz, refRfHz the centre, rfDirection +1")
+        check(abs(peak - 2000) <= 1, "a carrier 2000 Hz above the centre shows at +2000 Hz (%+.0f)" % peak)
+        level = b["refDb"] - (255 - b["data"][int(peak + 4500)]) * b["dbPerStep"]
+        check(-23 < level < -17, "its level: magnitude 0.1 reads -20 dBFS (%.1f)" % level)
+        c.must("stream.set", wideband={"loHz": 1000, "hiHz": 3000})
+        k = c.frame_count
+        peak, b = wideband_peak(c, k + 1)
+        check(b["bins"] == 2000 and b["startHz"] == 1000 and abs(peak - 2000) <= 1, "a slice of the window: 2000 bins from +1000 Hz, the carrier still at +2000")
+        c.must("stream.set", wideband={"loHz": -4500, "hiHz": 4500})
+
+        # the centre moves; the VFO does not
+        vfo = fake.vfo_hz()
+        check(err_of(c, "rx.set", rfHz=centre + 4600) == "out_of_range", "rx.set rfHz outside the window: out_of_range")
+        n = len(c.events)
+        c.must("rig.set", centerRfHz=centre + 1000)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre + 1000, 5, "the new centre", n)
+        k = c.frame_count
+        c.pump(1.5)
+        peak, b = wideband_peak(c, k + 1)
+        check(fake.dds == centre + 1000 and fake.vfo_hz() == vfo and b["refRfHz"] == centre + 1000 and abs(peak - 1000) <= 1,
+              "rig.set centerRfHz moves the DDC centre (the VFO stays at %d); the carrier is now at +1000 Hz" % vfo)
+        c.must("rig.set", centerRfHz=centre)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre, 5, "the centre back", n)
+
+        # the swap
+        fake.iq_swapped = True
+        k = c.frame_count
+        c.pump(1.5)
+        peak, _ = wideband_peak(c, k + 1)
+        check(abs(peak + 2000) <= 1, "a swapped stream mirrors the window: the carrier shows at -2000 Hz (%+.0f)" % peak)
+        n = len(c.events)
+        c.must("audio.set", iqSwap=True)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("iqSwap") is True, 5, "iqSwap in the audio event", n)
+        k = c.frame_count
+        c.pump(1.5)
+        peak, _ = wideband_peak(c, k + 1)
+        check(abs(peak - 2000) <= 1, "audio.set iqSwap true: the carrier is back at +2000 Hz (%+.0f)" % peak)
+        c.must("settings.save")
+        saved = json.load(open(eng.config))["engine"]
+        who = "127.0.0.1:%d/SunSDR2PRO" % fake.port
+        check(saved["iqSwapServers"] == who and saved["tciKind"] == "iq", "the swap is kept for this server: %r" % saved["iqSwapServers"])
+
+        n = len(c.events)
+        c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=other.port)
+        ev = wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "running" and j.get("detail", "").endswith(":%d" % other.port), 15, "the other server", n)
+        check(c.must("state.get")["state"]["audio"]["iqSwap"] is False, "another server (another port) starts with the swap off")
+        n = len(c.events)
+        c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=fake.port)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("iqSwap") is True, 15, "the swap applied again", n)
+        log("ok: the first server opened again: its swap is applied again")
+        c.must("engine.quit")
+        eng.wait_exit()
+        eng.start()
+        c = make_client(sd, eng.url)
+        c.keep_wideband = True
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("iqSwap") is True and j.get("state") == "running", 15, "the saved IQ source with its swap", 0)
+        c.must("stream.set", wideband={"enabled": True})
+        c.pump(1.5)
+        peak, _ = wideband_peak(c, 1)
+        check(abs(peak - 2000) <= 1, "after a restart the engine opens the saved IQ source with its swap: the carrier at +2000 Hz")
+        n = len(c.events)
+        c.must("audio.set", iqSwap=False)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("iqSwap") is False, 5, "iqSwap off", n)
+        c.must("settings.save")
+        check(json.load(open(eng.config))["engine"]["iqSwapServers"] == "", "switching it off forgets the server")
+        check("trx" not in fake.commands and "trx" not in other.commands, "nothing in part A asked a radio to transmit")
+    finally:
+        eng.stop()
+        fake.stop()
+        other.stop()
+
+    # ---- B. decode a signal clicked by its RF frequency, answer on it -----------
+    rec = make_psk_recording(sd, TX_TEXT + " " + TX_TEXT)
+    t0 = time.time()
+    bb = sd_fake_mod().iq_from_audio(rec, 1000.0)
+    log("BPSK31 recording: %.1f s, made into IQ in %.1f s" % (len(rec) / 48000, time.time() - t0))
+    sig = centre + 1234.4          # the station: not on a whole hertz
+    fake = start_fake()
+    fake.add_audio(bb, sig)
+    eng = Engine("iq-b", keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        n = len(c.events)
+        c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=fake.port)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre and j.get("state") == "running", 15, "the IQ source", n)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", afc=True, squelch=False)
+
+        def hear(rf, what, since=None):
+            """Tune to rf, wait for SD1TEST; return the decoder's RF frequency then."""
+            n = len(c.events) if since is None else since
+            c.must("rx.set", rfHz=rf)
+            end = time.time() + 40
+            while "SD1TEST" not in rx_since(c, n):
+                if time.time() > end:
+                    fail("%s: nothing decoded in 40 s: %r" % (what, rx_since(c, n)[-200:]))
+                c.pump(0.1)
+            c.pump(1.0)
+            f = [j for j in c.events[n:] if j.get("event") == "rx.frequency" and "rfHz" in j][-1]
+            return f["rfHz"]
+
+        def answer(what, tune=True):
+            """Transmit (a tune, or text); return (RF it went out on, decoder RF, tx event)."""
+            dec = [j for j in c.events if j.get("event") == "rx.frequency" and "rfHz" in j][-1]["rfHz"]
+            cmds0, keys0, vfo0 = len(fake.commands), len(fake.key_vfo), fake.vfo_hz()
+            n = len(c.events)
+            fake.start_recording()
+            if tune:
+                r = c.must("tx.tune", on=True)
+                wait_ptt(fake, True, 6, "PTT on (%s)" % what)
+                time.sleep(1.5)
+                c.must("tx.tune", on=False)
+            else:
+                c.must("tx.send", text="SD1TEST de SD2TEST k")
+                r = c.must("tx.start")
+            ev = wait_tx_end(c, 60, "the end of the transmission (%s)" % what, n)
+            wait_ptt(fake, False, 3, "PTT off")
+            rec = fake.stop_recording()
+            began = [j for j in c.events[n:] if is_tx()(j) and j.get("state") in ("tx", "tune")][0]
+            check(len(fake.key_vfo) == keys0 + 1, "%s: keyed once" % what)
+            vfo = fake.key_vfo[-1][1]
+            tone = tone_hz(rec, 1500, square=not tune)
+            cmds = fake.commands[cmds0:]
+            moved = "vfo" in cmds and cmds.index("vfo") < cmds.index("trx")
+            check((moved or vfo0 == vfo) and not ptt_between(cmds, ("vfo", "dds", "modulation")),
+                  "%s: %s, and no rig command while keyed" % (what, "the VFO command went to the radio before the key" if moved else "the radio was already at that VFO"))
+            check(fake.dds == centre and began.get("vfoHz") == vfo and abs(began.get("rfHz", 0) - dec) < 0.01,
+                  "%s: the DDC centre did not move; the tx event names the VFO (%d) and the rfHz (%.2f)" % (what, vfo, began.get("rfHz", 0)))
+            return vfo + tone, dec, ev, tone
+
+        dec = hear(sig + 3, "IQ, a click 3 Hz off the station")
+        check(abs(dec - sig) < 1, "decoded from the window; AFC put the decoder at %.2f Hz, the station is at %.2f" % (dec, sig))
+        c.must("tx.unlock")
+        txrf, dec, ev, tone = answer("tune")
+        check(abs(txrf - dec) <= 1 and abs(txrf - sig) <= 1 and abs(tone - 1500) < 1,
+              "tune: out on %.2f Hz (VFO %d + tone %.2f), the decoder's %.2f, the station's %.2f: within 1 Hz" % (txrf, fake.key_vfo[-1][1], tone, dec, sig))
+        txrf, dec, ev, tone = answer("text", tune=False)
+        check(abs(txrf - dec) <= 1 and abs(txrf - sig) <= 1 and ev["reason"] == "done",
+              "BPSK31 text: out on %.2f Hz (tone %.2f), the decoder's %.2f, the station's %.2f: within 1 Hz" % (txrf, tone, dec, sig))
+        c.pump(1.0)
+        after = [j for j in c.events if j.get("event") == "rx.frequency" and "rfHz" in j][-1]["rfHz"]
+        check(abs(after - dec) < 2, "after the transmission the decoder is where it was (%.2f)" % after)
+
+        # ---- C. the same station from a swapped stream -------------------------------
+        fake.iq_swapped = True
+        n = len(c.events)
+        c.must("rx.set", rfHz=sig)
+        c.pump(8.0)
+        check("SD1TEST" not in rx_since(c, n), "a swapped stream, swap off: nothing at the station's frequency (it is mirrored to the other side)")
+        c.must("audio.set", iqSwap=True)
+        dec = hear(sig + 3, "swapped stream, iqSwap on")
+        check(abs(dec - sig) < 1, "swapped stream with iqSwap on: decoded on the right side, at %.2f Hz" % dec)
+        txrf, dec, ev, tone = answer("tune, swapped stream")
+        check(abs(txrf - sig) <= 1, "swapped stream with iqSwap on: the answer goes out on %.2f Hz, the station's side (%.2f)" % (txrf, sig))
+    finally:
+        eng.stop()
+        fake.stop()
+
+
+def sd_fake_mod():
+    spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -2084,10 +2482,10 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
-     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes}[A.test]()
+     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq}[A.test]()
     log("PASS")
 
 

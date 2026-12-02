@@ -29,12 +29,19 @@ struct EngineSettings {
 	std::string tciHost = "127.0.0.1";
 	int         tciPort = 50001;
 	int         tciReceiver = 0;
+	std::string tciKind = "audio";      // audio: the receiver's audio; iq: its IQ window (docs/INTERFACE.md section 3b)
+	// TCI servers whose I/Q is swapped, "host:port/device" separated by ';'.
+	// Set with audio.set iqSwap while connected; applied whenever that server is opened.
+	std::string iqSwapServers;
 	std::string wavPath;
 	// Transmit. The two limits are read each time a transmission starts and
 	// are cut to TxControl::MAX_SECONDS / MAX_TUNE_SECONDS (engine/tx.h).
 	int         txMaxSeconds = 300;
 	int         txTuneMaxSeconds = 30;
 	double      txLevelDb = -6.0;
+	// With an IQ source the VFO is moved so that the transmitted tone is at
+	// this audio frequency and the signal goes out on the frequency received on.
+	int         txAudioHz = 1500;
 };
 
 namespace settings {

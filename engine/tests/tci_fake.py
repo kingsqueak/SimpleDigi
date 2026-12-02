@@ -24,6 +24,16 @@ For the engine's transmit tests (engine/tests/e2e.py) it also:
     (quickly, with a small rcvbuf) and nothing the client says is heard. It
     notices that the client reset the connection when its own next send fails.
 
+IQ (the engine's wideband input, docs/INTERFACE.md section 3b): after
+iq_start it streams the receiver's IQ at 48 kHz around its DDC centre
+(dds, apart from the VFO, as ExpertSDR3 has them). What is in the stream is
+a list of signals placed by RF frequency (add_tone, add_audio: a recording
+of real audio, its band around one audio frequency moved to an RF
+frequency), a little noise, and nothing else. iq_swapped = True sends Q
+before I, as a source off the usual convention does. key_vfo records the
+VFO at every key, so a test can work out the frequency a transmission went
+out on; ignore_vfo = True acts as a radio that does not take VFO changes.
+
 Audio on the wire is 48 kHz float32 stereo, 2048 frames per block, one
 block every 42.67 ms in real time. TX_CHRONO asks for the same block size.
 
@@ -50,7 +60,8 @@ import wave
 
 RATE = 48000
 BLOCK = 2048
-RX_AUDIO, TX_AUDIO, TX_CHRONO = 1, 2, 3
+IQ_STREAM, RX_AUDIO, TX_AUDIO, TX_CHRONO = 0, 1, 2, 3
+IF_LIMIT = 24000   # the VFO stays within this of the DDC centre; beyond it the centre follows
 FLOAT32 = 3
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -59,12 +70,40 @@ GREETING = (
     "trx_count:1;channels_count:2;vfo_limits:10000,30000000;"
     "if_limits:-24000,24000;"
     "modulations_list:AM,SAM,DSB,LSB,USB,CW,NFM,DIGL,DIGU,WFM,DRM;"
-    "vfo:0,0,14070000;modulation:0,DIGU;rx_filter_band:0,100,3000;"
+    "vfo:0,0,14070000;dds:0,14071000;modulation:0,DIGU;rx_filter_band:0,100,3000;"
     "audio_samplerate:48000;audio_stream_sample_type:float32;"
     "audio_stream_channels:2;audio_stream_samples:2048;"
     "trx:0,false;"      # as a real server: the state of the transmitter is part of what it says first
     "ready;"
 )
+
+
+def iq_from_audio(samples, audio_hz, rate=RATE, bw=400.0):
+    """Complex baseband (I, Q interleaved, in an array of floats) of the band
+    of real audio samples around audio_hz: mixed down by audio_hz and
+    low-passed to about bw (four one-pole sections), so that the signal
+    there is at 0 Hz, with its amplitude, and the rest of the audio is gone.
+    For narrow signals (PSK, RTTY): add_audio places it at an RF frequency."""
+    import math
+    a = math.exp(-2 * math.pi * bw / rate)
+    b = 1 - a
+    w = -2 * math.pi * audio_hz / rate
+    cr, ci = 1.0, 0.0
+    sr, si = math.cos(w), math.sin(w)
+    s1 = s2 = s3 = s4 = 0.0
+    q1 = q2 = q3 = q4 = 0.0
+    out = array.array("f", bytes(8 * len(samples)))
+    for k, x in enumerate(samples):
+        i, q = 2 * x * cr, 2 * x * ci
+        s1 += b * (i - s1); s2 += b * (s1 - s2); s3 += b * (s2 - s3); s4 += b * (s3 - s4)
+        q1 += b * (q - q1); q2 += b * (q1 - q2); q3 += b * (q2 - q3); q4 += b * (q3 - q4)
+        out[2 * k] = s4
+        out[2 * k + 1] = q4
+        cr, ci = cr * sr - ci * si, cr * si + ci * sr
+        if k % 4096 == 0:   # keep the rotor on the unit circle
+            m = math.hypot(cr, ci)
+            cr, ci = cr / m, ci / m
+    return out
 
 
 def read_wav_mono(path):
@@ -156,6 +195,16 @@ class FakeTci:
         self.send_failed = None         # the connection on which a send failed (the client reset it)
         self.key_cmds = 0               # how many "trx true" commands arrived, obeyed or not
         self.stuck_on = False           # True: act as a radio that takes the unkey command and goes on transmitting, saying nothing
+        # IQ
+        self.iq_on = False
+        self.iq_rate = RATE
+        self.iq_swapped = False         # True: Q before I (a mirrored source)
+        self.iq_noise = 1e-4            # rms of the noise in each of I and Q
+        self.signals = []               # what the IQ stream holds, by RF frequency (add_tone, add_audio)
+        self.dds = 14071000             # the receiver's DDC centre: the middle of the IQ stream
+        self.ignore_vfo = False         # True: a radio that does not take VFO changes (and does not answer them)
+        self.key_vfo = []               # (time.monotonic(), vfo Hz) at every key
+        self._rng = __import__("random").Random(1)
 
     # --- public ---------------------------------------------------------
 
@@ -184,6 +233,29 @@ class FakeTci:
         with self.lock:
             rec, self.recording = self.recording, None
         return rec if rec is not None else array.array("f")
+
+    def vfo_hz(self):
+        return int(self.state["vfo"].split(",")[2])
+
+    def add_tone(self, rf_hz, amp=0.1):
+        """A steady carrier at rf_hz in the IQ stream."""
+        with self.lock:
+            self.signals.append({"rf": rf_hz, "amp": amp, "ph": 0.0})
+
+    def add_audio(self, baseband, rf_hz, loop=True):
+        """A signal from iq_from_audio() at rf_hz in the IQ stream."""
+        with self.lock:
+            self.signals.append({"rf": rf_hz, "bb": baseband, "pos": 0, "loop": loop, "ph": 0.0})
+
+    def set_filter(self, lo, hi):
+        """The radio's filter changes (reported to the engine at once)."""
+        with self.lock:
+            self.state["rx_filter_band"] = "0,%d,%d" % (lo, hi)
+        self._send_text("rx_filter_band:0,%d,%d;" % (lo, hi))
+
+    def clear_signals(self):
+        with self.lock:
+            self.signals = []
 
     # --- websocket ------------------------------------------------------
 
@@ -327,6 +399,8 @@ class FakeTci:
                 on = av[1].lower() == "true"
                 if on:
                     self.key_cmds += 1
+                    if not self.tx_on:
+                        self.key_vfo.append((time.monotonic(), self.vfo_hz()))
                 if not on and self.stuck_on and self.tx_on:
                     self.log("trx off ignored (stuck)")
                     continue
@@ -347,9 +421,32 @@ class FakeTci:
                     self.audio_on = False
                 replies.append(cmd + ";")
             elif name == "vfo":
+                if len(av) >= 3 and self.ignore_vfo:
+                    continue                    # neither taken nor answered
                 if len(av) >= 3:
                     self.state["vfo"] = ",".join(av[:3])
+                    hz = self.vfo_hz()
+                    if abs(hz - self.dds) > IF_LIMIT:   # out of the DDC's reach: the centre follows
+                        self.dds = hz
+                        replies.append("dds:0,%d;" % self.dds)
                 replies.append("vfo:%s;" % self.state["vfo"])
+            elif name == "dds":
+                if len(av) >= 2:
+                    self.dds = int(float(av[1]))
+                    if abs(self.vfo_hz() - self.dds) > IF_LIMIT:
+                        self.state["vfo"] = "0,0,%d" % self.dds
+                        replies.append("vfo:%s;" % self.state["vfo"])
+                replies.append("dds:0,%d;" % self.dds)
+            elif name == "iq_samplerate":
+                if av and av[0].isdigit():
+                    self.iq_rate = int(av[0])
+                replies.append("iq_samplerate:%d;" % self.iq_rate)
+            elif name == "iq_start":
+                with self.lock:
+                    self.iq_on = True
+            elif name == "iq_stop":
+                with self.lock:
+                    self.iq_on = False
             elif name in ("modulation", "rx_filter_band"):
                 if len(av) >= (2 if name == "modulation" else 3):
                     self.state[name] = ",".join(av)
@@ -413,13 +510,61 @@ class FakeTci:
         return struct.pack("<16I", 0, RATE, FLOAT32, 0, 0, length, kind, 2,
             0, 0, 0, 0, 0, 0, 0, 0)
 
+    def _iq_block(self):
+        """BLOCK complex samples: the signals at their offsets from the DDC centre, and noise."""
+        import math
+        out = array.array("f", bytes(8 * BLOCK))
+        g = self._rng.gauss
+        nz = self.iq_noise
+        for k in range(BLOCK):
+            out[2 * k] = g(0.0, nz)
+            out[2 * k + 1] = g(0.0, nz)
+        with self.lock:
+            sigs = list(self.signals)
+            dds = self.dds
+        for sg in sigs:
+            w = 2 * math.pi * (sg["rf"] - dds) / RATE
+            ph = sg["ph"]
+            cr, ci = math.cos(ph), math.sin(ph)
+            sr, si = math.cos(w), math.sin(w)
+            bb = sg.get("bb")
+            if bb is None:
+                a = sg["amp"]
+                for k in range(BLOCK):
+                    out[2 * k] += a * cr
+                    out[2 * k + 1] += a * ci
+                    cr, ci = cr * sr - ci * si, cr * si + ci * sr
+            else:
+                n = len(bb) // 2
+                pos = sg["pos"]
+                for k in range(BLOCK):
+                    if pos >= n:
+                        if not sg["loop"]:
+                            break
+                        pos = 0
+                    i, q = bb[2 * pos], bb[2 * pos + 1]
+                    pos += 1
+                    out[2 * k] += i * cr - q * ci
+                    out[2 * k + 1] += i * ci + q * cr
+                    cr, ci = cr * sr - ci * si, cr * si + ci * sr
+                sg["pos"] = pos
+            sg["ph"] = (ph + w * BLOCK) % (2 * math.pi)
+        if self.iq_swapped:
+            out[0::2], out[1::2] = out[1::2], out[0::2]
+        return out
+
     def _pump(self):
         period = BLOCK / RATE
         due = time.monotonic()
         while not self.quit:
             due += period
             with self.lock:
-                audio, tx, live = self.audio_on, self.tx_on, self.conn is not None
+                audio, tx, live, iq = self.audio_on, self.tx_on, self.conn is not None, self.iq_on
+            if live and iq:
+                block = self._iq_block()
+                if sys.byteorder != "little":
+                    block.byteswap()
+                self._send(2, self._header(IQ_STREAM, BLOCK * 2) + block.tobytes())
             if live and audio:
                 block = self._rx_block()
                 if sys.byteorder != "little":

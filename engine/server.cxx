@@ -44,6 +44,10 @@ struct Client {
 	bool spectrum = false, scope = false, images = false;
 	int lo = 0, hi = 4000, every = 1;
 	long rows = 0;
+	// stream 1: the spectrum of an IQ source's window, -4500 to +4500 Hz around its centre
+	bool wide = false;
+	int wlo = -4500, whi = 4500, wevery = 1;
+	long wrows = 0;
 	uint32_t seq_image = 0;
 	uint32_t seq_spectrum = 0, seq_scope = 0;   // count per client: a gap is a frame this client missed
 	std::chrono::steady_clock::time_point heard = std::chrono::steady_clock::now();   // when anything last arrived from it
@@ -97,21 +101,24 @@ const FieldSpec FIELDS[] = {
 	{ "stream.set/spectrum", "enabled", F_BOOL, false }, { "stream.set/spectrum", "loHz", F_NUM, false },
 	{ "stream.set/spectrum", "hiHz", F_NUM, false }, { "stream.set/spectrum", "every", F_INT, false },
 	{ "stream.set/scope", "enabled", F_BOOL, false }, { "stream.set/images", "enabled", F_BOOL, false },
+	{ "stream.set", "wideband", F_OBJ, false },
+	{ "stream.set/wideband", "enabled", F_BOOL, false }, { "stream.set/wideband", "loHz", F_NUM, false },
+	{ "stream.set/wideband", "hiHz", F_NUM, false }, { "stream.set/wideband", "every", F_INT, false },
 	{ "audio.open", "source", F_STR, true }, { "audio.open", "kind", F_STR, false }, { "audio.open", "host", F_STR, false },
 	{ "audio.open", "port", F_INT, false }, { "audio.open", "receiver", F_INT, false }, { "audio.open", "path", F_STR, false },
 	{ "audio.open", "pace", F_STR, false }, { "audio.open", "loop", F_BOOL, false },
-	{ "audio.set", "gainDb", F_NUM, true },
+	{ "audio.set", "gainDb", F_NUM, false }, { "audio.set", "iqSwap", F_BOOL, false },
 	{ "mode.set", "mode", F_STR, true },
 	{ "rx.set", "carrierHz", F_NUM, false }, { "rx.set", "afc", F_BOOL, false }, { "rx.set", "squelch", F_BOOL, false },
-	{ "rx.set", "squelchLevel", F_NUM, false }, { "rx.set", "reverse", F_BOOL, false },
+	{ "rx.set", "squelchLevel", F_NUM, false }, { "rx.set", "reverse", F_BOOL, false }, { "rx.set", "rfHz", F_NUM, false },
 	{ "settings.list", "prefix", F_STR, false },
 	{ "settings.get", "key", F_STR, true },
 	{ "settings.set", "key", F_STR, true }, { "settings.set", "value", F_ANY, true },
-	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false },
+	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false }, { "rig.set", "centerRfHz", F_NUM, false },
 	{ "tx.send", "text", F_STR, true },
-	{ "tx.start", "stopWhenEmpty", F_BOOL, false },
+	{ "tx.start", "stopWhenEmpty", F_BOOL, false }, { "tx.start", "rfHz", F_NUM, false },
 	{ "tx.stop", "afterQueue", F_BOOL, false },
-	{ "tx.tune", "on", F_BOOL, true },
+	{ "tx.tune", "on", F_BOOL, true }, { "tx.tune", "rfHz", F_NUM, false },
 	{ "tx.set", "levelDb", F_NUM, true },
 };
 const double MAX_WHOLE = 9007199254740992.0;   // 2^53: whole numbers up to here are exact in JSON
@@ -159,7 +166,7 @@ void putf64(std::string &o, double v) { uint64_t u; memcpy(&u, &v, 8); for (int 
 // hears; other numbers are for wideband sources.
 enum { COMMON_HEADER = 24, SUBPROTOCOL_VERSION = 2 };
 const char *const SUBPROTOCOL = "simpledigi-v2";
-void binary_header(std::string &o, int type, int header_len, uint32_t seq, const Event &e)
+void binary_header(std::string &o, int type, int header_len, uint32_t seq, const Event &e, int stream = 0)
 {
 	o += (char)type;
 	o += (char)0;
@@ -167,7 +174,7 @@ void binary_header(std::string &o, int type, int header_len, uint32_t seq, const
 	put32(o, seq);
 	putf64(o, e.time_ms);
 	put16(o, (uint16_t)e.decoder);
-	o += (char)0;                 // stream
+	o += (char)stream;            // stream
 	o += (char)0;
 	put32(o, e.disc);
 }
@@ -496,9 +503,10 @@ private:
 
 	void update_wanted()
 	{
-		bool sp = false, sc = false;
-		for (Client &c : clients) { sp = sp || c.spectrum; sc = sc || c.scope; }
+		bool sp = false, sc = false, wb = false;
+		for (Client &c : clients) { sp = sp || c.spectrum; sc = sc || c.scope; wb = wb || c.wide; }
 		host.spectrum_wanted = sp;
+		host.wideband_wanted = wb;
 		host.scope_wanted = sc;
 	}
 
@@ -560,7 +568,8 @@ private:
 		h["clientId"] = c.id;
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
+		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -593,6 +602,8 @@ private:
 			for (unsigned long k = 0; k < taken.dropped_spectrum; k++)
 				for (Client &c : clients) if (c.open && c.spectrum && c.rows++ % c.every == 0) c.seq_spectrum++;
 			for (Client &c : clients) if (c.open && c.scope) c.seq_scope += (uint32_t)taken.dropped_scope;
+			for (unsigned long k = 0; k < taken.dropped_wideband; k++)
+				for (Client &c : clients) if (c.open && c.wide && c.wrows++ % c.wevery == 0) c.seq_spectrum++;
 		}
 		size_t done = 0;
 		for (; taken_at < taken.events.size() && done < EVENTS_A_TURN; taken_at++, done++) handle(taken.events[taken_at]);
@@ -760,6 +771,7 @@ private:
 
 	void send_spectrum(const Event &e)
 	{
+		if (e.b == 1) { send_wideband(e); return; }
 		for (Client &c : clients) {
 			if (!c.open || c.closing || !c.spectrum) continue;
 			if (c.rows++ % c.every != 0) continue;
@@ -782,6 +794,37 @@ private:
 			std::string w;
 			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
 			enqueue(c, 2, std::move(w));   // a slow client misses rows; seq shows the gap
+		}
+	}
+
+	// Stream 1: the IQ window. Bin k of the row is -4500 + k Hz from the
+	// window's centre (refRfHz); a client takes the slice loHz to hiHz.
+	void send_wideband(const Event &e)
+	{
+		const int half = (int)e.bytes.size() / 2;
+		for (Client &c : clients) {
+			if (!c.open || c.closing || !c.wide) continue;
+			if (c.wrows++ % c.wevery != 0) continue;
+			int lo = c.wlo + half, hi = c.whi + half;
+			if (lo < 0) lo = 0;
+			if (hi > (int)e.bytes.size()) hi = (int)e.bytes.size();
+			if (lo >= hi) continue;
+			uint32_t seq = c.seq_spectrum++;
+			std::string f;
+			const bool known = e.rf > 0;
+			binary_header(f, 1, COMMON_HEADER + 28, seq, e, 1);
+			f += (char)1;                // format: one byte per bin
+			f += (char)(known ? 1 : 0);  // rfDirection: rf = centre + bin frequency
+			put16(f, (uint16_t)(hi - lo));
+			putf32(f, (float)(lo - half));   // startHz: signed, from the centre
+			putf32(f, 1.0f);
+			putf32(f, 0.0f);
+			putf32(f, 0.5f);
+			putf64(f, known ? e.rf : 0.0);   // refRfHz: the window's centre
+			f.append((const char *)e.bytes.data() + lo, (size_t)(hi - lo));
+			std::string w;
+			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
+			enqueue(c, 2, std::move(w));
 		}
 	}
 
@@ -835,18 +878,25 @@ private:
 	bool open_source(const Json &j, std::string &code, std::string &message)
 	{
 		std::string source = j["source"].str();
+		const std::string kind = j["kind"].str("audio");
+		if (kind != "audio" && kind != "iq") { code = "bad_request"; message = "kind is audio or iq"; return false; }
+		if (kind == "iq" && source != "tci") { code = "not_implemented"; message = "an IQ source is a TCI server's IQ stream; recordings are audio"; return false; }
 		if (source == "tci") {
 			std::string h = j["host"].str("127.0.0.1");
 			double port = j["port"].num(50001), rx = j["receiver"].num(0);
 			if (h.empty() || h.size() > 253 || !(port >= 1 && port <= 65535) || !(rx >= 0 && rx <= 15)) { code = "bad_request"; message = "tci needs host and port"; return false; }
 			close_sources();
-			tci.open(h, (int)port, (int)rx);
+			const bool iq = kind == "iq";
+			host.audio_kind(iq);
+			host.post([h = &host, iq] { h->set_source_kind(iq); });
+			tci.open(h, (int)port, (int)rx, iq);
 			int p = (int)port, r = (int)rx;
-			host.post([h, p, r] {
+			host.post([h, p, r, kind] {
 				settings::engine.audioSource = "tci";
 				settings::engine.tciHost = h;
 				settings::engine.tciPort = p;
 				settings::engine.tciReceiver = r;
+				settings::engine.tciKind = kind;
 			});
 			return true;
 		}
@@ -858,6 +908,7 @@ private:
 			}
 			if (host.tx.state != TxControl::RX) { code = "busy"; message = "not while transmitting"; return false; }
 			close_sources();
+			host.post([h = &host] { h->set_source_kind(false); });
 			if (!host.open_wav(path, pace == "fast", j["loop"].boolean(false), message)) {
 				code = "failed";
 				host.audio_status("wav", "error", message, 0);
@@ -881,6 +932,7 @@ private:
 		j["host"] = es.tciHost;
 		j["port"] = es.tciPort;
 		j["receiver"] = es.tciReceiver;
+		if (es.audioSource == "tci") j["kind"] = es.tciKind == "iq" ? "iq" : "audio";
 		j["path"] = es.wavPath;
 		std::string code, message;
 		if (es.audioSource == "tci" || es.audioSource == "wav") {
@@ -937,7 +989,7 @@ private:
 			std::string why;
 			bool ok = check_fields(cmd, j, true, why);
 			if (ok && cmd == "stream.set")
-				for (const char *part : { "spectrum", "scope", "images" })
+				for (const char *part : { "spectrum", "scope", "images", "wideband" })
 					if (ok && j[part].is_obj()) ok = check_fields(std::string("stream.set/") + part, j[part], false, why);
 			if (!ok) { send_json(c, reply_fail(cmd, id, "bad_request", why)); return; }
 		}
@@ -1041,6 +1093,14 @@ private:
 				}
 				c.lo = lo; c.hi = hi; c.every = every;
 			}
+			const Json &wb = j["wideband"];
+			if (wb.is_obj()) {
+				double dlo = wb["loHz"].num(c.wlo), dhi = wb["hiHz"].num(c.whi), dev = wb["every"].num(c.wevery);
+				bool ok = dlo >= -4500 && dhi <= 4500 && dlo < dhi && dev >= 1 && dev <= 1000 && (int)floor(dlo) < (int)ceil(dhi);
+				if (!ok) { send_json(c, reply_fail(cmd, id, "out_of_range", "wideband: need -4500 <= loHz < hiHz <= 4500 and every from 1 to 1000")); return; }
+				if (wb["enabled"].is_bool()) c.wide = wb["enabled"].boolean();
+				c.wlo = (int)floor(dlo); c.whi = (int)ceil(dhi); c.wevery = (int)dev;
+			}
 			if (sc["enabled"].is_bool()) c.scope = sc["enabled"].boolean();
 			if (j["images"]["enabled"].is_bool()) c.images = j["images"]["enabled"].boolean();
 			update_wanted();
@@ -1054,24 +1114,40 @@ private:
 			Json im = Json::object();
 			im["enabled"] = c.images;
 			r["images"] = im;
+			Json wr = Json::object();
+			wr["enabled"] = c.wide; wr["loHz"] = c.wlo; wr["hiHz"] = c.whi; wr["every"] = c.wevery;
+			r["wideband"] = wr;
 			send_json(c, r);
 		} else if (cmd == "audio.open") {
 			std::string code, message;
 			// Complex (IQ) input is in the protocol and not built: asking for
 			// it does not quietly open ordinary audio instead.
-			const std::string kind = j["kind"].str("audio");
-			if (kind == "iq") { send_json(c, reply_fail(cmd, id, "not_implemented", "IQ sources are not in this engine yet")); return; }
-			if (kind != "audio") { send_json(c, reply_fail(cmd, id, "bad_request", "kind is audio or iq")); return; }
 			if (open_source(j, code, message)) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, code, message));
 		} else if (cmd == "audio.close") {
 			close_sources();
+			host.audio_kind(false);
+			host.post([h] { h->set_source_kind(false); });
 			host.audio_status("none", "closed", "", 0);
 			host.post([] { settings::engine.audioSource = "none"; });
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "audio.set") {
-			if (!j["gainDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "gainDb must be a number")); return; }
-			double db = j["gainDb"].num();
+			const Json &g = j["gainDb"], &sw = j["iqSwap"];
+			if (g.is_null() && sw.is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "audio.set needs gainDb or iqSwap")); return; }
+			if (!g.is_null() && !(g.num() >= -60 && g.num() <= 60)) { send_json(c, reply_fail(cmd, id, "out_of_range", "gainDb must be from -60 to 60")); return; }
+			if (!sw.is_null()) {
+				// The I/Q swap of the TCI server that is open, remembered for
+				// that server (host, port and the device it names).
+				if (!tci.is_open() || !tci.iq()) { send_json(c, reply_fail(cmd, id, "bad_request", "iqSwap is for an IQ source: open one first (audio.open kind iq)")); return; }
+				const std::string who = tci.identity();
+				if (who.empty()) { send_json(c, reply_fail(cmd, id, "no_radio", "the TCI server has not connected yet: the swap is remembered for the server it is set on")); return; }
+				const bool on = sw.boolean();
+				tci.set_swap(on);
+				host.remember_swap(who, on);
+				host.audio_swap(on);
+			}
+			if (g.is_null()) { send_json(c, reply_ok(cmd, id)); return; }
+			double db = g.num();
 			host.post([h, cid, cmd, id, db] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_gain(db, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
@@ -1127,8 +1203,10 @@ private:
 				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
 			});
 		} else if (cmd == "rig.set") {
-			const Json &f = j["frequencyHz"], &md = j["modulation"];
-			if (f.is_null() && md.is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "rig.set needs frequencyHz or modulation")); return; }
+			const Json &f = j["frequencyHz"], &md = j["modulation"], &ce = j["centerRfHz"];
+			if (f.is_null() && md.is_null() && ce.is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "rig.set needs frequencyHz, modulation or centerRfHz")); return; }
+			if (ce.is_num() && !(ce.num() >= 10000 && ce.num() <= 25e9)) { send_json(c, reply_fail(cmd, id, "out_of_range", "centerRfHz must be from 10000 to 25000000000")); return; }
+			if (ce.is_num() && !tci.iq()) { send_json(c, reply_fail(cmd, id, "bad_request", "centerRfHz moves an IQ source's window: open one first (audio.open kind iq)")); return; }
 			if ((!f.is_null() && !f.is_num()) || (!md.is_null() && !md.is_str())) {
 				send_json(c, reply_fail(cmd, id, "bad_request", "frequencyHz is a number, modulation a name")); return;
 			}
@@ -1139,7 +1217,10 @@ private:
 			if (!name_ok) { send_json(c, reply_fail(cmd, id, "bad_request", "modulation: letters, digits, - and _, 16 at most")); return; }
 			if (host.tx.state != TxControl::RX) { send_json(c, reply_fail(cmd, id, "busy", "not while transmitting")); return; }
 			if (!host.tx.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source first")); return; }
-			if (tci.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m)) send_json(c, reply_ok(cmd, id));
+			bool sent = true;
+			if (!f.is_null() || !md.is_null()) sent = tci.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m);
+			if (sent && ce.is_num()) sent = tci.set_center((unsigned long long)(ce.num() + 0.5));
+			if (sent) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, "failed", "the request could not be sent to the radio"));
 		} else if (cmd == "tx.unlock") {
 			if (host.tx.unlock(c.id)) send_json(c, reply_ok(cmd, id));
@@ -1189,6 +1270,9 @@ private:
 				// moment the modem thread begins (an abort, a lock, the source or
 				// the radio going away) cancels that number, and a cancelled
 				// number is never carried out.
+				const Json &rfj = j["rfHz"];
+				if (rfj.is_num() && !(rfj.num() >= 10000 && rfj.num() <= 25e9)) { send_json(c, reply_fail(cmd, id, "out_of_range", "rfHz must be from 10000 to 25000000000")); return; }
+				const double rf = rfj.is_num() ? rfj.num() : 0;
 				unsigned txid = 0;
 				std::string why;
 				if (!t.request_start(tune ? TxControl::TUNE : TxControl::TX, c.id, j["stopWhenEmpty"].boolean(true), txid, why)) {
@@ -1197,12 +1281,14 @@ private:
 					send_json(c, reply_fail(cmd, id, why, text));
 					return;
 				}
-				host.post([h, cid, cmd, id, txid, tune] {
-					Err e;
-					bool ok = tune ? h->tx_tune(txid, e) : h->tx_start(txid, e);
-					Json r = ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message);
-					r["txId"] = (double)txid;
-					h->emit(Event::reply(cid, r));
+				host.post([h, cid, cmd, id, txid, tune, rf] {
+					// Carried out now, or (an IQ source) once the radio has
+					// confirmed the VFO the transmission goes out with.
+					h->tx_request(txid, tune, rf, [h, cid, cmd, id, txid](bool ok, const Err &e) {
+						Json r = ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message);
+						r["txId"] = (double)txid;
+						h->emit(Event::reply(cid, r));
+					});
 				});
 			}
 		} else {

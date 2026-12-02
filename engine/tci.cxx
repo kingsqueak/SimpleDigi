@@ -38,12 +38,24 @@
 //    last sample instead of zeros: that erases a PSK signal's phase changes.
 //  - TX audio goes back in the sample format of the receive stream, two
 //    channels with the same sample in both (Zeus mixes the pair to mono).
+//
+// IQ (docs/INTERFACE.md section 3b): with an IQ source this thread asks for
+// the receiver's IQ stream as well as its audio (the audio stream is what
+// carries transmit audio back), takes 16 kHz complex out of the IQ with
+// iq::IqDecimator and hands that to the host. The window's centre is the
+// receiver's DDC centre ("dds"), which the radio reports and the user moves
+// with set_center(); the VFO ("vfo") is apart from it. To transmit on the
+// frequency it receives on, the host asks for a VFO before the transmission
+// begins (TxControl::want_vfo): this thread sends it while nothing is keyed,
+// marks it confirmed when the radio reports it, and keys only for a
+// confirmed VFO that the radio still reports.
 #include "net.h"
 #include "tci.h"
 #include "ws.h"
 #include "host.h"
 #include "events.h"
 #include "tx.h"
+#include "iq.h"
 
 #include <cctype>
 #include <chrono>
@@ -59,7 +71,7 @@
 
 namespace {
 
-enum { TCI_RX_AUDIO = 1, TCI_TX_AUDIO = 2, TCI_TX_CHRONO = 3, TCI_LINEOUT = 4 };
+enum { TCI_IQ = 0, TCI_RX_AUDIO = 1, TCI_TX_AUDIO = 2, TCI_TX_CHRONO = 3, TCI_LINEOUT = 4 };
 
 // Every command this client may send; send_text() refuses anything else.
 // "trx" is the one that keys the radio: send_text() lets "trx:R,true" through
@@ -70,6 +82,7 @@ const char *const ALLOWED[] = {
 	"audio_samplerate", "audio_stream_sample_type", "audio_stream_channels",
 	"audio_stream_samples", "audio_start", "audio_stop", "line_out_start", "line_out_stop",
 	"vfo", "modulation", "trx",
+	"iq_samplerate", "iq_start", "iq_stop", "dds",
 };
 
 // For tci_emergency_unkey(): the socket, whether we keyed it, and a
@@ -181,6 +194,12 @@ struct TciClient::Session {
 	unsigned long long freq = 0;
 	int filt_lo = 0, filt_hi = 0;
 	bool trx = false, dirty = true;
+	unsigned long long dds = 0;   // the receiver's DDC centre: the middle of the IQ window; 0 not known
+	int if_lo = 0, if_hi = 0;     // how far the VFO may be from the DDC centre ("if_limits"); 0, 0 not known
+	// IQ
+	iq::IqDecimator dec;
+	std::vector<float> iq_in, iq_out;
+	bool iq_rate_warned = false;
 	// transmit
 	bool keyed = false;        // we sent trx true and have not sent trx false since
 	unsigned keyed_id = 0;     // the transmission (txId) the key command was sent for
@@ -276,7 +295,7 @@ struct TciClient::Session {
 					return false;
 				}
 			}
-			if ((name == "vfo" || name == "modulation") && (keyed || unkey_waiting || c.host.tx.state != TxControl::RX)) {
+			if ((name == "vfo" || name == "modulation" || name == "dds") && (keyed || unkey_waiting || c.host.tx.state != TxControl::RX)) {
 				// Looked at here, last, by the thread that keys: the radio is
 				// never retuned between our key and our unkey.
 				fprintf(stderr, "simpledigi-engine: dropped a rig command (%s): a transmission is starting or running\n", name.c_str());
@@ -414,9 +433,31 @@ struct TciClient::Session {
 			std::lock_guard<std::mutex> l(c.req_m);
 			c.requests.insert(c.requests.begin(), held.begin(), held.end());
 		}
+		// 2b. The VFO a starting transmission is to go out with (an IQ
+		// source: transmit on the frequency we receive on). Sent once, while
+		// the start is STARTING, after any rig command asked for before it,
+		// and only to a radio that is not keyed and has confirmed its last
+		// unkey; for the connection the start was asked on. A radio already
+		// at that VFO has confirmed it by its last report.
+		{
+			unsigned pid = 0;
+			const unsigned long long pv = t.vfo_pending(pid);
+			if (pv && gen != 0 && t.tx_radio_gen == gen && t.radio_gen == gen) {
+				if (freq == pv) t.vfo_reported(freq);
+				else if (t.vfo_sent_id != pid && !keyed && !unkey_waiting && off && !t.locked && !t.abort) {
+					char b[96];
+					snprintf(b, sizeof b, "vfo:%d,0,%llu;", c.receiver, pv);
+					std::string frame;
+					ws::encode(frame, ws::OP_TEXT, b, strlen(b), true);
+					enqueue(std::move(frame));
+					t.vfo_sent(pid);
+				}
+			}
+		}
 		// 3. Key, once the radio is off: never while the unkey of the
-		// transmission before is not confirmed.
-		if (want && off && subscribed && t.ready) {
+		// transmission before is not confirmed. A transmission that asked for
+		// a VFO only once the radio has confirmed it and still reports it.
+		if (want && off && subscribed && t.ready && t.placement_ok(id, freq)) {
 			key_on(id);
 			// The lock may have closed, or this transmission ended and the next
 			// begun, between the check and the send: look again, at once.
@@ -501,6 +542,69 @@ struct TciClient::Session {
 		send_text("audio_samplerate:48000;audio_stream_sample_type:float32;"
 		          "audio_stream_channels:2;audio_stream_samples:2048;");
 		send_text(start);
+		if (c.iq_mode) {
+			// One command a message (ExpertSDR3 stops reading a message at a
+			// command it does not know). The audio stream stays on: transmit
+			// audio goes back through it.
+			send_text("iq_samplerate:48000;");
+			snprintf(b, sizeof b, "iq_start:%d;", c.receiver);
+			send_text(b);
+			snprintf(b, sizeof b, "dds:%d;", c.receiver);   // where the window is, if the server has not said
+			send_text(b);
+		}
+		update_identity();
+	}
+
+	// The server as its I/Q swap is remembered: host:port/device.
+	void update_identity()
+	{
+		std::string dev;
+		for (char ch : device) if (ch != ';' && (unsigned char)ch >= 32) dev += ch;
+		char b[320];
+		snprintf(b, sizeof b, "%s:%d/%s", c.server.c_str(), c.port, dev.c_str());
+		bool changed;
+		{
+			std::lock_guard<std::mutex> l(c.id_m);
+			changed = c.ident != b;
+			c.ident = b;
+		}
+		if (changed && c.iq_mode) {
+			const bool on = c.host.iq_swap_for(b);
+			c.swap = on;
+			c.host.audio_swap(on);
+		}
+	}
+
+	// A block of the receiver's IQ stream: float32, I and Q interleaved
+	// (length counts both), swapped if this server is set so, taken down to
+	// 16 kHz and handed to the host.
+	void on_iq(const std::string &data, uint32_t rate, uint32_t fmt, uint32_t length)
+	{
+		if (fmt != 3) return;   // TCI: the IQ stream is always float32
+		if (!dec.set_rate((int)rate)) {
+			if (!iq_rate_warned) fprintf(stderr, "simpledigi-engine: TCI IQ at %u Hz: not a rate this engine takes (48, 96, 192 or 384 kHz)\n", rate);
+			iq_rate_warned = true;
+			return;
+		}
+		const size_t avail = (data.size() - 64) / 4;
+		size_t floats = length > 0 && length <= avail ? length : avail;
+		if (length > 0 && (size_t)length * 2 == avail) floats = avail;   // a server that counts complex samples
+		const size_t n = floats / 2;
+		if (n == 0) return;
+		iq_in.resize(2 * n);
+		memcpy(iq_in.data(), data.data() + 64, 2 * n * sizeof(float));
+		if (c.swap) for (size_t i = 0; i < n; i++) std::swap(iq_in[2 * i], iq_in[2 * i + 1]);
+		for (float &v : iq_in) if (!(v == v)) v = 0.f;   // no NaN into the filters
+		iq_out.clear();
+		dec.process(iq_in.data(), n, iq_out);
+		if (!audio_running) {
+			audio_running = true;
+			char detail[300];
+			snprintf(detail, sizeof detail, "%s:%d", c.server.c_str(), c.port);
+			c.host.audio_status("tci", "running", detail, (int)rate);
+		}
+		if (!iq_out.empty())
+			c.host.push_iq(source, iq_out.data(), iq_out.size() / 2, now_ms() - 1000.0 * n / rate);
 	}
 
 	void push_rig(bool connected)
@@ -519,7 +623,16 @@ struct TciClient::Session {
 		unsigned long long f = connected ? freq : 0;   // no radio: the dial frequency is not known
 		bool usb = !is_lsb(modulation);
 		Host *h = &c.host;
-		h->post([h, f, usb] { h->set_rig(f, usb); });
+		Host::RigInfo ri;
+		ri.vfo_hz = f;
+		ri.usb = usb;
+		ri.filter_lo = filt_lo; ri.filter_hi = filt_hi;
+		ri.if_lo = if_lo; ri.if_hi = if_hi;
+		h->post([h, ri] { h->set_rig(ri); });
+		if (c.iq_mode) {
+			const double centre = connected ? (double)dds : 0;
+			c.host.audio_center(centre);
+		}
 		dirty = false;
 	}
 
@@ -545,12 +658,21 @@ struct TciClient::Session {
 				protocol = one.substr(colon + 1); dirty = true;
 			} else if (name == "device" && !av.empty()) {
 				device = av[0]; dirty = true;
+				if (subscribed) update_identity();
+			} else if (name == "dds" && av.size() >= 2) {
+				if (atoi(av[0].c_str()) != rx) continue;
+				unsigned long long hz = parse_hz(av[1]);
+				if (hz != 0 && hz != dds) { dds = hz; dirty = true; }
+			} else if (name == "if_limits" && av.size() >= 2) {
+				int lo = atoi(av[0].c_str()), hi = atoi(av[1].c_str());
+				if (lo < hi && (lo != if_lo || hi != if_hi)) { if_lo = lo; if_hi = hi; dirty = true; }
 			} else if (name == "vfo" && av.size() >= 2) {
 				if (atoi(av[0].c_str()) != rx) continue;
 				int channel = av.size() >= 3 ? atoi(av[1].c_str()) : 0;
 				unsigned long long hz = parse_hz(av.size() >= 3 ? av[2] : av[1]);
 				if (channel != 0 || hz == 0) continue;
 				if (hz != freq) { freq = hz; dirty = true; }
+				c.host.tx.vfo_reported(hz);   // confirms the VFO a starting transmission waits for
 			} else if ((name == "modulation" || name == "mode") && av.size() >= 2) {
 				if (atoi(av[0].c_str()) != rx) continue;
 				if (lower(av[1]) != lower(modulation)) { modulation = av[1]; dirty = true; }
@@ -590,12 +712,18 @@ struct TciClient::Session {
 			on_chrono(rate, length, ch);
 			return;
 		}
+		if (type == TCI_IQ) {
+			if (c.iq_mode && hdr[0] == (uint32_t)c.receiver) on_iq(data, rate, fmt, length);
+			return;
+		}
 		if (type == TCI_RX_AUDIO) {
 			last_rx_audio = time(0);
 			// Line-out is always float32: only the receiver stream says what format the server wants back.
 			if (fmt <= 3) rx_fmt = (int)fmt;
 			if (rate >= 8000 && rate <= 384000 && c.host.tx.state == TxControl::RX) c.host.tx.radio_rate = (int)rate;
+			if (c.iq_mode) return;   // the decoder hears the IQ window, not this
 		} else if (type == TCI_LINEOUT) {
+			if (c.iq_mode) return;
 			// use line-out only while no receiver audio is arriving
 			time_t now = time(0);
 			if (last_rx_audio != 0 && now - last_rx_audio < 2) return;
@@ -645,10 +773,13 @@ struct TciClient::Session {
 TciClient::TciClient(Host &h, EventQueue &q) : host(h), events(q) {}
 TciClient::~TciClient() { close(); }
 
-void TciClient::open(const std::string &h, int p, int rx)
+void TciClient::open(const std::string &h, int p, int rx, bool iq)
 {
 	close();
 	server = h; port = p; receiver = rx < 0 ? 0 : rx;
+	iq_mode = iq;
+	swap = false;
+	{ std::lock_guard<std::mutex> l(id_m); ident.clear(); }
 	quit = false;
 	thread = std::thread([this] { run(); });
 }
@@ -679,6 +810,23 @@ bool TciClient::set_rig(unsigned long long hz, const std::string &modulation)
 	if (requests.size() >= 16) return false;
 	requests.push_back(Request{ cmds, host.tx.radio_gen.load() });
 	return true;
+}
+
+bool TciClient::set_center(unsigned long long hz)
+{
+	if (!host.tx.radio_up || !iq_mode || hz == 0) return false;
+	char b[96];
+	snprintf(b, sizeof b, "dds:%d,%llu;", receiver, hz);
+	std::lock_guard<std::mutex> l(req_m);
+	if (requests.size() >= 16) return false;
+	requests.push_back(Request{ b, host.tx.radio_gen.load() });
+	return true;
+}
+
+std::string TciClient::identity()
+{
+	std::lock_guard<std::mutex> l(id_m);
+	return ident;
 }
 
 void TciClient::run()
@@ -783,6 +931,10 @@ void TciClient::run()
 				if (ss.keyed) ss.unkey();
 				if (quit) {
 					char b[64];
+					if (iq_mode) {
+						snprintf(b, sizeof b, "iq_stop:%d;", receiver);
+						ss.send_text(b);
+					}
 					snprintf(b, sizeof b, "audio_stop:%d;", receiver);
 					ss.send_text(b);
 					snprintf(b, sizeof b, "line_out_stop:%d;", receiver);

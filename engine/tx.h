@@ -87,6 +87,17 @@ public:
 	enum Ptt { PTT_OFF, PTT_KEY_SENT, PTT_ON, PTT_UNKEY_SENT, PTT_LOST };
 	std::atomic<int> ptt{PTT_OFF};
 	std::atomic<bool> ending{false};       // the modem has been given the end of the text: what follows is its tail
+	// Transmitting on the frequency we receive on, with an IQ source
+	// (docs/INTERFACE.md section 4): the modem thread works out the VFO that
+	// puts the decoder's RF frequency at a clean audio offset and asks for it
+	// here while the start is STARTING; the TCI thread sends it (never to a
+	// keyed radio) and marks it confirmed when the radio reports that VFO.
+	// Only then does the modem thread begin the transmission, and the TCI
+	// thread keys only for a confirmed VFO. 0: no move asked for.
+	std::atomic<unsigned long long> vfo_want{0};
+	std::atomic<unsigned> vfo_ok_id{0};    // the transmission whose VFO the radio has confirmed
+	std::atomic<unsigned> vfo_sent_id{0};  // the transmission the VFO command has been sent for
+	std::atomic<double> rf_hz{0};          // the RF frequency of the transmission starting, running or last; 0: not known
 
 	// TX or TUNE: the only states in which the radio may be keyed.
 	bool keyable() const { int s = state; return s == TX || s == TUNE; }
@@ -168,6 +179,10 @@ public:
 		producing = false;
 		stop_when_empty = when_empty;
 		ending = false;
+		vfo_want = 0;
+		vfo_ok_id = 0;
+		vfo_sent_id = 0;
+		rf_hz = 0;
 		state = STARTING;
 		publish();
 		return true;
@@ -194,6 +209,67 @@ public:
 		publish();
 		return true;
 	}
+	// Modem thread: the RF frequency the transmission with this number goes
+	// out on, for the "tx" event. False when it was cancelled meanwhile.
+	bool set_rf(unsigned id, double hz)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || tx_id != id) return false;
+		rf_hz = hz;
+		publish();
+		return true;
+	}
+	// Modem thread: the transmission with this number needs the radio's VFO
+	// at hz first. False when it was cancelled meanwhile.
+	bool want_vfo(unsigned id, unsigned long long hz, double rf)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || tx_id != id || hz == 0) return false;
+		vfo_want = hz;
+		vfo_ok_id = 0;
+		vfo_sent_id = 0;
+		rf_hz = rf;
+		publish();
+		return true;
+	}
+	// TCI thread: the VFO the start in progress waits for and has not got
+	// confirmed, with its txId; 0 when there is none.
+	unsigned long long vfo_pending(unsigned &id)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || vfo_want == 0 || vfo_ok_id == tx_id) return 0;
+		id = tx_id;
+		return vfo_want;
+	}
+	// TCI thread: the VFO command for this start has been handed to the queue.
+	void vfo_sent(unsigned id)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state == STARTING && tx_id == id) vfo_sent_id = id;
+	}
+	// TCI thread: the radio reports its VFO at hz. Confirms the start that
+	// waits for exactly that.
+	void vfo_reported(unsigned long long hz)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || vfo_want == 0 || hz != vfo_want || vfo_ok_id == tx_id) return;
+		vfo_ok_id = tx_id.load();
+	}
+	// Modem thread: has the radio confirmed the VFO of this start?
+	bool vfo_confirmed(unsigned id)
+	{
+		std::lock_guard<std::mutex> l(m);
+		return state == STARTING && tx_id == id && vfo_want != 0 && vfo_ok_id == id;
+	}
+	// TCI thread, before it keys: a transmission that asked for a VFO move
+	// may be keyed only once the radio confirmed it, and only while the radio
+	// still reports that VFO (reported_hz).
+	bool placement_ok(unsigned id, unsigned long long reported_hz)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (vfo_want == 0) return true;
+		return tx_id == id && vfo_ok_id == id && reported_hz == vfo_want;
+	}
 	// Modem thread: the transmission with this number cannot begin (no modem,
 	// a mode that sends only pictures).
 	void fail_start(unsigned id, const char *why)
@@ -211,7 +287,8 @@ public:
 		if (state != STARTING) return;
 		std::lock_guard<std::mutex> l(m);
 		if (state != STARTING || std::chrono::steady_clock::now() - asked <= std::chrono::milliseconds(START_EXPIRY_MS)) return;
-		cancel_start_locked("timeout");
+		// A start that waited for the radio to confirm its VFO says so.
+		cancel_start_locked(vfo_want != 0 && vfo_ok_id != tx_id ? "vfo" : "timeout");
 		publish();
 	}
 	// Modem thread: the transmission is over. why is used unless an abort already gave one.
@@ -401,6 +478,10 @@ private:
 		j["txId"] = tx_id != 0 ? Json((double)tx_id.load()) : Json();
 		j["queued"] = (int)text.size();
 		j["levelDb"] = level_db.load();
+		// The RF frequency the transmission starting, running or last goes
+		// out on, and the VFO it was placed with (IQ sources).
+		if (rf_hz > 0) j["rfHz"] = rf_hz.load();
+		if (vfo_want != 0) j["vfoHz"] = (double)vfo_want.load();
 		if (!last_reason.empty()) j["reason"] = last_reason;
 		return j;
 	}

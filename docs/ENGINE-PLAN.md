@@ -31,8 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for MT63 is done (2026-12-02)** (branch `s4b-modernise-mt63` in
-  the worktree `~/src/SimpleDigi-s4b`). MT63 (6 modes) uses no global:
+- **S4b for MT63 is done (2026-12-02) and in `main`** (`7be1e28`,
+  pushed; branch `s4b-modernise-mt63` in the worktree
+  `~/src/SimpleDigi-s4b`, which can be deleted). MT63 (6 modes) uses no global:
   settings in `modems/mt63/mt63_settings.h` (the seven `mt63_*`); the
   global `startflag` and the two static status lines are members;
   fldigi's mutex around the DSP (one for all MT63s, held against its UI

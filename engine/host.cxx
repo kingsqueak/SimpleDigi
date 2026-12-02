@@ -927,9 +927,22 @@ bool Host::save_settings(std::string &err)
 
 static int clamp_int(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-bool Host::tx_begin(int state, int client, unsigned abort_seq, bool stop_when_empty, int limit_s, Err &err)
+// Test only (engine/tests/e2e.py, "a start that waits"): SIMPLEDIGI_TEST_FAULT
+// =slow_start:MS makes the modem thread take that long to get to a tx.start or
+// tx.tune, as if it were busy, so that the test can close the source, break
+// the radio link or just wait meanwhile.
+static void test_slow_start()
 {
-	if (!active_modem) { err = { "failed", "no modem" }; return false; }
+	const char *f = getenv("SIMPLEDIGI_TEST_FAULT");
+	if (!f || strncmp(f, "slow_start:", 11) != 0) return;
+	int ms = atoi(f + 11);
+	if (ms > 0 && ms <= 20000) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)
+{
+	test_slow_start();
+	if (!active_modem) { tx.fail_start(tx_id, "failed"); err = { "failed", "no modem" }; return false; }
 	int rate = tx.radio_rate;
 	if (rate < 8000 || rate > 384000) rate = 48000;
 	d->tx_seconds = 0;
@@ -940,30 +953,31 @@ bool Host::tx_begin(int state, int client, unsigned abort_seq, bool stop_when_em
 	d->tune_phase = d->tune_gain = 0;
 	if (d->tx_src) src_reset(d->tx_src);
 	std::string why;
-	if (!tx.begin((TxControl::State)state, client, abort_seq, limit_s, rate, stop_when_empty, why)) {
-		const char *text = why == "tx_locked" ? "transmit is locked" : why == "not_holder" ? "another client holds transmit" :
-			why == "busy" ? "already transmitting" : why == "no_radio" ? "no radio connected: open a TCI source first" :
-			"aborted before it began";
-		err = { why, text };
+	if (!tx.begin(tx_id, limit_s, rate, why)) {
+		// Cancelled between the command and now: tx.stop, tx.abort, tx.lock, the
+		// source or the radio connection went, or it waited too long. The "tx"
+		// event that went out when it was cancelled says which.
+		err = { "failed", "cancelled before it began" };
 		return false;
 	}
 	// From here the TCI thread keys the radio and starts asking for audio.
 	d->tx_active = true;
-	d->tuning = state == TxControl::TUNE;
+	d->tuning = tx.state == TxControl::TUNE;
 	return true;
 }
 
-bool Host::tx_start(int client, unsigned abort_seq, bool stop_when_empty, Err &err)
+bool Host::tx_start(unsigned tx_id, Err &err)
 {
 	// WEFAX sends pictures and nothing else, and the protocol has no command
 	// for sending a picture yet. Started without one, fldigi's WEFAX code
 	// reads picture state that was never set (and may call exit()).
 	if (active_modem && (active_modem->get_mode() == MODE_WEFAX_576 || active_modem->get_mode() == MODE_WEFAX_288)) {
+		tx.fail_start(tx_id, "failed");
 		err = { "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" };
 		return false;
 	}
 	int limit = clamp_int(settings::engine.txMaxSeconds, 1, TxControl::MAX_SECONDS);
-	if (!tx_begin(TxControl::TX, client, abort_seq, stop_when_empty, limit, err)) return false;
+	if (!tx_begin(tx_id, limit, err)) return false;
 	// As fldigi's transmit loop (trx.cxx): tx_init, an RSID first if the setting asks for one.
 	trx_state = STATE_TX;
 	progStatus.txlevel = tx.level_db;
@@ -974,10 +988,10 @@ bool Host::tx_start(int client, unsigned abort_seq, bool stop_when_empty, Err &e
 	return true;
 }
 
-bool Host::tx_tune(int client, unsigned abort_seq, Err &err)
+bool Host::tx_tune(unsigned tx_id, Err &err)
 {
 	int limit = clamp_int(settings::engine.txTuneMaxSeconds, 1, TxControl::MAX_TUNE_SECONDS);
-	if (!tx_begin(TxControl::TUNE, client, abort_seq, true, limit, err)) return false;
+	if (!tx_begin(tx_id, limit, err)) return false;
 	trx_state = STATE_TUNE;
 	return true;
 }

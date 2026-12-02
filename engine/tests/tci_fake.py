@@ -18,7 +18,11 @@ For the engine's transmit tests (engine/tests/e2e.py) it also:
     one arrives), so a test of a slow mode does not take the mode's real
     time. The audio itself is the same as in real time;
   - can stop asking for audio while keyed (chrono_enabled = False), to act
-    as a radio that has stopped listening.
+    as a radio that has stopped listening;
+  - can stop reading its socket altogether (reading = False), to act as a
+    radio whose program has hung: the client's sends then fill the socket
+    (quickly, with a small rcvbuf) and nothing the client says is heard. It
+    notices that the client reset the connection when its own next send fails.
 
 Audio on the wire is 48 kHz float32 stereo, 2048 frames per block, one
 block every 42.67 ms in real time. TX_CHRONO asks for the same block size.
@@ -121,7 +125,7 @@ def upsample_bandlimited(samples, factor, taps_per_phase=48):
 
 
 class FakeTci:
-    def __init__(self, host="127.0.0.1", port=50701, rx_source=None, loop=False, log=None, pace="realtime"):
+    def __init__(self, host="127.0.0.1", port=50701, rx_source=None, loop=False, log=None, pace="realtime", rcvbuf=None):
         if host not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("the fake TCI server only listens on localhost")
         self.host, self.port = host, port
@@ -145,12 +149,17 @@ class FakeTci:
         self.ptt_log = []               # (time.monotonic(), on, why)
         self.commands = []              # every command name received, in order
         self.send_lock = threading.Lock()
+        self.reading = True             # False: act as a radio that has stopped reading its socket
+        self.rcvbuf = rcvbuf            # a small receive buffer makes such a radio's socket fill up quickly
+        self.send_failed = None         # the connection on which a send failed (the client reset it)
 
     # --- public ---------------------------------------------------------
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if self.rcvbuf:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.rcvbuf)   # accepted sockets inherit it
         self.sock.bind((self.host, self.port))
         self.sock.listen(1)
         threading.Thread(target=self._accept_loop, daemon=True).start()
@@ -221,6 +230,10 @@ class FakeTci:
         self.connected.set()
         buf = bytearray(rest)
         while not self.quit:
+            while not self.reading and not self.quit:
+                if self.send_failed is conn:    # not reading, but a send failed: the client is gone
+                    return
+                time.sleep(0.005)
             frame = self._next_frame(conn, buf)
             if frame is None:
                 return
@@ -289,7 +302,7 @@ class FakeTci:
             with self.send_lock:   # the pump thread and the reader thread both send
                 conn.sendall(hdr + data)
         except OSError:
-            pass
+            self.send_failed = conn
 
     def _send_text(self, s):
         self._send(1, s.encode())

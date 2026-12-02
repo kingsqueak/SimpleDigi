@@ -140,6 +140,7 @@ public:
 				}
 			}
 			drain_events();
+			host.tx.expire_start();
 			watch_holder();
 			for (Client &c : clients) flush(c);
 			reap();
@@ -550,7 +551,7 @@ private:
 
 	void close_sources()
 	{
-		if (host.tx.state != TxControl::RX) host.tx.abort_with("radio");   // a transmission does not outlive its radio connection
+		host.tx.source_changed();   // a transmission, or a start on its way, does not outlive its radio connection
 		tci.close();
 		host.close_wav();
 		host.audio_begin();   // drop audio still waiting
@@ -815,8 +816,7 @@ private:
 				send_json(c, r);
 			} else if (cmd == "tx.stop") {
 				if (j.has("afterQueue") && !j["afterQueue"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "afterQueue must be true or false")); return; }
-				if (t.state != TxControl::RX) t.stop = j["afterQueue"].boolean(false) ? TxControl::STOP_AFTER_QUEUE : TxControl::STOP_NOW;
-				else t.cancel_pending();   // a tx.start sent just before and not yet begun: it must not begin now
+				t.request_stop(j["afterQueue"].boolean(false));   // also cancels a tx.start that has not begun yet
 				send_json(c, reply_ok(cmd, id));
 			} else if (cmd == "tx.set") {
 				if (!j["levelDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "levelDb must be a number")); return; }
@@ -830,22 +830,31 @@ private:
 				if (tune && !j["on"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "on must be true or false")); return; }
 				if (!tune && j.has("stopWhenEmpty") && !j["stopWhenEmpty"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "stopWhenEmpty must be true or false")); return; }
 				if (tune && !j["on"].boolean()) {
-					if (t.state == TxControl::TX) { send_json(c, reply_fail(cmd, id, "busy", "transmitting text, not tuning: tx.stop or tx.abort")); return; }
-					if (t.state == TxControl::TUNE) t.stop = TxControl::STOP_NOW;
-					else t.cancel_pending();   // a tune on that has not begun yet
+					if (t.kind() == TxControl::TX) { send_json(c, reply_fail(cmd, id, "busy", "transmitting text, not tuning: tx.stop or tx.abort")); return; }
+					t.request_stop(false);   // ends a tune, or cancels one that has not begun yet
 					send_json(c, reply_ok(cmd, id));
 					return;
 				}
-				if (t.state != TxControl::RX) { send_json(c, reply_fail(cmd, id, "busy", "already transmitting")); return; }
-				if (!t.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source first")); return; }
-				// The modem thread starts it, and checks lock, holder and state
-				// again there; an abort that arrives in between cancels it (seq).
-				unsigned seq = t.abort_seq;
-				bool when_empty = j["stopWhenEmpty"].boolean(true);
-				host.post([h, cid, cmd, id, seq, tune, when_empty] {
+				// Accepted or refused here, at once: the state goes to "starting"
+				// and the transmission gets its number before anything is handed
+				// to the modem thread. Whatever happens between now and the
+				// moment the modem thread begins (an abort, a lock, the source or
+				// the radio going away) cancels that number, and a cancelled
+				// number is never carried out.
+				unsigned txid = 0;
+				std::string why;
+				if (!t.request_start(tune ? TxControl::TUNE : TxControl::TX, c.id, j["stopWhenEmpty"].boolean(true), txid, why)) {
+					const char *text = why == "tx_locked" ? "transmit is locked: tx.unlock first" : why == "not_holder" ? "another client holds transmit" :
+						why == "busy" ? "already transmitting" : "no radio connected: open a TCI source first";
+					send_json(c, reply_fail(cmd, id, why, text));
+					return;
+				}
+				host.post([h, cid, cmd, id, txid, tune] {
 					Err e;
-					bool ok = tune ? h->tx_tune(cid, seq, e) : h->tx_start(cid, seq, when_empty, e);
-					h->emit(Event::reply(cid, ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+					bool ok = tune ? h->tx_tune(txid, e) : h->tx_start(txid, e);
+					Json r = ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message);
+					r["txId"] = (double)txid;
+					h->emit(Event::reply(cid, r));
 				});
 			}
 		} else if (cmd == "decoder.create" || cmd == "decoder.destroy" || cmd == "decoder.list" ||

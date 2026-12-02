@@ -41,6 +41,11 @@ void set_nodelay(sock_t s)
 	setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
 }
 
+void set_sndbuf(sock_t s, int bytes)
+{
+	setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&bytes, sizeof bytes);
+}
+
 bool would_block()
 {
 #ifdef _WIN32
@@ -194,6 +199,27 @@ bool wait_readable(sock_t s, int timeout_ms)
 	FD_ZERO(&rd); FD_SET(s, &rd);
 	timeval tv = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
 	return select((int)s + 1, &rd, 0, 0, &tv) > 0;
+}
+
+void wait_io(sock_t s, bool want_write, int timeout_ms, bool &readable, bool &writable)
+{
+	fd_set rd, wr;
+	FD_ZERO(&rd); FD_SET(s, &rd);
+	FD_ZERO(&wr); if (want_write) FD_SET(s, &wr);
+	timeval tv = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
+	int n = select((int)s + 1, &rd, want_write ? &wr : 0, 0, &tv);
+	readable = n > 0 && FD_ISSET(s, &rd);
+	writable = n > 0 && want_write && FD_ISSET(s, &wr);
+}
+
+void reset(sock_t s)
+{
+	if (s == SOCK_NONE) return;
+	linger lg;
+	lg.l_onoff = 1;
+	lg.l_linger = 0;
+	setsockopt(s, SOL_SOCKET, SO_LINGER, (const char *)&lg, sizeof lg);
+	close(s);
 }
 
 }

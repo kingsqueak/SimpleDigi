@@ -2,7 +2,7 @@
 """e2e.py -- end-to-end tests of simpledigi-engine.
 
     e2e.py --engine BIN --decoder modem_decode --cli sdcli.py --fake tci_fake.py
-           --corpus DIR --work DIR  protocol | wav | tci | image | tx | watchdog | txmodes
+           --corpus DIR --work DIR  protocol | wav | tci | image | tx | watchdog | safety | txmodes
 
 protocol  greeting, commands, errors, settings file, spectrum frames, history
 wav       corpus recordings through the engine's WAV source; the text the
@@ -15,6 +15,9 @@ tx        the transmit lock and the holder rule, every tx.* command, rig.set,
 watchdog  PTT drops when the client that holds transmit is killed mid-send
           or falls silent, when the radio stops taking audio, when the TCI link breaks, when
           the engine is stopped or crashes, and when the modem thread hangs
+safety    a start that waits behind a busy modem thread never keys a later
+          radio session; the radio is never retuned while keyed; a radio that
+          has stopped reading its socket is unkeyed by resetting the connection
 txmodes   every mode transmits a text through the fake TCI server; the audio
           the server received is decoded by a second engine and must hold
           the text (--shard K/N runs every Nth mode)
@@ -75,8 +78,12 @@ def tok(url):
 
 
 class Engine:
-    def __init__(self, name, env=None, args=()):
+    def __init__(self, name, env=None, args=(), keep_log=False):
         self.args = list(args)
+        # keep_log: what the engine writes to stderr goes to a file the test reads afterwards
+        self.log_path = os.path.join(A.work, "e2e-%s-stderr.log" % name) if keep_log else None
+        if self.log_path and os.path.exists(self.log_path):
+            os.remove(self.log_path)
         self.config = os.path.join(A.work, "e2e-%s-settings.json" % name)
         if os.path.exists(self.config):
             os.remove(self.config)
@@ -85,7 +92,8 @@ class Engine:
 
     def start(self):
         self.proc = subprocess.Popen([A.engine, "--config", self.config, "--port", "0"] + self.args,
-                                     stdout=subprocess.PIPE, stderr=sys.stderr, env=self.env)
+                                     stdout=subprocess.PIPE, env=self.env,
+                                     stderr=open(self.log_path, "ab") if self.log_path else sys.stderr)
         line = self.proc.stdout.readline().decode()
         m = re.search(r"listening on (ws://\S+)", line)
         if not m:
@@ -99,6 +107,10 @@ class Engine:
         self.token = open(self.token_file).read().strip()
         TOKENS[self.url] = (self.token_file, self.token)
         log("engine at " + self.url)
+
+    def stderr_text(self):
+        with open(self.log_path, "rb") as f:
+            return f.read().decode("utf-8", "replace")
 
     def stop(self):
         if self.proc.poll() is None:
@@ -325,7 +337,7 @@ def test_protocol():
               and "tx" in h["capabilities"], "hello: protocol simpledigi, version 1, capabilities with rx and tx")
         st = c.must("state.get")["state"]
         check(all(k in st for k in ("mode", "rx", "audio", "rig", "tx"))
-              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "queued": 0, "levelDb": -6},
+              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "txId": None, "queued": 0, "levelDb": -6},
               "state has mode, rx, audio, rig, tx; transmit is locked")
         modes = [m["name"] for m in c.must("mode.list")["modes"]]
         ml = c.must("mode.list")["modes"]
@@ -576,12 +588,12 @@ TX_KNOWN_POOR = {
 }
 
 
-def start_fake(pace="realtime"):
+def start_fake(pace="realtime", rcvbuf=None):
     spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     lines = []
-    fake = mod.FakeTci(port=free_port(), pace=pace, log=lines.append)
+    fake = mod.FakeTci(port=free_port(), pace=pace, log=lines.append, rcvbuf=rcvbuf)
     fake.start()
     fake.lines = lines
     return fake
@@ -660,6 +672,163 @@ def echo_since(c, n):
 
 def rx_since(c, n):
     return "".join(j["text"] for j in c.events[n:] if j.get("event") == "rx.text" and j.get("channel") == "rx")
+
+
+def frame(obj):
+    """One masked WebSocket text frame, for sending several commands in one write."""
+    payload, mask = json.dumps(obj).encode(), os.urandom(4)
+    assert len(payload) < 126
+    return bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+
+
+def keys(fake):
+    return sum(1 for e in fake.ptt_log if e[1])
+
+
+def test_safety():
+    """Findings 2, 3 and 4 of the design review (2026-12-01): a start that
+    waits behind a busy modem thread, rig commands around a transmission, and
+    unkeying a radio that has stopped reading."""
+    sd = load_client_module()
+    long_text = "the quick brown fox jumps over the lazy dog " * 8
+
+    # ---- A. tx.start waits 6 s for the modem thread (a test fault); meanwhile things happen
+    fake = start_fake()
+    eng = Engine("safety-slow", env={"SIMPLEDIGI_TEST_FAULT": "slow_start:6000"})
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("tx.unlock")
+
+        def start(cid, cmd="tx.start"):
+            n = len(c.events)
+            c.ws.send_json({"cmd": cmd, "stopWhenEmpty": False, "on": True, "id": cid})
+            ev = wait_for(c, is_tx("starting"), 2, "state starting", n)
+            return next(i for i in range(n, len(c.events)) if c.events[i] is ev), ev   # look for what follows from there
+
+        def reply(cid, n):
+            return wait_for(c, lambda j: j.get("id") == cid and "reply" in j, 12, "the reply to the start", n)
+
+        # 1. the source is closed and opened again while the start waits
+        n, ev = start(9101)
+        txid = ev["txId"]
+        check(isinstance(txid, int) and txid > 0 and ev["locked"] is False, "tx.start: at once a tx event with state starting and a txId (%s)" % txid)
+        check(err_of(c, "rig.set", frequencyHz=7040000) == "busy" and err_of(c, "tx.start") == "busy" and err_of(c, "tx.tune", on=True) == "busy"
+              and err_of(c, "audio.open", source="wav", path="x.wav") == "busy",
+              "while starting: rig.set, a second tx.start, tx.tune and a recording answer busy")
+        c.must("audio.close")
+        ev2 = wait_for(c, is_tx("rx"), 2, "the tx event that cancels the start", n)
+        check(ev2["reason"] == "radio" and ev2["txId"] == txid, "audio.close cancels the start that was waiting: state rx, reason radio, the same txId")
+        open_radio(c, fake)
+        r = reply(9101, n)
+        check(r["ok"] is False and r["error"] == "failed" and r["txId"] == txid, "its reply, when the modem thread gets to it: failed, with the txId")
+        time.sleep(1.0)
+        check(keys(fake) == 0 and c.tx["state"] == "rx", "the radio connection that came afterwards was not keyed")
+
+        # 2. the radio link breaks and comes back while the start waits
+        n, ev = start(9102)
+        txid = ev["txId"]
+        t0 = time.monotonic()
+        fake.conn.shutdown(socket.SHUT_RDWR)
+        ev2 = wait_for(c, is_tx("rx"), 2, "the tx event that cancels the start", n)
+        check(ev2["reason"] == "radio" and ev2["txId"] == txid and time.monotonic() - t0 < 1.0,
+              "the TCI link broke: the waiting start is cancelled at once, reason radio")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", len(c.events))
+        back = time.monotonic() - t0
+        r = reply(9102, n)
+        check(r["ok"] is False and back < 5.5, "the engine was connected again (after %.1f s) before the modem thread got to the start, which then failed" % back)
+        time.sleep(1.0)
+        check(keys(fake) == 0 and not fake.tx_on, "the new radio session was not keyed by the old start")
+
+        # 3. nothing happens at all: the start expires
+        n, ev = start(9103, "tx.tune")
+        t0 = time.monotonic()
+        ev2 = wait_for(c, is_tx("rx"), 8, "the start to expire", n)
+        dt = time.monotonic() - t0
+        r = reply(9103, n)
+        check(ev2["reason"] == "timeout" and 4.5 < dt < 6.0 and r["ok"] is False, "a start (here tx.tune) the modem thread has not begun after 5 s is cancelled: reason timeout (%.1f s)" % dt)
+
+        # 4. tx.abort from a monitor while it waits
+        mon = make_client(sd, eng.url, monitor=True)
+        n, ev = start(9104)
+        mon.must("tx.abort")
+        ev2 = wait_for(c, is_tx("rx"), 2, "the tx event after tx.abort", n)
+        r = reply(9104, n)
+        check(ev2["reason"] == "aborted" and ev2["txId"] == ev["txId"] and r["ok"] is False, "tx.abort cancels a waiting start: reason aborted")
+        time.sleep(0.5)
+        check(keys(fake) == 0 and "trx" not in fake.commands, "in all of that the radio was sent no trx command")
+    finally:
+        eng.stop()
+        fake.stop()
+
+    # ---- B. rig commands and a transmission
+    fake = start_fake(rcvbuf=8192)
+    eng = Engine("safety", keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("mode.set", mode="BPSK31")
+        c.must("tx.unlock")
+        good = True
+        for i in range(5):
+            freq = 7040000 + 1000 * i
+            mark, n = len(fake.commands), len(c.events)
+            c.ws.sock.sendall(frame({"cmd": "rig.set", "frequencyHz": freq, "id": 9200}) + frame({"cmd": "tx.start", "stopWhenEmpty": False, "id": 9201}))
+            r1 = wait_for(c, lambda j: j.get("id") == 9200, 5, "the reply to rig.set", n)
+            r2 = wait_for(c, lambda j: j.get("id") == 9201, 5, "the reply to tx.start", n)
+            wait_ptt(fake, True, 3, "PTT on")
+            busy = err_of(c, "rig.set", frequencyHz=14070000)
+            time.sleep(0.2)
+            c.must("tx.abort")
+            wait_ptt(fake, False, 2, "PTT off")
+            time.sleep(0.1)
+            cmds = fake.commands[mark:]
+            first, last = cmds.index("trx"), len(cmds) - 1 - cmds[::-1].index("trx")
+            ok = (r1["ok"] and r2["ok"] and busy == "busy" and "vfo" in cmds[:first] and "vfo" not in cmds[first:last + 1]
+                  and "modulation" not in cmds[first:last + 1] and fake.state["vfo"].endswith(",%d" % freq))
+            if not ok:
+                log("round %d: replies %s %s, busy %s, the radio received %s, vfo %s" % (i, r1, r2, busy, cmds, fake.state["vfo"]))
+            good = good and ok
+        check(good, "rig.set and tx.start in one write, five times: the radio is tuned first and keyed second, never tuned while keyed")
+        fake.conn.shutdown(socket.SHUT_RDWR)
+        c.command("rig.set", frequencyHz=3573000)        # accepted or no_radio: the engine may not have noticed yet
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", len(c.events))
+        time.sleep(1.0)
+        check("3573000" not in fake.state["vfo"], "a rig.set that was waiting when the link broke is not sent on the next connection")
+
+        # ---- C. unkeying a radio that has stopped reading its socket
+        n = len(c.events)
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_ptt(fake, True, 5, "PTT on")
+        time.sleep(1.0)
+        fake.reading = False                       # its socket fills up within a few blocks of audio
+        time.sleep(0.6)
+        c.must("tx.abort")
+        dt = wait_ptt(fake, False, 3, "the fake radio to see the connection reset")
+        ev = wait_tx_end(c, 3, "the tx event after tx.abort", n)
+        fake.reading = True
+        check(dt < 0.5 and fake.ptt_log[-1][2] == "client gone" and ev["reason"] == "aborted",
+              "tx.abort with the radio's socket full: the unkey command cannot be delivered, so the engine resets the connection (%.0f ms; the radio drops transmit for a client that is gone)" % (dt * 1000))
+        check("did not take the unkey command" in eng.stderr_text(), "the engine's log says the unkey command was not taken and the connection was reset")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", len(c.events))
+        time.sleep(0.5)
+        check(not fake.tx_on, "after reconnecting the engine does not key again")
+
+        n = len(c.events)
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_ptt(fake, True, 5, "PTT on")
+        time.sleep(1.0)
+        fake.reading = False                       # and this time nobody aborts
+        dt = wait_ptt(fake, False, 5, "the fake radio to see the connection reset")
+        ev = wait_tx_end(c, 3, "the tx event after the radio stopped reading", n)
+        fake.reading = True
+        check(0.8 < dt < 2.5 and fake.ptt_log[-1][2] == "client gone" and ev["reason"] == "radio",
+              "the radio stopped reading while keyed: the engine gives up after a second of nothing being taken and resets the connection (%.1f s), reason radio" % dt)
+    finally:
+        eng.stop()
+        fake.stop()
 
 
 def test_tx():
@@ -972,9 +1141,6 @@ def test_watchdog():
 
         # ---- 2c. tx.stop sent right behind tx.start, before the start has begun
         keys = sum(1 for e in fake.ptt_log if e[1])
-        def frame(obj):                              # one masked WebSocket text frame
-            payload, mask = json.dumps(obj).encode(), os.urandom(4)
-            return bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
         n = len(c.events)
         c.ws.sock.sendall(frame({"cmd": "tx.start", "stopWhenEmpty": False, "id": 9001})
                           + frame({"cmd": "tx.stop", "id": 9002}))   # both commands in one write
@@ -1197,10 +1363,10 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "tx", "watchdog", "txmodes"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "tx", "watchdog", "safety", "txmodes"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image,
-     "tx": test_tx, "watchdog": test_watchdog, "txmodes": test_txmodes}[A.test]()
+     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes}[A.test]()
     log("PASS")
 
 

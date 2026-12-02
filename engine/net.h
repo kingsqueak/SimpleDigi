@@ -31,6 +31,7 @@ void init();                          // once, before any socket call
 void close(sock_t s);
 void set_nonblocking(sock_t s, bool on);
 void set_nodelay(sock_t s);
+void set_sndbuf(sock_t s, int bytes);   // a fixed send buffer: the kernel holds no more than this unsent
 bool would_block();                   // did the last call fail only because it would block?
 std::string last_error();
 
@@ -53,6 +54,12 @@ int send_some(sock_t s, const void *buf, int len);
 bool send_all(sock_t s, const void *buf, size_t len, int timeout_ms);
 bool wait_readable(sock_t s, int timeout_ms);
 bool wait_writable(sock_t s, int timeout_ms);
+// Waits until s can be read, or (if want_write) written, or the time is up.
+void wait_io(sock_t s, bool want_write, int timeout_ms, bool &readable, bool &writable);
+// Closes the connection at once with a TCP reset: nothing still waiting to
+// be sent is delivered, and the other end learns of it without having to
+// read what came before.
+void reset(sock_t s);
 
 }
 #endif

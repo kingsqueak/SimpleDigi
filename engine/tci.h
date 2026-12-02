@@ -34,6 +34,9 @@ private:
 	std::string server;
 	int port = 0, receiver = 0;
 	std::mutex req_m;
-	std::deque<std::string> requests;   // commands waiting for the TCI thread; 16 at most
+	// Rig commands waiting for the TCI thread, 16 at most, each with the radio
+	// session it was accepted for: one from an earlier connection is never sent.
+	struct Request { std::string cmds; unsigned gen; };
+	std::deque<Request> requests;
 };
 #endif

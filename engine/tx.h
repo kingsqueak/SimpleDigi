@@ -1,7 +1,7 @@
 // tx.h -- transmit state shared by the three threads that take part in a
 // transmission (docs/INTERFACE.md section 4):
 //
-//   network thread  checks the lock and the holder, turns commands into requests
+//   network thread  checks the lock and the holder, accepts a start (state STARTING)
 //   modem thread    runs the modem; its audio goes into the ring here
 //   TCI thread      keys the radio and answers its requests for audio from the ring
 //
@@ -27,7 +27,10 @@ void tci_emergency_unkey();
 
 class TxControl {
 public:
-	enum State { RX = 0, TX = 1, TUNE = 2 };
+	// STARTING: tx.start or tx.tune was accepted and is on its way to the modem
+	// thread. Nothing is keyed in it, and everything that must not happen
+	// during a transmission is refused from then on (rig.set, a second start).
+	enum State { RX = 0, STARTING = 1, TX = 2, TUNE = 3 };
 	enum Stop { STOP_NONE = 0, STOP_NOW = 1, STOP_AFTER_QUEUE = 2 };   // "now": at the modem's next character
 
 	// Hard limits. No command or setting lifts them.
@@ -38,7 +41,8 @@ public:
 		HOLD_MS = 250,             // the writer waits while the ring holds more than this
 		RING_MAX_MS = 2000,        // the ring never holds more than this
 		STALL_MS = 3000,           // radio keyed but taking no audio for this long: abort
-		WATCHDOG_GRACE_S = 5       // past the limit by this much, the TCI thread unkeys by itself
+		WATCHDOG_GRACE_S = 5,      // past the limit by this much, the TCI thread unkeys by itself
+		START_EXPIRY_MS = 5000     // a start the modem thread has not begun after this long is cancelled
 	};
 
 	explicit TxControl(EventQueue &q) : events(q) {}
@@ -62,7 +66,19 @@ public:
 	std::atomic<int>  tx_rate{48000};      // rate this transmission's audio was made for (modem thread)
 	std::atomic<int>  limit_s{300};        // this transmission's time limit (modem thread)
 	std::atomic<double> level_db{-6.0};
-	std::atomic<unsigned> abort_seq{0};    // counts aborts, so a start asked for before one is not carried out after it
+	// Every accepted tx.start or tx.tune gets a new number. The work posted to
+	// the modem thread carries it; begin() carries it out only if it is still
+	// the transmission in STARTING, so a start that was cancelled (or that
+	// waited through a source change or a reconnect) can never key anything.
+	std::atomic<unsigned> tx_id{0};        // the transmission that is starting or running, else the last one; 0: none yet
+	// Counts radio sessions: it goes up when a TCI connection becomes ready
+	// and when one is lost. A transmission belongs to the session it was asked
+	// for on (tx_radio_gen); the TCI thread keys only for its own session.
+	std::atomic<unsigned> radio_gen{0};
+	std::atomic<unsigned> tx_radio_gen{0};
+
+	// TX or TUNE: the only states in which the radio may be keyed.
+	bool keyable() const { int s = state; return s == TX || s == TUNE; }
 
 	// ---- lock and state: any thread; each announces itself with a "tx" event
 	// False when another client holds transmit.
@@ -91,41 +107,100 @@ public:
 		abort_locked(why);
 		publish();
 	}
+	// TCI thread: a connection to the radio is ready for use. Returns the
+	// number of this radio session.
+	unsigned radio_ready()
+	{
+		std::lock_guard<std::mutex> l(m);
+		radio_up = true;
+		return ++radio_gen;
+	}
 	// TCI thread: the connection to the radio is gone. Under the same mutex as
-	// begin(), so a transmission cannot begin between the two halves of this
-	// and then be keyed by the next connection.
+	// request_start() and begin(), so a transmission cannot be asked for or
+	// begin between the two halves of this and then be keyed by the next
+	// connection.
 	void radio_lost()
 	{
 		std::lock_guard<std::mutex> l(m);
 		radio_up = false;
+		++radio_gen;
 		if (state != RX) { abort_locked("radio"); publish(); }
 	}
-	// Modem thread: a transmission begins. False (with a word for the client)
-	// when it may not: the lock closed, the holder changed, or an abort came
-	// after the start was asked for.
-	bool begin(State s, int client, unsigned seq_when_asked, int limit_seconds, int rate, bool when_empty, std::string &why_not)
+	// Network thread: the audio source is being closed or changed. A
+	// transmission, or a start still on its way, does not outlive it.
+	void source_changed()
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != RX) { abort_locked("radio"); publish(); }
+	}
+	// Network thread: tx.start or tx.tune arrived. Everything is checked and
+	// the state is set to STARTING here, at once and under the mutex, before
+	// any work is handed to the modem thread. False (with a word for the
+	// client) when it may not start.
+	bool request_start(State kind, int client, bool when_empty, unsigned &id, std::string &why_not)
 	{
 		std::lock_guard<std::mutex> l(m);
 		if (locked) { why_not = "tx_locked"; return false; }
 		if (holder != client) { why_not = "not_holder"; return false; }
 		if (state != RX) { why_not = "busy"; return false; }
 		if (!radio_up) { why_not = "no_radio"; return false; }
-		if (abort_seq != seq_when_asked) { why_not = "failed"; return false; }
-		ring.clear();
-		taken = 0;
+		id = ++next_id;
+		tx_id = id;
+		want = kind;
+		tx_radio_gen = radio_gen.load();
+		asked = std::chrono::steady_clock::now();
 		reason.clear();
 		abort = false;
 		stop = STOP_NONE;
 		ready = false;
 		idle = false;
+		producing = false;
 		stop_when_empty = when_empty;
+		state = STARTING;
+		publish();
+		return true;
+	}
+	// Modem thread: the transmission with this number begins. False when it
+	// was cancelled meanwhile (whoever cancelled it has said why in a "tx"
+	// event), or may not begin after all: then this cancels it.
+	bool begin(unsigned id, int limit_seconds, int rate, std::string &why_not)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || tx_id != id) { why_not = "cancelled"; return false; }
+		// None of these can be so without the start having been cancelled
+		// already; they are looked at again all the same, here, last.
+		const char *bad = locked ? "locked" : !radio_up || radio_gen != tx_radio_gen ? "radio" :
+			std::chrono::steady_clock::now() - asked > std::chrono::milliseconds(START_EXPIRY_MS) ? "timeout" : 0;
+		if (bad) { cancel_start_locked(bad); publish(); why_not = "cancelled"; return false; }
+		ring.clear();
+		taken = 0;
 		limit_s = limit_seconds;
 		tx_rate = rate;
 		producing = true;
 		began = std::chrono::steady_clock::now();
-		state = s;
+		state = want;
 		publish();
 		return true;
+	}
+	// Modem thread: the transmission with this number cannot begin (no modem,
+	// a mode that sends only pictures).
+	void fail_start(unsigned id, const char *why)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || tx_id != id) return;
+		cancel_start_locked(why);
+		publish();
+	}
+	// Network thread, every turn of its loop: a start the modem thread has not
+	// begun in START_EXPIRY_MS (it is hung, or very busy) is cancelled, so
+	// that it cannot begin at some later moment nobody expects.
+	void expire_start()
+	{
+		if (state != STARTING) return;
+		std::lock_guard<std::mutex> l(m);
+		if (state != STARTING || std::chrono::steady_clock::now() - asked <= std::chrono::milliseconds(START_EXPIRY_MS)) return;
+		cancel_start_locked("timeout");
+		publish();
 	}
 	// Modem thread: the transmission is over. why is used unless an abort already gave one.
 	void end(const char *why)
@@ -144,13 +219,21 @@ public:
 		room.notify_all();
 		filled.notify_all();
 	}
-	// Network thread: tx.stop (or tune off) arrived while nothing is being
-	// transmitted. A start that is still on its way to the modem thread must
-	// not be carried out after it.
-	void cancel_pending()
+	// Network thread: tx.stop, or tx.tune off. A transmission ends cleanly; a
+	// start that has not begun yet is cancelled and will not begin. One step
+	// under the mutex: between "is it transmitting?" and "then stop it" a
+	// start could otherwise begin and be left running.
+	void request_stop(bool after_queue)
 	{
 		std::lock_guard<std::mutex> l(m);
-		abort_seq++;
+		if (state == STARTING) { cancel_start_locked("stopped"); publish(); }
+		else if (state != RX) stop = after_queue ? STOP_AFTER_QUEUE : STOP_NOW;
+	}
+	// What is starting or running: TX, TUNE, or RX for neither.
+	State kind()
+	{
+		std::lock_guard<std::mutex> l(m);
+		return state == STARTING ? want : (State)state.load();
 	}
 	void set_level(double db)
 	{
@@ -194,13 +277,13 @@ public:
 		const size_t hold = (size_t)rate * HOLD_MS / 1000, max = (size_t)rate * RING_MAX_MS / 1000;
 		unsigned long long seen = taken;
 		auto since = std::chrono::steady_clock::now();
-		while (ring.size() > hold && !abort && state != RX) {
+		while (ring.size() > hold && !abort && keyable()) {
 			room.wait_for(l, std::chrono::milliseconds(50));
 			auto now = std::chrono::steady_clock::now();
 			if (taken != seen) { seen = taken; since = now; }
 			else if (now - since > std::chrono::milliseconds(STALL_MS)) return false;
 		}
-		if (abort || state == RX) return true;
+		if (abort || !keyable()) return true;
 		if (ring.size() + n > max) return true;   // cannot happen while the writer waits above; a limit all the same
 		ring.insert(ring.end(), s, s + n);
 		if (ring.size() >= hold / 2) ready = true;
@@ -253,22 +336,30 @@ public:
 private:
 	void abort_locked(const char *why)
 	{
-		abort_seq++;
 		text.clear();
-		if (state != RX && !abort) {
+		if (state == STARTING) cancel_start_locked(why);
+		else if (state != RX && !abort) {
 			if (reason.empty()) reason = why;
 			abort = true;
 		}
 		room.notify_all();
 		filled.notify_all();
 	}
+	// A start that has not begun is over before it began: back to RX, with the reason.
+	void cancel_start_locked(const char *why)
+	{
+		reason = why;
+		last_reason = reason;
+		state = RX;
+	}
 	Json json_locked()
 	{
-		static const char *const NAME[] = { "rx", "tx", "tune" };
+		static const char *const NAME[] = { "rx", "starting", "tx", "tune" };
 		Json j = Json::object();
 		j["locked"] = locked.load();
 		j["holder"] = holder != 0 ? Json(holder.load()) : Json();
 		j["state"] = NAME[state.load()];
+		j["txId"] = tx_id != 0 ? Json((double)tx_id.load()) : Json();
 		j["queued"] = (int)text.size();
 		j["levelDb"] = level_db.load();
 		if (!last_reason.empty()) j["reason"] = last_reason;
@@ -282,6 +373,9 @@ private:
 	std::condition_variable room, filled;
 	std::deque<char> text;
 	std::deque<float> ring;
+	unsigned next_id = 0;                  // last transmission number given out
+	State want = RX;                       // what the transmission in STARTING will be: TX or TUNE
+	std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();   // when it was asked for
 	unsigned long long taken = 0;          // samples handed to the radio in this transmission, zeros included
 	std::string reason, last_reason;       // why this transmission is ending; why the last one ended
 	std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();

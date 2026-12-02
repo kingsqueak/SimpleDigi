@@ -65,10 +65,11 @@ public:
 	void set_rig(unsigned long long rf_hz, bool usb);
 	bool set_setting(const std::string &key, const Json &value, Err &err);
 	bool save_settings(std::string &err);
-	// Transmit (docs/INTERFACE.md section 4). client and abort_seq are what the
-	// network thread saw when the command arrived; TxControl::begin checks them again.
-	bool tx_start(int client, unsigned abort_seq, bool stop_when_empty, Err &err);
-	bool tx_tune(int client, unsigned abort_seq, Err &err);
+	// Transmit (docs/INTERFACE.md section 4). tx_id is the number the network
+	// thread got from TxControl::request_start when the command arrived;
+	// TxControl::begin carries out only that one, if nothing cancelled it.
+	bool tx_start(unsigned tx_id, Err &err);
+	bool tx_tune(unsigned tx_id, Err &err);
 	bool set_tx_level(double db, Err &err);
 	Json mode_json();
 	Json rx_json();
@@ -84,7 +85,7 @@ private:
 	void report_tracking(bool force);
 	void listen(const double *buf, int n);
 	void push_batch();
-	bool tx_begin(int state, int client, unsigned abort_seq, bool stop_when_empty, int limit_s, Err &err);
+	bool tx_begin(unsigned tx_id, int limit_s, Err &err);
 	void service_tasks();               // run waiting commands (from inside a transmission)
 	void tx_step();                     // one turn of the transmit loop
 	void tx_finish(const char *why);    // back to receive

@@ -30,7 +30,9 @@ set_tests_properties(engine_protocol engine_wav engine_tci engine_image PROPERTI
 # Transmit (docs/PROTOCOL.md "Transmit", docs/INTERFACE.md section 4).
 add_test(NAME engine_tx COMMAND ${e2e} tx)
 add_test(NAME engine_tx_watchdog COMMAND ${e2e} watchdog)
-set_tests_properties(engine_tx engine_tx_watchdog PROPERTIES TIMEOUT 300)
+# The transmit-safety findings of the design review (2026-12-01): delayed starts, rig commands, a stalled radio.
+add_test(NAME engine_tx_safety COMMAND ${e2e} safety)
+set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TIMEOUT 300)
 # Every mode transmits through the fake radio and is decoded from what the
 # radio received. Four parts, so that ctest -j can run them side by side.
 foreach(k 1 2 3 4)

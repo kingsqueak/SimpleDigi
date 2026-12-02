@@ -41,8 +41,14 @@ Where things stand:
   protocol is version 2 and breaks version 1. Summary and the list of
   protocol changes for a UI author:
   `~/obsidian/Projects/TCIdigi/SimpleDigi S2c review fixes 2026-12-01.md`.
-  Kimi's review of the last commit (`97bd595`) was started in the S2c
-  session; whatever it finds lands on `review-fixes` and needs merging.
+  Kimi's review of the last commit (`97bd595`) is answered on
+  `review-fixes` in `200498d` (2026-12-02; not merged, not pushed): the
+  radio is not keyed again before it confirmed the unkey, the `txId`
+  checks, `rx.cleared.timeMs`, and the cause of the red CI (a fault in
+  the test, not in the numbering: an engine that is still starting sends
+  events just after the snapshot). Full `ctest` on the Mac: 27 of 27.
+  The review is in
+  `~/obsidian/Projects/TCIdigi/SimpleDigi design review 3 (Kimi) 2026-12-02.md`.
 - **Next: S3a (UI shell), in `ui/` of the same repository.** The list of
   findings below is kept as the record of what S2c fixed.
 - In `main`: all modems of groups A, B and C, the mode registry, RSID and

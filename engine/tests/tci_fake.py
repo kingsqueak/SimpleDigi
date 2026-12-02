@@ -584,6 +584,11 @@ def main():
     ap.add_argument("--port", type=int, default=50701)
     ap.add_argument("--play", help="16-bit WAV to stream as receive audio")
     ap.add_argument("--loop", action="store_true", help="repeat the WAV")
+    ap.add_argument("--tone", type=float, action="append", default=[], metavar="RF_HZ",
+                    help="a carrier at this RF frequency in the IQ stream (repeatable; the DDC centre starts at 14071000)")
+    ap.add_argument("--iq-play", nargs=3, metavar=("WAV", "AUDIO_HZ", "RF_HZ"),
+                    help="the narrow signal at AUDIO_HZ in a recording, placed at RF_HZ in the IQ stream, repeated")
+    ap.add_argument("--swapped", action="store_true", help="send the IQ stream with I and Q swapped (a mirrored radio)")
     args = ap.parse_args()
     rx = []
     if args.play:
@@ -591,6 +596,12 @@ def main():
         rx = resample_linear(mono, rate, RATE)
     srv = FakeTci(port=args.port, rx_source=rx, loop=args.loop,
         log=lambda m: print("tci_fake: " + m, flush=True))
+    for rf in args.tone:
+        srv.add_tone(rf)
+    if args.iq_play:
+        rate, mono = read_wav_mono(args.iq_play[0])
+        srv.add_audio(iq_from_audio(resample_linear(mono, rate, RATE), float(args.iq_play[1])), float(args.iq_play[2]))
+    srv.iq_swapped = args.swapped
     srv.start()
     print("tci_fake: listening on 127.0.0.1:%d" % args.port, flush=True)
     try:

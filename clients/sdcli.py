@@ -14,13 +14,22 @@ levels, rig state, replies) goes to stderr. Python standard library only.
     sdcli.py -i                                type commands while watching
     sdcli.py --rig-freq 14070000 --rig-mode DIGU --no-watch
     sdcli.py --mode BPSK31 --unlock --tx "CQ CQ de KC2RGW k"
+    sdcli.py --tci 127.0.0.1:50001 --iq --rf 14071500 -s
+                                               wideband IQ: decode the signal at 14.0715 MHz
+    sdcli.py --tci 127.0.0.1:50001 --iq --center 14074000 --iq-swap on --wideband -s
 
 With -i, lines on stdin are commands: mode NAME, carrier HZ, afc on|off,
 sql on|off|LEVEL, rev on|off, gain DB, modes, state, history, tci HOST:PORT,
 wav PATH, close, json {...}, quit (leave), shutdown (stop the engine);
-for the radio: freq HZ, rigmode NAME; and to transmit: unlock, lock,
-send TEXT (queue text), tx (key and send the queue; "tx hold" stays keyed
-until stop), stop, abort, tune on|off, level DB.
+for the radio: freq HZ, rigmode NAME; with an IQ source (iq HOST:PORT):
+rf HZ (tune the decoder by RF frequency), center HZ (move the window),
+swap on|off (iq.swap); and to transmit: unlock, lock, send TEXT (queue
+text), tx (key and send the queue; "tx hold" stays keyed until stop),
+stop, abort, tune on|off, level DB.
+
+With an IQ source (--iq) the engine receives a 9 kHz window around the
+radio's DDC centre and transmits on the decoder's RF frequency: it moves
+the radio's VFO first, so a transmission retunes the radio's dial.
 
 The engine lets only a client that presents its token send commands that
 change anything; without it this client is a monitor (it can watch, and
@@ -215,6 +224,7 @@ class Client:
         self.audio_state = None
         self.hello = None
         self.spectrum_rows = 0
+        self.wideband_rows = 0
         self.at_line_start = True
         self.tx = {}            # the engine's transmit state: locked, holder, state, queued, reason
         self.tx_events = []     # the latest "tx" events, in order (at most 200)
@@ -228,7 +238,15 @@ class Client:
         """Process one message. Returns the decoded JSON object for text frames."""
         if kind == "binary":
             b = parse_binary(payload)
-            if b and b["type"] == 1:
+            if b and b["type"] == 1 and b["stream"] == 1:
+                self.wideband_rows += 1
+                if self.show_status and self.wideband_rows % 16 == 1:
+                    d = b["data"]
+                    peak = max(range(len(d)), key=d.__getitem__) if d else 0
+                    self.note("[wideband] row %d: %d bins around %.0f Hz, peak at %.1f Hz, %.1f dBFS" % (
+                        b["seq"], b["bins"], b["refRfHz"], b["refRfHz"] + b["startHz"] + (peak + 0.5) * b["hzPerBin"],
+                        b["refDb"] - (255 - d[peak]) * b["dbPerStep"] if d else 0))
+            elif b and b["type"] == 1:
                 self.spectrum_rows += 1
                 if self.show_status and self.spectrum_rows % 16 == 1:
                     d = b["data"]
@@ -359,16 +377,18 @@ def find_token(token=None, token_file=None):
         return None
 
 
-def transmit(c, text=None, tune_seconds=None, hold=False):
+def transmit(c, text=None, tune_seconds=None, hold=False, rf_hz=None):
     """Send text (or a tune carrier for some seconds) and wait until the engine
     is back on receive. Returns the reason the transmission ended with. The
-    lock must be open (c.must("tx.unlock"))."""
+    lock must be open (c.must("tx.unlock")). rf_hz (IQ sources): the RF
+    frequency to send on instead of the decoder's."""
     seen = c.tx_count
+    rf = {"rfHz": rf_hz} if rf_hz is not None else {}
     if text is not None:
         c.must("tx.send", text=text)
-        c.must("tx.start", stopWhenEmpty=not hold)
+        c.must("tx.start", stopWhenEmpty=not hold, **rf)
     else:
-        c.must("tx.tune", on=True)
+        c.must("tx.tune", on=True, **rf)
         end = time.monotonic() + tune_seconds
     started = False
     while True:
@@ -399,6 +419,17 @@ def host_port(s, default_port=50001):
     if not host:
         return s, default_port
     return host, int(port)
+
+
+def wait_center(c, timeout=10):
+    """Wait until an IQ source knows its window's centre. Returns it, or None."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        centre = c.must("state.get")["state"].get("audio", {}).get("centerRfHz")
+        if centre:
+            return centre
+        c.pump(0.1)
+    return None
 
 
 def interactive_line(c, line):
@@ -435,6 +466,15 @@ def interactive_line(c, line):
         elif verb == "tci":
             h, p = host_port(arg)
             r = c.command("audio.open", source="tci", host=h, port=p)
+        elif verb == "iq":
+            h, p = host_port(arg)
+            r = c.command("audio.open", source="tci", kind="iq", host=h, port=p)
+        elif verb == "rf":
+            r = c.command("rx.set", rfHz=float(arg))
+        elif verb == "center":
+            r = c.command("rig.set", centerRfHz=float(arg))
+        elif verb == "swap":
+            r = c.command("audio.set", iqSwap=on_off(arg))
         elif verb == "wav":
             r = c.command("audio.open", source="wav", path=arg)
         elif verb == "close":
@@ -466,8 +506,8 @@ def interactive_line(c, line):
             r = c.command(**json.loads(arg))
             c.note(json.dumps(r))
         else:
-            c.note("commands: mode carrier afc sql rev gain modes state history tci wav close json quit shutdown\n"
-                   "radio: freq rigmode   transmit: unlock lock send tx stop abort tune level")
+            c.note("commands: mode carrier afc sql rev gain modes state history tci iq wav close json quit shutdown\n"
+                   "radio: freq rigmode   IQ: rf center swap   transmit: unlock lock send tx stop abort tune level")
             return True
         if not r.get("ok"):
             c.note("error: %s (%s)" % (r.get("message"), r.get("error")))
@@ -490,6 +530,12 @@ def main():
     ap.add_argument("--gain", type=float, metavar="DB", help="gain on receive audio before the modem, -60 to 60 (negative attenuates)")
     ap.add_argument("--tci", metavar="HOST:PORT", help="take audio and rig state from this TCI server")
     ap.add_argument("--receiver", type=int, default=0, help="TCI receiver number")
+    ap.add_argument("--iq", action="store_true", help="with --tci: take the radio's wideband IQ (a 9 kHz window) instead of its audio")
+    ap.add_argument("--rf", type=float, metavar="HZ", help="IQ source: tune the decoder to this RF frequency (inside the window)")
+    ap.add_argument("--center", type=float, metavar="HZ", help="IQ source: move the window's centre (the radio's DDC) here")
+    ap.add_argument("--iq-swap", metavar="ON|OFF", help="IQ source: swap I and Q (a mirrored stream); remembered for this TCI server")
+    ap.add_argument("--wideband", action="store_true", help="IQ source: ask for the window's spectrum rows (summarised with -s)")
+    ap.add_argument("--tx-rf", type=float, metavar="HZ", help="IQ source: with --tx or --tune, send on this RF frequency instead of the decoder's")
     ap.add_argument("--wav", metavar="PATH", help="play this recording as the audio source (path as the engine sees it)")
     ap.add_argument("--fast", action="store_true", help="with --wav: as fast as the decoder goes, not real time")
     ap.add_argument("--close-audio", action="store_true", help="close the audio source")
@@ -512,6 +558,8 @@ def main():
     ap.add_argument("--json", action="store_true", help="print every event as a JSON line on stdout instead")
     ap.add_argument("-i", "--interactive", action="store_true", help="read commands from stdin while watching")
     a = ap.parse_args()
+    if (a.rf is not None or a.center is not None or a.iq_swap or a.wideband) and not (a.tci and a.iq):
+        sys.exit("sdcli: --rf, --center, --iq-swap and --wideband need an IQ source: --tci HOST:PORT --iq")
     if (a.tx is not None or a.tune is not None or a.tx_level is not None) and not a.unlock:
         sys.exit("sdcli: --tx, --tune and --tx-level key or set up the transmitter: add --unlock to say you mean it")
 
@@ -560,7 +608,7 @@ def main():
             c.must("audio.close")
         if a.tci:
             h, p = host_port(a.tci)
-            c.must("audio.open", source="tci", host=h, port=p, receiver=a.receiver)
+            c.must("audio.open", source="tci", host=h, port=p, receiver=a.receiver, **({"kind": "iq"} if a.iq else {}))
         if a.wav:
             c.audio_state = None
             c.must("audio.open", source="wav", path=os.path.abspath(a.wav), pace="fast" if a.fast else "realtime")
@@ -577,15 +625,29 @@ def main():
             c.pump(0.3)
         if rig:
             c.must("rig.set", **rig)
+        if a.iq and (a.rf is not None or a.center is not None or a.iq_swap or a.wideband):
+            if not wait_center(c):
+                sys.exit("sdcli: the IQ source did not report its window's centre within 10 s")
+            if a.iq_swap:
+                c.must("audio.set", iqSwap=on_off(a.iq_swap))
+            if a.center is not None:
+                c.must("rig.set", centerRfHz=a.center)
+                end = time.monotonic() + 5
+                while wait_center(c) != a.center and time.monotonic() < end:
+                    c.pump(0.1)
+            if a.rf is not None:
+                c.must("rx.set", rfHz=a.rf)
+            if a.wideband:
+                c.must("stream.set", wideband={"enabled": True})
         if a.unlock:
             c.must("tx.unlock")
             c.unlocked = True
         if a.tx_level is not None:
             c.must("tx.set", levelDb=a.tx_level)
         if a.tune is not None:
-            c.note("sdcli: tune ended: %s" % transmit(c, tune_seconds=a.tune))
+            c.note("sdcli: tune ended: %s" % transmit(c, tune_seconds=a.tune, rf_hz=a.tx_rf))
         if a.tx is not None:
-            reason = transmit(c, text=a.tx)
+            reason = transmit(c, text=a.tx, rf_hz=a.tx_rf)
             c.note("sdcli: transmission ended: %s" % reason)
             if reason != "done":
                 code = 1

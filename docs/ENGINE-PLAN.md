@@ -31,9 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for SCAMP is done (2026-12-02) on the branch
-  `s4b-modernise-scamp`** (worktree `~/src/SimpleDigi-s4b`, cut from
-  `main` `4a99528`), not yet merged. SCAMP (6 modes) uses no global:
+- **S4b for SCAMP is done (2026-12-02) and in `main`** (`0c8dd15`, not
+  yet pushed; branch `s4b-modernise-scamp` in the worktree
+  `~/src/SimpleDigi-s4b`, which can be deleted). SCAMP (6 modes) uses no global:
   settings in `modems/scamp/scamp_settings.h` (`ScampResync`,
   `ScampRepeat`, its only two). Its viewer `view_scamp`, a copy of RTTY's
   signal browser that fldigi never made (the pointer was always null), is

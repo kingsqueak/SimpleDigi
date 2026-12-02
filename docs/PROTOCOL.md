@@ -117,7 +117,7 @@ The engine sends two text frames as soon as the WebSocket opens:
 ```json
 {"event":"hello","protocol":"simpledigi","version":2,"engine":"0.1.0",
  "sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"clientId":3,"role":"control",
- "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","settings"]}
+ "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","settings","decoders"]}
 {"event":"state", ...}
 ```
 
@@ -134,7 +134,9 @@ The engine sends two text frames as soon as the WebSocket opens:
   transmitting is allowed: the engine starts locked (see "Transmit").
   `tx` does not cover `tx.schedule` and `tx.cancel`, which no engine has
   yet; an engine that has them will list `tx.schedule`. `audio.iq` means
-  `audio.open` takes `kind` `iq` (see "Wideband IQ input").
+  `audio.open` takes `kind` `iq` (see "Wideband IQ input"). `decoders`
+  means `decoder.create`, `decoder.destroy` and `decoder.list` work (see
+  "Decoders").
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
 - `role`: see "Who may connect".
@@ -176,8 +178,9 @@ id. Ids need only be different among the commands of one connection that
 are still waiting for their reply. New clients should use strings.
 
 `"decoder"` (a whole number, default 0) says which decoder a command is
-for. This engine runs one decoder, number 0, and answers `out_of_range` to
-any other; see "Room for what comes later".
+for. Decoder 0 always exists; the others are made with `decoder.create`
+(see "Decoders"). A number that names no decoder is `out_of_range`, on any
+command, also on one that has nothing to do with a decoder.
 
 Every command gets exactly one reply, sent only to the client that asked:
 
@@ -209,8 +212,8 @@ type, or not a field of this command), `unknown_command`, `unknown_mode`,
    one counts.
 2. `id` as above, else `bad_request`.
 3. `cmd` is a string, else `bad_request`.
-4. `decoder`, if given, is a whole number (`bad_request`) and is 0
-   (`out_of_range`).
+4. `decoder`, if given, is a whole number (`bad_request`) and names a
+   decoder that exists (`out_of_range`).
 5. The command exists (`unknown_command`) and the connection's role allows
    it (`not_authorized`).
 6. A reserved command answers `not_implemented` here.
@@ -226,7 +229,11 @@ A command that is refused changes nothing.
 | Command | Field | Type | Required | Range or values |
 |---|---|---|---|---|
 | any | `id` | string or whole number | | 128 bytes; 0 to 2^53 |
-| any | `decoder` | whole number | | 0 |
+| any | `decoder` | whole number | | a decoder that exists; default 0 |
+| `decoder.create` | `mode` | string | yes | a mode whose `multiDecoder` is true |
+| | `carrierHz` | number | one of the two | 0 to 4000 |
+| | `rfHz` | number | one of the two | within 0 to 4000 Hz of the dial |
+| | `fromTimeMs`, `toTimeMs` | number | | reserved: `not_implemented` |
 | `auth` | `token` | string | yes | |
 | `rx.history` | `kind` | string | | `text` (default), `messages` |
 | | `maxChars` | whole number | | 0 or more |
@@ -275,8 +282,9 @@ A command that is refused changes nothing.
 | `tx.set` | `levelDb` | number | yes | -60 to 0 |
 
 `ping`, `state.get`, `engine.quit`, `rx.clear`, `mode.list`, `audio.close`,
-`settings.save`, `tx.unlock`, `tx.lock` and `tx.abort` take no fields of
-their own.
+`settings.save`, `tx.unlock`, `tx.lock`, `tx.abort`, `decoder.destroy` and
+`decoder.list` take no fields of their own (`decoder.destroy` must be given
+`decoder`).
 
 ### Engine
 
@@ -291,11 +299,13 @@ their own.
 
 | Command | Fields | Does |
 |---|---|---|
-| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. **Clients take the list of modes from here and do not hard-code it.** |
-| `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the current carrier. Event `mode`. |
+| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode","multiDecoder"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). **Clients take the list of modes from here and do not hard-code it.** |
+| `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the decoder's current carrier. Event `mode`. A decoder other than 0 takes only a mode whose `multiDecoder` is true (`not_implemented` otherwise). |
 | `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. |
-| `rx.history` | see below | What the engine still holds of what was received. |
-| `rx.clear` | | Empties the text the engine keeps for `rx.history`. Event `rx.cleared`. |
+| `rx.history` | see below | What the engine still holds of what that decoder received. |
+| `rx.clear` | | Empties the text the engine keeps for `rx.history`, of that decoder. Event `rx.cleared`. |
+
+All five take `decoder`; without it they are about decoder 0.
 
 **`rx.history`** with `kind` `text` (the default) returns received text of
 channel `rx`. The engine keeps the latest 64,000 bytes. All counts and
@@ -324,6 +334,57 @@ clients when the command arrived: text the decoder had made but the engine
 had not yet sent comes after `rx.cleared`, with an offset at or above the
 one it names, and is kept. `rx.cleared` carries `timeMs` as every `rx.*`
 event does: the time of the last text before it.
+
+### Decoders
+
+The engine can run more than one decoder at once: decoder 0, which always
+exists and is the one the operator tunes by hand, and up to 31 more, each
+with its own mode, carrier, receive controls and text.
+
+| Command | Fields | Reply fields | Does |
+|---|---|---|---|
+| `decoder.create` | `mode`, and `carrierHz` or `rfHz` | `decoder` | Starts another decoder in that mode at that carrier. Events `decoder.created`, then `mode` and `rx` of the new decoder. |
+| `decoder.destroy` | `decoder` | | Stops that decoder. Event `decoder.destroyed`. `out_of_range` for decoder 0, which cannot be removed, and for a number that names none. |
+| `decoder.list` | | `decoders` | A list of `{"decoder","mode","carrierHz","audioHz","rfHz","origin"}`, one per decoder. `carrierHz` is where it was put, `audioHz` where its modem is tracking now, `rfHz` that on the air (when the dial is known). `origin`: `engine` for decoder 0, `client` for one a client made. A monitor may ask. |
+
+- **The number.** The reply to `decoder.create` has the new decoder's
+  number. Numbers count up from 1 and are not used again within a session,
+  so a number a client kept never comes to mean another decoder.
+- **Order.** `decoder.created` comes before any event or binary frame of
+  that decoder and `decoder.destroyed` after its last. A client can make
+  its own record of a decoder when it hears the first and drop it at the
+  second, and needs no other rule.
+- **Which modes.** Only a mode whose entry in `mode.list` has
+  `multiDecoder` true: today the PSK family (53 modes). The other modems
+  still share global variables and can run only as decoder 0;
+  `decoder.create` and `mode.set` answer `not_implemented` for them. More
+  will come without a change to the protocol.
+- **What it hears.** The same audio as decoder 0: the radio's passband, or
+  with an IQ source the 4 kHz channel decoder 0 is tuned to. `rfHz` is
+  worked out to a carrier in that audio, so it must be within 0 to 4000 Hz
+  of the dial (`out_of_range`), and needs a known dial frequency
+  (`no_radio`). Give `carrierHz` or `rfHz`, not both and not neither
+  (`bad_request`).
+- **Its receive controls** start as decoder 0's are at that moment (`afc`,
+  `squelch`, `squelchLevel`, `reverse`); `rx.set` with its number then
+  changes its own.
+- **Its text** is its own stream: `rx.text` with its `decoder`, offsets
+  from 0, its own `rx.history` and `rx.clear`. So are its status lines,
+  metric, tracked frequency and messages.
+- **Settings** are shared. A `settings.set` of a modem's setting reaches
+  every decoder.
+- **It receives only.** `tx.start` and `tx.tune` with a decoder other than
+  0 answer `not_implemented`. While the engine transmits no decoder is
+  fed; each starts afresh when receiving resumes.
+- **Limits.** 32 decoders in all (`busy` beyond that). `fromTimeMs` and
+  `toTimeMs` (start in the past, on kept audio) answer `not_implemented`.
+- Other errors of `decoder.create`: `unknown_mode`.
+
+A client that knows nothing of this keeps working: it leaves `decoder` out
+of its commands, and it must ignore events whose `decoder` is not 0 (or
+show them apart). A client written before decoders existed that shows
+every `rx.text` it receives will mix the text of several decoders, once
+some other client has made one.
 
 ### Audio
 
@@ -529,7 +590,10 @@ pictures (WEFAX): there is no command for sending a picture yet.
 
 The lock and the holder belong to the engine and its one radio, not to a
 decoder. `decoder` on a `tx.*` command names the decoder whose modem makes
-the audio; the `tx` event says which it is.
+the audio; the `tx` event says which it is. Today only decoder 0
+transmits: `tx.start` and `tx.tune` with another decoder answer
+`not_implemented` (after the checks of the lock, so a locked engine says
+`tx_locked` first).
 
 While the engine transmits it does not receive (the decoder is not fed),
 and `mode.set`, `rx.set` with `carrierHz`, `rfHz` or `reverse`, `settings.set` of a
@@ -692,8 +756,8 @@ for finding faults.
 
 Every `rx.*` and `image.*` event also carries:
 
-- `decoder`: which decoder it came from (always 0 for now). `mode` and `rx`
-  carry it too.
+- `decoder`: which decoder it came from. `mode`, `rx`, `decoder.created`
+  and `decoder.destroyed` carry it too.
 - `timeMs`: the time, on the engine's audio time line (Unix milliseconds,
   a whole number), of the audio the event is about. See "Time".
 
@@ -704,6 +768,8 @@ Every `rx.*` and `image.*` event also carries:
 | `resync` | `reason` (`overflow`), `lost`, sometimes `repliesLost` | The engine had to leave events out. A `state` follows. See "When events are lost". |
 | `mode` | `decoder`, `mode`, `bandwidthHz`, `sampleRate`, `rev` | The decoder's mode changed. |
 | `rx` | `decoder`, `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. `rfHz` is the carrier's frequency on the air, when known; with an IQ source it is how the decoder is tuned. |
+| `decoder.created` | `decoder`, `mode`, `audioHz`, `rfHz`, `origin` (`client`; `sigid` later), `rev` | A decoder was made. Before any other event of it. |
+| `decoder.destroyed` | `decoder`, `reason` (`client`), `rev` | A decoder was removed. After its last event. |
 | `rx.text` | `channel` (`rx`, `echo`, `secondary`), `offset`, `audioHz`, `rfHz`, `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`; unknown: as `recv`) | Decoded text. `offset` is the position of the first character of `text` in that decoder's stream for that channel, counted in characters (Unicode code points) from when the engine started; it never goes back, also not after `rx.clear`. All the text of one event was decoded from the same block of audio at the same frequency: `timeMs`, `audioHz` and `rfHz` are true for every character of it. |
 | `rx.cleared` | `decoder`, `timeMs`, `channel`, `offset` | `rx.clear` was obeyed. See the command. |
 | `rx.message` | see "Messages" | One whole message from a protocol that has messages. |
@@ -892,10 +958,13 @@ everything needed to draw the whole display without having seen an event:
 ```
 
 - `seq`: the snapshot is the state after the event with that number.
-- `rev` counts the changes to `audio`, `rig`, `tx` and the decoders' `mode`
-  and `rx`; each of those events carries the `rev` it made. Two snapshots
+- `rev` counts the changes to `audio`, `rig`, `tx`, the decoders' `mode`
+  and `rx`, and the making and removing of a decoder; each of those events
+  carries the `rev` it made. Two snapshots
   with the same `rev` are equal in those parts.
-- `decoders` has one entry per decoder. `mode` and `rx` hold what the
+- `decoders` has one entry per decoder, decoder 0 first, then by number.
+  A client finds a decoder by its `decoder` field, not by its place in the
+  list. `mode` and `rx` hold what the
   events of those names hold. `frequency` and `metric` are the latest
   `rx.frequency` and `rx.metric`, or null before the first. `status` has
   the four status lines as last sent, with their times (a line with a
@@ -997,13 +1066,21 @@ down here so that it can be added under the compatibility rules above,
 without a client written today breaking. The commands named in this
 section exist now and answer `not_implemented`; so do the options
 (`stream.set` `events` and `decoders`, `rx.history` `annotations`). An
-option that is not built never looks as if it had been obeyed. Point 3
-(wideband IQ) is built for one decoder: see "Wideband IQ input".
+option that is not built never looks as if it had been obeyed. Point 1
+(many decoders) is built for the modes that have been modernised, made by
+a client: see "Decoders". Point 3 (wideband IQ) is built for one channel:
+see "Wideband IQ input".
 
 ### 1. Many decoders at once
 
 The engine will run a decoder on every signal in the passband, of
 different modes, with signal identification choosing the mode for each.
+The first part is built (see "Decoders"): a client makes decoders, for the
+modes that have been modernised. What is still to come: the remaining
+modes, decoders the engine makes itself (`origin` `sigid`), decoders on
+different channels of a wideband source, a start in the past
+(`fromTimeMs`), transmitting from a decoder other than 0, and the
+per-client filter.
 
 - Nothing in the protocol means "the current modem". Every event that
   comes from a decoder carries `decoder` (`rx.*`, `image.*`, `mode`, `rx`),
@@ -1034,9 +1111,10 @@ different modes, with signal identification choosing the mode for each.
 - A client that wants only some decoders will say so with the per-client
   filter in point 4.
 
-What stands in the way is not the protocol: today's unmodified modems
-share global variables, so the engine can run one at a time
-(`docs/INTERFACE.md`).
+What stands in the way of the rest is not the protocol: a modem that has
+not been modernised shares global variables with the others, so the
+engine can run one of those at a time, as decoder 0
+(`docs/INTERFACE.md`, `docs/MODERNISING.md`).
 
 ### 2. A rolling audio buffer
 
@@ -1358,3 +1436,10 @@ version 2 client relied on changed)
   filter following it, `rig` `txFilterLoHz`, `txFilterHiHz` and
   `filterWarning`, the `tx_filter` check for audio sources too, and the
   setting `engine.tciFilterHz`.
+- Many decoders: `decoder.create`, `decoder.destroy` and `decoder.list`
+  work (they answered `not_implemented`), capability `decoders`; events
+  `decoder.created` and `decoder.destroyed`; `mode.list` entries gain
+  `multiDecoder`; a `decoder` other than 0 is accepted on every command
+  when that decoder exists; the snapshot's `decoders` may hold more than
+  one entry. A client that showed every `rx.text` without looking at
+  `decoder` must now look.

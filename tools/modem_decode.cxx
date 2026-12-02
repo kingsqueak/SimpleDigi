@@ -57,6 +57,9 @@
 #include "sigid.h"
 #include "poc.h"
 #include "poc_c.h"
+#include "bridge.h"
+#include "modem_base.h"
+#include "txout.h"
 
 using simpledigi::mode_entry;
 
@@ -66,11 +69,72 @@ static const mode_entry *find_mode(const char *s)
 	fprintf(stderr, "unknown mode %s (modem_decode --list lists them)\n", s); exit(2);
 }
 
+// ---- the modem, modernised or not ------------------------------------------------
+// A modernised modem (docs/MODERNISING.md) is made with a context: here the
+// bridge's (compat/bridge.h), which leads to the shim, so that its text and
+// its transmit audio are collected where an unmodernised modem's are. An
+// unmodernised one is fldigi's active_modem as before.
+static simpledigi::Modem *M = 0;          // the modem this run is about
+static simpledigi::RxControls rx_controls;
+static simpledigi::TxOutput tx_output([](const double *s, size_t n) { TXscard->Write(const_cast<double *>(s), n); });
+
+static simpledigi::ModemContext shim_context(bool with_settings = true)
+{
+	simpledigi::ModemContext c;
+	c.settings = with_settings ? &simpledigi::global_settings() : 0;
+	c.rx = &rx_controls;
+	c.spectrum = &simpledigi::global_spectrum();
+	c.events = &simpledigi::shim_events();
+	c.tx_text = &simpledigi::shim_tx_text();
+	c.tx_audio = &tx_output;
+	return c;
+}
+
+static simpledigi::Modem *make_modem(const mode_entry *row)
+{
+	if (row->modern()) {
+		active_modem = 0;
+		simpledigi::main_tx = &tx_output;
+		return simpledigi::main_modem = row->make_modern(row->mode, shim_context());
+	}
+	active_modem = row->make(row->mode);
+	simpledigi::main_tx = 0;
+	return simpledigi::main_modem = active_modem;
+}
+
 static void list_modes()
 {
 	printf("%-14s %-10s %-14s %9s\n", "name", "ADIF mode", "ADIF submode", "bandwidth");
 	for (const mode_entry *m : simpledigi::all_modes())
 		printf("%-14s %-10s %-14s %6.0f Hz\n", m->name, m->adif_mode, m->adif_submode, m->bandwidth);
+}
+
+// A modernised modem declares its settings (SD_SETTING). Each must be one the
+// settings store has, of the same type, and the default the modem gives it
+// (the value it has when made without a store) must be the store's default:
+// otherwise the modem would quietly run on its own number.
+static int check_settings(const mode_entry *m)
+{
+	using simpledigi::SettingDecl;
+	simpledigi::ModemBase *bare = dynamic_cast<simpledigi::ModemBase *>(m->make_modern(m->mode, shim_context(false)));
+	if (!bare) { printf("%-14s is not a ModemBase\n", m->name); return 1; }
+	simpledigi::ModemBase::SettingRef refs[256];
+	int n = bare->settings_table(refs, 256), bad = 0;
+	const simpledigi::SettingsSource &store = simpledigi::global_settings();
+	for (int i = 0; i < n; i++) {
+		const SettingDecl &d = *refs[i].decl;
+		bool found = false, same = false;
+		switch (d.type) {
+		case SettingDecl::BOOL: { bool v; found = store.get(d.name, v); same = found && v == *(const bool *)refs[i].value; break; }
+		case SettingDecl::INT: { int v; found = store.get(d.name, v); same = found && v == *(const int *)refs[i].value; break; }
+		case SettingDecl::DOUBLE: { double v; found = store.get(d.name, v); same = found && v == *(const double *)refs[i].value; break; }
+		case SettingDecl::STRING: { std::string v; found = store.get(d.name, v); same = found && v == *(const std::string *)refs[i].value; break; }
+		}
+		if (!found) { printf("%-14s setting %s: the store has none of that name and type\n", m->name, d.name); bad++; }
+		else if (!same) { printf("%-14s setting %s: the modem's default is not the store's\n", m->name, d.name); bad++; }
+	}
+	delete bare;
+	return bad;
 }
 
 // Every registered mode builds, and its registry bandwidth is what the modem
@@ -83,15 +147,16 @@ static int check_registry()
 	wf->Carrier(1500);
 	int bad = 0, n = 0;
 	for (const mode_entry *m : simpledigi::all_modes()) {
-		modem *x = m->make(m->mode);
-		active_modem = x;
+		simpledigi::Modem *x = make_modem(m);
 		x->init();
 		x->set_freq(1500);
 		double bw = x->get_bandwidth();
-		if (x->get_mode() != m->mode || strcmp(x->get_mode_name(), m->name) || fabs(bw - m->bandwidth) > 0.5) {
-			printf("%-14s registry %.1f Hz, modem %.1f Hz, mode %s\n", m->name, m->bandwidth, bw, x->get_mode_name());
+		const char *name = m->modern() ? m->name : active_modem->get_mode_name();
+		if (x->get_mode() != m->mode || strcmp(name, m->name) || fabs(bw - m->bandwidth) > 0.5) {
+			printf("%-14s registry %.1f Hz, modem %.1f Hz, mode %s\n", m->name, m->bandwidth, bw, name);
 			bad++;
 		}
+		if (m->modern()) bad += check_settings(m);
 		n++;
 	}
 	printf("%d modes, %d mismatched\n", n, bad);
@@ -207,7 +272,7 @@ static void rsid_feed(const double *buf, int n)
 	static float f[4096];
 	for (int i = 0; i < n; i++) f[i] = buf[i];
 	if (ReedSolomon && progdefaults.rsid) ReedSolomon->receive(f, n);
-	if (progdefaults.sigid) sigid_receive(f, n, active_modem->get_samplerate());
+	if (progdefaults.sigid) sigid_receive(f, n, M->get_samplerate());
 }
 static double resample_ratio = 1.0;
 
@@ -216,7 +281,7 @@ static void feed(double *buf, int n)
 	if (!resampler) {
 		// same order as fldigi's receive loop: RSID, modem, then the spectrum
 		rsid_feed(buf, n);
-		active_modem->rx_process(buf, n);
+		M->rx_process(buf, n);
 		wf->sig_data(buf, n);
 		return;
 	}
@@ -235,7 +300,7 @@ static void feed(double *buf, int n)
 	for (long i = 0; i < d.output_frames_gen; i += 512) {
 		int k = (int)std::min<long>(512, d.output_frames_gen - i);
 		rsid_feed(dbl + i, k);
-		active_modem->rx_process(dbl + i, k);
+		M->rx_process(dbl + i, k);
 	}
 	wf->sig_data(buf, n);
 }
@@ -269,7 +334,8 @@ int main(int argc, char **argv)
 		for (const mode_entry *m : simpledigi::all_modes()) puts(m->name);
 		return 0;
 	}
-	if (argc < 5) { fprintf(stderr, "usage: modem_decode rx|tx MODE CARRIER file [text] [-v] [-nosql] [-noafc]\n"); return 2; }
+	if (argc < 5) { fprintf(stderr, "usage: modem_decode rx|tx MODE CARRIER file [text] [-v] [-nosql] [-noafc]\n"
+		"       tx: [-rsid] [-cwid CALL] [-videoid TEXT] [-pretone SECONDS]\n"); return 2; }
 	bool tx = !strcmp(argv[1], "tx");
 	const mode_entry *row = find_mode(argv[2]);
 	int carrier = atoi(argv[3]);
@@ -277,6 +343,9 @@ int main(int argc, char **argv)
 
 	progStatus.sqlonoff = true;  progStatus.sldrSquelchValue = 5.0;
 	progStatus.afconoff = true;  progStatus.txlevel = -6.0;
+	const char *cwid_call = 0, *video_text = 0;
+	double pretone_s = 0;
+	tx_output.level_db = -6.0;
 	progStatus.VIEWER_psksquelch = 3.0;
 	const char *image_path = 0;
 	bool image_grey = false;
@@ -297,6 +366,9 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-image") && i + 1 < argc) image_path = argv[++i];
 		else if (!strcmp(argv[i], "-grey")) image_grey = true;
 		else if (!strcmp(argv[i], "-rsid")) use_rsid = true;
+		else if (!strcmp(argv[i], "-cwid") && i + 1 < argc) cwid_call = argv[++i];
+		else if (!strcmp(argv[i], "-videoid") && i + 1 < argc) video_text = argv[++i];
+		else if (!strcmp(argv[i], "-pretone") && i + 1 < argc) pretone_s = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-sigid")) use_sigid = true;
 		else if (!strcmp(argv[i], "-ocr")) use_ocr = true;
 		else if (!strcmp(argv[i], "-set") && i + 1 < argc) sets.push_back(argv[++i]);
@@ -305,6 +377,11 @@ int main(int argc, char **argv)
 
 	fldigi_startup_defaults();
 	for (const char *x : sets) set_setting(x);   // before the modem is made: it reads them then
+	// a modernised modem's receive controls and transmit output, from the same options
+	rx_controls.afc = progStatus.afconoff;
+	rx_controls.squelch = progStatus.sqlonoff;
+	rx_controls.squelch_level = progStatus.sldrSquelchValue;
+	tx_output.soft_start_ms = progdefaults.SoftStart;
 
 	// Run as "the UI thread": REQ() then calls hooks directly, no queue.
 	CREATE_THREAD_ID();
@@ -312,10 +389,11 @@ int main(int argc, char **argv)
 
 	wf = new waterfall;
 	wf->Carrier(carrier);
-	active_modem = row->make(row->mode);
-	active_modem->init();
-	active_modem->set_freq(carrier);
-	int rate = active_modem->get_samplerate();
+	M = make_modem(row);
+	M->init();
+	M->set_freq(carrier);
+	int rate = M->get_samplerate();
+	tx_output.begin(rate);
 	poc::max_tx_samples = (size_t)(max_tx_s * rate);
 	if (tail > 600 || lead > 600) { fprintf(stderr, "-tail and -lead: at most 600 s\n"); return 2; }
 	if (use_sigid && !tx) {   // as fldigi's trx loop: sigid_start(), then sigid_receive() per block
@@ -330,7 +408,7 @@ int main(int argc, char **argv)
 	}
 	// fldigi's receive loop (trx.cxx) calls rx_init() each time it starts
 	// receiving; some modems set state only there (Olivia's escape flag).
-	if (!tx) active_modem->rx_init();
+	if (!tx) M->rx_init();
 	if (!tx && rate != 8000) {
 		int err = 0;
 		resampler = src_new(progdefaults.sample_converter, 1, &err);
@@ -340,15 +418,29 @@ int main(int argc, char **argv)
 
 	if (tx) {
 		trx_state = STATE_TX;
-		active_modem->tx_init();
+		// The identifications are the host's (host/txout.h), whatever the modem:
+		// a pretone and text drawn in the waterfall before the modem starts,
+		// the call in Morse after it has ended.
+		if (pretone_s > 0.2) tx_output.pretone(pretone_s, M->get_txfreq_woffset());
+		if (video_text) {
+			simpledigi::TxOutput::Video v;
+			v.small_font = progdefaults.ID_SMALL;
+			v.chars_per_row = progdefaults.videowidth;
+			v.limit_500 = progdefaults.vidlimit;
+			v.limit_mode = progdefaults.vidmodelimit;
+			v.mode_bandwidth = M->get_bandwidth();
+			tx_output.video_text(video_text, M->get_txfreq_woffset(), v);
+		}
+		M->tx_init();
 		if (use_rsid) {   // as fldigi's transmit loop (trx.cxx): RSID right after tx_init
-			if (ReedSolomon->assigned(active_modem->get_mode())) ReedSolomon->send(true);
+			if (ReedSolomon->assigned(M->get_mode())) ReedSolomon->send(true);
 			else fprintf(stderr, "%s has no RSID code: none sent\n", row->name);
 		}
 		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
 			if (!send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
-		while (active_modem->tx_process() >= 0) ;   // ends, or the -maxtx limit stops it (shim)
+		while (M->tx_process() >= 0) ;   // ends, or the -maxtx limit stops it (shim)
+		if (cwid_call) tx_output.cw_id(std::string(" DE ") + cwid_call, M->get_txfreq_woffset(), progdefaults.CWIDwpm);
 		// written at 8 kHz, like the recordings, whatever rate the modem runs at
 		std::vector<double> &a = poc::tx_audio;
 		std::vector<float> out8;

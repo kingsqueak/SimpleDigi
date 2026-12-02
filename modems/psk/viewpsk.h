@@ -23,11 +23,14 @@
 #ifndef _VIEWPSK_H
 #define _VIEWPSK_H
 
+#include <ctime>
+
 #include "complex.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "globals.h"
 #include "filters.h"
 #include "pskeval.h"
+#include "psk_settings.h"
 #include "viterbi.h"
 #include "mfskvaricode.h"
 #include "interleave.h"
@@ -40,6 +43,12 @@
 #define VSIGSEARCH 5
 #define VWAITCOUNT 4
 #define NULLFREQ 1e6
+// The audio comes in blocks of this many samples (fldigi: WF_BLOCKSIZE);
+// the time-outs are counted in blocks.
+#define VPSK_BLOCKSIZE 512
+// With a browser that keeps text, a channel searches again this many
+// seconds after its signal has gone (fldigi-qt: VDECODEHOLD).
+#define VPSK_DECODEHOLD 15
 //=====================================================================
 
 struct CHANNEL {
@@ -88,9 +97,21 @@ struct CHANNEL {
 
 };
 
+// Modernised (docs/MODERNISING.md): the scanner inside one psk modem. It is
+// handed that modem's settings, its event sink and the modem itself (for
+// its reverse), and uses no global.
 class viewpsk {
 
 private:
+	const PskSettings &cfg;
+	const simpledigi::BaseSettings &base;
+	simpledigi::EventSink *events;
+	const simpledigi::Modem *owner;
+
+	// fldigi's UI hooks of these names, to the event sink
+	void		viewaddchr(int ch, int freq, char c) { if (events) events->channel_char(ch, freq, c); }
+	void		viewclearchannel(int ch) { if (events) events->channel_clear(ch); }
+
 	trx_mode	viewmode;
 
 	int			symbollen;
@@ -133,7 +154,9 @@ private:
 	inline void		insert();
 
 public:
-	viewpsk(pskeval* eval, trx_mode mode);
+	viewpsk(pskeval* eval, trx_mode mode, const PskSettings &psk_settings,
+			const simpledigi::BaseSettings &base_settings,
+			simpledigi::EventSink *event_sink, const simpledigi::Modem *owning_modem);
 	~viewpsk();
 	void init();
 	void restart(trx_mode mode);
@@ -148,7 +171,5 @@ public:
 	void clear();
 
 };
-
-extern viewpsk *pskviewer;
 
 #endif

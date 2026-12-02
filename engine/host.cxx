@@ -19,10 +19,13 @@
 #include "threads.h"
 #include "fl_digi.h"
 #include "hooksink.h"
+#include "bridge.h"
+#include "txout.h"
 #include "registry.h"
 #include "rsid.h"
 #include "sigid.h"
 #include "poc.h"
+#include "rtty.h"
 
 #include "host.h"
 #include "settings.h"
@@ -84,42 +87,66 @@ struct Utf8 {
 
 double dbfs(double v) { return v > 1e-6 ? 20.0 * log10(v) : -120.0; }
 
-} // namespace
-
-struct Host::Impl : simpledigi::HookSink {
-	Host &h;
-	const simpledigi::mode_entry *cur = 0;
-	bool sigid_on = false;
-	int image_id = 0;
-	uint32_t noise_seed = 12345;
-	std::map<int, modem *> made;        // one modem object per mode, kept (as fldigi does)
-	SRC_STATE *in_src = 0;              // source rate -> 8 kHz
-	int in_rate = 0;
-	SRC_STATE *modem_src = 0;           // 8 kHz -> the modem's rate, when it is not 8 kHz
-	double modem_ratio = 1.0;
-	unsigned seen_source = 0;
-	std::vector<double> acc;            // 8 kHz samples not yet a full block
-	long blocks = 0;
-	// The audio clock: the time (Unix ms) of acc[0], i.e. of the first sample
-	// of the next block. It follows the sources' time stamps, not the time
-	// the decoder happens to run. gaps counts jumps (dropped or missing audio).
+// What every decoder of the host shares, and the little a decoder needs of
+// the host: the audio clock, the dial of the audio they all hear, the batch
+// their events go into, and the transmit text and audio of decoder 0.
+struct Shared : simpledigi::AudioClock, simpledigi::TxText {
+	std::vector<Event> &batch;
+	const std::atomic<bool> &scope_wanted;
+	const bool verbose;
+	// The audio clock: the time (Unix ms) of the first sample of the next
+	// block. It follows the sources' time stamps, not the time the decoder
+	// happens to run. gap_count counts jumps (dropped or missing audio).
 	double clock_ms = 0;
-	long gaps = 0;
+	long gap_count = 0;
 	// The time line is cut where a new source starts and where audio was
-	// lost: disc counts the pieces, disc_samples the 8 kHz samples decoded in
-	// this one. Event "audio.timeline" ties a sample number to a time.
+	// lost: disc counts the pieces.
 	unsigned disc = 0;
-	long long disc_samples = 0;
-	// What the input resampler was given and what it gave back since it was
-	// last reset: the difference is audio it holds back (it adds no delay,
-	// it just needs to see ahead), and the clock allows for it.
-	long long src_in = 0, src_out = 0;
-	double rig_hz = 0;                  // the radio's dial frequency, 0: not known
-	unsigned long long messages = 0;    // rx.message events made: the last messageId
+	bool tx_active = false;             // a transmission or a tune is running (the modem thread's own copy of tx.state)
+	double rig_hz = 0;                  // the dial frequency of the audio the decoders hear, 0: not known
+	bool usb = true;
 
-	// level meter, on the source's own samples
-	double lv_peak = 0, lv_sumsq = 0;
-	long lv_n = 0, lv_clipped = 0, lv_over = 0, lv_post_clipped = 0;
+	Shared(std::vector<Event> &b, const std::atomic<bool> &sw, bool v) : batch(b), scope_wanted(sw), verbose(v) {}
+
+	// ---- every event goes through here ------------------------------------
+	// Stamped where it is made: with the start of the block being decoded
+	// (clock_ms moves on only after the modems have had the block), not with
+	// the moment the batch is handed over. While transmitting no audio is
+	// decoded and the clock stands still: then it is the time of day.
+	double stamp() const { return floor((tx_active || clock_ms <= 0 ? now_ms() : clock_ms) + 0.5); }
+	void add(Event &&e)
+	{
+		if (e.time_ms == 0) e.time_ms = stamp();
+		e.disc = disc;
+		batch.push_back(std::move(e));
+	}
+	// The RF frequency of an audio frequency, 0 when the dial is not known.
+	double rf_of(double audio_hz) const { return rig_hz > 0 ? rig_hz + (usb ? audio_hz : -audio_hz) : 0; }
+
+	// AudioClock, for modernised modems
+	double block_ms() const override { return clock_ms; }
+	long gaps() const override { return gap_count; }
+	// Transmit audio written by an unmodified modem (TXscard->Write).
+	virtual bool legacy_tx_audio(const double *s, size_t n) = 0;
+};
+
+// One decoder: a modem at a carrier, with its receive controls, and the
+// making of its events. It is the event sink of its modem: a modernised one
+// is handed it in its context; the unmodified ones run only as decoder 0,
+// which is also where the shim's hooks go (hook_sink).
+struct Dec : simpledigi::HookSink {
+	Shared &o;
+	const int number;
+	const simpledigi::mode_entry *cur = 0;
+	simpledigi::Modem *modem = 0;                 // the one running
+	std::map<int, simpledigi::Modem *> made;      // one modem object per mode, kept (as fldigi does)
+	simpledigi::RxControls rx;
+	int carrier = 1500;                           // as set, whole hertz; the modem's AFC moves freq, not this
+	simpledigi::ModemContext ctx;
+	SRC_STATE *modem_src = 0;                     // 8 kHz -> the modem's rate, when it is not 8 kHz
+	double modem_ratio = 1.0;
+	int image_id = 0;
+	unsigned long long messages = 0;              // rx.message events made: the last messageId
 
 	// latest values from the modem, reported a few times a second
 	double cur_metric = 0, freq = 0, bw = 0;
@@ -128,94 +155,106 @@ struct Host::Impl : simpledigi::HookSink {
 	double last_timeout[4] = { -1, -1, -1, -1 };
 	bool last_dim[4] = { false, false, false, false };
 	Utf8 utf[3];
-	bool usb = true;
-	std::bitset<128> scan_text;
+	std::bitset<128> scan_text;         // scanner channels (the shim's MAX_VIEW) that have shown text since their last clear
 
-	// ---- an IQ source (docs/INTERFACE.md section 3b) ----------------------
-	// rig_hz and usb above are the dial of the audio the decoder hears: the
-	// radio's VFO for an audio source; the channel's own dial (chan_dial,
-	// always upper sideband) for an IQ window. The radio's own report is in radio.
-	Host::RigInfo radio;
-	bool iq = false;                    // the source is an IQ window
-	double center = 0;                  // the window's centre on the air; 0: not known
-	double chan_dial = 0;               // RF frequency of the decoder channel's 0 Hz; 0: not placed yet
-	iq::IqSpectrum spec;
-	iq::IqChannel chan;
-	std::vector<float> chan_audio;
-	// A start waiting for the radio to confirm its VFO (tx_request)
-	bool pending = false;
-	unsigned pend_id = 0;
-	bool pend_tune = false;
-	std::function<void(bool, const Err &)> pend_done;
-	double pend_set_freq = 0, pend_tone = 0;   // the modem carrier to set, and the tone that gives
-	double rx_freq_before = -1;         // the receive carrier before a placed transmission set its tone; < 0: none
-
-	// The dial of what the decoder hears changed (another source, the radio
-	// moved, the channel moved): everything that names an RF frequency follows.
-	void update_ref()
+	Dec(Shared &s, int n) : o(s), number(n)
 	{
-		const double ref = iq ? (center > 0 ? chan_dial : 0) : (double)radio.vfo_hz;
-		const bool u = iq ? true : radio.usb;
-		const bool moved = ref != rig_hz || u != usb;
-		rig_hz = ref;
-		wf->rfcarrier((long long)ref);
-		if (u != usb) {
-			usb = u;
-			wf->USB(u);
-			if (active_modem) active_modem->set_reverse(settings::engine.reverse);
+		ctx.settings = &simpledigi::global_settings();
+		ctx.rx = &rx;
+		ctx.spectrum = &simpledigi::global_spectrum();
+		ctx.events = this;
+		ctx.clock = &o;
+	}
+	~Dec()
+	{
+		// Decoder 0's modems are fldigi's, most of them, and stay as fldigi
+		// keeps them. A decoder that was made is made of modernised modems,
+		// which can be taken apart.
+		if (number != 0) for (auto &kv : made) delete kv.second;
+		if (modem_src) src_delete(modem_src);
+	}
+	void add(Event &&e) { e.decoder = number; o.add(std::move(e)); }
+
+	// Another mode: the running modem is shut down and mi's takes its place,
+	// as fldigi's trx loop changes modem. begin() starts it.
+	void pick(const simpledigi::mode_entry *mi)
+	{
+		if (modem) modem->shutdown();
+		close_image(img_rows, img_height);   // a picture the old modem was in the middle of ends here
+		simpledigi::Modem *&slot = made[(int)mi->mode];
+		if (!slot) slot = mi->modern() ? mi->make_modern(mi->mode, ctx) : mi->make(mi->mode);
+		modem = slot;
+		cur = mi;
+	}
+	void begin()
+	{
+		modem->settings_changed();   // one that waited in `made` has not heard of changes since
+		modem->init();
+		modem->set_freq(carrier);
+		modem->rx_init();            // fldigi's receive loop calls it each time it starts receiving
+		scan_text.reset();
+		freq = modem->get_freq();
+		for (int i = 0; i < 4; i++) { last_status[i].clear(); last_timeout[i] = -1; }
+		if (modem_src) { src_delete(modem_src); modem_src = 0; }
+		const int rate = modem->get_samplerate();
+		if (rate != BASE_RATE) {
+			int e = 0;
+			modem_src = src_new(progdefaults.sample_converter, 1, &e);
+			modem_ratio = (double)rate / BASE_RATE;
 		}
-		if (moved) h.report_tracking(true);   // the same audio frequency is another RF frequency now
 	}
-	// The window's centre moved (or became known). The decoder keeps its RF
-	// frequency while that is inside the window; otherwise it goes to the
-	// window's nearest edge. A new window starts with the decoder at its centre.
-	void set_center(double hz)
+	// One block of 8 kHz audio through the modem. listen: what else hears the
+	// same samples at the modem's rate (RSID and SigID, beside decoder 0).
+	template <class Listen> void feed(const double *buf, int n, Listen listen)
 	{
-		if (!iq) return;
-		center = hz;
-		if (hz > 0) {
-			const double a = freq;
-			if (chan_dial == 0) chan_dial = hz - a;
-			else {
-				double rf = chan_dial + a;
-				if (rf < hz - iq::HALF_SPAN_HZ) rf = hz - iq::HALF_SPAN_HZ;
-				if (rf > hz + iq::HALF_SPAN_HZ) rf = hz + iq::HALF_SPAN_HZ;
-				chan_dial = rf - a;
-			}
-			chan.set_offset(chan_dial - center);
+		if (!modem) return;
+		if (!modem_src) {
+			listen(buf, n);
+			modem->rx_process(buf, n);
+			return;
 		}
-		update_ref();
-		h.emit(Event::state("rx", h.rx_json()));
-	}         // scanner channels (the shim's MAX_VIEW) that have shown text since their last clear
-
-	explicit Impl(Host &host) : h(host) {}
-
-	// ---- every event goes through here ------------------------------------
-	// Stamped where it is made: with the start of the block being decoded
-	// (clock_ms moves on only after the modem has had the block), not with
-	// the moment the batch is handed over. While transmitting no audio is
-	// decoded and the clock stands still: then it is the time of day.
-	double stamp() const { return floor((tx_active || clock_ms <= 0 ? now_ms() : clock_ms) + 0.5); }
-	void add(Event &&e)
-	{
-		if (e.time_ms == 0) e.time_ms = stamp();
-		e.disc = disc;
-		h.batch.push_back(std::move(e));
+		// the same conversion modem_decode does, so decodes match the corpus baseline
+		float in[BLOCK], out[4096];
+		double dbl[4096];
+		for (int i = 0; i < n; i++) in[i] = (float)buf[i];
+		SRC_DATA sd;
+		memset(&sd, 0, sizeof sd);
+		sd.data_in = in; sd.input_frames = n;
+		sd.data_out = out; sd.output_frames = 4096;
+		sd.src_ratio = modem_ratio;
+		if (src_process(modem_src, &sd) != 0) return;
+		for (long i = 0; i < sd.output_frames_gen; i++) dbl[i] = out[i];
+		// at most 512 samples a call, as fldigi's receive loop
+		// (SCBLOCKSIZE): WEFAX ignores longer blocks
+		for (long i = 0; i < sd.output_frames_gen; i += 512) {
+			int k = (int)std::min<long>(512, sd.output_frames_gen - i);
+			listen(dbl + i, k);
+			modem->rx_process(dbl + i, k);
+		}
 	}
-	// The RF frequency of an audio frequency, 0 when the dial is not known.
-	double rf_of(double audio_hz) const { return rig_hz > 0 ? rig_hz + (usb ? audio_hz : -audio_hz) : 0; }
-	void timeline(const char *reason)
+	// The metric and the tracked frequency, when they changed (force: anyway).
+	void report(bool force)
 	{
-		Json j = Json::object();
-		j["discontinuity"] = (double)disc;
-		j["sample"] = (double)disc_samples;
-		j["sampleRate"] = (int)BASE_RATE;
-		j["timeMs"] = clock_ms;         // of that sample; not rounded
-		j["reason"] = reason;
-		add(Event::state("audio.timeline", j));
+		double mt = round(cur_metric * 10) / 10;
+		if (force || mt != sent_metric) {
+			Event e(Event::METRIC);
+			e.x = sent_metric = mt;
+			e.flag = !rx.squelch || cur_metric >= rx.squelch_level;
+			add(std::move(e));
+		}
+		if (modem) bw = modem->get_bandwidth();
+		double f = round(freq * 10) / 10;   // AFC moves it by thousandths of a hertz all the time
+		if (force || f != sent_freq || bw != sent_bw) {
+			Event e(Event::FREQUENCY);
+			e.x = sent_freq = f;
+			e.y = sent_bw = bw;
+			e.rf = o.rf_of(f);
+			add(std::move(e));
+		}
 	}
 
-	// ---- HookSink: called by the shim, on the modem thread ---------------
+	// ---- EventSink and HookSink: called by the modem, or by the shim for an
+	// ---- unmodified one, on the modem thread
 	void text(int channel, unsigned int c, int style) override
 	{
 		if (c == 0 || channel < 0 || channel > 2) return;   // Throb sends NUL for an idle symbol
@@ -225,16 +264,16 @@ struct Host::Impl : simpledigi::HookSink {
 		// Text is joined to the event before only if it belongs to the same
 		// block of audio and the same frequency: an event's time and frequency
 		// are true for all of its text.
-		const double t = stamp();
-		if (!h.batch.empty()) {
-			Event &last = h.batch.back();
-			if (last.type == Event::TEXT && last.a == channel && last.b == style && last.time_ms == t && last.x == freq && last.disc == disc) {
+		const double t = o.stamp();
+		if (!o.batch.empty()) {
+			Event &last = o.batch.back();
+			if (last.type == Event::TEXT && last.a == channel && last.b == style && last.time_ms == t && last.x == freq && last.disc == o.disc && last.decoder == number) {
 				last.s += out; count_text(channel, out); return;
 			}
 		}
 		Event e(Event::TEXT);
 		e.a = channel; e.b = style; e.s = out;
-		e.x = freq; e.rf = rf_of(freq);
+		e.x = freq; e.rf = o.rf_of(freq);
 		e.n = text_next[channel];
 		add(std::move(e));
 		count_text(channel, out);
@@ -263,7 +302,7 @@ struct Host::Impl : simpledigi::HookSink {
 	void bandwidth(int hz) override { bw = hz; }
 	void phase(double ph, double quality, bool highlight) override
 	{
-		if (!h.scope_wanted) return;
+		if (!o.scope_wanted) return;
 		Event e(Event::SCOPE);
 		e.a = 1; e.flag = highlight;
 		e.f = { (float)ph, (float)quality };
@@ -271,7 +310,7 @@ struct Host::Impl : simpledigi::HookSink {
 	}
 	void scope(int kind, const double *data, int len, bool autoscale) override
 	{
-		if (!h.scope_wanted || len <= 0 || len > 65535) return;
+		if (!o.scope_wanted || len <= 0 || len > 65535) return;
 		Event e(Event::SCOPE);
 		e.a = kind; e.flag = autoscale;
 		e.f.assign(data, data + len);
@@ -279,7 +318,7 @@ struct Host::Impl : simpledigi::HookSink {
 	}
 	void scope_xy(const std::complex<double> *data, int len) override
 	{
-		if (!h.scope_wanted || len <= 0 || len > 32767) return;
+		if (!o.scope_wanted || len <= 0 || len > 32767) return;
 		Event e(Event::SCOPE);
 		e.a = 4;
 		e.f.reserve((size_t)len * 2);
@@ -291,16 +330,16 @@ struct Host::Impl : simpledigi::HookSink {
 		if (!(c >= 32 || c == '\n')) return;
 		if (channel < 0 || channel >= (int)scan_text.size()) return;
 		scan_text[(size_t)channel] = true;
-		if (!h.batch.empty()) {
-			Event &last = h.batch.back();
-			if (last.type == Event::CHANNEL_TEXT && last.a == channel && last.time_ms == stamp() && (f <= 0 || last.x == f)) {
+		if (!o.batch.empty()) {
+			Event &last = o.batch.back();
+			if (last.type == Event::CHANNEL_TEXT && last.a == channel && last.decoder == number && last.time_ms == o.stamp() && (f <= 0 || last.x == f)) {
 				Utf8::latin1(last.s, (unsigned char)c);
 				return;
 			}
 		}
 		Event e(Event::CHANNEL_TEXT);
 		e.a = channel; e.x = f;
-		if (f > 0) e.rf = rf_of(f);
+		if (f > 0) e.rf = o.rf_of(f);
 		Utf8::latin1(e.s, (unsigned char)c);
 		add(std::move(e));
 	}
@@ -316,7 +355,7 @@ struct Host::Impl : simpledigi::HookSink {
 	}
 	void log(int level, const char *func, const char *msg) override
 	{
-		if (h.verbose) fprintf(stderr, "modem log %d %s: %s\n", level, func, msg);
+		if (o.verbose) fprintf(stderr, "modem log %d %s: %s\n", level, func, msg);
 	}
 	// Pictures. One is open at a time. kind is HookSink::IMAGE_PICTURE (MFSK,
 	// THOR, IFKP: the size is known at the start), IMAGE_HELL (the raster: rows
@@ -397,8 +436,8 @@ struct Host::Impl : simpledigi::HookSink {
 	{
 		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
 		// fldigi reports one RSID through two calls (heard; would switch): one event
-		if (!h.batch.empty() && h.batch.back().type == Event::STATE && h.batch.back().s == "rx.rsid") {
-			Json &l = h.batch.back().json;
+		if (!o.batch.empty() && o.batch.back().type == Event::STATE && o.batch.back().s == "rx.rsid") {
+			Json &l = o.batch.back().json;
 			if (l["mode"].str() == (m ? m->name : "") && l["audioHz"].num() == freq && l["endOfTransmission"].boolean() == eot) {
 				if (switch_requested) l["switchRequested"] = true;
 				return;
@@ -409,7 +448,7 @@ struct Host::Impl : simpledigi::HookSink {
 		j["audioHz"] = freq;
 		j["endOfTransmission"] = eot;
 		j["switchRequested"] = switch_requested;   // fldigi would change mode here; the engine only reports
-		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
+		if (o.rf_of(freq) > 0) j["rfHz"] = o.rf_of(freq);
 		add(Event::state("rx.rsid", j));
 	}
 	void sigid(int mode, const char *label, double freq, int confidence) override
@@ -420,7 +459,7 @@ struct Host::Impl : simpledigi::HookSink {
 		j["label"] = label ? label : "";
 		j["audioHz"] = freq;
 		j["confidence"] = confidence;
-		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
+		if (o.rf_of(freq) > 0) j["rfHz"] = o.rf_of(freq);
 		add(Event::state("rx.sigid", j));
 	}
 
@@ -469,7 +508,7 @@ struct Host::Impl : simpledigi::HookSink {
 			else if (!strcmp(key, "_replaces")) j["replaces"] = atof(val);
 		}
 		j["audioHz"] = audio;
-		if (rf_of(audio) > 0) j["rfHz"] = rf_of(audio);
+		if (o.rf_of(audio) > 0) j["rfHz"] = o.rf_of(audio);
 		if (slot_start >= 0 && period > 0) j["slot"] = slot_json(slot_start, period);
 		std::string t;
 		for (const char *p = text ? text : ""; *p; p++) Utf8::latin1(t, (unsigned char)*p);
@@ -490,9 +529,124 @@ struct Host::Impl : simpledigi::HookSink {
 		j["lastMessageId"] = (double)messages;
 		add(Event::state("rx.slot", j));
 	}
+	// Decoder 0 only: the shim's transmit text and audio, and its last word.
+	int tx_char() override { return o.next(); }
+	bool tx_audio(const double *s, size_t n) override { return o.legacy_tx_audio(s, n); }
+	// The shim is about to stop the process: unkey first.
+	void fatal(const char *) override { tci_emergency_unkey(); }
+};
 
+} // namespace
+
+struct Host::Impl : Shared {
+	Host &h;
+	// The decoders, by number. main is decoder 0: the one the operator tunes
+	// by hand, the one that transmits, and the only one that can run a modem
+	// that has not been modernised (those reach for globals there is one of).
+	std::map<int, Dec *> decs;
+	Dec *main = 0;
+	int next_number = 1;                // numbers are not used twice in a session
+	enum { MAX_DECODERS = 32 };
+	simpledigi::Modem *mm() const { return main->modem; }
+	Dec *dec(int n) const { auto it = decs.find(n); return it == decs.end() ? 0 : it->second; }
+
+	bool sigid_on = false;
+	uint32_t noise_seed = 12345;
+	SRC_STATE *in_src = 0;              // source rate -> 8 kHz
+	int in_rate = 0;
+	unsigned seen_source = 0;
+	std::vector<double> acc;            // 8 kHz samples not yet a full block; clock_ms is the time of acc[0]
+	long blocks = 0;
+	// disc_samples: the 8 kHz samples decoded in this piece of the time line.
+	// Event "audio.timeline" ties a sample number to a time.
+	long long disc_samples = 0;
+	// What the input resampler was given and what it gave back since it was
+	// last reset: the difference is audio it holds back (it adds no delay,
+	// it just needs to see ahead), and the clock allows for it.
+	long long src_in = 0, src_out = 0;
+
+	// level meter, on the source's own samples
+	double lv_peak = 0, lv_sumsq = 0;
+	long lv_n = 0, lv_clipped = 0, lv_over = 0, lv_post_clipped = 0;
+
+	// ---- an IQ source (docs/INTERFACE.md section 3b) ----------------------
+	// rig_hz and usb above are the dial of the audio the decoder hears: the
+	// radio's VFO for an audio source; the channel's own dial (chan_dial,
+	// always upper sideband) for an IQ window. The radio's own report is in radio.
+	Host::RigInfo radio;
+	bool iq = false;                    // the source is an IQ window
+	double center = 0;                  // the window's centre on the air; 0: not known
+	double chan_dial = 0;               // RF frequency of the decoder channel's 0 Hz; 0: not placed yet
+	iq::IqSpectrum spec;
+	iq::IqChannel chan;
+	std::vector<float> chan_audio;
+	// A start waiting for the radio to confirm its VFO (tx_request)
+	bool pending = false;
+	unsigned pend_id = 0;
+	bool pend_tune = false;
+	std::function<void(bool, const Err &)> pend_done;
+	double pend_set_freq = 0, pend_tone = 0;   // the modem carrier to set, and the tone that gives
+	double rx_freq_before = -1;         // the receive carrier before a placed transmission set its tone; < 0: none
+
+	// The dial of what the decoder hears changed (another source, the radio
+	// moved, the channel moved): everything that names an RF frequency follows.
+	void update_ref()
+	{
+		const double ref = iq ? (center > 0 ? chan_dial : 0) : (double)radio.vfo_hz;
+		const bool u = iq ? true : radio.usb;
+		const bool moved = ref != rig_hz || u != usb;
+		rig_hz = ref;
+		wf->rfcarrier((long long)ref);
+		if (u != usb) {
+			usb = u;
+			wf->USB(u);
+			for (auto &kv : decs) if (kv.second->modem) kv.second->modem->set_reverse(kv.second->rx.reverse);
+		}
+		if (moved) h.report_tracking(true);   // the same audio frequency is another RF frequency now
+	}
+	// The window's centre moved (or became known). The decoder keeps its RF
+	// frequency while that is inside the window; otherwise it goes to the
+	// window's nearest edge. A new window starts with the decoder at its centre.
+	void set_center(double hz)
+	{
+		if (!iq) return;
+		center = hz;
+		if (hz > 0) {
+			const double a = main->freq;
+			if (chan_dial == 0) chan_dial = hz - a;
+			else {
+				double rf = chan_dial + a;
+				if (rf < hz - iq::HALF_SPAN_HZ) rf = hz - iq::HALF_SPAN_HZ;
+				if (rf > hz + iq::HALF_SPAN_HZ) rf = hz + iq::HALF_SPAN_HZ;
+				chan_dial = rf - a;
+			}
+			chan.set_offset(chan_dial - center);
+		}
+		update_ref();
+		h.emit_rx_all();
+	}
+
+	explicit Impl(Host &host)
+		: Shared(host.batch, host.scope_wanted, host.verbose), h(host),
+		  txo([this](const double *s, size_t n) { if (tx_active && !tuning && main->modem) write_tx(s, n, main->modem->get_samplerate()); })
+	{
+		main = decs[0] = new Dec(*this, 0);
+		main->ctx.tx_text = this;
+		main->ctx.tx_audio = &txo;
+	}
+	~Impl() { for (auto &kv : decs) delete kv.second; }
+
+	void timeline(const char *reason)
+	{
+		Json j = Json::object();
+		j["discontinuity"] = (double)disc;
+		j["sample"] = (double)disc_samples;
+		j["sampleRate"] = (int)BASE_RATE;
+		j["timeMs"] = clock_ms;         // of that sample; not rounded
+		j["reason"] = reason;
+		add(Event::state("audio.timeline", j));
+	}
 	// ---- transmit (docs/INTERFACE.md section 4) ---------------------------
-	bool tx_active = false;             // a transmission or a tune is running (the modem thread's own copy of tx.state)
 	bool tuning = false;
 	bool stop_seen = false;
 	bool tx_wrote = false;              // the last tx_process() call produced audio
@@ -504,9 +658,14 @@ struct Host::Impl : simpledigi::HookSink {
 	std::vector<float> tx_out;
 	double tune_phase = 0, tune_gain = 0;
 
-	// Transmit text source. The rule (compat/hooksink.h): the text, ETX once,
-	// then NODATA for ever.
-	int tx_char() override
+	// Where a modernised modem's samples go: the level, the limiter and the
+	// soft start are the host's now, and so are CW ID and video ID (host/txout.h).
+	simpledigi::TxOutput txo;
+	bool tx_ended = false;              // the text of this transmission has ended
+
+	// Transmit text source (TxText, and the shim's get_tx_char). The rule: the
+	// text, ETX once, then NODATA for ever.
+	int next() override
 	{
 		TxControl &t = h.tx;
 		if (!tx_active || tuning) return GET_TX_CHAR_NODATA;
@@ -522,12 +681,63 @@ struct Host::Impl : simpledigi::HookSink {
 		return GET_TX_CHAR_NODATA;   // the modem idles until text arrives or tx.stop
 	}
 
-	// Transmit audio sink: everything a modem writes (TXscard->Write) comes here.
-	bool tx_audio(const double *s, size_t n) override
+	// Transmit audio sink: everything an unmodified modem writes (TXscard->Write)
+	// comes here, already at its level. A modernised one writes to txo.
+	bool legacy_tx_audio(const double *s, size_t n) override
 	{
 		// A modem writing while the host is not transmitting: never to the radio, and not kept.
-		if (tx_active && !tuning && active_modem) write_tx(s, n, active_modem->get_samplerate());
+		if (tx_active && !tuning && main->modem) write_tx(s, n, main->modem->get_samplerate());
 		return true;
+	}
+
+	// ---- identification: the host's, for every modem (docs/INTERFACE.md section 4)
+	// fldigi did these in the modem base class (videoText, cwid). Before the
+	// modem starts: a pretone, a text and the mode's name drawn in the
+	// waterfall, each when its setting asks for it. All are off by default.
+	std::string mode_id_text() const
+	{
+		const simpledigi::mode_entry *mi = main->cur;
+		char t[40];
+		const char *vid = mi->vid_name ? mi->vid_name : mi->name;
+		switch (mi->mode) {
+		case MODE_CONTESTIA:
+			snprintf(t, sizeof t, "%s%d/%d", vid, 2 * (1 << progdefaults.contestiatones), 125 * (1 << progdefaults.contestiabw));
+			return t;
+		case MODE_OLIVIA:
+			snprintf(t, sizeof t, "%s%d/%d", vid, 2 * (1 << progdefaults.oliviatones), 125 * (1 << progdefaults.oliviabw));
+			return t;
+		case MODE_RTTY:
+			snprintf(t, sizeof t, "%s%d/%d", vid, (int)rtty::BAUD[progdefaults.rtty_baud], rtty::BITS[progdefaults.rtty_bits]);
+			return t;
+		case MODE_DOMINOEX4: case MODE_DOMINOEX5: case MODE_DOMINOEX8:
+		case MODE_DOMINOEX11: case MODE_DOMINOEX16: case MODE_DOMINOEX22:
+			return progdefaults.DOMINOEX_FEC ? std::string(vid) + "/FEC" : std::string(vid);
+		default:
+			return vid;
+		}
+	}
+	void ids_before()
+	{
+		const double tone = mm()->get_txfreq_woffset();
+		// CW sends its own pretone (cw.cxx) for as long as it is fldigi's modem.
+		if (progdefaults.pretone > 0.2 && main->cur->mode != MODE_CW) txo.pretone(progdefaults.pretone, tone);
+		simpledigi::TxOutput::Video v;
+		v.small_font = progdefaults.ID_SMALL;
+		v.chars_per_row = progdefaults.videowidth;
+		v.limit_500 = progdefaults.vidlimit;
+		v.limit_mode = progdefaults.vidmodelimit;
+		v.mode_bandwidth = mm()->get_bandwidth();
+		if (progdefaults.sendtextid && !progdefaults.strTextid.empty()) txo.video_text(progdefaults.strTextid, tone, v);
+		if (progdefaults.sendid && progdefaults.videoid_modes.test(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
+	}
+	// After the modem's ending: " DE " and the call in Morse, at the tone the
+	// transmission was sent on. (fldigi's sat one transmit offset lower.)
+	void cw_id_after()
+	{
+		if (!progdefaults.CWid || !progdefaults.cwid_modes.test(main->cur->mode) || progdefaults.myCall.empty()) return;
+		const std::string text = " DE " + progdefaults.myCall;
+		for (unsigned char c : text) main->text(simpledigi::EventSink::TEXT_ECHO, c, simpledigi::EventSink::STYLE_XMIT);
+		txo.cw_id(text, mm()->get_txfreq_woffset(), progdefaults.CWIDwpm);
 	}
 
 	// To the audio ring at the radio's rate, in pieces of 512 samples, each
@@ -574,9 +784,6 @@ struct Host::Impl : simpledigi::HookSink {
 			if (made && !t.put_audio(out, made, to)) { t.abort_with("radio"); return; }   // the radio stopped taking audio
 		}
 	}
-
-	// The shim is about to stop the process: unkey first.
-	void fatal(const char *) override { tci_emergency_unkey(); }
 };
 
 Host::Host(EventQueue &q, const std::string &settings_path, bool v)
@@ -611,11 +818,11 @@ void Host::stop()
 void Host::emit(Event &&e) { d->add(std::move(e)); }
 
 
-DecoderTrack Host::take_with_track(EventQueue::Taken &out)
+std::map<int, DecoderTrack> Host::take_with_tracks(EventQueue::Taken &out)
 {
 	std::lock_guard<std::mutex> l(track_m);   // push_batch holds it across both of its steps
 	events.take(out);
-	return track;
+	return tracks;
 }
 
 void Host::test_messages()
@@ -625,12 +832,12 @@ void Host::test_messages()
 	snprintf(st, sizeof st, "%.0f", start);
 	snprintf(pd, sizeof pd, "%.0f", period);
 	const char *a[] = { "_slotStartMs", st, "_periodMs", pd, "_audioHz", "1234.5", "_snrDb", "-12", "_dtS", "0.3", "from", "SD1TEST", "to", "CQ", "grid", "FN42" };
-	d->message("slottest.text", "CQ SD1TEST FN42", a, 8);
+	d->main->message("slottest.text", "CQ SD1TEST FN42", a, 8);
 	char rep[32];
-	snprintf(rep, sizeof rep, "%llu", d->messages);
+	snprintf(rep, sizeof rep, "%llu", d->main->messages);
 	const char *b[] = { "_slotStartMs", st, "_periodMs", pd, "_audioHz", "1234.5", "_snrDb", "-11", "_dtS", "0.3", "_replaces", rep, "from", "SD1TEST", "to", "CQ", "grid", "FN43" };
-	d->message("slottest.text", "CQ SD1TEST FN43", b, 9);
-	d->message_slot("slottest", start, period);
+	d->main->message("slottest.text", "CQ SD1TEST FN43", b, 9);
+	d->main->message_slot("slottest", start, period);
 	push_batch();
 }
 
@@ -850,7 +1057,7 @@ void Host::run()
 	// REQ() is concerned, so a modem's REQ(put_rx_char, c) calls the shim
 	// hook directly, which calls the sink above, which adds to batch.
 	SET_THREAD_ID(FLMAIN_TID);
-	simpledigi::hook_sink = d;
+	simpledigi::hook_sink = d->main;
 
 	EngineSettings &es = settings::engine;
 	progStatus.sqlonoff = es.squelch;
@@ -869,13 +1076,21 @@ void Host::run()
 	wf = new waterfall;
 	wf->Carrier(es.carrierHz);
 	wf->Reverse(es.reverse);
+	{
+		Dec &m0 = *d->main;
+		m0.rx.afc = es.afc;
+		m0.rx.squelch = es.squelch;
+		m0.rx.squelch_level = es.squelchLevel;
+		m0.rx.reverse = es.reverse;
+		m0.carrier = es.carrierHz;
+	}
 
 	Err e;
-	if (!set_mode(es.mode, e)) {
+	if (!set_mode(0, es.mode, e)) {
 		fprintf(stderr, "simpledigi-engine: %s; starting in BPSK31\n", e.message.c_str());
-		set_mode("BPSK31", e);
+		set_mode(0, "BPSK31", e);
 	}
-	emit(Event::state("rx", rx_json()));
+	emit_rx(0);
 	push_batch();
 
 	for (;;) {
@@ -918,6 +1133,8 @@ void Host::run()
 	std::string err;
 	if (!save_settings(err)) fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
 	simpledigi::hook_sink = 0;
+	simpledigi::main_modem = 0;
+	simpledigi::main_tx = 0;
 }
 
 // Commands that arrived while the modem thread is inside a transmission's
@@ -992,7 +1209,7 @@ void Host::process(Chunk &c)
 		double expected = d->clock_ms + d->acc.size() * 1000.0 / BASE_RATE;
 		double diff = c.t0 - held_ms - expected;
 		if (fabs(diff) > 250) {
-			d->clock_ms += diff; d->gaps++;
+			d->clock_ms += diff; d->gap_count++;
 			d->disc++;
 			d->disc_samples = 0;
 			d->timeline("gap");
@@ -1006,7 +1223,8 @@ void Host::process(Chunk &c)
 		d->acc.clear();
 		// Very quiet noise (about -100 dBFS), not digital zero, and the same
 		// numbers modem_decode feeds: on exact zeros Olivia divides 0 by 0.
-		double tail = d->cur ? d->cur->flush_s : 0;
+		double tail = 0;   // the longest any of the decoders needs
+		for (auto &kv : d->decs) if (kv.second->cur && kv.second->cur->flush_s > tail) tail = kv.second->cur->flush_s;
 		if (tail > 600) tail = 600;
 		double q[BLOCK];
 		d->noise_seed = 12345;
@@ -1097,7 +1315,10 @@ void Host::push_batch()
 	// One step for both, so that take_with_track never sees the record
 	// ahead of the queue.
 	std::lock_guard<std::mutex> l(track_m);
-	for (const Event &e : batch) track.apply(e);
+	for (const Event &e : batch) {
+		if (e.type == Event::STATE && e.s == "decoder.destroyed") tracks.erase(e.decoder);
+		else tracks[e.decoder].apply(e);
+	}
 	events.push_all(batch);
 }
 
@@ -1112,38 +1333,20 @@ void Host::listen(const double *buf, int n)
 	if (ReedSolomon && progdefaults.rsid) ReedSolomon->receive(f, n);
 	if (progdefaults.sigid) {
 		if (!d->sigid_on) { sigid_start(); d->sigid_on = true; }
-		sigid_receive(f, n, active_modem->get_samplerate());
+		sigid_receive(f, n, d->mm()->get_samplerate());
 	}
 }
 
 // One block through the modem and the spectrum service: the receive loop.
 void Host::block(double *buf, int n)
 {
-	if (active_modem) {
-		if (!d->modem_src) {
-			listen(buf, n);
-			active_modem->rx_process(buf, n);
-		} else {
-			// the same conversion modem_decode does, so decodes match the corpus baseline
-			float in[BLOCK], out[4096];
-			double dbl[4096];
-			for (int i = 0; i < n; i++) in[i] = (float)buf[i];
-			SRC_DATA sd;
-			memset(&sd, 0, sizeof sd);
-			sd.data_in = in; sd.input_frames = n;
-			sd.data_out = out; sd.output_frames = 4096;
-			sd.src_ratio = d->modem_ratio;
-			if (src_process(d->modem_src, &sd) == 0) {
-				for (long i = 0; i < sd.output_frames_gen; i++) dbl[i] = out[i];
-				// at most 512 samples a call, as fldigi's receive loop
-				// (SCBLOCKSIZE): WEFAX ignores longer blocks
-				for (long i = 0; i < sd.output_frames_gen; i += 512) {
-					int k = (int)std::min<long>(512, sd.output_frames_gen - i);
-					listen(dbl + i, k);
-					active_modem->rx_process(dbl + i, k);
-				}
-			}
-		}
+	// Decoder 0 first, with RSID and SigID listening beside it; then the
+	// others, each at its own carrier in the same audio. The spectrum
+	// service gets the block last: what a modem asks it is true of the
+	// blocks before the one it is decoding (docs/INTERFACE.md).
+	for (auto &kv : d->decs) {
+		if (kv.first == 0) kv.second->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
+		else kv.second->feed(buf, n, [](const double *, int) {});
 	}
 	wf->sig_data(buf, n);
 	d->blocks++;
@@ -1177,22 +1380,7 @@ void Host::block(double *buf, int n)
 
 void Host::report_tracking(bool force)
 {
-	double mt = round(d->cur_metric * 10) / 10;
-	if (force || mt != d->sent_metric) {
-		Event e(Event::METRIC);
-		e.x = d->sent_metric = mt;
-		e.flag = !progStatus.sqlonoff || d->cur_metric >= progStatus.sldrSquelchValue;
-		d->add(std::move(e));
-	}
-	if (active_modem) d->bw = active_modem->get_bandwidth();
-	double f = round(d->freq * 10) / 10;   // AFC moves it by thousandths of a hertz all the time
-	if (force || f != d->sent_freq || d->bw != d->sent_bw) {
-		Event e(Event::FREQUENCY);
-		e.x = d->sent_freq = f;
-		e.y = d->sent_bw = d->bw;
-		e.rf = d->rf_of(f);
-		d->add(std::move(e));
-	}
+	for (auto &kv : d->decs) kv.second->report(force);
 }
 
 // ---- commands, on the modem thread ---------------------------------------------
@@ -1207,72 +1395,88 @@ Json Host::mode_list()
 		j["bandwidthHz"] = mi->bandwidth;
 		j["adifMode"] = mi->adif_mode;
 		j["adifSubmode"] = mi->adif_submode;
-		auto it = d->made.find((int)mi->mode);
-		if (it != d->made.end()) j["sampleRate"] = it->second->get_samplerate();   // known once the modem has run
+		j["multiDecoder"] = mi->modern();   // can run as a decoder beside decoder 0 (decoder.create)
+		auto it = d->main->made.find((int)mi->mode);
+		if (it != d->main->made.end()) j["sampleRate"] = it->second->get_samplerate();   // known once the modem has run
 		out.push(j);
 	}
 	return out;
 }
 
-bool Host::set_mode(const std::string &name, Err &err)
+static Err no_decoder(int n) { return Err{ "out_of_range", "no decoder " + std::to_string(n) }; }
+
+bool Host::set_mode(int n, const std::string &name, Err &err)
 {
+	Dec *dc = d->dec(n);
+	if (!dc) { err = no_decoder(n); return false; }
 	const simpledigi::mode_entry *mi = simpledigi::find_mode(name.c_str());
 	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
-	if (d->tx_active || d->pending) { err = { "busy", "not while transmitting" }; return false; }
-	// As fldigi's trx loop changes modem: shut the old one down, init the new.
-	if (active_modem) active_modem->shutdown();
-	d->close_image(d->img_rows, d->img_height);   // a picture the old modem was in the middle of ends here
-	modem *&slot = d->made[(int)mi->mode];
-	if (!slot) slot = mi->make(mi->mode);
-	active_modem = slot;
-	trx_state = STATE_RX;
-	active_modem->init();
-	active_modem->set_freq(settings::engine.carrierHz);
-	active_modem->rx_init();   // fldigi's receive loop calls it each time it starts receiving
-	d->tx_ended = false;
-	d->scan_text.reset();
-	d->cur = mi;
-	d->freq = active_modem->get_freq();
-	for (int i = 0; i < 4; i++) { d->last_status[i].clear(); d->last_timeout[i] = -1; }
-
-	if (d->modem_src) { src_delete(d->modem_src); d->modem_src = 0; }
-	int rate = active_modem->get_samplerate();
-	if (rate != BASE_RATE) {
-		int e = 0;
-		d->modem_src = src_new(progdefaults.sample_converter, 1, &e);
-		d->modem_ratio = (double)rate / BASE_RATE;
+	if (n == 0 && (d->tx_active || d->pending)) { err = { "busy", "not while transmitting" }; return false; }
+	if (n != 0 && !mi->modern()) { err = { "not_implemented", name + " runs as decoder 0 only: its modem has not been modernised yet" }; return false; }
+	dc->pick(mi);
+	if (n == 0) {
+		// What still asks "the modem" (RSID, SigID, the shim) asks decoder 0's.
+		// active_modem is fldigi's own and is set only for one of fldigi's.
+		active_modem = mi->modern() ? 0 : static_cast<modem *>(dc->modem);
+		simpledigi::main_modem = dc->modem;
+		simpledigi::main_tx = mi->modern() ? &d->txo : 0;
+		trx_state = STATE_RX;
+		d->tx_ended = false;
+		settings::engine.mode = mi->name;
 	}
-	settings::engine.mode = mi->name;
-	emit(Event::state("mode", mode_json()));
-	report_tracking(true);
+	dc->begin();
+	emit_mode(n);
+	dc->report(true);
 	return true;
 }
 
-Json Host::mode_json()
+Json Host::mode_json(int n)
 {
+	const Dec *dc = d->dec(n);
 	Json j = Json::object();
-	j["mode"] = d->cur ? d->cur->name : "";
-	j["bandwidthHz"] = active_modem ? active_modem->get_bandwidth() : 0.0;
-	j["sampleRate"] = active_modem ? active_modem->get_samplerate() : 0;
+	j["mode"] = dc && dc->cur ? dc->cur->name : "";
+	j["bandwidthHz"] = dc && dc->modem ? dc->modem->get_bandwidth() : 0.0;
+	j["sampleRate"] = dc && dc->modem ? dc->modem->get_samplerate() : 0;
 	return j;
 }
 
-Json Host::rx_json()
+Json Host::rx_json(int n)
 {
+	const Dec *dc = d->dec(n);
 	Json j = Json::object();
-	j["carrierHz"] = settings::engine.carrierHz;
-	j["afc"] = settings::engine.afc;
-	j["squelch"] = settings::engine.squelch;
-	j["squelchLevel"] = settings::engine.squelchLevel;
-	j["reverse"] = settings::engine.reverse;
+	if (!dc) return j;
+	j["carrierHz"] = dc->carrier;
+	j["afc"] = dc->rx.afc;
+	j["squelch"] = dc->rx.squelch;
+	j["squelchLevel"] = dc->rx.squelch_level;
+	j["reverse"] = dc->rx.reverse;
 	// The RF frequency of the carrier, when the dial is known; with an IQ
 	// source, where in the window the decoder is tuned.
-	if (d->rig_hz > 0) j["rfHz"] = d->rf_of(settings::engine.carrierHz);
+	if (d->rig_hz > 0) j["rfHz"] = d->rf_of(dc->carrier);
 	return j;
 }
 
-bool Host::set_rx(const Json &f, Err &err)
+void Host::emit_mode(int n)
 {
+	Event e = Event::state("mode", mode_json(n));
+	e.decoder = n;
+	d->add(std::move(e));
+}
+
+void Host::emit_rx(int n)
+{
+	Event e = Event::state("rx", rx_json(n));
+	e.decoder = n;
+	d->add(std::move(e));
+}
+
+void Host::emit_rx_all() { for (auto &kv : d->decs) emit_rx(kv.first); }
+
+bool Host::set_rx(int n, const Json &f, Err &err)
+{
+	Dec *dc = d->dec(n);
+	if (!dc) { err = no_decoder(n); return false; }
+	const bool is_main = n == 0;
 	EngineSettings &es = settings::engine;
 	// check everything first, so a bad field changes nothing
 	if (f.has("carrierHz") && (!f["carrierHz"].is_num() || f["carrierHz"].num() < 0 || f["carrierHz"].num() > 4000)) {
@@ -1284,14 +1488,18 @@ bool Host::set_rx(const Json &f, Err &err)
 	for (const char *k : { "afc", "squelch", "reverse" })
 		if (f.has(k) && !f[k].is_bool()) { err = { "bad_request", std::string(k) + " must be true or false" }; return false; }
 	if (f.has("rfHz") && !f["rfHz"].is_num()) { err = { "bad_request", "rfHz must be a number" }; return false; }
-	if ((d->tx_active || d->pending) && (f.has("carrierHz") || f.has("reverse") || f.has("rfHz"))) { err = { "busy", "carrier and reverse cannot change while transmitting" }; return false; }
-	// rfHz: tune the decoder by its frequency on the air. With an IQ source
-	// anywhere in the window (the channel moves, the carrier stays); with an
-	// audio source where the radio's dial puts it, as a carrier of 0 to 4000 Hz.
-	double rf = 0, chan_dial = 0, rf_carrier = -1;
+	// Decoder 0's modem is the one that transmits; the others only listen.
+	if (is_main && (d->tx_active || d->pending) && (f.has("carrierHz") || f.has("reverse") || f.has("rfHz"))) { err = { "busy", "carrier and reverse cannot change while transmitting" }; return false; }
+	// rfHz: tune the decoder by its frequency on the air. Decoder 0 with an IQ
+	// source: anywhere in the window (the channel moves, the carrier stays).
+	// Otherwise where the dial of the audio puts it, as a carrier of 0 to
+	// 4000 Hz: the radio's dial for an audio source, decoder 0's channel for
+	// another decoder on an IQ source.
+	double rf = 0, rf_carrier = -1;
+	const bool move_channel = is_main && d->iq;
 	if (f.has("rfHz")) {
 		rf = f["rfHz"].num();
-		if (d->iq) {
+		if (move_channel) {
 			if (d->center <= 0) { err = { "no_radio", "the IQ window's centre is not known yet" }; return false; }
 			if (fabs(rf - d->center) > iq::HALF_SPAN_HZ) {
 				char b[160];
@@ -1299,56 +1507,136 @@ bool Host::set_rx(const Json &f, Err &err)
 				err = { "out_of_range", b }; return false;
 			}
 		} else {
-			if (d->radio.vfo_hz == 0) { err = { "no_radio", "rfHz needs a radio that reports its frequency (or an IQ source)" }; return false; }
-			rf_carrier = d->radio.usb ? rf - (double)d->radio.vfo_hz : (double)d->radio.vfo_hz - rf;
+			if (d->rig_hz <= 0) {
+				err = { "no_radio", d->iq ? "the IQ window's centre is not known yet" : "rfHz needs a radio that reports its frequency (or an IQ source)" }; return false;
+			}
+			rf_carrier = d->usb ? rf - d->rig_hz : d->rig_hz - rf;
 			if (rf_carrier < 0 || rf_carrier > 4000 || f.has("carrierHz")) {
-				err = { "out_of_range", f.has("carrierHz") ? "give carrierHz or rfHz, not both, with an audio source" : "rfHz is not within 0 to 4000 Hz of the radio's dial" }; return false;
+				err = { "out_of_range", f.has("carrierHz") ? "give carrierHz or rfHz, not both" : d->iq ? "rfHz is not within 0 to 4000 Hz of decoder 0's channel" : "rfHz is not within 0 to 4000 Hz of the radio's dial" }; return false;
 			}
 		}
 	}
 
-	if (f.has("afc")) progStatus.afconoff = es.afc = f["afc"].boolean();
-	if (f.has("squelch")) progStatus.sqlonoff = es.squelch = f["squelch"].boolean();
-	if (f.has("squelchLevel")) progStatus.sldrSquelchValue = es.squelchLevel = f["squelchLevel"].num();
+	if (f.has("afc")) { dc->rx.afc = f["afc"].boolean(); if (is_main) progStatus.afconoff = es.afc = dc->rx.afc; }
+	if (f.has("squelch")) { dc->rx.squelch = f["squelch"].boolean(); if (is_main) progStatus.sqlonoff = es.squelch = dc->rx.squelch; }
+	if (f.has("squelchLevel")) { dc->rx.squelch_level = f["squelchLevel"].num(); if (is_main) progStatus.sldrSquelchValue = es.squelchLevel = dc->rx.squelch_level; }
 	if (f.has("reverse")) {
-		es.reverse = f["reverse"].boolean();
-		wf->Reverse(es.reverse);
-		if (active_modem) active_modem->set_reverse(es.reverse);
-	}
-	if (rf_carrier >= 0) {
-		// An audio source: the carrier in whole hertz, as carrierHz always is.
-		es.carrierHz = (int)lround(rf_carrier);
-		progStatus.carrier = es.carrierHz;
-		wf->Carrier(es.carrierHz);
-		if (active_modem) {
-			active_modem->set_freq(rf_carrier);
-			d->freq = active_modem->get_freq();
+		dc->rx.reverse = f["reverse"].boolean();
+		if (is_main) {
+			es.reverse = dc->rx.reverse;
+			wf->Reverse(es.reverse);
 		}
+		if (dc->modem) dc->modem->set_reverse(dc->rx.reverse);
 	}
-	if (f.has("carrierHz")) {
-		es.carrierHz = (int)lround(f["carrierHz"].num());
-		progStatus.carrier = es.carrierHz;
-		wf->Carrier(es.carrierHz);
-		if (active_modem) {
-			active_modem->set_freq(es.carrierHz);
-			d->freq = active_modem->get_freq();
+	// The carrier in whole hertz, as carrierHz always is; the modem is given
+	// the frequency as asked.
+	auto tune = [&](double hz) {
+		dc->carrier = (int)lround(hz);
+		if (is_main) {
+			es.carrierHz = dc->carrier;
+			progStatus.carrier = es.carrierHz;
+			wf->Carrier(es.carrierHz);
 		}
-	}
-	if (rf > 0 && d->iq) {
+		if (dc->modem) {
+			dc->modem->set_freq(hz);
+			dc->freq = dc->modem->get_freq();
+		}
+	};
+	if (rf_carrier >= 0) tune(rf_carrier);
+	if (f.has("carrierHz")) tune((int)lround(f["carrierHz"].num()));
+	if (rf > 0 && move_channel) {
 		// The channel moves so that the carrier (as set, AFC starting again
-		// from it) is at rf.
-		if (active_modem) {
-			active_modem->set_freq(es.carrierHz);
-			d->freq = active_modem->get_freq();
+		// from it) is at rf. The other decoders hear the same channel: they
+		// keep their carriers, and are somewhere else on the air now.
+		if (dc->modem) {
+			dc->modem->set_freq(dc->carrier);
+			dc->freq = dc->modem->get_freq();
 		}
-		chan_dial = rf - d->freq;
-		d->chan_dial = chan_dial;
-		d->chan.set_offset(chan_dial - d->center);
+		d->chan_dial = rf - dc->freq;
+		d->chan.set_offset(d->chan_dial - d->center);
 		d->update_ref();
-	}
-	emit(Event::state("rx", rx_json()));
-	report_tracking(true);
+		emit_rx_all();
+	} else emit_rx(n);
+	dc->report(true);
 	return true;
+}
+
+// ---- more decoders (docs/PROTOCOL.md, "Decoders") -----------------
+
+bool Host::decoder_create(const std::string &name, const Json &f, int &number, Err &err)
+{
+	const simpledigi::mode_entry *mi = simpledigi::find_mode(name.c_str());
+	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
+	if (!mi->modern()) { err = { "not_implemented", name + " runs as decoder 0 only: its modem has not been modernised yet" }; return false; }
+	if (f.has("fromTimeMs") || f.has("toTimeMs")) { err = { "not_implemented", "the engine keeps no audio to start a decoder in the past yet" }; return false; }
+	const bool hc = f.has("carrierHz"), hr = f.has("rfHz");
+	if (hc == hr || !f[hc ? "carrierHz" : "rfHz"].is_num()) { err = { "bad_request", "give carrierHz or rfHz, a number" }; return false; }
+	double carrier = 0;
+	if (hc) {
+		carrier = f["carrierHz"].num();
+		if (carrier < 0 || carrier > 4000) { err = { "out_of_range", "carrierHz must be a number from 0 to 4000" }; return false; }
+	} else {
+		if (d->rig_hz <= 0) { err = { "no_radio", d->iq ? "the IQ window's centre is not known yet" : "rfHz needs a radio that reports its frequency (or an IQ source)" }; return false; }
+		carrier = d->usb ? f["rfHz"].num() - d->rig_hz : d->rig_hz - f["rfHz"].num();
+		if (carrier < 0 || carrier > 4000) { err = { "out_of_range", d->iq ? "rfHz is not within 0 to 4000 Hz of decoder 0's channel" : "rfHz is not within 0 to 4000 Hz of the radio's dial" }; return false; }
+	}
+	if ((int)d->decs.size() >= Impl::MAX_DECODERS) { err = { "busy", "this engine runs " + std::to_string((int)Impl::MAX_DECODERS) + " decoders at most" }; return false; }
+
+	Dec *dc = new Dec(*d, d->next_number++);
+	dc->rx = d->main->rx;   // starts with decoder 0's receive controls; rx.set changes its own
+	dc->carrier = (int)lround(carrier);
+	d->decs[dc->number] = dc;
+	number = dc->number;
+	// decoder.created comes before any event of the decoder
+	Json j = Json::object();
+	j["mode"] = mi->name;
+	j["audioHz"] = dc->carrier;
+	if (d->rig_hz > 0) j["rfHz"] = d->rf_of(dc->carrier);
+	j["origin"] = "client";
+	Event e = Event::state("decoder.created", j);
+	e.decoder = number;
+	d->add(std::move(e));
+	dc->pick(mi);
+	dc->begin();
+	emit_mode(number);
+	emit_rx(number);
+	dc->report(true);
+	return true;
+}
+
+bool Host::decoder_destroy(int n, Err &err)
+{
+	if (n == 0) { err = { "out_of_range", "decoder 0 always exists" }; return false; }
+	Dec *dc = d->dec(n);
+	if (!dc) { err = no_decoder(n); return false; }
+	if (dc->modem) dc->modem->shutdown();
+	dc->close_image(dc->img_rows, dc->img_height);
+	// decoder.destroyed comes after its last event
+	Json j = Json::object();
+	j["reason"] = "client";
+	Event e = Event::state("decoder.destroyed", j);
+	e.decoder = n;
+	d->add(std::move(e));
+	d->decs.erase(n);
+	delete dc;
+	return true;
+}
+
+Json Host::decoder_list()
+{
+	Json out = Json::array();
+	for (auto &kv : d->decs) {
+		const Dec *dc = kv.second;
+		Json j = Json::object();
+		j["decoder"] = dc->number;
+		j["mode"] = dc->cur ? dc->cur->name : "";
+		j["carrierHz"] = dc->carrier;
+		j["audioHz"] = round(dc->freq * 10) / 10;
+		if (d->rig_hz > 0) j["rfHz"] = d->rf_of(dc->freq);
+		j["origin"] = dc->number == 0 ? "engine" : "client";
+		out.push(j);
+	}
+	return out;
 }
 
 bool Host::set_gain(double db, Err &err)
@@ -1374,7 +1662,7 @@ void Host::set_source_kind(bool iq_source)
 	d->spec.reset();
 	d->chan.reset();
 	d->update_ref();
-	emit(Event::state("rx", rx_json()));
+	emit_rx_all();
 }
 
 bool Host::set_setting(const std::string &key, const Json &value, Err &err)
@@ -1390,9 +1678,14 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 	j["value"] = value;
 	emit(Event::state("settings", j));
 	// A modem reads some settings only when it starts.
-	if (key.compare(0, 6, "modem.") == 0 && active_modem) {
-		active_modem->restart();
-		active_modem->set_freq(settings::engine.carrierHz);
+	if (key.compare(0, 6, "modem.") == 0) {
+		for (auto &kv : d->decs) {
+			Dec *dc = kv.second;
+			if (!dc->modem) continue;
+			dc->modem->settings_changed();   // a modernised modem holds its own copy of its settings
+			dc->modem->restart();
+			dc->modem->set_freq(dc->carrier);
+		}
 	}
 	return true;
 }
@@ -1434,7 +1727,7 @@ static void test_slow_start(unsigned tx_id)
 bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)
 {
 	test_slow_start(tx_id);
-	if (!active_modem) { tx.fail_start(tx_id, "failed"); err = { "failed", "no modem" }; return false; }
+	if (!d->mm()) { tx.fail_start(tx_id, "failed"); err = { "failed", "no modem" }; return false; }
 	int rate = tx.radio_rate;
 	if (rate < 8000 || rate > 384000) rate = 48000;
 	d->tx_seconds = 0;
@@ -1463,7 +1756,7 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	// WEFAX sends pictures and nothing else, and the protocol has no command
 	// for sending a picture yet. Started without one, fldigi's WEFAX code
 	// reads picture state that was never set (and may call exit()).
-	if (active_modem && (active_modem->get_mode() == MODE_WEFAX_576 || active_modem->get_mode() == MODE_WEFAX_288)) {
+	if (d->mm() && (d->mm()->get_mode() == MODE_WEFAX_576 || d->mm()->get_mode() == MODE_WEFAX_288)) {
 		tx.fail_start(tx_id, "failed");
 		err = { "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" };
 		return false;
@@ -1473,9 +1766,17 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	// As fldigi's transmit loop (trx.cxx): tx_init, an RSID first if the setting asks for one.
 	trx_state = STATE_TX;
 	progStatus.txlevel = tx.level_db;
-	active_modem->set_stopflag(false);
-	active_modem->tx_init();
-	if (ReedSolomon && progdefaults.TransmitRSid && ReedSolomon->assigned(active_modem->get_mode()))
+	// The level, the soft start and the identifications are the host's
+	// (host/txout.h): for a modernised modem all of its audio goes through
+	// txo, for one of fldigi's only what the host itself sends.
+	d->txo.level_db = tx.level_db;
+	d->txo.soft_start_ms = progdefaults.SoftStart;
+	d->txo.stopped = [this] { return (bool)tx.abort; };
+	d->txo.begin(d->mm()->get_samplerate());
+	d->ids_before();
+	d->mm()->set_stopflag(false);
+	d->mm()->tx_init();
+	if (ReedSolomon && progdefaults.TransmitRSid && ReedSolomon->assigned(d->mm()->get_mode()))
 		ReedSolomon->send(true);
 	return true;
 }
@@ -1506,7 +1807,7 @@ void Host::tx_step()
 		const bool stopping = tx.stop != TxControl::STOP_NONE;
 		double amp = pow(10.0, tx.level_db / 20.0);
 		if (amp > 0.95) amp = 0.95;
-		const double step = 2.0 * M_PI * active_modem->get_txfreq_woffset() / rate, ramp = 1.0 / (rate * 0.005);
+		const double step = 2.0 * M_PI * d->mm()->get_txfreq_woffset() / rate, ramp = 1.0 / (rate * 0.005);
 		std::vector<float> buf((size_t)n);
 		for (int i = 0; i < n; i++) {
 			d->tune_gain += stopping ? -ramp : ramp;
@@ -1531,10 +1832,10 @@ void Host::tx_step()
 	if (tx.stop == TxControl::STOP_NOW && !d->stop_seen) {   // tx.stop: drop what is queued, let the modem end
 		d->stop_seen = true;
 		tx.clear_text();
-		active_modem->set_stopflag(true);
+		d->mm()->set_stopflag(true);
 	}
 	d->tx_wrote = false;
-	int r = active_modem->tx_process();
+	int r = d->mm()->tx_process();
 	if (tx.abort) { tx_finish("aborted"); return; }
 	// Several modems write nothing on most calls (a multi-carrier PSK collects
 	// symbols, an interleaver fills). Idle is many such calls in a row: CW
@@ -1545,11 +1846,11 @@ void Host::tx_step()
 	if (r < 0) {
 		// The modem has sent its ending. As fldigi: CW ID and a closing RSID if
 		// the settings ask for them; then wait until the radio has played it all.
-		active_modem->cwid();
-		if (ReedSolomon && progdefaults.TransmitRSid && progdefaults.rsid_post && ReedSolomon->assigned(active_modem->get_mode()))
+		d->cw_id_after();
+		if (ReedSolomon && progdefaults.TransmitRSid && progdefaults.rsid_post && ReedSolomon->assigned(d->mm()->get_mode()))
 			ReedSolomon->send(false);
-		std::vector<double> tail((size_t)active_modem->get_samplerate() / 20, 0.0);   // pushes the last samples out of the resampler
-		d->write_tx(tail.data(), tail.size(), active_modem->get_samplerate());
+		std::vector<double> tail((size_t)d->mm()->get_samplerate() / 20, 0.0);   // pushes the last samples out of the resampler
+		d->write_tx(tail.data(), tail.size(), d->mm()->get_samplerate());
 		tx.producing = false;
 		tx.ready = true;
 		if (!tx.abort && !tx.drain((unsigned long long)rate / 10) && !tx.abort) tx.abort_with("radio");
@@ -1566,19 +1867,24 @@ void Host::tx_finish(const char *why)
 	d->tx_active = false;
 	d->tuning = false;
 	trx_state = STATE_RX;
-	if (active_modem) {
-		active_modem->set_stopflag(false);
+	if (d->mm()) {
+		d->mm()->set_stopflag(false);
 		// A transmission placed by the VFO sent its tone at engine.txAudioHz;
 		// receive goes on at the carrier it had (the channel did not move).
-		if (d->rx_freq_before >= 0) active_modem->set_freq(d->rx_freq_before);
-		active_modem->rx_init();   // as fldigi's receive loop each time it starts receiving
-		d->freq = active_modem->get_freq();
+		if (d->rx_freq_before >= 0) d->mm()->set_freq(d->rx_freq_before);
+		d->mm()->rx_init();   // as fldigi's receive loop each time it starts receiving
+		d->main->freq = d->mm()->get_freq();
 	}
 	d->rx_freq_before = -1;
 	// receive starts clean: nothing from before the transmission is left in the converters
 	d->acc.clear();
 	if (d->in_src) src_reset(d->in_src);
-	if (d->modem_src) src_reset(d->modem_src);
+	// The other decoders heard nothing meanwhile either.
+	for (auto &kv : d->decs) {
+		Dec *dc = kv.second;
+		if (dc != d->main && dc->modem) dc->modem->rx_init();
+		if (dc->modem_src) src_reset(dc->modem_src);
+	}
 	report_tracking(true);
 }
 
@@ -1595,14 +1901,14 @@ void Host::tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<voi
 			done(false, Err{ "not_implemented", "rfHz on tx.start or tx.tune needs an IQ source" });
 			return;
 		}
-		if (active_modem && d->rig_hz > 0) tx.set_rf(tx_id, d->rf_of(active_modem->get_txfreq_woffset()));
-		if (active_modem && !tx_fits_filter(tx_id, active_modem->get_txfreq_woffset(), e)) { done(false, e); return; }
+		if (d->mm() && d->rig_hz > 0) tx.set_rf(tx_id, d->rf_of(d->mm()->get_txfreq_woffset()));
+		if (d->mm() && !tx_fits_filter(tx_id, d->mm()->get_txfreq_woffset(), e)) { done(false, e); return; }
 		bool ok = tune ? tx_tune(tx_id, e) : tx_start(tx_id, e);
 		done(ok, e);
 		return;
 	}
 	test_slow_start(tx_id);
-	if (!tune && active_modem && (active_modem->get_mode() == MODE_WEFAX_576 || active_modem->get_mode() == MODE_WEFAX_288)) {
+	if (!tune && d->mm() && (d->mm()->get_mode() == MODE_WEFAX_576 || d->mm()->get_mode() == MODE_WEFAX_288)) {
 		tx.fail_start(tx_id, "failed");
 		done(false, Err{ "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" });
 		return;
@@ -1625,10 +1931,10 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 		err = { code, msg };
 		return false;
 	};
-	if (!active_modem) return refuse("failed", "failed", "no modem");
+	if (!d->mm()) return refuse("failed", "failed", "no modem");
 	if (d->center <= 0 || d->chan_dial == 0) return refuse("vfo", "no_radio", "the IQ window's centre is not known yet");
 	if (d->radio.vfo_hz == 0) return refuse("vfo", "no_radio", "the radio has not reported its VFO, so it cannot be placed");
-	const double rf = rf_given > 0 ? rf_given : d->chan_dial + active_modem->get_freq();
+	const double rf = rf_given > 0 ? rf_given : d->chan_dial + d->mm()->get_freq();
 	if (fabs(rf - d->center) > iq::HALF_SPAN_HZ) return refuse("failed", "out_of_range", "rfHz must be inside the window");
 	const bool usb = d->radio.usb;
 	double want = settings::engine.txAudioHz;
@@ -1637,12 +1943,12 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	// The tone the modem really sends for a carrier near that (FSQ always
 	// sends at 1500 Hz; TxOffset; a carrier too near the edge is moved):
 	// asked of the modem itself, and its receive carrier put back at once.
-	const double old = active_modem->get_freq();
+	const double old = d->mm()->get_freq();
 	long long vfo = llround(usb ? rf - want : rf + want);
 	const double goal = usb ? rf - (double)vfo : (double)vfo - rf;
-	active_modem->set_freq(goal + progdefaults.TxOffset);
-	const double tone = active_modem->get_txfreq_woffset();
-	active_modem->set_freq(old);
+	d->mm()->set_freq(goal + progdefaults.TxOffset);
+	const double tone = d->mm()->get_txfreq_woffset();
+	d->mm()->set_freq(old);
 	if (fabs(tone - goal) > 0.01) vfo = llround(usb ? rf - tone : rf + tone);
 	const double sent = usb ? (double)vfo + tone : (double)vfo - tone;
 	if (vfo <= 0 || fabs(sent - rf) > 0.5 + 1e-6) return refuse("vfo", "failed", "no VFO puts this mode's tone on that frequency");
@@ -1681,7 +1987,7 @@ bool Host::tx_fits_filter(unsigned tx_id, double tone, Err &err)
 	};
 	take(d->radio.filter_lo, d->radio.filter_hi);
 	take(d->radio.tx_filter_lo, d->radio.tx_filter_hi);
-	const double bw = active_modem ? active_modem->get_bandwidth() : 0;
+	const double bw = d->mm() ? d->mm()->get_bandwidth() : 0;
 	if (known && (hi <= lo || tone - bw / 2 < lo || tone + bw / 2 > hi)) {
 		char b[240];
 		snprintf(b, sizeof b, "the tone at %.0f Hz, %.0f Hz wide, would fall outside the radio's filter (%d to %d Hz)", tone, bw, lo, hi);
@@ -1707,18 +2013,18 @@ void Host::tx_poll()
 	};
 	if (tx.vfo_confirmed(id)) {
 		Err e;
-		if (!active_modem) { tx.fail_start(id, "failed"); finish(false, Err{ "failed", "no modem" }); return; }
-		d->rx_freq_before = active_modem->get_freq();
-		active_modem->set_freq(d->pend_set_freq);
-		if (fabs(active_modem->get_txfreq_woffset() - d->pend_tone) > 0.01) {
-			active_modem->set_freq(d->rx_freq_before);
+		if (!d->mm()) { tx.fail_start(id, "failed"); finish(false, Err{ "failed", "no modem" }); return; }
+		d->rx_freq_before = d->mm()->get_freq();
+		d->mm()->set_freq(d->pend_set_freq);
+		if (fabs(d->mm()->get_txfreq_woffset() - d->pend_tone) > 0.01) {
+			d->mm()->set_freq(d->rx_freq_before);
 			d->rx_freq_before = -1;
 			tx.fail_start(id, "failed");
 			finish(false, Err{ "failed", "the modem's tone moved" });
 			return;
 		}
 		const bool ok = d->pend_tune ? tx_tune(id, e) : tx_start(id, e);
-		if (!ok && d->rx_freq_before >= 0) { active_modem->set_freq(d->rx_freq_before); d->rx_freq_before = -1; }
+		if (!ok && d->rx_freq_before >= 0) { d->mm()->set_freq(d->rx_freq_before); d->rx_freq_before = -1; }
 		finish(ok, e);
 		return;
 	}
@@ -1730,6 +2036,7 @@ bool Host::set_tx_level(double db, Err &err)
 	if (!(db >= -60 && db <= 0)) { err = { "out_of_range", "levelDb must be from -60 to 0" }; return false; }
 	settings::engine.txLevelDb = db;
 	progStatus.txlevel = db;
+	d->txo.level_db = db;
 	tx.set_level(db);
 	return true;
 }

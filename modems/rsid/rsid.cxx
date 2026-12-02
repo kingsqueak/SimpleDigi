@@ -33,6 +33,7 @@
 #include <float.h>
 #include <samplerate.h>
 
+#include "bridge.h"   // main_modem, main_tx_write: the modem RSID runs beside, modernised or not
 #include "rsid.h"
 #include "filters.h"
 #include "misc.h"
@@ -231,10 +232,10 @@ void cRsId::receive(const float* buf, size_t len)
 	if (len == 0) return;
 
 	int srclen = static_cast<int>(len);
-	double src_ratio = RSID_SAMPLE_RATE / active_modem->get_samplerate();
+	double src_ratio = RSID_SAMPLE_RATE / simpledigi::main_modem->get_samplerate();
 
 	if (rsid_secondary_time_out > 0) {
-		rsid_secondary_time_out -= 1.0 * len / active_modem->get_samplerate();
+		rsid_secondary_time_out -= 1.0 * len / simpledigi::main_modem->get_samplerate();
 		if (rsid_secondary_time_out <= 0) {
 			LOG_INFO("%s", "Secondary RsID timed out");
 			reset();
@@ -279,7 +280,7 @@ void cRsId::search(void)
 		nBinHigh = RSID_FFT_SIZE - 32;
 	}
 	else {
-		float centerfreq = active_modem->get_freq();
+		float centerfreq = simpledigi::main_modem->get_freq();
 		float bpf = 1.0 * RSID_ARRAY_SIZE / RSID_SAMPLE_RATE;
 		nBinLow = (int)((centerfreq  - progdefaults.rsid_min_bw / 2) * bpf);
 		nBinHigh = (int)((centerfreq  + progdefaults.rsid_min_bw / 2) * bpf);
@@ -605,7 +606,7 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 		p_rsid = rsid_ids_1;
 	}
 
-	currfreq = active_modem->get_freq();
+	currfreq = simpledigi::main_modem->get_freq();
 	rsidfreq = (iBin + RSID_NSYMBOLS - 0.5) * RSID_SAMPLE_RATE / 2048.0;
 
 	for (n = 0; n < tblsize; n++) {
@@ -675,18 +676,18 @@ std::cout <<
 
 	if (progdefaults.rsid_notify_only) {
 		if (data_io_enabled == KISS_IO) {
-			bcast_rsid_kiss_frame(rsidfreq, mbin, (int) active_modem->get_txfreq_woffset(),
-								  active_modem->get_mode(), RSID_KISS_NOTIFY);
+			bcast_rsid_kiss_frame(rsidfreq, mbin, (int) simpledigi::main_modem->get_txfreq_woffset(),
+								  simpledigi::main_modem->get_mode(), RSID_KISS_NOTIFY);
 		}
 		return;
 	}
 
 	if (progdefaults.rsid_mark) // mark current modem & freq
 		REQ(note_qrg, false, "\nBefore RSID: ", "\n\n",
-			active_modem->get_mode(), 0LL, currfreq);
+			simpledigi::main_modem->get_mode(), 0LL, currfreq);
 
-	if(active_modem) // Currently only effects Olivia, Contestia and MT63.
-		active_modem->rx_flush();
+	if(simpledigi::main_modem) // Currently only effects Olivia, Contestia and MT63.
+		simpledigi::main_modem->rx_flush();
 
 	setup_mode(iSymbol);
 
@@ -973,7 +974,7 @@ void cRsId::send_eot()
 	double phase;
 
 	Encode(RSID_EOT, rsid);
-	sr = active_modem->get_samplerate();
+	sr = simpledigi::main_modem->get_samplerate();
 	len = (size_t)floor(RSID_SYMLEN * sr);
 	if (unlikely(len != symlen)) {
 		symlen = len;
@@ -984,15 +985,15 @@ void cRsId::send_eot()
 // transmit 5 symbol periods of silence at beginning of rsid
 	memset(outbuf, 0, symlen * sizeof(*outbuf));
 	for (int i = 0; i < 5; i++)
-		active_modem->ModulateXmtr(outbuf, symlen);
+		simpledigi::main_tx_write(outbuf, symlen);
 
 // transmit sequence of 15 symbols (tones)
-	fr = 1.0 * active_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
+	fr = 1.0 * simpledigi::main_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
 	phase = 0.0;
 
 	for (int i = 0; i < 15; i++) {
 		iTone = rsid[i];
-		if (active_modem->get_reverse())
+		if (simpledigi::main_modem->get_reverse())
 		iTone = 15 - iTone;
 		freq = fr + iTone * RSID_SAMPLE_RATE / 1024;
 		phaseincr = 2.0 * M_PI * freq / sr;
@@ -1002,13 +1003,13 @@ void cRsId::send_eot()
 			if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
 			outbuf[j] = sin(phase);
 		}
-		active_modem->ModulateXmtr(outbuf, symlen);
+		simpledigi::main_tx_write(outbuf, symlen);
 	}
 }
 
 void cRsId::send(bool preRSID)
 {
-	trx_mode mode = active_modem->get_mode();
+	trx_mode mode = simpledigi::main_modem->get_mode();
 
 	if (!progdefaults.rsid_tx_modes.test(mode)) {
 		LOG_DEBUG("Mode %s excluded, not sending RSID", mode_info[mode].sname);
@@ -1029,7 +1030,7 @@ void cRsId::send(bool preRSID)
 	double phase;
 
 	Encode(rmode, rsid);
-	sr = active_modem->get_samplerate();
+	sr = simpledigi::main_modem->get_samplerate();
 	len = (size_t)floor(RSID_SYMLEN * sr);
 	if (unlikely(len != symlen)) {
 		symlen = len;
@@ -1040,15 +1041,15 @@ void cRsId::send(bool preRSID)
 // transmit 5 symbol periods of silence at beginning of rsid
 	memset(outbuf, 0, symlen * sizeof(*outbuf));
 	for (int i = 0; i < 5; i++)
-		active_modem->ModulateXmtr(outbuf, symlen);
+		simpledigi::main_tx_write(outbuf, symlen);
 
 // transmit sequence of 15 symbols (tones)
-	fr = 1.0 * active_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
+	fr = 1.0 * simpledigi::main_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
 	phase = 0.0;
 
 	for (int i = 0; i < 15; i++) {
 		iTone = rsid[i];
-		if (active_modem->get_reverse())
+		if (simpledigi::main_modem->get_reverse())
 		iTone = 15 - iTone;
 		freq = fr + iTone * RSID_SAMPLE_RATE / 1024;
 		phaseincr = 2.0 * M_PI * freq / sr;
@@ -1058,17 +1059,17 @@ void cRsId::send(bool preRSID)
 			if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
 			outbuf[j] = sin(phase);
 		}
-		active_modem->ModulateXmtr(outbuf, symlen);
+		simpledigi::main_tx_write(outbuf, symlen);
 	}
 
 	if (rmode == RSID_ESCAPE && rmode2 != RSID_NONE2) {
 // transmit 10 symbol periods of silence between rsid sequences
 		memset(outbuf, 0, symlen * sizeof(*outbuf));
 		for (int i = 0; i < 10; i++)
-			active_modem->ModulateXmtr(outbuf, symlen);
+			simpledigi::main_tx_write(outbuf, symlen);
 
 		Encode(rmode2, rsid);
-		sr = active_modem->get_samplerate();
+		sr = simpledigi::main_modem->get_samplerate();
 		len = (size_t)floor(RSID_SYMLEN * sr);
 		if (unlikely(len != symlen)) {
 			symlen = len;
@@ -1076,12 +1077,12 @@ void cRsId::send(bool preRSID)
 			outbuf = new double[symlen];
 		}
 // transmit sequence of 15 symbols (tones)
-		fr = 1.0 * active_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
+		fr = 1.0 * simpledigi::main_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
 		phase = 0.0;
 
 		for (int i = 0; i < 15; i++) {
 			iTone = rsid[i];
-			if (active_modem->get_reverse())
+			if (simpledigi::main_modem->get_reverse())
 			iTone = 15 - iTone;
 			freq = fr + iTone * RSID_SAMPLE_RATE / 1024;
 			phaseincr = 2.0 * M_PI * freq / sr;
@@ -1091,7 +1092,7 @@ void cRsId::send(bool preRSID)
 				if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
 				outbuf[j] = sin(phase);
 			}
-			active_modem->ModulateXmtr(outbuf, symlen);
+			simpledigi::main_tx_write(outbuf, symlen);
 		}
 	}
 
@@ -1101,7 +1102,7 @@ void cRsId::send(bool preRSID)
 	// and between RsID and the data signal
 	int nperiods = 5;
 	for (int i = 0; i < nperiods; i++)
-		active_modem->ModulateXmtr(outbuf, symlen);
+		simpledigi::main_tx_write(outbuf, symlen);
 
 }
 

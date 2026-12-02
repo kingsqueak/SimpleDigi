@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -72,9 +73,17 @@ public:
 	std::atomic<bool> scope_wanted{false};
 
 	// ---- modem thread only (call these inside post()) ------------------
+	// decoder: 0 is the one that always exists; the others are made with
+	// decoder_create (docs/PROTOCOL.md, "Decoders").
 	Json mode_list();
-	bool set_mode(const std::string &name, Err &err);
-	bool set_rx(const Json &fields, Err &err);
+	bool set_mode(int decoder, const std::string &name, Err &err);
+	bool set_rx(int decoder, const Json &fields, Err &err);
+	// Another decoder on the audio decoder 0 hears, at its own carrier
+	// (fields: carrierHz or rfHz). Receive only, and only modes whose modem
+	// has been modernised (docs/MODERNISING.md).
+	bool decoder_create(const std::string &mode, const Json &fields, int &number, Err &err);
+	bool decoder_destroy(int decoder, Err &err);
+	Json decoder_list();
 	bool set_gain(double db, Err &err);
 	// The radio as it reports itself (TCI thread, through post).
 	struct RigInfo {
@@ -101,16 +110,16 @@ public:
 	// frequency instead). done is called once, on the modem thread, with the outcome.
 	void tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<void(bool, const Err &)> done);
 	bool set_tx_level(double db, Err &err);
-	Json mode_json();
-	Json rx_json();
+	Json mode_json(int decoder = 0);
+	Json rx_json(int decoder = 0);
 	void emit(Event &&e);   // stamped with the audio clock as it is now
 
 	// ---- any thread ------------------------------------------------------------
-	// What the decoder's events have said so far (events.h): for a snapshot
+	// What each decoder's events have said so far (events.h): for a snapshot
 	// after events were left out.
-	// The record and everything in the queue, taken in one step: the record
-	// is the decoder exactly as it is after the last event taken.
-	DecoderTrack take_with_track(EventQueue::Taken &out);
+	// The records and everything in the queue, taken in one step: the records
+	// are the decoders exactly as they are after the last event taken.
+	std::map<int, DecoderTrack> take_with_tracks(EventQueue::Taken &out);
 	// Test only: two messages of a made-up slot protocol and the end of their slot.
 	void test_messages();
 
@@ -125,7 +134,10 @@ private:
 	void process(Chunk &c);
 	void block(double *buf, int n);   // 512 samples at 8 kHz (fewer only at the end of a recording)
 	void measure(const std::vector<float> &s, int rate, double gain);
-	void report_tracking(bool force);
+	void report_tracking(bool force);   // every decoder's metric and frequency
+	void emit_mode(int decoder);
+	void emit_rx(int decoder);
+	void emit_rx_all();                 // the dial moved: every decoder's rfHz is another one
 	void listen(const double *buf, int n);
 	void push_batch();
 	bool tx_begin(unsigned tx_id, int limit_s, Err &err);
@@ -152,7 +164,7 @@ private:
 	std::atomic<unsigned> source_now{0};
 
 	std::mutex track_m;
-	DecoderTrack track;
+	std::map<int, DecoderTrack> tracks;
 
 	std::mutex status_m;
 	std::string st_source = "none", st_state = "closed", st_detail;

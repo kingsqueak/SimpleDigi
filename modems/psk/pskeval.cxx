@@ -23,25 +23,25 @@
 
 #include <config.h>
 
-#include "fl_digi.h"
 #include "pskeval.h"
-#include "configuration.h"
 #include "misc.h"
 
 //=============================================================================
 //========================== psk signal evaluation ============================
 //=============================================================================
 
-pskeval::pskeval() {
+pskeval::pskeval(const simpledigi::BaseSettings &base_settings, simpledigi::Spectrum *spectrum_service)
+	: base(base_settings), spectrum(spectrum_service)
+{
 	bw = 31.25;
+	// The scanner asks for a peak once before sigdensity() has first set
+	// this. fldigi left it as the heap had it: zero in a new process.
+	sigmin = 0;
 	clear();
 }
 
 pskeval::~pskeval() {
 }
-
-int countdown = 8;
-int rows = 0;
 
 void pskeval::sigdensity() {
 	int ihbw = (int)(0.6*bw);
@@ -51,22 +51,22 @@ void pskeval::sigdensity() {
 	double sig = 0.0;
 	double val = 0.0;
 
-	int low = progdefaults.LowFreqCutoff;
+	int low = base.LowFreqCutoff;
 	if (low < ihbw) low = ihbw;
-	int high = progdefaults.HighFreqCutoff;
-	if (high > WF_FFTLEN - ihbw) high = WF_FFTLEN - ihbw;
+	int high = base.HighFreqCutoff;
+	if (high > PSKEVAL_FFTLEN - ihbw) high = PSKEVAL_FFTLEN - ihbw;
 	int nbr = high - low;
 
 	sigmin = 1e6;
 
 	for (int i = 0; i < ibw; i++) {
-		val = vals[i] = wf->Pwr(i + low - ihbw);
+		val = vals[i] = Pwr(i + low - ihbw);
 		sig += val;
 	}
 	for (int i = 0, j = 0; i < nbr; i++) {
 		sigpwr[i + low] = decayavg(sigpwr[i + low], sig, 32);
 		sig -= vals[j];
-		val = vals[j] = wf->Pwr(i + ihbw + low);
+		val = vals[j] = Pwr(i + ihbw + low);
 		sig += val;
 		if (++j == ibw) j = 0;
 		if (sig < sigmin) sigmin = sig;
@@ -80,9 +80,9 @@ double pskeval::sigpeak(int &f, int f1, int f2)
 {
 	double peak = 0;
 	f1 -= bw;
-	if (f1 <= progdefaults.LowFreqCutoff) f1 = progdefaults.LowFreqCutoff;
+	if (f1 <= base.LowFreqCutoff) f1 = base.LowFreqCutoff;
 	f2 += bw;
-	if (f2 >= progdefaults.HighFreqCutoff) f2 = progdefaults.HighFreqCutoff;
+	if (f2 >= base.HighFreqCutoff) f2 = base.HighFreqCutoff;
 
 	int fa = f2, fb = f1;
 
@@ -138,5 +138,5 @@ double pskeval::peak(int &f0, int f1, int f2, double db)
 }
 
 void pskeval::clear() {
-	for (int i = 0; i < WF_FFTLEN; i++) sigpwr[i] = 0.0;
+	for (int i = 0; i < PSKEVAL_FFTLEN; i++) sigpwr[i] = 0.0;
 }

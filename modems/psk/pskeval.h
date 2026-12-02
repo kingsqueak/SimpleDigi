@@ -26,18 +26,33 @@
 
 #include "complex.h"
 #include "filters.h"
-#include "waterfall.h"
+#include "modem_base.h"
 
 #define FLOWER 200
 #define FUPPER 4000
 
+// One value of signal power for each hertz up to here (fldigi: WF_FFTLEN,
+// the waterfall's transform length).
+#define PSKEVAL_FFTLEN 8192
+
+// Modernised (docs/MODERNISING.md): it is handed the carrier limits and the
+// spectrum service of the psk modem it belongs to, and uses no global.
 class pskeval {
 private:
-	double	sigpwr[WF_FFTLEN];
+	const simpledigi::BaseSettings &base;
+	simpledigi::Spectrum *spectrum;
+
+	double	sigpwr[PSKEVAL_FFTLEN];
 	double	sigmin;
 	double	bw;
+	// were file-scope variables in fldigi (neither is used)
+	int		countdown = 8;
+	int		rows = 0;
+
+	// fldigi: wf->Pwr(i)
+	double	Pwr(int i) const { return spectrum ? spectrum->power(i) : 0.0; }
 public:
-	pskeval();
+	pskeval(const simpledigi::BaseSettings &base_settings, simpledigi::Spectrum *spectrum_service);
 	~pskeval();
 	void	clear();
 	void	setbw(double w) { bw = w;}

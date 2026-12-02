@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "configuration.h"
+#include "bridge.h"   // main_modem
 #include "debug.h"
 #include "modem.h"
 #include "qrunner.h"
@@ -154,8 +155,8 @@ static bool worth_showing(const sigid_candidate &c)
 	if (c.ambiguous && !progdefaults.sigid_ambiguous)
 		return false;
 	double nearby = std::max(25.0, (c.hi - c.lo) / 2);
-	if (active_modem && fabs(active_modem->get_freq() - c.center) < nearby) {
-		trx_mode now = active_modem->get_mode();
+	if (simpledigi::main_modem && fabs(simpledigi::main_modem->get_freq() - c.center) < nearby) {
+		trx_mode now = simpledigi::main_modem->get_mode();
 		if (now == c.mode || (c.ambiguous && now == c.alternate))
 			return false;
 	}

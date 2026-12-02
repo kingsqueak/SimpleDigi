@@ -629,6 +629,13 @@ corpus. Left out; revisit if a packet mode is wanted (it would be new work, not 
 
 ## PSK (with the base class `modems/base`, `mfsk` varicode/interleaver and `cw` Morse table it uses)
 
+**Since S4a (2026-12-02) PSK uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`): its object files leave no symbol of the
+shim undefined, and the test `modern_alone` keeps it so. The list below is
+what it needed before, kept because it is the baseline the other modems'
+counts start from, and because the base class `modem` still needs its part
+of it for them.
+
 Baseline set, all hooks counted from here. The shim also provides the global
 `rtty::BAUD`/`rtty::BITS` tables the modem base class reads (now from rtty.cxx).
 Functions and globals it needs from the shim (symbols the object files leave undefined):

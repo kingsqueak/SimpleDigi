@@ -31,20 +31,13 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-#include "fl_digi.h"
+#include <ctype.h>
+
 #include "viewpsk.h"
-#include "psk_browser.h"
 #include "pskeval.h"
 #include "pskcoeff.h"
 #include "pskvaricode.h"
 #include "misc.h"
-#include "configuration.h"
-#include "Viewer.h"
-#include "qrunner.h"
-#include "status.h"
-#include "trx.h"
-
-extern waterfall *wf;
 
 //=====================================================================
 // Change the following for DCD low pass filter adjustment
@@ -62,7 +55,10 @@ extern waterfall *wf;
 
 //=====================================================================
 
-viewpsk::viewpsk(pskeval* eval, trx_mode pskmode)
+viewpsk::viewpsk(pskeval* eval, trx_mode pskmode, const PskSettings &psk_settings,
+				 const simpledigi::BaseSettings &base_settings,
+				 simpledigi::EventSink *event_sink, const simpledigi::Modem *owning_modem)
+	: cfg(psk_settings), base(base_settings), events(event_sink), owner(owning_modem)
 {
 	for (int i = 0; i < MAXCHANNELS; i++) {
 		channel[i].fir1 = (C_FIR_filter *)0;
@@ -71,6 +67,20 @@ viewpsk::viewpsk(pskeval* eval, trx_mode pskmode)
 		channel[i].dec2 = (viterbi *)0;
 		channel[i].Rxinlv = (interleave *)0;
 		channel[i].Rxinlv2 = (interleave *)0;
+		// init() does not set these, and the decoders read them before
+		// they are set: they started as whatever the heap held, which in a
+		// process that has just started is zeros. Now it is always zeros.
+		// (Not in init(): that runs again when the number of channels
+		// changes, and fldigi kept these then.)
+		channel[i].metric = 0;
+		channel[i].phase = 0;
+		channel[i].averageamp = 0;
+		channel[i].bitshreg = 0;
+		channel[i].rxbitstate = 0;
+		channel[i].symbolpair[0] = channel[i].symbolpair[1] = 0;
+		channel[i].fecmet = channel[i].fecmet2 = 0;
+		channel[i].bits = 0;
+		channel[i].waitcount = 0;
 	}
 
 	evalpsk = eval;
@@ -92,8 +102,8 @@ viewpsk::~viewpsk()
 
 void viewpsk::init()
 {
-	nchannels = progdefaults.VIEWERchannels;
-	lowfreq = progdefaults.LowFreqCutoff;
+	nchannels = cfg.VIEWERchannels;
+	lowfreq = base.LowFreqCutoff;
 
 	for (int i = 0; i < MAXCHANNELS; i++) {
 		channel[i].phaseacc = 0;
@@ -123,7 +133,7 @@ void viewpsk::init()
 			channel[i].syncbuf[j] = 0.0;
 	}
 	for (int i = 0; i < nchannels; i++)
-		REQ(&viewclearchannel, i);
+		viewclearchannel(i);
 
 	evalpsk->clear();
 	reset_all = false;
@@ -286,7 +296,7 @@ void viewpsk::rx_bit(int ch, int bit)
 			// Voting at the character level
 			if (channel[ch].fecmet >= channel[ch].fecmet2) {
 				if (is_valid_char(c))
-					REQ(&viewaddchr, ch, (int)channel[ch].frequency, c, viewmode);
+					viewaddchr(ch, (int)channel[ch].frequency, c);
 			}
 		}
 	} else {
@@ -294,7 +304,7 @@ void viewpsk::rx_bit(int ch, int bit)
 			c = psk_varicode_decode(channel[ch].shreg >> 2);
 			channel[ch].shreg = 0;
 			if (is_valid_char(c))
-				REQ(&viewaddchr, ch, (int)channel[ch].frequency, c, viewmode);
+				viewaddchr(ch, (int)channel[ch].frequency, c);
 		}
 	}
 }
@@ -310,7 +320,7 @@ void viewpsk::rx_bit2(int ch, int bit)
 		// Voting at the character level
 		if (channel[ch].fecmet < channel[ch].fecmet2) {
 			if (is_valid_char(c))
-				REQ(&viewaddchr, ch, (int)channel[ch].frequency, c, viewmode);
+				viewaddchr(ch, (int)channel[ch].frequency, c);
 		}
 		channel[ch].shreg2 = 1;
 	}
@@ -383,7 +393,7 @@ void viewpsk::rx_qpsk(int ch, int bits)
 	unsigned char sym[2];
 	int c;
 
-	if (!active_modem->get_reverse())
+	if (!owner->get_reverse())
 		bits = (4 - bits) & 3;
 
 	sym[0] = (bits & 1) ? 255 : 0;
@@ -435,15 +445,15 @@ void viewpsk::clear()
 }
 
 // Called while a channel decodes. With the Qt browser keeping text, the
-// channel searches again after VDECODEHOLD seconds without a signal and
+// channel searches again after VPSK_DECODEHOLD seconds without a signal and
 // its text stays until VIEWERtimeout. Otherwise both use VIEWERtimeout.
 void viewpsk::hold(int ch)
 {
-	int secs = progdefaults.VIEWERtimeout;
-	if (psk_browser_keeps_text() && secs > VDECODEHOLD)
-		secs = VDECODEHOLD;
-	channel[ch].timeout = secs * VPSKSAMPLERATE / WF_BLOCKSIZE;
-	channel[ch].textage = progdefaults.VIEWERtimeout * VPSKSAMPLERATE / WF_BLOCKSIZE;
+	int secs = cfg.VIEWERtimeout;
+	if (cfg.browser_keeps_text && secs > VPSK_DECODEHOLD)
+		secs = VPSK_DECODEHOLD;
+	channel[ch].timeout = secs * VPSKSAMPLERATE / VPSK_BLOCKSIZE;
+	channel[ch].textage = cfg.VIEWERtimeout * VPSKSAMPLERATE / VPSK_BLOCKSIZE;
 }
 
 void viewpsk::clear_text(int ch)
@@ -451,8 +461,8 @@ void viewpsk::clear_text(int ch)
 	channel[ch].held = false;
 	channel[ch].textage = 0;
 	channel[ch].textfreq = NULLFREQ;
-	REQ(&viewclearchannel, ch);
-	REQ(&viewaddchr, ch, NULLFREQ, 0, viewmode);
+	viewclearchannel(ch);
+	viewaddchr(ch, NULLFREQ, 0);
 }
 
 inline void viewpsk::timeout_check()
@@ -472,7 +482,7 @@ inline void viewpsk::timeout_check()
 		bool dup = ch && (fabs(channel[ch-1].frequency - channel[ch].frequency) < bandwidth);
 		if (channel[ch].reset || dup || (!channel[ch].timeout && !channel[ch].acquire)) {
 			bool keep = !channel[ch].reset && !dup &&
-				psk_browser_keeps_text() && channel[ch].textage > 0;
+				cfg.browser_keeps_text && channel[ch].textage > 0;
 			if (keep && !channel[ch].held) {
 				channel[ch].held = true;
 				channel[ch].textfreq = channel[ch].frequency;
@@ -490,7 +500,7 @@ inline void viewpsk::timeout_check()
 void viewpsk::findsignals()
 {
 	if (!evalpsk) return;
-	double level = progStatus.VIEWER_psksquelch;
+	double level = cfg.VIEWER_psksquelch;
 	int nomfreq = 0;
 	int lfreq = 0;
 	int hfreq = 0;
@@ -596,7 +606,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		case 0xAAAAAAAA:	/* DCD on by preamble */
 			if (_pskr) break;
 			if (!channel[ch].dcd)
-				REQ(&viewaddchr, ch, (int)channel[ch].frequency, 0, viewmode);
+				viewaddchr(ch, (int)channel[ch].frequency, 0);
 			channel[ch].dcd = 1;
 			channel[ch].quality = cmplx (1.0, 0.0);
 			channel[ch].metric = 100;
@@ -608,7 +618,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		case 0x0A0A0A0A:
 			if (!_pskr) break;
 			if (!channel[ch].dcd)
-				REQ(&viewaddchr, ch, (int)channel[ch].frequency, 0, viewmode);
+				viewaddchr(ch, (int)channel[ch].frequency, 0);
 			channel[ch].dcd = 1;
 			channel[ch].quality = cmplx (1.0, 0.0);
 			channel[ch].metric = 100;
@@ -628,7 +638,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 			decayavg(channel[ch].quality.real(), cos(n*channel[ch].phase), SQLDECAY),
 			decayavg(channel[ch].quality.imag(), sin(n*channel[ch].phase), SQLDECAY));
 		channel[ch].metric = norm(channel[ch].quality);
-		if (channel[ch].metric > (progStatus.VIEWER_psksquelch + 6.0)/26.0) {
+		if (channel[ch].metric > (cfg.VIEWER_psksquelch + 6.0)/26.0) {
 			channel[ch].dcd = true;
 		} else {
 			channel[ch].dcd = false;
@@ -640,8 +650,8 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		// last one. The same station coming back keeps its QSO.
 		if (channel[ch].held) {
 			if (fabs(channel[ch].textfreq - channel[ch].frequency) > bandwidth) {
-				REQ(&viewclearchannel, ch);
-				REQ(&viewaddchr, ch, (int)channel[ch].frequency, 0, viewmode);
+				viewclearchannel(ch);
+				viewaddchr(ch, (int)channel[ch].frequency, 0);
 			}
 			channel[ch].held = false;
 			channel[ch].textfreq = NULLFREQ;
@@ -661,7 +671,7 @@ int viewpsk::rx_process(const double *buf, int len)
 	int idx;
 	cmplx z, z2;
 
-	if (nchannels != progdefaults.VIEWERchannels || lowfreq != progdefaults.LowFreqCutoff)
+	if (nchannels != cfg.VIEWERchannels || lowfreq != base.LowFreqCutoff)
 		init();
 
 // process all channels

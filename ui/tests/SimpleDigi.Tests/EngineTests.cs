@@ -181,6 +181,45 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         Assert.EndsWith(text.ToString()[^20..], got.Text);
     }
 
+    /// <summary>An engine can run more decoders than the one this UI shows
+    /// (decoder.create, PROTOCOL.md "Decoders"). Their events carry
+    /// their number, the snapshot lists them, and decoder 0 is always there.</summary>
+    [Fact]
+    public async Task ASecondDecoderIsToldApart()
+    {
+        if (_engine == null) return;
+        var events = new BlockingCollection<JsonObject>();
+        await using var c = new EngineConnection();
+        c.EventReceived += events.Add;
+        await c.ConnectAsync(_uri!, _token, CancellationToken.None);
+        Next(events, "state");
+        Assert.True((await c.SendAsync("mode.set", new JsonObject { ["mode"] = "BPSK31" })).Ok);
+        var made = await c.SendAsync("decoder.create", new JsonObject { ["mode"] = "BPSK63", ["carrierHz"] = 1800 });
+        Assert.True(made.Ok);
+        int n = made.Json["decoder"]!.GetValue<int>();
+        Assert.NotEqual(0, n);
+        var created = Next(events, "decoder.created");
+        Assert.Equal(n, created["decoder"]!.GetValue<int>());
+        Assert.Equal("BPSK63", created["mode"]!.GetValue<string>());
+        var mode = Next(events, "mode");                       // the new decoder's, with its number
+        Assert.Equal(n, mode["decoder"]!.GetValue<int>());
+
+        var st = await c.SendAsync("state.get");
+        var ds = st.Json["state"]!["decoders"]!.AsArray();
+        Assert.Equal(2, ds.Count);
+        var d0 = ds.OfType<JsonObject>().First(x => x["decoder"]!.GetValue<int>() == 0);
+        Assert.Equal("BPSK31", d0["mode"]!["mode"]!.GetValue<string>());   // decoder 0 is as it was
+        // A mode that is not modernised runs as decoder 0 only.
+        var no = await c.SendAsync("decoder.create", new JsonObject { ["mode"] = "RTTY", ["carrierHz"] = 1500 });
+        Assert.False(no.Ok);
+        Assert.Equal("not_implemented", no.Error);
+
+        Assert.True((await c.SendAsync("decoder.destroy", new JsonObject { ["decoder"] = n })).Ok);
+        Assert.Equal(n, Next(events, "decoder.destroyed")["decoder"]!.GetValue<int>());
+        st = await c.SendAsync("state.get");
+        Assert.Single(st.Json["state"]!["decoders"]!.AsArray());
+    }
+
     /// <summary>What the UI does with a wideband IQ source, against the fake
     /// TCI server (engine/tests/tci_fake.py, which needs python3): the window's
     /// centre and its rows, a carrier where the fake put it, tuning by RF

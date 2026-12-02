@@ -278,6 +278,10 @@ public sealed partial class MainViewModel : ObservableObject
     private void OnEvent(EngineConnection c, JsonObject e)
     {
         var name = e["event"]?.GetValue<string>();
+        // This window shows decoder 0, the one that is tuned by hand. An engine
+        // can run more (decoder.create, from another client): their events
+        // carry their number and are not this window's.
+        if (e["decoder"] is JsonValue dv && dv.TryGetValue<int>(out var dn) && dn != 0) return;
         _applying = true;
         try
         {
@@ -316,7 +320,7 @@ public sealed partial class MainViewModel : ObservableObject
         switch (f)
         {
             case SpectrumRow s when WantsRow(s): SpectrumArrived?.Invoke(s); break;
-            case ImageRow r: ImageRowArrived?.Invoke(r); break;
+            case ImageRow r when r.Header.Decoder == 0: ImageRowArrived?.Invoke(r); break;   // a picture of decoder 0
         }
     }
 
@@ -349,7 +353,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["audio"] is JsonObject a) ApplyAudio(a);
         if (s["rig"] is JsonObject r) ApplyRig(r);
         if (s["tx"] is JsonObject t) ApplyTx(t);
-        if (s["decoders"] is JsonArray { Count: > 0 } ds && ds[0] is JsonObject d)
+        if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
         {
             if (d["mode"] is JsonObject m) ApplyMode(m);
             if (d["rx"] is JsonObject rx) ApplyRx(rx);

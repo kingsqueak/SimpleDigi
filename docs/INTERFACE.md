@@ -9,11 +9,15 @@ There are two halves to this document:
 - **The interface**: six things handed to a modem, and eight kinds of event
   it emits. This is the contract new modems are written against.
 - **The adapter**: how today's unmodified fldigi modems, which use globals
-  and call UI functions, are made to look like that. The adapter is real
-  code now (`compat/hooksink.h`, `compat/shim.cxx`, `engine/host.cxx`,
-  and for transmit `engine/tx.h`). The
-  interface as a C++ class a modem receives does not exist yet: it arrives
-  with the first modernised modem (session S4a).
+  and call UI functions, are made to look like that (`compat/hooksink.h`,
+  `compat/shim.cxx`, `engine/host.cxx`, and for transmit `engine/tx.h`).
+
+Since session S4a (2026-12-02) the interface is C++ a modem receives:
+`modems/base/context.h` (the six things, as `ModemContext`),
+`modems/base/modem_api.h` (what a host calls) and
+`modems/base/modem_base.h` (the base class of a modernised modem). PSK is
+written against it; the other modems still go through the adapter. Section
+6 and `docs/MODERNISING.md` say how a modem moves from one to the other.
 
 Terms: the **host** is the part of the engine that owns the modem, the audio
 and the receive loop (`engine/host.cxx`). A **client** is anything on the
@@ -55,7 +59,8 @@ its own number or that it has neighbours.
 
 The host keeps for itself, and the modem must not touch: which modem is
 running, receive or transmit state, PTT, the audio device, the sample-rate
-converter, CW ID and video ID, logging, and anything that keys hardware
+converter, the transmit level and soft start, CW ID and video ID
+(`host/txout.h`), logging, and anything that keys hardware
 (`active_modem`, `trx_state`, `Cserial`, the FLRIG, nanoIO, Navigator and
 WinKeyer outputs).
 
@@ -454,14 +459,20 @@ transmit time-out is the last line.
 **Not built.** Transmit to a sound card (there is no sound card output
 yet); the keying outputs; sending pictures (the modems can, `modem_decode`
 does; the protocol has no command for it yet, so `tx.start` is refused in
-WEFAX, which sends nothing else); RSID, CW ID and video ID on
-transmit follow the modem settings (`modem.TransmitRSid` and the others,
-all off by default) and count against the time limit like any audio.
+WEFAX, which sends nothing else).
+
+**Identification on transmit.** RSID, CW ID, video ID and the pretone
+follow the modem settings (`modem.TransmitRSid`, `modem.CWid`,
+`modem.sendid`, `modem.sendtextid`, `modem.pretone`; all off by default)
+and count against the time limit like any audio. For a modernised modem
+the host makes CW ID, video ID and the pretone itself (`host/txout.h`),
+sample for sample what fldigi's `modem` base class makes for the others.
 
 ## 5. Room for what comes later
 
 Five things the engine is meant to do later. Wideband IQ input is built
-for one decoder (below); the rest is not. This section
+for one channel, and many decoders for the modes that have been
+modernised (both below); the rest is not. This section
 says where each fits, so that building it changes the host and not the
 contract in sections 1 and 2. The client's side of each is in
 `docs/PROTOCOL.md` under the same five headings.
@@ -470,16 +481,18 @@ contract in sections 1 and 2. The client's side of each is in
 different modes, chosen by signal identification. The interface allows it
 as it stands: a modem gets everything through its context and emits
 through its sink, and the host adds the decoder number (`Event::decoder`
-in `engine/events.h`, always 0 today). Signal identification is itself a
-module on this interface: it reads the spectrum service and emits
-`message` events ("a signal of mode X at frequency F"), and the host
-answers by creating a decoder. What cannot do it is the adapter of
-section 3: the unmodified modems share `progdefaults`, `active_modem`,
-`wf` and `trx_state`, so one process runs one of them at a time. That is a
-limit of the shim, to be removed modem by modem in milestone 4, and not a
-property of the interface. Settings are part of the same limit: a setting
-is global today; with a settings view per decoder, two RTTY decoders can
-have two shifts.
+in `engine/events.h`). Built since S4a for the modernised modems (PSK):
+a client makes decoders with `decoder.create`, all on decoder 0's audio
+(section 6). Still to come: signal identification as a module on this
+interface, which reads the spectrum service and emits `message` events
+("a signal of mode X at frequency F"), with the host answering by creating
+a decoder. What cannot do it is the adapter of section 3: the unmodified
+modems share `progdefaults`, `active_modem`, `wf` and `trx_state`, so one
+process runs one of them at a time, as decoder 0. That is a limit of the
+shim, being removed modem by modem in milestone 4
+(`docs/MODERNISING.md`), and not a property of the interface. Settings are
+part of the same limit: a setting is one value for the whole engine today;
+with a settings view per decoder, two RTTY decoders can have two shifts.
 
 **A rolling audio buffer.** The host will keep the last few minutes of
 input. For a modem nothing changes, and that is the point: it is handed
@@ -531,28 +544,47 @@ decoders, and IQ from a recording.
 
 ## 6. What changes when a modem is modernised
 
-Per modem, in milestone 4, checked by the corpus at each step:
+Done for PSK in session S4a; the steps, and how to know a modem is done, are
+in `docs/MODERNISING.md`. Per modem, checked against a reference of every
+one of its modes and by the corpus:
 
-1. The modem's constructor takes a context object holding the six things
+1. The modem's constructor takes a `ModemContext` holding the six things
    in section 1. The host builds it.
-2. `progdefaults.x` and `progStatus.x` become reads from the settings view.
-   The modem declares its settings (name, type, default, range, text), so
-   the settings list sent to clients comes from the modem and a new modem
-   brings its own settings page.
+2. `progdefaults.x` becomes a member of the modem's own settings struct,
+   which the base class fills from the settings view when the modem is made
+   and when the host says a value changed (`settings_changed()`). The modem
+   declares its settings (name, type, default, text) in a table beside the
+   struct. `progStatus`'s receive controls become the decoder's
+   `RxControls`.
 3. `wf->` becomes the spectrum service in the context.
-4. `put_rx_char()` and the rest become calls on the event sink in the
-   context. The shim hooks that modem used are deleted when no other modem
-   uses them.
+4. `put_rx_char()` and the rest become members of the base class that call
+   the event sink in the context. The shim hooks that modem used are
+   deleted when no other modem uses them.
 5. `get_tx_char()` and `TXscard->Write()` become the transmit text source
-   and audio sink.
+   and audio sink. The modem writes plain samples: the transmit level, the
+   limiter and the soft start are the host's (`host/txout.h`), and so are
+   CW ID, video ID and the pretone, which the host sends for every modem,
+   modernised or not, before `tx_init()` and after the modem's ending.
 6. `active_modem` and `trx_state` go: the host tells the modem what to do
    by calling it.
+7. Every `static` variable in the modem's code becomes a member: with two
+   modems in one process a static is shared.
 
 When a modem has no global left, the host can run many of them at once,
 each with its own context and its own decoder number on its events. The
-event types and the queue stay as they are, and the client protocol
-already carries `decoder` on every event and command
-(`docs/PROTOCOL.md`).
+engine does: `decoder.create` (`docs/PROTOCOL.md`, "Decoders")
+makes a decoder beside decoder 0 on the same audio. In `engine/host.cxx`
+each decoder is a `Dec`: the modem, its receive controls, its carrier, and
+the making of its events. Decoder 0 is the one that transmits and the only
+one that can run a modem that has not been modernised, because those reach
+for globals there is one of; the shim's hooks go to decoder 0. The event
+types and the queue are as they were.
+
+Two tests hold a modernised modem to it: `modern_alone` links the modernised
+modems without the shim and without fldigi's modem base class, so a global
+is a link error, and runs two PSK modems on one stream of audio;
+`modern_guard` reads their sources for an include or a name that is not
+allowed.
 
 A new protocol that was never in fldigi is written straight against
 section 1 and 2 and needs no shim.

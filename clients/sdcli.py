@@ -227,6 +227,8 @@ class Client:
         self.spectrum_rows = 0
         self.wideband_rows = 0
         self.at_line_start = True
+        self.decoder = 0        # the decoder whose text is printed
+        self.other_text = {}    # the received text of every other decoder, by number
         self.tx = {}            # the engine's transmit state: locked, holder, state, queued, reason
         self.tx_events = []     # the latest "tx" events, in order (at most 200)
         self.tx_count = 0       # how many there have been
@@ -288,7 +290,14 @@ class Client:
             self.audio_state = j.get("state")
         if self.as_json:
             return j
-        if ev == "rx.text":
+        if ev == "rx.text" and j.get("decoder", 0) != self.decoder:
+            # Another decoder's text is not mixed into this one's: it is kept
+            # (other_text) and, with -s, noted.
+            if j.get("channel") == "rx":
+                self.other_text[j.get("decoder")] = self.other_text.get(j.get("decoder"), "") + j.get("text", "")
+                if self.show_status:
+                    self.note("[decoder %s] %s" % (j.get("decoder"), j.get("text", "")))
+        elif ev == "rx.text":
             if j.get("channel") == "rx":
                 self.out.write(j.get("text", ""))
                 self.out.flush()
@@ -528,6 +537,9 @@ def main():
     ap.add_argument("--afc", help="on or off")
     ap.add_argument("--squelch", help="on, off, or a level 0-100")
     ap.add_argument("--reverse", help="on or off")
+    ap.add_argument("--add-decoder", action="append", default=[], metavar="MODE@HZ",
+                    help="run another decoder beside decoder 0 on the same audio, in MODE at audio carrier HZ (repeatable); "
+                         "its text is shown with -s and printed when the client leaves")
     ap.add_argument("--gain", type=float, metavar="DB", help="gain on receive audio before the modem, -60 to 60 (negative attenuates)")
     ap.add_argument("--tci", metavar="HOST:PORT", help="take audio and rig state from this TCI server")
     ap.add_argument("--receiver", type=int, default=0, help="TCI receiver number")
@@ -598,6 +610,10 @@ def main():
                 rx["squelch"] = on_off(a.squelch)
         if rx:
             c.must("rx.set", **rx)
+        for spec in a.add_decoder:
+            m, _, hz = spec.rpartition("@")
+            r = c.must("decoder.create", mode=m, carrierHz=float(hz))
+            print("decoder %d: %s at %s Hz" % (r["decoder"], m, hz), file=sys.stderr, flush=True)
         if a.gain is not None:
             c.must("audio.set", gainDb=a.gain)
         if a.spectrum:
@@ -693,6 +709,8 @@ def main():
         print("sdcli: %s" % e, file=sys.stderr)
         code = 1
     finally:
+        for n in sorted(c.other_text):   # --add-decoder: what the others decoded
+            print("\ndecoder %s: %s" % (n, c.other_text[n]), file=sys.stderr, flush=True)
         if c.unlocked:
             try:
                 c.ws.send_json({"cmd": "tx.lock"})

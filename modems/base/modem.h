@@ -33,6 +33,7 @@
 #include "filters.h"
 
 #include "plot_xy.h"
+#include "modem_api.h"
 
 #define	OUTBUFSIZE	65536  // needed for 5 WPM Farsnworth CW buffers
 
@@ -44,7 +45,13 @@
 
 #define TWOPI (2.0 * M_PI)
 
-class modem {
+// fldigi's modem base class: the modems not yet modernised derive from it
+// and reach the world through globals. It satisfies simpledigi::Modem (what
+// a host calls) as it stands. A modernised modem derives from
+// simpledigi::ModemBase instead (modem_base.h, docs/MODERNISING.md); when the
+// last one has moved, this class and its CW ID, video ID and audio output
+// (now the host's: host/txout.h) are deleted.
+class modem : public simpledigi::Modem {
 public:
 	static double	frequency;
 	static double	tx_frequency;

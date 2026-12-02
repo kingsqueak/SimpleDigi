@@ -376,15 +376,15 @@ def test_protocol():
         check(err_of("rx.set", afc="yes") == "bad_request", "afc as text -> bad_request")
         check(err_of("settings.get", key="modem.nope") == "unknown_setting", "unknown setting -> unknown_setting")
         check(err_of("audio.open", source="wav", path="/no/such/file.wav") == "failed", "missing recording -> failed")
-        check(err_of("mode.set", mode="RTTY", decoder=1) == "out_of_range", "decoder 1 -> out_of_range (one decoder)")
+        check(err_of("mode.set", mode="RTTY", decoder=1) == "out_of_range", "decoder 1 -> out_of_range (no such decoder)")
         check(err_of("ping", decoder=0) is None, "decoder 0 is accepted")
         check(isinstance(h.get("clientId"), int), "hello gives this client its id")
         check(err_of("stream.set", events=["rx.text"]) == "not_implemented", "choosing events per client -> not_implemented")
         check(err_of("settings.set", key="modem.rtty_shift", value=2.5) == "bad_request", "a fractional value for an int setting -> bad_request")
-        for cmd in ("decoder.create", "decoder.destroy", "decoder.list", "audio.buffer", "audio.export"):
+        for cmd in ("audio.buffer", "audio.export"):
             if err_of(cmd) != "not_implemented":
                 fail(cmd + " should answer not_implemented")
-        log("ok: the reserved decoder.*, audio.buffer, audio.export answer not_implemented")
+        log("ok: the reserved audio.buffer, audio.export answer not_implemented")
         c.ws._send(1, b"{not json")
         m = c.ws.recv(5)
         check(m and m[0] == "text" and json.loads(m[1]).get("error") == "bad_json", "broken JSON -> bad_json")
@@ -823,6 +823,201 @@ TX_KNOWN_POOR = {
     "SCAMPOOK": "decodes nothing from its own transmission in modem_decode either",
     "SCFSKFST": "decodes nothing from its own transmission in modem_decode either (known poor since S1a)",
 }
+
+
+def mix_wavs(out, paths, lead_s=0.5, tail_s=1.0):
+    """16-bit mono recordings of one rate added up, each at half scale, with
+    very quiet noise before and after (a receiver never delivers exact zeros)."""
+    import wave
+    parts, rate = [], 0
+    for path in paths:
+        with wave.open(path, "rb") as w:
+            if w.getnchannels() != 1 or w.getsampwidth() != 2:
+                fail(path + " is not 16-bit mono")
+            rate = w.getframerate()
+            a = array.array("h", w.readframes(w.getnframes()))
+            if sys.byteorder != "little":
+                a.byteswap()
+            parts.append(a)
+    rnd = random.Random(7)
+    n = max(len(a) for a in parts)
+    lead, tail = int(lead_s * rate), int(tail_s * rate)
+    mixed = array.array("h", (rnd.randint(-2, 2) for _ in range(lead + n + tail)))
+    for a in parts:
+        for i, v in enumerate(a):
+            mixed[lead + i] += v // 2
+    if sys.byteorder != "little":
+        mixed.byteswap()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(mixed.tobytes())
+
+
+def text_of(c, decoder, since=0):
+    return "".join(j["text"] for j in c.events[since:] if j.get("event") == "rx.text" and j.get("channel") == "rx" and j.get("decoder") == decoder)
+
+
+def test_decoders():
+    """Several decoders in one engine (docs/PROTOCOL.md, "Decoders"):
+    two PSK signals in one recording, each decoded by its own decoder exactly
+    as modem_decode decodes it alone."""
+    sd = load_client_module()
+    work = os.path.join(A.work, "e2e-decoders")
+    os.makedirs(work, exist_ok=True)
+    one, two, both = (os.path.join(work, n) for n in ("one.wav", "two.wav", "both.wav"))
+    text1 = "first signal: alpha bravo charlie delta echo foxtrot golf hotel 11111 de SD1TEST"
+    text2 = "second signal: zulu yankee xray whiskey victor uniform tango sierra romeo quebec papa 22222 de SD2TEST k"
+    for mode, hz, path, text in (("BPSK31", 1000, one, text1), ("BPSK63", 1800, two, text2)):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "120"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(both, [one, two])
+    want1, want2 = reference("BPSK31", 1000, both), reference("BPSK63", 1800, both)
+    check(text1 in want1 and text2 in want2, "modem_decode decodes each of the two signals in the mixed recording")
+
+    eng = Engine("decoders")
+    try:
+        c = make_client(sd, eng.url)
+        mon = make_client(sd, eng.url, monitor=True)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1000)
+
+        # what is refused, and how
+        check(err_of(c, "decoder.create", mode="RTTY", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
+        check(err_of(c, "decoder.create", mode="NOPE", carrierHz=1500) == "unknown_mode", "an unknown mode -> unknown_mode")
+        check(err_of(c, "decoder.create", mode="BPSK63") == "bad_request", "neither carrierHz nor rfHz -> bad_request")
+        check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, rfHz=14070000) == "bad_request", "both carrierHz and rfHz -> bad_request")
+        check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=9000) == "out_of_range", "a carrier outside the audio -> out_of_range")
+        check(err_of(c, "decoder.create", mode="BPSK63", rfHz=14070000) == "no_radio", "rfHz without a dial frequency -> no_radio")
+        check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, fromTimeMs=1) == "not_implemented", "a decoder in the past -> not_implemented")
+        check(err_of(c, "decoder.create", carrierHz=1800) == "bad_request", "no mode -> bad_request")
+        check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, nope=1) == "bad_request", "an unknown field -> bad_request")
+        check(err_of(c, "decoder.destroy") == "bad_request", "decoder.destroy without decoder -> bad_request")
+        check(err_of(c, "decoder.destroy", decoder=0) == "out_of_range", "decoder 0 cannot be destroyed")
+        check(err_of(c, "decoder.destroy", decoder=5) == "out_of_range", "a decoder that does not exist -> out_of_range")
+        check(err_of(mon, "decoder.create", mode="BPSK63", carrierHz=1800) == "not_authorized", "a monitor cannot make a decoder")
+        check(len(c.must("state.get")["state"]["decoders"]) == 1, "nothing that was refused made a decoder")
+
+        # a second decoder
+        n = len(c.events)
+        nm = len(mon.events)
+        r = c.must("decoder.create", mode="BPSK63", carrierHz=1800)
+        check(r.get("decoder") == 1, "decoder.create answers with the new decoder's number: 1")
+        made = wait_for(c, lambda j: j.get("event") == "decoder.created", 5, "decoder.created", n)
+        check(made["decoder"] == 1 and made["mode"] == "BPSK63" and made["audioHz"] == 1800 and made["origin"] == "client" and "rev" in made,
+              "decoder.created says which, its mode, where and who asked")
+        of1 = [j for j in c.events[n:] if j.get("decoder") == 1 and "event" in j]
+        check(of1 and of1[0]["event"] == "decoder.created" and {"mode", "rx"} <= {j["event"] for j in of1},
+              "decoder.created comes before every other event of decoder 1; its mode and rx follow")
+        wait_for(mon, lambda j: j.get("event") == "decoder.created" and j.get("decoder") == 1, 5, "decoder.created at the monitor", nm)
+        st = c.must("state.get")["state"]
+        d = {x["decoder"]: x for x in st["decoders"]}
+        check(sorted(d) == [0, 1] and d[0]["mode"]["mode"] == "BPSK31" and d[1]["mode"]["mode"] == "BPSK63"
+              and d[0]["rx"]["carrierHz"] == 1000 and d[1]["rx"]["carrierHz"] == 1800 and "text" in d[1] and "status" in d[1],
+              "the snapshot lists both decoders, each with its own mode, rx and marks")
+        lst = mon.must("decoder.list")["decoders"]
+        check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
+              "decoder.list (a monitor may ask) has both")
+        modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is False, "mode.list says which modes can run beside decoder 0")
+
+        # both decode the same recording at once, each as modem_decode does alone
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=both, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != want1 or got2 != want2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, want1, got2, want2))
+            fail("the two decoders did not decode as modem_decode does")
+        log("ok: two PSK decoders at once (BPSK31 at 1000 Hz, BPSK63 at 1800 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        t1 = [j for j in c.events[n:] if j.get("event") == "rx.text" and j.get("decoder") == 1 and j.get("channel") == "rx"]
+        pos, good = t1[0]["offset"], True
+        for t in t1:
+            good = good and t["offset"] == pos and abs(t["audioHz"] - 1800) < 10
+            pos += len(t["text"])
+        check(good, "decoder 1's rx.text has its own offsets and its own frequency")
+        f1 = [j for j in c.events[n:] if j.get("event") == "rx.frequency" and j.get("decoder") == 1]
+        m1 = [j for j in c.events[n:] if j.get("event") == "rx.metric" and j.get("decoder") == 1]
+        check(f1 and m1 and abs(f1[-1]["audioHz"] - 1800) < 10, "decoder 1 reports its own frequency and metric")
+        wait_for(mon, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 30, "the monitor to hear the recording end", nm)
+        check(text_of(mon, 1) == text_of(c, 1) and text_of(mon, 0) == text_of(c, 0), "the monitor heard the same text from both")
+
+        # each has its own history, and is cleared by itself
+        h0, h1 = c.must("rx.history"), c.must("rx.history", decoder=1)
+        check(norm(h0["text"]).endswith(want1) and norm(h1["text"]) == want2 and h1["next"] == pos, "rx.history keeps each decoder's text apart")
+        n = len(c.events)
+        c.must("rx.clear", decoder=1)
+        cl = wait_for(c, lambda j: j.get("event") == "rx.cleared", 5, "rx.cleared", n)
+        check(cl["decoder"] == 1 and c.must("rx.history", decoder=1)["text"] == "" and norm(c.must("rx.history")["text"]).endswith(want1),
+              "rx.clear with decoder 1 clears decoder 1's text only")
+        late = make_client(sd, eng.url, monitor=True)
+        snap = [j for j in late.events if j.get("event") == "state"][0]
+        check([x["decoder"] for x in snap["decoders"]] == [0, 1] and {x["decoder"]: x for x in snap["decoders"]}[1]["text"]["rx"]["next"] == pos,
+              "a client that connects later is told of both decoders and where decoder 1's text is")
+        late.ws.close()
+
+        # its own receive controls and mode; decoder 0's are untouched
+        n = len(c.events)
+        c.must("rx.set", decoder=1, carrierHz=1200, afc=False)
+        e = wait_for(c, lambda j: j.get("event") == "rx", 5, "rx of decoder 1", n)
+        st = {x["decoder"]: x for x in c.must("state.get")["state"]["decoders"]}
+        check(e["decoder"] == 1 and e["carrierHz"] == 1200 and e["afc"] is False and st[0]["rx"]["carrierHz"] == 1000 and st[0]["rx"]["afc"] is True
+              and st[1]["rx"]["carrierHz"] == 1200, "rx.set with decoder 1 changes decoder 1 only")
+        n = len(c.events)
+        c.must("mode.set", decoder=1, mode="QPSK31")
+        e = wait_for(c, lambda j: j.get("event") == "mode", 5, "mode of decoder 1", n)
+        check(e["decoder"] == 1 and e["mode"] == "QPSK31" and c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31",
+              "mode.set with decoder 1 changes decoder 1 only")
+        check(err_of(c, "mode.set", decoder=1, mode="RTTY") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
+        check(err_of(c, "tx.start", decoder=1) == "tx_locked", "the transmit lock comes first, whichever decoder is named")
+        c.must("tx.unlock")
+        check(err_of(c, "tx.start", decoder=1) == "not_implemented" and err_of(c, "tx.tune", decoder=1, on=True) == "not_implemented",
+              "only decoder 0 transmits")
+        c.must("tx.lock")
+        # decoder 0 may be any mode while the other runs, and a setting reaches both
+        c.must("mode.set", mode="RTTY")
+        c.must("settings.set", key="modem.ACQsn", value=8.0)
+        c.must("mode.set", mode="BPSK31")
+        c.must("settings.set", key="modem.ACQsn", value=9.0)
+        c.must("mode.set", decoder=1, mode="BPSK63")
+        c.must("rx.set", decoder=1, carrierHz=1800, afc=True)
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=both, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the recording to end again", n)
+        check(norm(text_of(c, 0, n)) == want1 and norm(text_of(c, 1, n)) == want2,
+              "after changes of mode, carrier and settings both decode the recording again as before")
+
+        # gone: nothing after decoder.destroyed, the number is not used again
+        n = len(c.events)
+        c.must("decoder.destroy", decoder=1)
+        gone = wait_for(c, lambda j: j.get("event") == "decoder.destroyed", 5, "decoder.destroyed", n)
+        check(gone["decoder"] == 1 and gone["reason"] == "client", "decoder.destroyed says which and why")
+        check(err_of(c, "mode.set", decoder=1, mode="BPSK31") == "out_of_range" and err_of(c, "rx.history", decoder=1) == "out_of_range",
+              "a destroyed decoder is no decoder")
+        r = c.must("decoder.create", mode="BPSK125", carrierHz=2000)
+        check(r["decoder"] == 2, "a decoder's number is not used again in a session")
+        n2 = len(c.events)
+        c.must("audio.open", source="wav", path=both, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the recording to end a third time", n2)
+        after = [j for j in c.events[n:] if j.get("decoder") == 1 and j.get("event") != "decoder.destroyed" and "event" in j]
+        seen = [j["event"] for j in c.events[n:] if j.get("decoder") == 1 and "event" in j]
+        check(not after and seen == ["decoder.destroyed"], "decoder.destroyed was the last event of decoder 1")
+        check(norm(text_of(c, 0, n2)) == want1, "decoder 0 goes on decoding")
+        st = c.must("state.get")["state"]
+        check([x["decoder"] for x in st["decoders"]] == [0, 2], "the snapshot has decoders 0 and 2")
+        # many, then all gone
+        made = [c.must("decoder.create", mode="BPSK31", carrierHz=500 + 100 * k)["decoder"] for k in range(30)]
+        check(err_of(c, "decoder.create", mode="BPSK31", carrierHz=3500) == "busy", "there is a limit to the number of decoders (busy)")
+        for k in made + [2]:
+            c.must("decoder.destroy", decoder=k)
+        check([x["decoder"] for x in c.must("decoder.list")["decoders"]] == [0], "all destroyed: decoder 0 is left")
+        c.ws.close()
+        mon.ws.close()
+    finally:
+        eng.stop()
+
 
 
 def start_fake(pace="realtime", rcvbuf=None):
@@ -2523,10 +2718,10 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
-     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq}[A.test]()
+     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders}[A.test]()
     log("PASS")
 
 

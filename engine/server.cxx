@@ -71,12 +71,12 @@ const CommandInfo COMMANDS[] = {
 	{ "rx.history", false }, { "stream.set", false }, { "settings.list", false }, { "settings.get", false },
 	{ "tx.abort", false }, { "tx.lock", false },
 	{ "engine.quit", true }, { "rx.clear", true }, { "mode.set", true }, { "rx.set", true },
+	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
 	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true },
 	{ "settings.set", true }, { "settings.save", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true },
 	// reserved: defined in the protocol, answered with not_implemented
-	{ "decoder.create", true, true }, { "decoder.destroy", true, true }, { "decoder.list", false, true },
 	{ "audio.buffer", false, true }, { "audio.export", true, true },
 	{ "tx.schedule", true, true }, { "tx.cancel", false, true },
 };
@@ -110,6 +110,8 @@ const FieldSpec FIELDS[] = {
 	{ "audio.open", "pace", F_STR, false }, { "audio.open", "loop", F_BOOL, false },
 	{ "audio.set", "gainDb", F_NUM, false }, { "audio.set", "iqSwap", F_BOOL, false },
 	{ "mode.set", "mode", F_STR, true },
+	{ "decoder.create", "mode", F_STR, true }, { "decoder.create", "carrierHz", F_NUM, false }, { "decoder.create", "rfHz", F_NUM, false },
+	{ "decoder.create", "fromTimeMs", F_NUM, false }, { "decoder.create", "toTimeMs", F_NUM, false },
 	{ "rx.set", "carrierHz", F_NUM, false }, { "rx.set", "afc", F_BOOL, false }, { "rx.set", "squelch", F_BOOL, false },
 	{ "rx.set", "squelchLevel", F_NUM, false }, { "rx.set", "reverse", F_BOOL, false }, { "rx.set", "rfHz", F_NUM, false },
 	{ "settings.list", "prefix", F_STR, false },
@@ -203,6 +205,7 @@ public:
 		events.on_push([w] { char b = 1; send(w, &b, 1, 0); });
 
 		cache["tx"] = host.tx.json();   // locked: every start begins that way
+		decs[0];                        // decoder 0 always exists
 		Json rig = Json::object();
 		rig["connected"] = false;
 		cache["rig"] = rig;
@@ -271,24 +274,32 @@ private:
 	std::list<Client> clients;
 	int next_id = 1;
 	bool quit = false;
-	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx, audio.timeline
+	std::map<std::string, Json> cache;   // latest audio, rig, tx, audio.timeline
 	// One run of the engine is one session: its id is new at every start, so
 	// a client that reconnects can tell an engine that was restarted (ids,
 	// offsets and numbers start again) from the one it knew.
 	std::string session = auth::make_id();
 	unsigned long long seq = 0;          // number of the last event broadcast
 	unsigned long long rev = 0;          // counts changes of the state in the snapshot
-	DecoderTrack track;                  // the decoder, as the events sent so far describe it
-	std::deque<Json> messages;           // the latest rx.message events, for rx.history
-	std::string history;                 // recent received text (channel rx)
-	unsigned long long hist_start = 0;   // stream offset of its first character
+	// A decoder, as the events sent so far describe it. Decoder 0 is there
+	// from the start; the others from their decoder.created to their
+	// decoder.destroyed.
+	struct Dec {
+		Json mode = Json::object(), rx = Json::object();   // its latest mode and rx events
+		DecoderTrack track;
+		std::deque<Json> messages;           // the latest rx.message events, for rx.history
+		std::string history;                 // recent received text (channel rx)
+		unsigned long long hist_start = 0;   // stream offset of its first character
+		double last_text_ms = 0;             // audio-clock time of the last received text sent (channel rx)
+	};
+	std::map<int, Dec> decs;
+	Dec *dec_of(int n) { auto it = decs.find(n); return it == decs.end() ? 0 : &it->second; }
 	EventQueue::Taken taken;             // events taken from the queue, handled EVENTS_A_TURN at a time
 	size_t taken_at = 0, bulk_at = 0;
 	bool resync_due = false;
 	unsigned long resync_lost = 0, resync_replies = 0;
-	bool resync_ready = false;           // resync_track was taken together with the events being sent now
-	DecoderTrack resync_track;
-	double last_text_ms = 0;             // audio-clock time of the last received text sent (channel rx)
+	bool resync_ready = false;           // resync_tracks was taken together with the events being sent now
+	std::map<int, DecoderTrack> resync_tracks;
 
 	// ---- connections -----------------------------------------------------
 	void accept_client()
@@ -545,14 +556,16 @@ private:
 		j["timeline"] = cache.count("audio.timeline") ? cache["audio.timeline"] : Json();
 		j["rig"] = cached("rig");
 		j["tx"] = cached("tx");
-		Json dec = Json::object();
-		dec["decoder"] = 0;
-		dec["mode"] = cached("mode");
-		dec["rx"] = cached("rx");
-		const Json t = track.json();
-		for (const auto &kv : t.items()) dec[kv.first] = kv.second;
 		Json all = Json::array();
-		all.push(dec);
+		for (const auto &one : decs) {
+			Json dec = Json::object();
+			dec["decoder"] = one.first;
+			dec["mode"] = one.second.mode;
+			dec["rx"] = one.second.rx;
+			const Json t = one.second.track.json();
+			for (const auto &kv : t.items()) dec[kv.first] = kv.second;
+			all.push(dec);
+		}
 		j["decoders"] = all;
 		return j;
 	}
@@ -570,7 +583,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "settings" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "settings", "decoders" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -595,7 +608,7 @@ private:
 			// After an overflow the next take brings the host's record of the
 			// decoder with it, from the same moment: the snapshot sent after
 			// these events is then exactly the state after the last of them.
-			if (resync_due) { resync_track = host.take_with_track(taken); resync_ready = true; }
+			if (resync_due) { resync_tracks = host.take_with_tracks(taken); resync_ready = true; }
 			else events.take(taken);
 			taken_at = bulk_at = 0;
 			if (taken.lost) { resync_due = true; resync_ready = false; resync_lost += taken.lost; resync_replies += taken.lost_replies; }
@@ -610,13 +623,22 @@ private:
 		for (; taken_at < taken.events.size() && done < EVENTS_A_TURN; taken_at++, done++) handle(taken.events[taken_at]);
 		for (; bulk_at < taken.bulk.size() && done < EVENTS_A_TURN; bulk_at++, done++) {
 			const Event &e = taken.bulk[bulk_at];
-			if (e.type == Event::SPECTRUM) send_spectrum(e); else send_scope(e);
+			// A decoder's scope frame can be older than its decoder.destroyed,
+			// which went ahead of it in the other queue: nothing of a decoder
+			// is sent after that event, so the frame is dropped here.
+			if (e.type == Event::SPECTRUM) send_spectrum(e);
+			else if (dec_of(e.decoder)) send_scope(e);
 		}
 		if (!more_events() && resync_due && resync_ready) {
 			// The queue from the modem thread overflowed and decoded data was
 			// left out (events.h). Nobody is left to guess: every client is
 			// told, and gets the state as it is after the last event sent.
-			track = resync_track;
+			// decoder.created and decoder.destroyed are never left out (events.h),
+			// so the decoders here are the host's.
+			for (auto &one : decs) {
+				auto it = resync_tracks.find(one.first);
+				if (it != resync_tracks.end()) one.second.track = it->second;
+			}
 			Json j = Json::object();
 			j["event"] = "resync";
 			j["reason"] = "overflow";
@@ -635,8 +657,17 @@ private:
 		static const char *const CHANNEL[] = { "rx", "echo", "secondary" };
 		static const char *const STYLE[] = { "recv", "xmit", "ctrl", "skip", "altr" };
 		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
-		const unsigned long long rx_next = track.text_next[0];   // where the stream was before this event
-		track.apply(e);
+		// A decoder is here from its decoder.created (which comes before
+		// anything else of it) to its decoder.destroyed (which comes last).
+		if (e.type == Event::STATE && e.s == "decoder.created") decs[e.decoder];
+		Dec *dp = dec_of(e.decoder);
+		if (!dp) {
+			if (e.type != Event::REPLY && e.type != Event::QUIT) return;   // from a decoder that is gone: nobody may hear of it
+			dp = &decs[0];
+		}
+		Dec &dc = *dp;
+		const unsigned long long rx_next = dc.track.text_next[0];   // where the stream was before this event
+		dc.track.apply(e);
 		{
 			Json j = Json::object();
 			// every event from a decoder says which one, and when on the audio time line
@@ -656,14 +687,15 @@ private:
 				j["text"] = e.s;
 				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
 				if (e.a == 0) {
-					last_text_ms = e.time_ms;
+					std::string &history = dc.history;
+					dc.last_text_ms = e.time_ms;
 					// text was left out before this (the queue overflowed): what is kept starts again here
-					if (e.n != rx_next) { history.clear(); hist_start = e.n; }
+					if (e.n != rx_next) { history.clear(); dc.hist_start = e.n; }
 					history += e.s;
 					if (history.size() > 64000) {
 						size_t cut = history.size() - 64000;
 						while (cut < history.size() && ((unsigned char)history[cut] & 0xC0) == 0x80) cut++;   // not inside a character
-						for (size_t i = 0; i < cut; i++) if (((unsigned char)history[i] & 0xC0) != 0x80) hist_start++;
+						for (size_t i = 0; i < cut; i++) if (((unsigned char)history[i] & 0xC0) != 0x80) dc.hist_start++;
 						history.erase(0, cut);
 					}
 				}
@@ -676,8 +708,8 @@ private:
 				j["messageId"] = (double)e.n;
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
 				broadcast(j);
-				messages.push_back(j);
-				if (messages.size() > 500) messages.pop_front();
+				dc.messages.push_back(j);
+				if (dc.messages.size() > 500) dc.messages.pop_front();
 				break;
 			case Event::STATUS:
 				from_decoder("rx.status");
@@ -746,17 +778,21 @@ private:
 					enqueue(c, 1, std::move(w));   // never left out: a picture with holes is not the picture
 				}
 				break;
-			case Event::STATE:
+			case Event::STATE: {
 				if (e.s.compare(0, 3, "rx.") == 0) from_decoder(e.s.c_str());   // from the decoder: rx.cwSpeed, rx.rsid, rx.sigid, rx.slot
 				j["event"] = e.s;
-				if (e.s == "mode" || e.s == "rx") j["decoder"] = e.decoder;       // the decoder's mode, the decoder's receive settings
+				// the decoder's mode, its receive settings, its coming and going
+				const bool of_decoder = e.s == "mode" || e.s == "rx" || e.s == "decoder.created" || e.s == "decoder.destroyed";
+				if (of_decoder) j["decoder"] = e.decoder;
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
-				if (e.s == "mode" || e.s == "rx" || e.s == "audio" || e.s == "rig" || e.s == "tx") {
-					cache[e.s] = e.json;
-					j["rev"] = (double)++rev;   // the snapshot is another one from here on
-				} else if (e.s == "audio.timeline") cache[e.s] = e.json;
+				if (e.s == "mode") dc.mode = e.json;
+				else if (e.s == "rx") dc.rx = e.json;
+				else if (e.s == "audio" || e.s == "rig" || e.s == "tx" || e.s == "audio.timeline") cache[e.s] = e.json;
+				if (of_decoder || e.s == "audio" || e.s == "rig" || e.s == "tx") j["rev"] = (double)++rev;   // the snapshot is another one from here on
 				broadcast(j);
+				if (e.s == "decoder.destroyed" && e.decoder != 0) decs.erase(e.decoder);   // dc is gone with it
 				break;
+			}
 			case Event::REPLY:
 				for (Client &c : clients) if (c.id == e.a) send_json(c, e.json);
 				break;
@@ -969,12 +1005,18 @@ private:
 		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, cmd == "auth" ? "{\"cmd\":\"auth\", ...}" : text.c_str());
 		const int cid = c.id;
 		Host *h = &host;
-		// One decoder for now. The field is in the protocol so that more
-		// can be added without changing the shape of any command.
-		if (!j["decoder"].is_null() && !(j["decoder"].is_num() && j["decoder"].num() == 0)) {
-			if (!whole(j["decoder"])) send_json(c, reply_fail(cmd, id, "bad_request", "decoder must be a whole number"));
-			else send_json(c, reply_fail(cmd, id, "out_of_range", "this engine has one decoder: 0"));
-			return;
+		// Which decoder the command is for: 0 when it does not say. One that
+		// does not exist (here, as the events sent so far have it) is refused,
+		// whatever the command.
+		int dn = 0;
+		if (!j["decoder"].is_null()) {
+			if (!whole(j["decoder"])) { send_json(c, reply_fail(cmd, id, "bad_request", "decoder must be a whole number")); return; }
+			const double want = j["decoder"].num();
+			if (want < 0 || want > 1e9 || !dec_of((int)want)) {
+				send_json(c, reply_fail(cmd, id, "out_of_range", "no such decoder (decoder.list has them)"));
+				return;
+			}
+			dn = (int)want;
 		}
 
 		const CommandInfo *known = find_command(cmd);
@@ -985,7 +1027,7 @@ private:
 
 		if (!known) { send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd)); return; }
 		if (known->reserved) {
-			// Several decoders, the audio buffer, scheduled transmissions: in the protocol, not built yet.
+			// The audio buffer, scheduled transmissions: in the protocol, not built yet.
 			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
 			return;
 		}
@@ -1024,6 +1066,7 @@ private:
 		} else if (cmd == "rx.history") {
 			// The text of channel rx the engine still holds. Offsets and
 			// counts are characters (Unicode code points), never bytes.
+			Dec &dc = decs[dn];
 			if (j["annotations"].boolean(false)) {
 				send_json(c, reply_fail(cmd, id, "not_implemented", "annotations are not in this engine yet")); return;
 			}
@@ -1034,10 +1077,10 @@ private:
 				double max = j["max"].num(100);
 				if (max < 0) { send_json(c, reply_fail(cmd, id, "out_of_range", "max is not negative")); return; }
 				Json r = reply_ok(cmd, id), list = Json::array();
-				size_t from = messages.size() > (size_t)max ? messages.size() - (size_t)max : 0;
-				for (size_t i = from; i < messages.size(); i++) list.push(messages[i]);
+				size_t from = dc.messages.size() > (size_t)max ? dc.messages.size() - (size_t)max : 0;
+				for (size_t i = from; i < dc.messages.size(); i++) list.push(dc.messages[i]);
 				r["messages"] = list;
-				r["last"] = (double)track.message_last;
+				r["last"] = (double)dc.track.message_last;
 				send_json(c, r);
 				return;
 			}
@@ -1046,18 +1089,19 @@ private:
 			if ((mc.is_num() && mc.num() < 0) || (fo.is_num() && fo.num() < 0)) {
 				send_json(c, reply_fail(cmd, id, "out_of_range", "maxChars and fromOffset are not negative")); return;
 			}
-			const unsigned long long next = track.text_next[0];
-			unsigned long long from = hist_start;
+			const unsigned long long next = dc.track.text_next[0];
+			unsigned long long from = dc.hist_start;
 			Json r = reply_ok(cmd, id);
 			if (fo.is_num()) {
 				unsigned long long want = (unsigned long long)fo.num();
 				if (want > next) want = next;
-				if (want < hist_start) r["missed"] = (double)(hist_start - want);   // that many characters are no longer held
+				if (want < dc.hist_start) r["missed"] = (double)(dc.hist_start - want);   // that many characters are no longer held
 				else from = want;
 			}
 			if (mc.is_num() && mc.num() < (double)(next - from)) from = next - (unsigned long long)mc.num();
+			const std::string &history = dc.history;
 			size_t at = 0;
-			for (unsigned long long k = hist_start; k < from && at < history.size(); k++) {   // to the byte where character "from" starts
+			for (unsigned long long k = dc.hist_start; k < from && at < history.size(); k++) {   // to the byte where character "from" starts
 				at++;
 				while (at < history.size() && ((unsigned char)history[at] & 0xC0) == 0x80) at++;
 			}
@@ -1069,15 +1113,16 @@ private:
 			// Empties the text the engine keeps for rx.history, for everyone,
 			// and says so: a client that shows the shared receive text clears
 			// what it shows. Offsets do not start again.
-			history.clear();
-			hist_start = track.text_next[0];
+			Dec &dc = decs[dn];
+			dc.history.clear();
+			dc.hist_start = dc.track.text_next[0];
 			send_json(c, reply_ok(cmd, id));
 			Json ev = Json::object();
 			ev["event"] = "rx.cleared";
-			ev["decoder"] = 0;
-			ev["timeMs"] = last_text_ms;   // as every rx.* event: here, the time of the last text before the clear
+			ev["decoder"] = dn;
+			ev["timeMs"] = dc.last_text_ms;   // as every rx.* event: here, the time of the last text before the clear
 			ev["channel"] = "rx";
-			ev["offset"] = (double)track.text_next[0];
+			ev["offset"] = (double)dc.track.text_next[0];
 			broadcast(ev);
 		} else if (cmd == "stream.set") {
 			if (!j["events"].is_null() || !j["decoders"].is_null()) {   // per-client choice of events and of decoders: reserved
@@ -1165,16 +1210,41 @@ private:
 		} else if (cmd == "mode.set") {
 			if (!j["mode"].is_str()) { send_json(c, reply_fail(cmd, id, "bad_request", "mode must be a name")); return; }
 			std::string mode = j["mode"].str();
-			host.post([h, cid, cmd, id, mode] {
+			host.post([h, cid, cmd, id, mode, dn] {
 				Err e;
-				h->emit(Event::reply(cid, h->set_mode(mode, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				h->emit(Event::reply(cid, h->set_mode(dn, mode, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "rx.set") {
 			Json f = Json::object();   // a field given as null is a field not given
-			for (const auto &kv : j.items()) if (!kv.second.is_null()) f[kv.first] = kv.second;
-			host.post([h, cid, cmd, id, f] {
+			for (const auto &kv : j.items()) if (!kv.second.is_null() && kv.first != "decoder") f[kv.first] = kv.second;
+			host.post([h, cid, cmd, id, f, dn] {
 				Err e;
-				h->emit(Event::reply(cid, h->set_rx(f, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				h->emit(Event::reply(cid, h->set_rx(dn, f, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "decoder.create") {
+			// Another decoder on the audio decoder 0 hears (docs/PROTOCOL.md,
+			// "Decoders"). decoder.created goes out before the reply.
+			const std::string mode = j["mode"].str();
+			Json f = Json::object();
+			for (const char *k : { "carrierHz", "rfHz", "fromTimeMs", "toTimeMs" }) if (!j[k].is_null()) f[k] = j[k];
+			host.post([h, cid, cmd, id, mode, f] {
+				Err e;
+				int number = 0;
+				Json r = h->decoder_create(mode, f, number, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message);
+				if (r["ok"].boolean()) r["decoder"] = number;
+				h->emit(Event::reply(cid, r));
+			});
+		} else if (cmd == "decoder.destroy") {
+			if (j["decoder"].is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "decoder.destroy needs decoder")); return; }
+			host.post([h, cid, cmd, id, dn] {
+				Err e;
+				h->emit(Event::reply(cid, h->decoder_destroy(dn, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "decoder.list") {
+			host.post([h, cid, cmd, id] {
+				Json r = reply_ok(cmd, id);
+				r["decoders"] = h->decoder_list();
+				h->emit(Event::reply(cid, r));
 			});
 		} else if (cmd == "settings.list") {
 			std::string prefix = j["prefix"].str("");
@@ -1265,6 +1335,11 @@ private:
 				});
 			} else {
 				bool tune = cmd == "tx.tune";
+				// One radio, and decoder 0's modem makes what it sends. The others only listen.
+				if (dn != 0 && !(tune && !j["on"].boolean())) {
+					send_json(c, reply_fail(cmd, id, "not_implemented", "this engine transmits with decoder 0's modem only"));
+					return;
+				}
 				if (tune && !j["on"].boolean()) {
 					if (t.kind() == TxControl::TX) { send_json(c, reply_fail(cmd, id, "busy", "transmitting text, not tuning: tx.stop or tx.abort")); return; }
 					t.request_stop(false);   // ends a tune, or cancels one that has not begun yet

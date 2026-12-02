@@ -65,7 +65,14 @@ def readers(repo, names):
                 who = parts[1] if parts[0] == "modems" and len(parts) > 2 and parts[1] != "base" else \
                     "sigid" if parts[0] == "sigid" else ""
                 text = open(path, encoding="utf-8", errors="replace").read()
-                for v in set(re.findall(r"\bprogdefaults\s*\.\s*(\w+)", text)):
+                # fldigi's code reads progdefaults.NAME. A modernised modem
+                # (docs/MODERNISING.md) declares its settings with
+                # SD_SETTING(Struct, NAME, ...) and reads the ones every modem
+                # has as base.NAME.
+                found = set(re.findall(r"\bprogdefaults\s*\.\s*(\w+)", text))
+                found |= set(re.findall(r"\bSD_SETTING\s*\(\s*\w+\s*,\s*(\w+)", text))
+                found |= set(re.findall(r"\bbase\s*\.\s*(\w+)", text))
+                for v in found:
                     if v in names:
                         use.setdefault(v, set()).add(who)
     return use

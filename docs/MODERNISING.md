@@ -1,0 +1,252 @@
+# Modernising a modem
+
+How a modem copied from fldigi is taken off fldigi's globals, so that a host
+can run several of it at once. Written in session S4a (2026-12-02) from doing
+it to PSK; the sessions of S4b repeat these steps for one modem each.
+
+"Modernised" means exactly this: **the modem's code reaches the world through
+the context it was made with, and through nothing else.** No `progdefaults`,
+no `progStatus`, no `active_modem`, no `wf`, no `trx_state`, no UI function,
+no sound card. The DSP is not rewritten, and what the modem decodes does not
+change: a modernised modem gives the same text for the same audio as before,
+character for character.
+
+## The pieces
+
+| File | What |
+|---|---|
+| `modems/base/context.h` | The six things a host hands a modem (`docs/INTERFACE.md` section 1) as C++ interfaces: `SettingsSource`, `Spectrum`, `EventSink`, `TxText`, `TxAudio`, `AudioClock`, plus the receive controls (`RxControls`) and the struct that holds them all, `ModemContext`. |
+| `modems/base/modem_api.h` | `simpledigi::Modem`: what a host calls (`init`, `rx_process`, `tx_process`, `set_freq`, ...). fldigi's `modem` class implements it too, so a host calls both kinds the same way. |
+| `modems/base/modem_base.h` | `simpledigi::ModemBase`: the base class of a modernised modem. The carrier, the metric, reverse, and members named after fldigi's hooks (`put_rx_char`, `put_status`, `set_phase`, `get_tx_char`, `ModulateXmtr`, ...) that go to the context. |
+| `modems/base/modem.h` | fldigi's `modem` class, for the modems not yet modernised. It goes when the last one is done. |
+| `host/txout.h` | `simpledigi::TxOutput`: the host's end of transmit audio. The level, the limiter, the soft start, CW ID, video ID and the pretone, which fldigi's modem class did, are the host's. |
+| `compat/bridge.h` | The context built on the shim's globals, for a host that runs both kinds of modem (the engine, `modem_decode`). It goes with the shim. |
+| `modems/base/registry.h` | A mode's row has `make_modern`, the factory that takes a context. A row with it set is a modernised mode. |
+
+Three layers, then: the host talks to `Modem`; a modernised modem derives
+from `ModemBase`; the others still derive from fldigi's `modem`. Nothing has
+to be done to the others while one is modernised.
+
+## Before you start
+
+1. Read `compat/HOOKS.md` for the modem: it lists every hook and global the
+   modem uses. That list is the work.
+2. Make a reference of what the modem does **now**, with the old binary, for
+   every mode it has. The corpus (`tests/check.py`) covers a few modes of a
+   family; a modernisation touches all of them. For PSK the reference was,
+   for each of the 53 modes: a transmission (the WAV's checksum), a
+   transmission with other settings, a loop decode with `-v`, a decode off
+   frequency with AFC and squelch off, a decode with other settings, and
+   five corpus clips with noise. 530 files. Do the same for your modem:
+   `modem_decode tx` and `modem_decode rx -v` in a loop over
+   `modem_decode modes`, with `-set NAME=VALUE` for the settings the modem
+   reads. Run it twice and compare, so you know it repeats.
+3. Keep that binary. "Unchanged" means `diff -r` of the reference against
+   the new binary's output is empty, apart from differences you can name
+   (for PSK: one fewer `put_freq` call, because the base class no longer
+   reports the starting frequency before the host has set one).
+
+## The steps
+
+Do them in this order; the modem does not compile in between, and that is
+expected. Change only the lines that reach outside the modem.
+
+### 1. The class and the constructor
+
+```cpp
+#include "modem_base.h"                       // not modem.h
+class psk : public simpledigi::ModemBase {    // was: public modem
+public:
+	psk(trx_mode mode, const simpledigi::ModemContext &context);
+```
+
+Remove from the modem's sources every include of `modem.h`, `main.h`,
+`fl_digi.h`, `trx.h`, `waterfall.h`, `configuration.h`, `status.h`,
+`Viewer.h`, `macros.h`, `confdialog.h`, `test_signal.h`, `debug.h`,
+`qrunner.h`, `digiscope.h`, `threads.h`. `globals.h` (the mode numbers) and
+the DSP headers stay. From here on the compiler finds the globals for you:
+every use is an error.
+
+### 2. Settings
+
+Make `<modem>_settings.h` with a plain struct, one member per setting the
+modem reads, and a table that declares the ones a host can set:
+
+```cpp
+struct PskSettings {
+	double ACQsn = 9.0;          // the default is the member's initialiser
+	int    SearchRange = 50;
+	...
+};
+static const simpledigi::SettingDecl psk_setting_decls[] = {
+	SD_SETTING(PskSettings, ACQsn, "PSK signal acquisition S/N (dB)"),
+	...
+};
+```
+
+- The **name** is fldigi's name in `compat/fldigi/configuration.h`: it is the
+  key in the settings file and in the protocol (`modem.ACQsn`). The **type
+  and default** are those of `configuration.h`; `modem_decode
+  --check-registry` compares each declared setting with the store and fails
+  on a difference.
+- The modem holds one (`PskSettings cfg;`), overrides `own_settings()` to
+  name the table and the struct, and calls `settings_changed()` first thing
+  in its constructor. The base class fills the struct then, and again each
+  time the host says a setting changed. DSP code reads `cfg.ACQsn`, never
+  the settings source.
+- `progdefaults.X` becomes `cfg.X`. The settings every modem has are in
+  `BaseSettings` already and are read as `base.X`: `LowFreqCutoff`,
+  `HighFreqCutoff`, `TxOffset`, `StatusTimeout`, `StatusDim`.
+- The receive controls are not settings: `progStatus.afconoff`,
+  `progStatus.sqlonoff` and `progStatus.sldrSquelchValue` become
+  `rx().afc`, `rx().squelch` and `rx().squelch_level`. They belong to the
+  decoder, so two decoders can differ.
+- fldigi's program state that has no meaning here (`mailserver`, a dialog
+  being visible, the test signal window) becomes a member of the settings
+  struct that is **not** in the table, fixed at the value it has in
+  SimpleDigi, with a comment saying where it came from. The code that tests
+  it stays, so the diff stays small.
+- `tools/settings_groups.py` finds `SD_SETTING(` in a modem's directory, so
+  the modem's settings stay on its page in a client.
+
+### 3. The spectrum
+
+`wf->` becomes `ctx.spectrum->`: `Pwr(i)` is `power(hz)`,
+`powerDensity(f, bw)` is `power_density(f, bw)`, `powerDensityMaximum` is
+`peak(centre, n, bands)`, `USB()` is `usb()`, `rfcarrier()` is `dial_hz()`.
+`ctx.spectrum` may be null (a host with none): test it. A modem must not
+assume the span or the resolution; ask `span_hz()`.
+
+`wf->Carrier()` and `wf->Reverse()` go: the host sets the carrier with
+`set_freq()` after `init()`, and the operator's reverse is `rx().reverse`,
+which `ModemBase::init()` applies.
+
+### 4. Events
+
+`put_rx_char`, `put_echo_char`, `put_sec_char`, `put_status`, `put_Status1`,
+`put_Status2`, `put_MODEstatus`, `set_phase`, `set_scope`, `set_video`,
+`set_zdata`, `display_metric`, `set_metric`, `put_freq` (inside `set_freq`)
+are members of `ModemBase` under those names: the calls stay as they are and
+now go to `ctx.events`. Take away `REQ(...)` around them: the modem's thread
+calls the sink directly. `LOG_INFO` and the rest become
+`log(level, __func__, msg)`.
+
+Anything else the modem reports (a scanner channel, a picture, a protocol
+message) is a call on `ctx.events` directly: `channel_char`, `image_start`,
+`message`, ... (`EventSink` in `context.h`). If the event you need is not
+there, add it to `EventSink` with an empty default body.
+
+### 5. Transmit
+
+`get_tx_char()` is a member (it asks `ctx.tx_text`). `ModulateXmtr(buf, n)`
+is a member and writes **plain samples** to `ctx.tx_audio`: no level, no
+limiter. The soft start is a request, `tx_soft_start()` and
+`tx_soft_stop()`, where fldigi set `sig_start` and `sig_stop`. Remove the
+calls to `videoText()`, `cwid()` and `pretone()`: the host sends those
+(`host/txout.h`), before `tx_init()` and after the modem's ending.
+
+`trx_state` goes. A modem that asked "am I transmitting?" knows it from
+which of `tx_init()`/`tx_process()` and `rx_init()`/`rx_process()` it was
+called through; give it a member if it needs to remember.
+
+### 6. Statics
+
+This is the step the compiler does not help with. Every `static` variable
+inside a function, and every file-scope variable that is written, is shared
+by all the modems in the process. Find them all (`grep -n 'static' *.cxx`,
+then read) and make each a member, initialised where the static was. Tables
+that are only read may stay. PSK had 27.
+
+While there, look for members that are read before anything sets them.
+fldigi allocated one modem of a kind for the life of the program, on a heap
+that was still zeros; a host that makes and deletes modems hands a new one
+the memory of an old one. Run the reference with
+`MallocPreScribble=1 MallocScribble=1` (macOS): if the output changes, a
+member is uninitialised. Initialise it to zero in the constructor, which is
+what every decode so far began with.
+
+### 7. The registry row
+
+```cpp
+static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { return new psk(m, c); }
+	{ MODE_PSK31, "BPSK31", ..., 31, 0, 0, make },   // old factory 0, trailing silence, the new factory
+```
+
+### 8. What else names the modem
+
+`grep` the rest of the tree for the modem's class and headers. RSID and
+SigID ask `simpledigi::main_modem` (decoder 0's modem, either kind), not
+`active_modem`, which is set only while decoder 0 runs one of fldigi's.
+
+## How to know it is done
+
+All of these, and none is optional:
+
+1. **The reference**: `diff -r` against the old binary's output is empty
+   (or every difference is named and explained in the commit).
+2. **`ctest`**: all of it, the full corpus included (`corpus_full`). A
+   change that lowers a decode score is not finished.
+3. **`modern_alone`** (`tests/modern_alone.cxx`): add the modem's sources to
+   it in `tests/CMakeLists.txt`. It links the modernised modems with
+   `ModemBase` and the DSP library **only**. A global used anywhere in the
+   modem is a link error there. Add a few lines that run two of your modem
+   on one stream of audio.
+4. **`modern_guard`** (`tests/modern_guard.py`): add the modem's directory to
+   `MODERNISED_DIRS`. It reads the sources for a forbidden include or name
+   and says where it is.
+5. **`modem_decode --check-registry`**: the declared settings match the
+   store.
+6. **In the engine**: add the mode to `engine/tests/e2e.py` `test_decoders`,
+   or run by hand: `sdcli.py --add-decoder MODE@HZ` beside decoder 0, on a
+   recording with two signals.
+7. Tick the modem in `docs/ENGINE-PLAN.md` section 4, and remove from
+   `compat/shim.cxx` the hooks that no modem uses any more.
+
+## What a host does with one
+
+For the engine this is done (`engine/host.cxx`); a new host does the same.
+
+- Build a `ModemContext` per decoder: the settings source and the spectrum
+  may be shared, the receive controls, the event sink and the audio clock
+  are the decoder's own. Only a decoder that transmits needs `tx_text` and
+  `tx_audio`.
+- Make the modem with the row's `make_modern(mode, ctx)`. Then, as for any
+  modem: `settings_changed()`, `init()`, `set_freq(carrier)`, `rx_init()`,
+  and `rx_process()` per block, at the modem's own sample rate.
+- When a setting changes: `settings_changed()`, `restart()`,
+  `set_freq(carrier)` on every modem that is running.
+- To transmit: set the `TxOutput`'s level and soft start, `begin(rate)`, the
+  identifications that the settings ask for, then `tx_init()` and
+  `tx_process()` until it returns a negative number.
+- Several decoders are several modems, each with its own context, fed the
+  same blocks one after the other from one thread. The engine's limits
+  today: only decoder 0 transmits, only decoder 0 can be a modem that is not
+  modernised, and all decoders hear decoder 0's audio (`docs/PROTOCOL.md`,
+  "Decoders").
+
+## Where the modems stand
+
+| Modem | Modes | Modernised |
+|---|---|---|
+| psk | 53 | yes (S4a, 2026-12-02) |
+| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, rtty, scamp, thor, throb, wefax | 107 | no |
+
+`mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
+mode: it listens beside decoder 0 and is the host's.
+
+## Things PSK taught
+
+- The reference must cover every mode, not the corpus's four. Two of the
+  uninitialised members only showed in multi-carrier modes.
+- Convert the helpers (PSK: `viewpsk`, `pskeval`) in the same change. They
+  take what they need in their constructors: references to the modem's
+  settings structs, the event sink, and a `const simpledigi::Modem *` when
+  they ask the modem something.
+- Settings are now read when they change, not at each use. A helper that
+  must act on a change (the scanner re-making its channels) compares with
+  what it last saw, as before.
+- fldigi's CW ID was sent one transmit offset (`TxOffset`) below the
+  transmission, by a slip in `cwid_send_symbol`. The host's is sent on the
+  tone of the transmission. With `TxOffset` 0, the default, they are the
+  same, sample for sample; so are the video ID and the pretone
+  (`tests/id_check.py` holds the host's against a CW decode).

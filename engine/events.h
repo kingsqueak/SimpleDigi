@@ -37,7 +37,7 @@ struct Event {
 	double x = 0, y = 0;
 	bool flag = false;
 	double time_ms = 0;         // audio-clock time of what the event is about; set by the host if left 0
-	int decoder = 0;            // which decoder it came from; one decoder (0) for now
+	int decoder = 0;            // which decoder it came from (0: the one that always exists, and everything that is no decoder's)
 	unsigned long long n = 0;   // TEXT: the stream offset, counted where the text is made. MESSAGE: its messageId.
 	double rf = 0;              // the RF frequency of x (an audio frequency) when the dial is known, else 0
 	unsigned disc = 0;          // which stretch of the audio time line it was stamped on (audio.timeline)
@@ -51,7 +51,8 @@ struct Event {
 	static Event reply(int client, const Json &j) { Event e(REPLY); e.a = client; e.json = j; return e; }
 };
 
-// What a client that connects in the middle needs to know about a decoder,
+// What a client that connects in the middle needs to know about a decoder
+// (there is one of these for each),
 // kept from the events themselves: where its text streams are, its tracked
 // frequency and metric, what its status slots say, the picture it is in the
 // middle of. Two copies exist: the host keeps one as it makes the events
@@ -227,16 +228,21 @@ private:
 		std::vector<size_t> where;            // ... and where in keep
 		for (Event &e : q) {
 			if (e.type == Event::QUIT || e.type == Event::REPLY) { keep.push_back(std::move(e)); continue; }
+			// A decoder's coming and going is never left out, and stays where
+			// it is among the others: the receiver's list of decoders is right,
+			// and a decoder's state still comes after its decoder.created.
+			if (e.type == Event::STATE && e.s.compare(0, 8, "decoder.") == 0) { keep.push_back(std::move(e)); continue; }
 			if (e.type == Event::STATE && e.s.compare(0, 3, "rx.") != 0) {
+				const std::string key = e.s + "#" + std::to_string(e.decoder);   // mode and rx are one per decoder
 				size_t i = 0;
-				while (i < names.size() && names[i] != e.s) i++;
+				while (i < names.size() && names[i] != key) i++;
 				if (i < names.size()) {       // the newer one, at the newer place
 					keep.erase(keep.begin() + (long)where[i]);
 					for (size_t k = 0; k < where.size(); k++) if (where[k] > where[i]) where[k]--;
 					where[i] = keep.size();
 					lost++;
 				} else {
-					names.push_back(e.s);
+					names.push_back(key);
 					where.push_back(keep.size());
 				}
 				keep.push_back(std::move(e));

@@ -25,13 +25,42 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S3b and S3c were merged)
+## Resume here (state on 2026-12-02, after S4a)
 
 A new session should read this section first.
 
 Where things stand:
 
-- `main` holds everything up to and including S3c: S3b and S3c were
+- **S4a (modernise PSK) is done (2026-12-02), on the branch
+  `s4a-modernise-psk`, committed and not pushed** (GitHub Actions minutes
+  were nearly used up: build and test on the Mac Studio, push once, when
+  the user says). Section 4 has the detail and `docs/MODERNISING.md` the
+  steps for the next modem. In short: PSK (53 modes) uses no global; the
+  engine runs up to 32 decoders at once (`decoder.create`, PROTOCOL.md
+  "Decoders"), decoder 0 of any mode and the others of modernised modes;
+  CW ID, video ID and the pretone are the host's for a modernised modem.
+  Checked on the Mac Studio: `ctest` 33 of 33 (with `corpus_full` and
+  `sigid_full`), `dotnet test` 39 of 39, and all 53 PSK modes against a
+  reference made before the change (530 files: text, S/N and transmitted
+  audio equal; only the reported frequency differs, by 1 Hz). On the radios (Anan into a dummy
+  load, ExpertSDR3 receiving): BPSK31 at 1000 Hz and BPSK63 at 1800 Hz
+  sent one after the other, each decoded by its own decoder in one
+  receiving engine. **Not run: GitHub's Linux and Windows jobs** (nothing
+  was pushed). Kimi reviewed the diff (static, read only): two findings,
+  both real and fixed before the commit (a scope frame could follow its
+  decoder's `decoder.destroyed`; `reverse` was dropped by a modem whose
+  host has no spectrum service).
+- **Next: S4b**, one session per modem, per `docs/MODERNISING.md`; RTTY
+  first. And before it, when the user says: push `s4a-modernise-psk` and
+  merge it into `main`.
+- What S4a left open: extra decoders hear decoder 0's audio only (with an
+  IQ source: its one channel), do not transmit, and are made by a client
+  only; no decoder is started by SigID yet; the UI shows decoder 0 and
+  ignores the others; `stream.set` `decoders` is still not built; a
+  setting is one value for all decoders.
+
+- `main` holds everything up to and including S3c (S4a is on its own
+  branch, see above): S3b and S3c were
   merged on 2026-12-02 (fast-forward to `157a822`) and pushed to the
   private GitHub repository `kingsqueak/SimpleDigi`. Checked on that
   code before the merge: GitHub's Linux and Windows jobs green; on the
@@ -122,8 +151,7 @@ Where things stand:
      for a reason outside SimpleDigi. The user has to confirm the dummy
      load in that session. This can also be done before the release, on
      the local test build of SimpleHPSDR that is installed here now.
-  3. S4a (modernise PSK, Fable 5.2), per `ENGINE-SESSIONS.md`. It does
-     not wait on 1 or 2.
+  3. ~~S4a~~ done (above). Then S4b; it does not wait on 1 or 2.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -512,23 +540,64 @@ moves its centre, clicking any signal in it decodes that signal, and a transmiss
 to the fake TCI server is measured on the same RF frequency, within 1 Hz,
 as the signal it answers.
 
-Decoding several of the signals in that window at once still waits for
-milestone 4: the modems share global state, so one decoder runs at a time.
-Until then the wide window shows activity and decoder 0 moves to what is
-clicked or picked from the Heard list.
+Decoding several of the signals in that window at once still waits: S4a
+made several decoders possible, but all of them hear decoder 0's one
+4 kHz channel. A decoder on another channel of the window needs a channel
+filter per decoder (or per group of decoders) in the host. Until then the
+wide window shows activity and decoder 0 moves to what is clicked or
+picked from the Heard list.
 
 ## 4. Modernise the modems
 
-Status: not started. Open-ended, one modem at a time.
+Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
+15 modem families (107 modes) are left, one session each (S4b).
+Open-ended.
 
-- [ ] Replace global settings with a per-modem settings object.
-- [ ] Remove `active_modem`, `wf` and `trx_state` from modem code.
-- [ ] Split the `modem` base class: DSP interface on one side; CW ID,
-      video ID and audio output in the host.
-- [ ] More than one modem at once (two decoders, or one per receiver).
-      This only becomes possible after the globals are gone.
+The first three boxes are ticked for the pattern and for PSK; each stays
+true only for the modems in the table of `docs/MODERNISING.md`, and the
+work is finished when that table says "yes" in every row.
 
-Each step is checked by the corpus. Start with PSK and RTTY.
+- [x] Replace global settings with a per-modem settings object. (A
+      modem declares its settings in a struct, `SD_SETTING`; its base
+      class fills it from a `SettingsSource`. PSK: `psk_settings.h`.)
+- [x] Remove `active_modem`, `wf` and `trx_state` from modem code. (PSK.
+      RSID and SigID, which are not modems, ask the host through
+      `compat/bridge.h` instead of `active_modem`.)
+- [x] Split the `modem` base class: DSP interface on one side; CW ID,
+      video ID and audio output in the host. (`simpledigi::Modem` and
+      `ModemBase` in `modems/base/`; `host/txout.h` sends CW ID, video ID
+      and the pretone, sample for sample as fldigi's did. fldigi's `modem`
+      class stays for the modems not yet converted.)
+- [x] More than one modem at once (two decoders, or one per receiver).
+      (The engine runs up to 32 decoders: decoder 0 of any mode, the
+      others of modernised modes. `decoder.create`, `decoder.destroy`,
+      `decoder.list`.)
+
+Each step is checked by the corpus. PSK is done; RTTY is next.
+
+What S4a built, and where:
+
+- `modems/base/modem_api.h` (`simpledigi::Modem`, what a host sees),
+  `context.h` (the six things a host hands a modem), `modem_base.{h,cxx}`
+  (the base class of a modernised modem). None includes an fldigi header.
+- `compat/bridge.{h,cxx}`: the old world as those interfaces (the global
+  settings, the waterfall's spectrum, the shim's hooks), so one engine
+  runs modernised and unmodified modems side by side.
+- `modems/psk/`: no global left; 27 function and file statics became
+  members. Decode results bit for bit as before for all 53 modes (text,
+  S/N, transmitted audio), except that the frequency reported to the host
+  is 1 Hz lower in most files: fldigi rounded it twice.
+- `engine/host.cxx`: `Shared`, `Dec` (one decoder), `Host::Impl`.
+  `engine/server.cxx`: a record per decoder (snapshot, history, tracks).
+- Guards that keep it so: the test `modern_alone` links PSK with
+  `ModemBase` and the DSP library and nothing else, and runs two PSK
+  modems at once; `modern_guard` refuses a forbidden header or name in a
+  modernised directory; `engine_decoders` runs two decoders in a real
+  engine and compares each with `modem_decode` alone; `host_ids` checks
+  the host's CW ID, pretone and video ID.
+- A change a user can see: the settings `StatusDim` and `StatusTimeout`
+  are on the page "general" of `settings.list`, not "psk" (PSK no longer
+  reads them; the host does).
 
 ## 5. Parity and new protocols
 

@@ -13,8 +13,14 @@ Hell's raster come out row by row (`image-row`); FSQ's and IFKP's own
 protocols (directed messages, heard list, reply requests) come out as
 `message` events. Modes are listed in a registry each modem adds itself to.
 
+Milestone 4 has begun: PSK (53 modes) no longer uses any of fldigi's
+global state, so the engine can run several PSK decoders at once at
+different carriers (`decoder.create` in `docs/PROTOCOL.md`). The other
+modems follow one at a time (`docs/MODERNISING.md`); until then each of
+them runs as the one main decoder.
+
 Milestone 2: `simpledigi-engine` is the engine process. It takes audio and
-rig state from a TCI server (or a recording), runs one modem with RSID and
+rig state from a TCI server (or a recording), runs a modem with RSID and
 SigID beside it, and serves clients over one WebSocket: decoded text,
 status, spectrum rows, pictures. `clients/sdcli.py` is a command-line
 client. It also transmits over TCI (text in every mode but WEFAX, a tuning
@@ -37,15 +43,17 @@ each file's header says which applies.
 
 | Path | Holds |
 |---|---|
-| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`, `feld` (Hell), `fsq`, `ifkp`, `wefax`; each has a `register.cxx`; `base` holds the modem base class and the mode registry |
+| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`, `feld` (Hell), `fsq`, `ifkp`, `wefax`; each has a `register.cxx`; `base` holds the mode registry, the interface of a modernised modem (`modem_api.h`, `context.h`, `modem_base.h`) and fldigi's `modem` base class for the modems not yet modernised |
+| `host/` | what a host does with a modernised modem's transmit audio: level, limiter, soft start, CW ID, video ID, pretone (`txout.h`) |
 | `sigid/` | SigID, the signal identifier, and its receive-loop hook |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
 | `engine/` | `simpledigi-engine`: modem thread and receive loop, event queue, WebSocket server, settings file, TCI client, the transmit path with its lock and watchdog, and its end-to-end tests; see `engine/README.md` |
 | `clients/` | `sdcli.py`, a command-line client for the engine (Python standard library only) |
-| `docs/` | `INTERFACE.md` (the modem interface and its typed events) and `PROTOCOL.md` (the client protocol, version 1) |
+| `docs/` | `INTERFACE.md` (the modem interface and its typed events), `PROTOCOL.md` (the client protocol, version 2) and `MODERNISING.md` (how a modem is freed of fldigi's globals, so that several can run at once) |
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
-| `compat/shim.cxx` | global state, spectrum service and UI hooks the modems call |
+| `compat/shim.cxx` | global state, spectrum service and UI hooks the unmodernised modems call |
+| `compat/bridge.h` | that old world as the interfaces a modernised modem takes (settings, spectrum, event sink), so both kinds run in one program |
 | `compat/shim_c.cxx` | the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX), kept apart from `shim.cxx` |
 | `compat/hooksink.h` | where those hooks go when an engine is listening: one function per kind of UI call, turned into events by `engine/host.cxx` |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
@@ -115,7 +123,11 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | `corpus_subset` | `tests/corpus/`: PSK (four modes, four levels) and one or two modes of each other modem at `clean` and `awgn3` |
 | `corpus_full` | every mode in `check.py` at `clean`, `awgn10`, `awgn3`, `awgn0` from the full SigID corpus in `$SIGID_CORPUS`, default `~/src/sigid-corpus`; reported as skipped when that directory does not exist |
-| `registry` | every registered mode builds and reports its registered bandwidth (`modem_decode --check-registry`) |
+| `registry` | every registered mode builds and reports its registered bandwidth, and every setting a modernised modem declares exists in the settings store with the same type and default (`modem_decode --check-registry`) |
+| `modern_alone` | the modernised modems link with their base class and the DSP library and nothing else (no shim, no global), and two of them run at once without disturbing each other |
+| `modern_guard` | no file of a modernised modem includes a forbidden header or names a global (`tests/modern_guard.py`) |
+| `host_ids` | the host's CW ID, pretone and video ID on a transmission (`tests/id_check.py`) |
+| `engine_decoders` | two decoders in one engine on a recording of two signals: each prints what `modem_decode` prints alone; the commands, events, snapshot and limits of `decoder.create` |
 | `image_mfsk`, `image_thor` (and `_grey`) | send a test card and receive it through the image-row hooks (`image_check.py`) |
 | `rsid_loop`, `rsid_loop_0db` | send twelve modes' RSIDs and check the detector names each (`rsid_check.py`) |
 | `engine_protocol` | the engine's greeting, the token, roles and origins, commands, the validation of every field, errors, settings file, spectrum frames, `rx.history`, two clients |

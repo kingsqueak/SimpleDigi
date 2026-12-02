@@ -80,3 +80,42 @@ set_tests_properties(registry PROPERTIES TIMEOUT 60)
 set_tests_properties(image_mfsk image_mfsk_grey image_thor image_thor_grey PROPERTIES TIMEOUT 300)
 set_tests_properties(rsid_loop rsid_loop_0db PROPERTIES TIMEOUT 600)
 set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)
+
+# ---- modernised modems (docs/MODERNISING.md) ---------------------------------
+# A modernised modem reaches the world through its context and nothing else.
+# Two tests hold that: modern_alone links the modernised modems with their
+# base class and the DSP library ONLY (no shim, no fldigi modem base, no
+# settings), so a global used anywhere in them is a link error; then it runs
+# two PSK modems on one stream of audio. modern_guard reads the sources for
+# an include or a name that is not allowed, and says where it is.
+# A modem that is modernised adds its directory and its sources here.
+set(MODERNISED_DIRS
+  ${PROJECT_SOURCE_DIR}/modems/psk)
+add_executable(modern_alone modern_alone.cxx
+  ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
+  ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
+  ${PROJECT_SOURCE_DIR}/modems/psk/pskcoeff.cxx
+  ${PROJECT_SOURCE_DIR}/modems/psk/pskeval.cxx
+  ${PROJECT_SOURCE_DIR}/modems/psk/pskvaricode.cxx
+  ${PROJECT_SOURCE_DIR}/modems/psk/viewpsk.cxx
+  ${PROJECT_SOURCE_DIR}/modems/mfsk/interleave.cxx
+  ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx
+  ${PROJECT_SOURCE_DIR}/dsp/filters.cxx
+  ${PROJECT_SOURCE_DIR}/dsp/misc.cxx
+  ${PROJECT_SOURCE_DIR}/dsp/viterbi.cxx)
+target_include_directories(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_COMPILE_DEFINITIONS>)
+target_compile_options(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_COMPILE_OPTIONS>)
+if(SIMPLEDIGI_PACKAGE AND MINGW)
+  target_link_options(modern_alone PRIVATE -static)
+endif()
+add_test(NAME modern_alone COMMAND modern_alone)
+add_test(NAME modern_guard
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/modern_guard.py ${MODERNISED_DIRS})
+
+# The identifications are the host's (host/txout.h): the call in Morse after a
+# transmission is decoded by the CW modem; the pretone and the video ID make
+# the transmission longer by what they should.
+add_test(NAME host_ids
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/id_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/host_ids)

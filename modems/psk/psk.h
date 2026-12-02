@@ -25,8 +25,9 @@
 #define _PSK_H
 
 #include "complex.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "globals.h"
+#include "psk_settings.h"
 #include "viterbi.h"
 #include "filters.h"
 #include "pskcoeff.h"
@@ -50,8 +51,38 @@
 
 //=====================================================================
 
-class psk : public modem {
+// Modernised (docs/MODERNISING.md): psk reaches the world through the
+// ModemContext it is made with and through nothing else, so a host can run
+// several at once. No fldigi header that declares a global may be included
+// here or in the PSK sources.
+class psk : public simpledigi::ModemBase {
 private:
+	PskSettings		cfg;
+
+// What fldigi kept in static and file-scope variables: every psk has its own.
+	char			pskmsg[80] = { 0 };
+	int				waitcount = 0;				// PSKmail server: blocks until it searches again
+	int				vafc_previous1 = -1;		// vestigial_afc(): the last two strongest bins
+	int				vafc_previous2 = -2;
+	double			averageamp = 0;				// rx_symbol()
+	int				quality_counter = 0;		// rx_symbol(): calls since the phase quality was updated
+	int				dcdOFFcounter = 0;			// rx_symbol()
+	double			lastphasequality_8psk = 0;	// rx_symbol(), one for each constellation
+	double			lastphasequality_xpsk = 0;
+	double			lastphasequality_16psk = 0;
+	double			e0 = 0, e1 = 0, e2 = 0, e3 = 0;	// signalquality()
+	char			msg1[16] = { 0 };			// update_syncscope()
+	char			msg2[16] = { 0 };
+	int				syncscope_counter_xpsk = 0;	// update_syncscope(): calls since the status lines were updated
+	int				syncscope_counter = 0;
+	char			bitstatus[100] = { 0 };
+	int				tx_bit_bitcount = 0;		// tx_bit()
+	int				tx_bit_xpsk_sym = 0;
+	int				tx_xpsk_bitcount = 0;		// tx_xpsk()
+	unsigned int	tx_xpsk_sym = 0;
+	unsigned char	ch = 0;						// tx_char(): the last character
+	bool			reset_filters = false;		// initSN_IMD(), resetSN_IMD(), calcSN_IMD()
+
 // tx & rx
 	int			symbollen;
 	int			symbits;
@@ -185,19 +216,20 @@ private:
 	void 			clearbits();
 
 protected:
-	void			s2nreport(void);
+	void			s2nreport(void) override;
+	void			own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
 
 public:
-	psk(trx_mode mode);
+	psk(trx_mode mode, const simpledigi::ModemContext &context);
 	~psk();
-	void init();
-	void rx_init();
-	void tx_init();
-	void restart();
-	int rx_process(const double *buf, int len);
-	int tx_process();
-	void searchDown();
-	void searchUp();
+	void init() override;
+	void rx_init() override;
+	void tx_init() override;
+	void restart() override;
+	int rx_process(const double *buf, int len) override;
+	int tx_process() override;
+	void searchDown() override;
+	void searchUp() override;
 
 	bool viewer_mode();
 

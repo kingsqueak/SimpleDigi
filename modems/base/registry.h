@@ -15,6 +15,9 @@ class modem;
 
 namespace simpledigi {
 
+class Modem;
+struct ModemContext;
+
 struct mode_entry {
 	trx_mode    mode;          // fldigi mode number (globals.h)
 	const char *name;          // short name, e.g. "BPSK31", "OLIVIA-8/500" (fldigi's sname)
@@ -27,6 +30,11 @@ struct mode_entry {
 	modem    *(*make)(trx_mode);
 	double      flush_s;       // seconds of silence a recording needs after its end
 	                           // before the decoder has printed everything (long interleavers)
+	// A modernised modem (docs/MODERNISING.md) has this factory and no make:
+	// it is made with the context it will live in, and a host may make
+	// several at once. make is then 0.
+	Modem    *(*make_modern)(trx_mode, const ModemContext &);
+	bool        modern() const { return make_modern != 0; }
 };
 
 // Adds n entries; called from static initialisers (SIMPLEDIGI_REGISTER_MODES).

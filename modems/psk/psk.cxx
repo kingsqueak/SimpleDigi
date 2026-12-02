@@ -38,24 +38,20 @@
 #include <iomanip>
 #include <iostream>
 
+#include <string.h>
+#include <cmath>
+
+// psk is modernised (docs/MODERNISING.md): no header that declares one of
+// fldigi's globals (modem.h, fl_digi.h, configuration.h, status.h,
+// waterfall.h, trx.h, main.h, ...) may be included here, so that a global
+// still in use does not compile.
 #include "psk.h"
-#include "main.h"
-#include "fl_digi.h"
-#include "trx.h"
 #include "misc.h"
-#include "waterfall.h"
-#include "configuration.h"
-#include "status.h"
 #include "viewpsk.h"
 #include "pskeval.h"
-#include "modem.h"
-#include "Viewer.h"
-#include "macros.h"
 
-#include "confdialog.h"
-#include "test_signal.h"
-
-extern waterfall *wf;
+// ASCII end of transmission (fldigi: ascii.h)
+#define EOT 0x04
 
 // Change the following for DCD low pass filter adjustment
 #define SQLCOEFF 0.01
@@ -191,7 +187,12 @@ static unsigned char graymapped_16psk_softbits[16][4] = {
 
 
 
-char pskmsg[80];
+void psk::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
+{
+	decls = psk_setting_decls;
+	n = PSK_SETTING_COUNT;
+	obj = &cfg;
+}
 
 void psk::tx_init()
 {
@@ -208,7 +209,7 @@ void psk::tx_init()
 		shreg = 0;
 		shreg2 = 0;
 	}
-	videoText();
+	// fldigi sent the video ID here (videoText()): that is the host's now.
 
 	// interleaver
 	bitshreg = 0;
@@ -253,9 +254,9 @@ void psk::rx_init()
 	dcd = 0;
 	bitclk = 0;
 	freqerr = 0.0;
-	if (mailserver && progdefaults.PSKmailSweetSpot) sigsearch = SIGSEARCH;
+	if (cfg.mailserver && cfg.PSKmailSweetSpot) sigsearch = SIGSEARCH;
 	else sigsearch = 0;
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
 	resetSN_IMD();
 	afcmetric = 0.0;
 	// interleaver, split incoming bit stream into two, one late by one bit
@@ -291,8 +292,8 @@ void psk::restart()
 void psk::init()
 {
 	restart();
-	modem::init();
-	set_scope_mode(Digiscope::PHASE);
+	ModemBase::init();
+	// fldigi: set_scope_mode(Digiscope::PHASE). Drawing only.
 	initSN_IMD();
 	snratio = 1.0;
 	imdratio = 0.001;
@@ -307,15 +308,9 @@ void psk::init()
 		set_freq(2250);
 	else if (mode == MODE_OFDM_500F || mode == MODE_OFDM_750F)
 		set_freq(1500);
-	else if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
+	// fldigi chose where to start here (StartAtSweetSpot, the carrier saved
+	// in progStatus, else the waterfall's): a host always sets the carrier
+	// with set_freq() right after init().
 
 //	if (mode == MODE_OFDM_2000 || mode == MODE_OFDM_2000F || mode == MODE_OFDM_3500)
 	if (mode == MODE_OFDM_3500)
@@ -359,8 +354,34 @@ psk::~psk()
 	set_freqlock(false);
 }
 
-psk::psk(trx_mode pskmode) : modem()
+psk::psk(trx_mode pskmode, const simpledigi::ModemContext &context) : simpledigi::ModemBase(pskmode, context)
 {
+	settings_changed();		// reads cfg: before anything uses a setting
+
+	// fldigi left these for init(), rx_init(), tx_init() or the first symbol
+	// to set, and displaysn and symbolpair are read before anything sets
+	// them: they started as whatever the heap held. In a process that has
+	// just started that is zeros, which is what every decode so far began
+	// with; in a host that makes and deletes modems it would be what the
+	// last one left. Now it is always zeros.
+	displaysn = false;
+	symbolpair[0] = symbolpair[1] = 0;
+	phase = freqerr = bitclk = 0;
+	bits = 0;
+	shreg = shreg2 = dcdshreg = dcdshreg2 = 0;
+	dcd = 0;
+	fecmet = fecmet2 = afcmetric = 0;
+	quality = cmplx (0.0, 0.0);
+	vphase = maxamp = 0;
+	accumulated_bits = preamble = 0;
+	sfft_size = 0;
+	for (int i = 0; i < MAX_CARRIERS; i++) {
+		phaseacc[i] = 0;
+		prevsymbol[i] = cmplx (0.0, 0.0);
+		txsymbols[i] = 0;
+	}
+	for (int i = 0; i < 11; i++) sfft_bins[i] = cmplx (0.0, 0.0);
+
 enum FIR_TYPE {PSK_CORE, GMFSK, SINC};
 FIR_TYPE fir_type = PSK_CORE;
 
@@ -1064,7 +1085,7 @@ FIR_TYPE fir_type = PSK_CORE;
 
 	snratio = s2n = imdratio = imd = 0;
 
-	if (mailserver && progdefaults.PSKmailSweetSpot)
+	if (cfg.mailserver && cfg.PSKmailSweetSpot)
 		sigsearch = SIGSEARCH;
 	else
 		sigsearch = 0;
@@ -1073,9 +1094,9 @@ FIR_TYPE fir_type = PSK_CORE;
 //	E1 = E2 = E3 = 0.0;
 	acquire = 0;
 
-	evalpsk = new pskeval;
+	evalpsk = new pskeval(base, ctx.spectrum);
 	if (viewer_mode())
-		pskviewer = new viewpsk(evalpsk, mode);
+		pskviewer = new viewpsk(evalpsk, mode, cfg, base, ctx.events, this);
 	else
 		pskviewer = 0;
 
@@ -1109,7 +1130,9 @@ FIR_TYPE fir_type = PSK_CORE;
 
 void psk::s2nreport(void)
 {
-	modem::s2nreport();
+	// fldigi: modem::s2nreport(), which hands the S/N to PSKmail
+	// (pskmail_notify_s2n). There is no PSKmail.
+	ModemBase::s2nreport();
 	s2n_sum = s2n_sum2 = s2n_ncount = 0.0;
 }
 
@@ -1144,7 +1167,7 @@ void psk::rx_bit(int bit)
 	}
 
 	if (do_s2nreport) {
-		if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+		if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 			s2n_sum += s2n_metric;
 			s2n_sum2 += (s2n_metric * s2n_metric);
 			s2n_ncount ++;
@@ -1178,7 +1201,7 @@ void psk::rx_bit2(int bit)
 	}
 
 	if (do_s2nreport) {
-		if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+		if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 			s2n_sum += s2n_metric;
 			s2n_sum2 += (s2n_metric * s2n_metric);
 			s2n_ncount ++;
@@ -1294,13 +1317,14 @@ void psk::rx_pskr(unsigned char symbol)
 
 void psk::searchDown()
 {
+	if (!ctx.spectrum) return;
 	double srchfreq = frequency - sc_bw * 2;
 	double minfreq = sc_bw * 2;
 	double spwr, npwr;
 	while (srchfreq > minfreq) {
-		spwr = wf->powerDensity(srchfreq, sc_bw);
-		npwr = wf->powerDensity(srchfreq + sc_bw, sc_bw/2) + 1e-10;
-		if (spwr / npwr > pow(10, progdefaults.ServerACQsn / 10)) {
+		spwr = ctx.spectrum->power_density(srchfreq, sc_bw);
+		npwr = ctx.spectrum->power_density(srchfreq + sc_bw, sc_bw/2) + 1e-10;
+		if (spwr / npwr > pow(10, cfg.ServerACQsn / 10)) {
 			frequency = srchfreq;
 			set_freq(frequency);
 			sigsearch = SIGSEARCH;
@@ -1312,13 +1336,14 @@ void psk::searchDown()
 
 void psk::searchUp()
 {
+	if (!ctx.spectrum) return;
 	double srchfreq = frequency + sc_bw * 2;
-	double maxfreq = IMAGE_WIDTH - sc_bw * 2;
+	double maxfreq = ctx.spectrum->span_hz() - sc_bw * 2;
 	double spwr, npwr;
 	while (srchfreq < maxfreq) {
-		spwr = wf->powerDensity(srchfreq, sc_bw/2);
-		npwr = wf->powerDensity(srchfreq - sc_bw, sc_bw/2) + 1e-10;
-		if (spwr / npwr > pow(10, progdefaults.ServerACQsn / 10)) {
+		spwr = ctx.spectrum->power_density(srchfreq, sc_bw/2);
+		npwr = ctx.spectrum->power_density(srchfreq - sc_bw, sc_bw/2) + 1e-10;
+		if (spwr / npwr > pow(10, cfg.ServerACQsn / 10)) {
 			frequency = srchfreq;
 			set_freq(frequency);
 			sigsearch = SIGSEARCH;
@@ -1327,8 +1352,6 @@ void psk::searchUp()
 		srchfreq += sc_bw;
 	}
 }
-
-int waitcount = 0;
 
 void psk::findsignal()
 {
@@ -1340,22 +1363,22 @@ void psk::findsignal()
 
 	if (sigsearch > 0) {
 		sigsearch--;
-		if (mailserver) { // mail server search algorithm
-			if (progdefaults.PSKmailSweetSpot) {
-				f1 = (int)(progdefaults.ServerCarrier - progdefaults.ServerOffset);
-				f2 = (int)(progdefaults.ServerCarrier + progdefaults.ServerOffset);
+		if (cfg.mailserver) { // mail server search algorithm
+			if (cfg.PSKmailSweetSpot) {
+				f1 = (int)(cfg.ServerCarrier - cfg.ServerOffset);
+				f2 = (int)(cfg.ServerCarrier + cfg.ServerOffset);
 			} else {
-				f1 = (int)(frequency - progdefaults.ServerOffset);
-				f2 = (int)(frequency + progdefaults.ServerOffset);
+				f1 = (int)(frequency - cfg.ServerOffset);
+				f2 = (int)(frequency + cfg.ServerOffset);
 			}
-			if (evalpsk->sigpeak(ftest, f1, f2) > pow(10, progdefaults.ServerACQsn / 10) ) {
-				if (progdefaults.PSKmailSweetSpot) {
-					if (abs(ftest - progdefaults.ServerCarrier) < progdefaults.ServerOffset) {
+			if (evalpsk->sigpeak(ftest, f1, f2) > pow(10, cfg.ServerACQsn / 10) ) {
+				if (cfg.PSKmailSweetSpot) {
+					if (abs(ftest - cfg.ServerCarrier) < cfg.ServerOffset) {
 						frequency = ftest;
 						set_freq(frequency);
 						freqerr = 0.0;
 					} else {
-						frequency = progdefaults.ServerCarrier;
+						frequency = cfg.ServerCarrier;
 						set_freq(frequency);
 						freqerr = 0.0;
 					}
@@ -1365,17 +1388,17 @@ void psk::findsignal()
 					freqerr = 0.0;
 				}
 			} else { // less than the detection threshold
-				if (progdefaults.PSKmailSweetSpot) {
-					frequency = progdefaults.ServerCarrier;
+				if (cfg.PSKmailSweetSpot) {
+					frequency = cfg.ServerCarrier;
 					set_freq(frequency);
 					sigsearch = SIGSEARCH;
 				}
 			}
 		} else { // normal signal search algorithm
-			f1 = (int)(frequency - progdefaults.SearchRange/2);
-			f2 = (int)(frequency + progdefaults.SearchRange/2);
+			f1 = (int)(frequency - cfg.SearchRange/2);
+			f2 = (int)(frequency + cfg.SearchRange/2);
 			resetSN_IMD();
-			if (evalpsk->sigpeak(ftest, f1, f2) > pow(10, progdefaults.ACQsn / 10.0) ) {
+			if (evalpsk->sigpeak(ftest, f1, f2) > pow(10, cfg.ACQsn / 10.0) ) {
 				frequency = ftest;
 				set_freq(frequency);
 				freqerr = 0.0;
@@ -1395,8 +1418,6 @@ void psk::vestigial_afc() {
 	double avg = 0;
 	double max = 0;
 	int i = -1;
-	static int previous1 = -1;
-	static int previous2 = -2;
     
 	for (i = 0; i < 11; i++) avg += abs(sfft_bins[i]);
 	avg /= 11.0;
@@ -1418,9 +1439,9 @@ void psk::vestigial_afc() {
 	// Validity-check the AFC: must see same tone twice in a row,
 	// and previous tones must be within 1Hz of each other.
 	// Operates with 1hz/sec drift-rates
-	if ( i != previous1 || abs(previous1-previous2) > 1 ) {
-		previous2 = previous1;
-		previous1 = i;
+	if ( i != vafc_previous1 || abs(vafc_previous1-vafc_previous2) > 1 ) {
+		vafc_previous2 = vafc_previous1;
+		vafc_previous1 = i;
 		vestigial_sfft->reset();
 		return;
 	}
@@ -1432,8 +1453,8 @@ void psk::vestigial_afc() {
 		}
 	}
 	
-	previous2 = previous1;
-	previous1 = i;
+	vafc_previous2 = vafc_previous1;
+	vafc_previous1 = i;
 	vestigial_sfft->reset();
 }
 
@@ -1456,11 +1477,11 @@ void psk::phaseafc()
 	if (fabs(error) < sc_bw ) {
 		freqerr = error / dcdbits;
 		frequency -= freqerr;
-		if (mailserver) {
-			if (frequency < progdefaults.ServerCarrier - progdefaults.ServerAFCrange)
-				frequency = progdefaults.ServerCarrier - progdefaults.ServerAFCrange;
-			if (frequency > progdefaults.ServerCarrier + progdefaults.ServerAFCrange)
-				frequency = progdefaults.ServerCarrier + progdefaults.ServerAFCrange;
+		if (cfg.mailserver) {
+			if (frequency < cfg.ServerCarrier - cfg.ServerAFCrange)
+				frequency = cfg.ServerCarrier - cfg.ServerAFCrange;
+			if (frequency > cfg.ServerCarrier + cfg.ServerAFCrange)
+				frequency = cfg.ServerCarrier + cfg.ServerAFCrange;
 		}
 		set_freq (frequency);
 	}
@@ -1471,7 +1492,7 @@ void psk::afc()
 {
 	if (mode >= MODE_OFDM_500F && mode <= MODE_OFDM_3500) // MODE_OFDM_2000)
 		return vestigial_afc();
-	else if (!progStatus.afconoff)
+	else if (!rx().afc)
 		return;
 	else if (dcd == true || acquire)
 		phaseafc();
@@ -1484,8 +1505,6 @@ void psk::rx_symbol(cmplx symbol, int car)
 	double softangle;
 	double softamp;
 	double sigamp = norm(symbol);
-
-	static double averageamp;
 
 	phase = arg ( conj(prevsymbol[car]) * symbol );
 	prevsymbol[car] = symbol;
@@ -1532,9 +1551,8 @@ void psk::rx_symbol(cmplx symbol, int car)
 
 
 	// Only update phase_quality once every dcdbits/4 function-calls
-	static int counter=0;
-	if (counter++ > dcdbits/4) {
-		counter = 0;
+	if (quality_counter++ > dcdbits/4) {
+		quality_counter = 0;
 
 		// Calculate how far the phase/constellation is off from perfect, on a scale of 0-100
 		double PhaseOffset = (phase * 180.0 / M_PI) / (360.0/n);
@@ -1582,7 +1600,7 @@ void psk::rx_symbol(cmplx symbol, int car)
 	metric = 100.0 * norm(quality);
 	if (_pskr && (averageamp < 3e-5)) metric = 0;
 
-	if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+	if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 		//s2n reporting: rescale depending on mode, clip after scaling
 		if (_pskr)
 			s2n_metric = metric * 1.5 + 8;
@@ -1611,7 +1629,7 @@ void psk::rx_symbol(cmplx symbol, int car)
 	dcdshreg = ( dcdshreg << (symbits+1) ) | bits;
 
 	int set_dcd = -1; // 1 sets DCD on ; 0 sets DCD off ; -1 does neither (no-op)
-	static int dcdOFFcounter=0; // to prevent a data loss bug... only set DCD-off when correct shreg bitpattern seen multiple times.
+	// dcdOFFcounter: to prevent a data loss bug... only set DCD-off when correct shreg bitpattern seen multiple times.
 
 	switch (dcdshreg) {
 
@@ -1667,7 +1685,7 @@ void psk::rx_symbol(cmplx symbol, int car)
 			break;
 
 		default:
-			if (metric > progStatus.sldrSquelchValue || progStatus.sqlonoff == false) {
+			if (metric > rx().squelch_level || rx().squelch == false) {
 				dcd = true;
 			// FIXME BUG OFDM FEC modes have NO DCD OFF yet. TODO KL4YFD MAR2021
 			} else if (mode != MODE_OFDM_500F && mode != MODE_OFDM_750F) { // && mode != MODE_OFDM_2000F) {
@@ -1685,7 +1703,7 @@ void psk::rx_symbol(cmplx symbol, int car)
 		dcd = true;
 		acquire = 0;
 		quality = cmplx (1.0, 0.0);
-		if (progdefaults.Pskmails2nreport && (mailserver || mailclient))
+		if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient))
 			s2n_sum = s2n_sum2 = s2n_ncount = 0.0;
 		//printf("\t DCD ON!!");
 
@@ -1718,10 +1736,9 @@ void psk::rx_symbol(cmplx symbol, int car)
 			// Soft-decode of Gray-mapped 8psk
 			if (_8psk) {
 				bool softpuncture = false;
-				static double lastphasequality=0;
 				double phasequality = fabs(cos( n/2 * phase));
-				phasequality = (phasequality + lastphasequality) / 2; // Differential modem: average probabilities between current and previous symbols
-				lastphasequality = phasequality;
+				phasequality = (phasequality + lastphasequality_8psk) / 2; // Differential modem: average probabilities between current and previous symbols
+				lastphasequality_8psk = phasequality;
 				int soft_qualityerror = static_cast<int>(128 - (128 * phasequality)) ;
 
 				if (soft_qualityerror > 255-25) // Prevent soft-bit wrap-around (crossing of value 128)
@@ -1748,10 +1765,9 @@ void psk::rx_symbol(cmplx symbol, int car)
 
 			} else if (_xpsk) {
 				bool softpuncture = false;
-				static double lastphasequality=0;
 				double phasequality = fabs(cos( n/2 * phase));
-				phasequality = (phasequality + lastphasequality) / 2; // Differential modem: average probabilities between current and previous symbols
-				lastphasequality = phasequality;
+				phasequality = (phasequality + lastphasequality_xpsk) / 2; // Differential modem: average probabilities between current and previous symbols
+				lastphasequality_xpsk = phasequality;
 				int soft_qualityerror = static_cast<int>(128 * phasequality);
 
 				if (soft_qualityerror > 255-12) // Prevent soft-bit wrap-around (crossing of value 128)
@@ -1777,10 +1793,9 @@ void psk::rx_symbol(cmplx symbol, int car)
 
 			} else if (_16psk) {
 				bool softpuncture = false;
-				static double lastphasequality=0;
 				double phasequality = fabs(cos( n/2 * phase));
-				phasequality = (phasequality + lastphasequality) / 2; // Differential modem: average probabilities between current and previous symbols
-				lastphasequality = phasequality;
+				phasequality = (phasequality + lastphasequality_16psk) / 2; // Differential modem: average probabilities between current and previous symbols
+				lastphasequality_16psk = phasequality;
 				int soft_qualityerror = static_cast<int>(128 * phasequality);
 
 				if (soft_qualityerror > 255-25) // Prevent soft-bit wrap-around (crossing of value 128)
@@ -1829,8 +1844,6 @@ void psk::rx_symbol(cmplx symbol, int car)
 			rx_bit(!bits); //default to BPSK
 	}
 }
-
-static double e0, e1, e2, e3;
 
 void psk::signalquality()
 {
@@ -1893,9 +1906,6 @@ void psk::signalquality()
 
 void psk::update_syncscope()
 {
-	static char msg1[16];
-	static char msg2[16];
-
 	display_metric(metric);
 
 	if (displaysn && mode == MODE_PSK31) {
@@ -1908,10 +1918,7 @@ void psk::update_syncscope()
 		else
 			snprintf(msg1, sizeof(msg1), "S/N %2.0f dB", s2n);
 
-		put_Status1(
-			msg1,
-			progdefaults.StatusTimeout,
-			progdefaults.StatusDim ? STATUS_DIM : STATUS_CLEAR);
+		put_Status1(msg1, true);
 
 		imd = 10.0*log10( imdratio );
 
@@ -1920,20 +1927,16 @@ void psk::update_syncscope()
 		else
 			snprintf(msg2, sizeof(msg2), "IMD %2.0f dB", imd);
 
-		put_Status2(
-			msg2,
-			progdefaults.StatusTimeout,
-			progdefaults.StatusDim ? STATUS_DIM : STATUS_CLEAR);
+		put_Status2(msg2, true);
 
 
 
 	} else if (_xpsk || _8psk || _16psk) {
 		// Only update the GUI once every dcdbits/4 function calls
 		// to prevent high CPU load from high-baudrate modes
-		static int counter=0;
-		if (counter++ < dcdbits/4)
+		if (syncscope_counter_xpsk++ < dcdbits/4)
 			return;
-		else counter = 0;
+		else syncscope_counter_xpsk = 0;
 
 		memset(msg1, 0, sizeof(msg1));
 		memset(msg2, 0, sizeof(msg2));
@@ -1944,27 +1947,20 @@ void psk::update_syncscope()
 		else
 			snprintf(msg1, sizeof(msg1), "S/N %2.0f dB", s2n);
 
-		put_Status1(
-			msg1,
-			progdefaults.StatusTimeout,
-			progdefaults.StatusDim ? STATUS_DIM : STATUS_CLEAR);
+		put_Status1(msg1, true);
 
 		// Display the phase-error of the
 		snprintf(msg2, sizeof(msg2), "Phase: %d%%", get_quality() );
 
-		put_Status2(
-			msg2,
-			progdefaults.StatusTimeout,
-			progdefaults.StatusDim ? STATUS_DIM : STATUS_CLEAR);
+		put_Status2(msg2, true);
 
 	} else if (displaysn) {
 
 		// Only update the GUI once every dcdbits/4 function calls
 		// to prevent high CPU load from high-baudrate modes
-		static int counter=0;
-		if (counter++ < dcdbits/4)
+		if (syncscope_counter++ < dcdbits/4)
 			return;
-		else counter = 0;
+		else syncscope_counter = 0;
 
 		memset(msg1, 0, sizeof(msg1));
 		memset(msg2, 0, sizeof(msg2));
@@ -1975,23 +1971,15 @@ void psk::update_syncscope()
 		else
 			snprintf(msg1, sizeof(msg1), "S/N %2.0f dB", s2n);
 
-		put_Status1(
-			msg1,
-			progdefaults.StatusTimeout,
-			progdefaults.StatusDim ? STATUS_DIM : STATUS_CLEAR);
+		put_Status1(msg1, true);
 
 		// Display the phase-error of the
 		snprintf(msg2, sizeof(msg2), "Phase: %d%%", get_quality() );
 
-		put_Status2(
-			msg2,
-			progdefaults.StatusTimeout,
-			progdefaults.StatusDim ? STATUS_DIM : STATUS_CLEAR);
+		put_Status2(msg2, true);
 	}
 
 }
-
-char bitstatus[100];
 
 int psk::rx_process(const double *buf, int len)
 {
@@ -2000,9 +1988,10 @@ int psk::rx_process(const double *buf, int len)
 	bool can_rx_symbol = false;
 
 	if (viewer_mode()) {
-		if (!progdefaults.report_when_visible ||
-			dlgViewer->visible() || progStatus.show_channels )
-			if (pskviewer && !bHistory)
+		// fldigi: when a signal browser is shown (or reports are wanted
+		// without one) and no history is being replayed
+		if (cfg.scanner_runs)
+			if (pskviewer)
 				pskviewer->rx_process(buf, len);
 		if (evalpsk)
 			evalpsk->sigdensity();
@@ -2022,7 +2011,7 @@ int psk::rx_process(const double *buf, int len)
 			// Mix with the internal NCO
 			z = cmplx ( *buf * cos(phaseacc[car]), *buf * sin(phaseacc[car]) );
 
-			if (numcarriers == 1 && vestigial && progdefaults.pskpilot) {
+			if (numcarriers == 1 && vestigial && cfg.pskpilot) {
 				vestigial_sfft->run(z, sfft_bins, 1);
 			} 
 			else if (numcarriers > 1 && vestigial && car == 0) {
@@ -2162,12 +2151,12 @@ int psk::rx_process(const double *buf, int len)
 
 	if (sigsearch)
 		findsignal();
-	else if (mailserver) {
+	else if (cfg.mailserver) {
 		if (waitcount > 0) {
 			--waitcount;
 			if (waitcount == 0) {
-				if (progdefaults.PSKmailSweetSpot) {
-					frequency = progdefaults.PSKsweetspot;
+				if (cfg.PSKmailSweetSpot) {
+					frequency = cfg.PSKsweetspot;
 					set_freq(frequency);
 				}
 				sigsearch = SIGSEARCH;
@@ -2260,8 +2249,8 @@ void psk::tx_carriers()
 
 			shapeA = tx_shape[i];
 
-			if (test_signal_window && test_signal_window->visible() && btn_imd_on->value()) {
-				double imd = pow(10, xmtimd->value()/20.0);
+			if (cfg.imd_test) {		// fldigi's test signal window: never here
+				double imd = pow(10, cfg.imd_test_db/20.0);
 				shapeA -= (imd * imd_shape[i]);
 			}
 
@@ -2285,9 +2274,9 @@ void psk::tx_carriers()
 
 	double amp=0;
 	bool tx_vestigial = false;
-	if (vestigial && progdefaults.pskpilot) {
+	if (vestigial && cfg.pskpilot) {
 		tx_vestigial = true;
-		amp = pow(10, progdefaults.pilot_power / 20.0) * maxamp;
+		amp = pow(10, cfg.pilot_power / 20.0) * maxamp;
 	}
 	if (tx_vestigial) {
 		double dvp = TWOPI * (frequencies[0] - sc_bw) / samplerate;
@@ -2324,8 +2313,6 @@ void psk::tx_symbol(int sym)
 void psk::tx_bit(int bit)
 {
 	unsigned int sym;
-	static int bitcount=0;
-	static int xpsk_sym=0;
 
 	// qpsk transmission
 	if (_qpsk) {
@@ -2346,10 +2333,10 @@ void psk::tx_bit(int bit)
 	} else if (_16psk || _8psk || _xpsk) {
 		if (_disablefec) {
 			//Accumulate tx bits until the correct number for symbol-size is reached
-			xpsk_sym |= bit << bitcount++ ;
-			if (bitcount == symbits) {
-				tx_symbol(xpsk_sym);
-				xpsk_sym = bitcount = 0;
+			tx_bit_xpsk_sym |= bit << tx_bit_bitcount++ ;
+			if (tx_bit_bitcount == symbits) {
+				tx_symbol(tx_bit_xpsk_sym);
+				tx_bit_xpsk_sym = tx_bit_bitcount = 0;
 			}
 		} else
 			tx_xpsk(bit);
@@ -2362,14 +2349,12 @@ void psk::tx_bit(int bit)
 
 void psk::tx_xpsk(int bit)
 {
-	static int bitcount = 0;
-	static unsigned int xpsk_sym = 0;
 	int fecbits = 0;
 
-	// If invalid value of bitcount, reset to 0
+	// If invalid value of tx_xpsk_bitcount, reset to 0
 	if ( (_8psk && _puncturing) || _xpsk || _16psk)
-		if ( (bitcount & 0x1) )
-			bitcount = 0;
+		if ( (tx_xpsk_bitcount & 0x1) )
+			tx_xpsk_bitcount = 0;
 
 	// Pass one bit and return two bits
 	bitshreg = enc->encode(bit);
@@ -2378,23 +2363,23 @@ void psk::tx_xpsk(int bit)
 	fecbits = bitshreg;
 
 	if (_xpsk) { // 2 bits-per-symbol. Transmit every call
-		xpsk_sym = static_cast<unsigned int>(fecbits);
-		tx_symbol(xpsk_sym);
+		tx_xpsk_sym = static_cast<unsigned int>(fecbits);
+		tx_symbol(tx_xpsk_sym);
 		return;
 	}
 
 	else if (_8psk && _puncturing) { // @ 2/3 rate
 
-		if ( 0 == bitcount) {
-			xpsk_sym = static_cast<unsigned int>(fecbits);
-			bitcount = 2;
+		if ( 0 == tx_xpsk_bitcount) {
+			tx_xpsk_sym = static_cast<unsigned int>(fecbits);
+			tx_xpsk_bitcount = 2;
 			return;
 
-		} else if ( 2 == bitcount ) {
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
-			/// Punctured anyways, so skip -> //xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 2 ;
-			tx_symbol(xpsk_sym & 7); /// Drop/puncture the high-bit on Tx
-			xpsk_sym = bitcount = 0;
+		} else if ( 2 == tx_xpsk_bitcount ) {
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
+			/// Punctured anyways, so skip -> //tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 2 ;
+			tx_symbol(tx_xpsk_sym & 7); /// Drop/puncture the high-bit on Tx
+			tx_xpsk_sym = tx_xpsk_bitcount = 0;
 			return;
 		}
 	}
@@ -2402,71 +2387,70 @@ void psk::tx_xpsk(int bit)
 
 	else if (_8psk) { // 3 bits-per-symbol. Accumulate then tx.
 
-		if ( 0 == bitcount ) { // Empty xpsk_sym buffer: add 2 bits and return
-			xpsk_sym = static_cast<unsigned int>(fecbits);
-			bitcount = 2;
+		if ( 0 == tx_xpsk_bitcount ) { // Empty tx_xpsk_sym buffer: add 2 bits and return
+			tx_xpsk_sym = static_cast<unsigned int>(fecbits);
+			tx_xpsk_bitcount = 2;
 			return ;
 
-		} else if ( 1 == bitcount ) { // xpsk_sym buffer with one bit: add 2 bits then tx and clear
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 1 ;
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 1 ;
-			tx_symbol(xpsk_sym);
-			xpsk_sym = bitcount = 0;
+		} else if ( 1 == tx_xpsk_bitcount ) { // tx_xpsk_sym buffer with one bit: add 2 bits then tx and clear
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 1 ;
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 1 ;
+			tx_symbol(tx_xpsk_sym);
+			tx_xpsk_sym = tx_xpsk_bitcount = 0;
 			return;
 
-		} else if ( 2 == bitcount ) { // xpsk_sym buffer with 2 bits: add 1 then tx and save next bit
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
-			tx_symbol(xpsk_sym);
-			xpsk_sym = bitcount = 0;
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) >> 1 ;
-			bitcount = 1;
+		} else if ( 2 == tx_xpsk_bitcount ) { // tx_xpsk_sym buffer with 2 bits: add 1 then tx and save next bit
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
+			tx_symbol(tx_xpsk_sym);
+			tx_xpsk_sym = tx_xpsk_bitcount = 0;
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) >> 1 ;
+			tx_xpsk_bitcount = 1;
 			return;
 		}
 	}
 
 	else if (_puncturing && _16psk) { // @ 3/4 Rate
 
-		if ( 0 == bitcount) {
-			xpsk_sym = static_cast<unsigned int>(fecbits);
-			bitcount = 2;
+		if ( 0 == tx_xpsk_bitcount) {
+			tx_xpsk_sym = static_cast<unsigned int>(fecbits);
+			tx_xpsk_bitcount = 2;
 			return;
 
-		} else if ( 2 == bitcount ) {
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 2 ;
-			bitcount = 4;
+		} else if ( 2 == tx_xpsk_bitcount ) {
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 2 ;
+			tx_xpsk_bitcount = 4;
 			return;
-		} else if ( 4 == bitcount ) {
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 4 ;
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 4 ;
-			xpsk_sym >>= 1; // Shift right to drop the lowest bit
-			xpsk_sym &= 15; // Drop the highest bit
-			tx_symbol(xpsk_sym);
-			xpsk_sym = bitcount = 0;
+		} else if ( 4 == tx_xpsk_bitcount ) {
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 4 ;
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 4 ;
+			tx_xpsk_sym >>= 1; // Shift right to drop the lowest bit
+			tx_xpsk_sym &= 15; // Drop the highest bit
+			tx_symbol(tx_xpsk_sym);
+			tx_xpsk_sym = tx_xpsk_bitcount = 0;
 			return;
 		}
 	}
 
 	else if (_16psk) { // 4 bits-per-symbol. Transmit every-other run.
 
-		if ( 0 == bitcount) {
-			xpsk_sym = static_cast<unsigned int>(fecbits);
-			bitcount = 2;
+		if ( 0 == tx_xpsk_bitcount) {
+			tx_xpsk_sym = static_cast<unsigned int>(fecbits);
+			tx_xpsk_bitcount = 2;
 			return;
 
-		} else if ( 2 == bitcount ) {
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
-			xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 2 ;
-			//Txinlv->bits(&xpsk_sym);
-			tx_symbol(xpsk_sym & 7);
-			xpsk_sym = bitcount = 0;
+		} else if ( 2 == tx_xpsk_bitcount ) {
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 1) << 2 ;
+			tx_xpsk_sym |= (static_cast<unsigned int>(fecbits) & 2) << 2 ;
+			//Txinlv->bits(&tx_xpsk_sym);
+			tx_symbol(tx_xpsk_sym & 7);
+			tx_xpsk_sym = tx_xpsk_bitcount = 0;
 			return;
 		}
 	}
 }
 
 
-unsigned char ch;
 void psk::tx_char(unsigned char c)
 {
 	ch = c;
@@ -2552,14 +2536,15 @@ void psk::clearbits()
 
 int psk::tx_process()
 {
-	modem::tx_process();
+	// fldigi: modem::tx_process() here, which sent a macro's video text and
+	// played an audio file. Both are the host's.
 
 	if (preamble) {
 		if (_pskr) {
 			if (mode != MODE_PSK63F)
 				clearbits();
 			// FEC prep the encoder with one/zero sequences of bits
-			if (progdefaults.softPSK) sig_start = true;
+			if (cfg.softPSK) tx_soft_start();
 			for (int i = 0; i < preamble/2; i++) {
 				tx_bit(1);
 				tx_bit(0);
@@ -2574,7 +2559,7 @@ int psk::tx_process()
 		} else if (mode == MODE_OFDM_500F || mode == MODE_OFDM_750F ) { //|| mode == MODE_OFDM_2000F) {
 			// RSID is used for frequency-setting and AFC: no preamble needed or used. Just send a header.
 			clearbits();
-			if (progdefaults.softPSK) sig_start = true;
+			if (cfg.softPSK) tx_soft_start();
 			for (int i=0; i<5; i++)
 				tx_char(0); // Send 4 <NUL> characters as both sacrificial-header and pad-to-ramp-up-the-FEC.
 			tx_char(10); // <LF> newline as first character
@@ -2583,11 +2568,11 @@ int psk::tx_process()
 
 		} else if (_8psk) {
 			if (!_disablefec) clearbits();
-			if(progStatus.psk8DCDShortFlag)
+			if(cfg.psk8DCDShortFlag)
 				if (preamble > 96) preamble = 96;
 			if (_disablefec) {
 				// Send continuous symbol 0: Usual PSK 2-tone preamble
-				if (progdefaults.softPSK) sig_start = true;
+				if (cfg.softPSK) tx_soft_start();
 				for (int i = 0; i < preamble; i++ )
 					tx_symbol(0);
 				tx_char(0);
@@ -2599,7 +2584,7 @@ int psk::tx_process()
 				_disablefec = false;
 				// FEC prep the encoder with encoded sequence of double-zeros
 				// sends a single centered preamble tone for FEC modes
-				if (progdefaults.softPSK) sig_start = true;
+				if (cfg.softPSK) tx_soft_start();
 				for (int i = 0; i < preamble; i += 2) {
 					tx_bit(0);
 					tx_bit(0);
@@ -2611,7 +2596,7 @@ int psk::tx_process()
 
 		} else {
 			// Standard BPSK/QPSK/xPSK preamble
-			if (progdefaults.softPSK) sig_start = true;
+			if (cfg.softPSK) tx_soft_start();
 			for (int i = 0; i < preamble; i++) {
 				tx_symbol(0);   // send phase reversals
 			}
@@ -2622,7 +2607,7 @@ int psk::tx_process()
 
 	int c = get_tx_char();
 
-	if (c == GET_TX_CHAR_ETX || stopflag) {
+	if (c == simpledigi::TxText::ETX || stopflag) {
 		tx_flush();
 		stopflag = false;
 
@@ -2633,7 +2618,7 @@ int psk::tx_process()
 		return -1;   // we're done
 	}
 
-	if (c == GET_TX_CHAR_NODATA) {
+	if (c == simpledigi::TxText::NODATA) {
 		if (_pskr || _xpsk || _8psk || _16psk) {
 			// MFSK varicode instead of psk
 			tx_char(0);   // <NUL>
@@ -2656,8 +2641,6 @@ int psk::tx_process()
 // using Goertzel IIR filter
 // derived from pskcore by Moe Wheatley, AE4JY
 //============================================================================
-
-static bool reset_filters;
 
 void psk::initSN_IMD()
 {

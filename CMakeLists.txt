@@ -84,7 +84,11 @@ configure_file(compat/config.h.in generated/config.h)
 # linker drops unreferenced members of a static archive.
 add_library(simpledigi_modems OBJECT
   modems/base/modem.cxx
+  modems/base/modem_base.cxx
   modems/base/registry.cxx
+  host/txout.cxx
+  host/idfont.cxx
+  compat/bridge.cxx
   modems/contestia/contestia.cxx
   modems/contestia/register.cxx
   modems/cw/cw.cxx
@@ -167,6 +171,7 @@ target_include_directories(simpledigi_modems PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}/generated
   compat
   compat/fldigi
+  host
   modems/base
   modems/contestia
   modems/cw

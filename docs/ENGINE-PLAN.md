@@ -31,10 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4a (modernise PSK) is done (2026-12-02), on the branch
-  `s4a-modernise-psk`, committed and not pushed** (GitHub Actions minutes
-  were nearly used up: build and test on the Mac Studio, push once, when
-  the user says). Section 4 has the detail and `docs/MODERNISING.md` the
+- **S4a (modernise PSK) is done (2026-12-02) and in `main`** (branch
+  `s4a-modernise-psk`, which can be deleted; built and tested on the Mac
+  Studio only). Section 4 has the detail and `docs/MODERNISING.md` the
   steps for the next modem. In short: PSK (53 modes) uses no global; the
   engine runs up to 32 decoders at once (`decoder.create`, PROTOCOL.md
   "Decoders"), decoder 0 of any mode and the others of modernised modes;
@@ -45,27 +44,31 @@ Where things stand:
   audio equal; only the reported frequency differs, by 1 Hz). On the radios (Anan into a dummy
   load, ExpertSDR3 receiving): BPSK31 at 1000 Hz and BPSK63 at 1800 Hz
   sent one after the other, each decoded by its own decoder in one
-  receiving engine. **Not run: GitHub's Linux and Windows jobs** (nothing
-  was pushed). Kimi reviewed the diff (static, read only): two findings,
+  receiving engine. **Not run: GitHub's Linux and Windows jobs** (see
+  below). Kimi reviewed the diff (static, read only): two findings,
   both real and fixed before the commit (a scope frame could follow its
   decoder's `decoder.destroyed`; `reverse` was dropped by a modem whose
   host has no spectrum service).
 - **The repository is public since 2026-12-02** (the user's decision;
   no release has been made). Before that the tree, all history and
   GitHub's side were searched for private information: none found. With
-  it the limit on GitHub Actions minutes is gone, so a push may run CI
-  again; a push still waits for the user's word.
+  it the limit on GitHub Actions minutes is gone. S4a was then pushed
+  and `main` fast-forwarded to it (the user's word).
+- **CI no longer runs on a push** (user, 2026-12-02): `ci.yml` starts by
+  hand (`gh workflow run CI --ref BRANCH`) or on a pull request. The two
+  runs the S4a push started were cancelled, so **S4a has not been built
+  or tested on Linux and Windows**; start CI by hand when that result is
+  wanted.
 - **Next: S4b**, one session per modem, per `docs/MODERNISING.md`; RTTY
-  first. And before it, when the user says: push `s4a-modernise-psk` and
-  merge it into `main`.
+  first.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
   ignores the others; `stream.set` `decoders` is still not built; a
   setting is one value for all decoders.
 
-- `main` holds everything up to and including S3c (S4a is on its own
-  branch, see above): S3b and S3c were
+- Before S4a, `main` held everything up to and including S3c: S3b and
+  S3c were
   merged on 2026-12-02 (fast-forward to `157a822`) and pushed to the
   GitHub repository `kingsqueak/SimpleDigi`. Checked on that
   code before the merge: GitHub's Linux and Windows jobs green; on the

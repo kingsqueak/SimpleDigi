@@ -3,8 +3,10 @@ name: CI
 # Builds the engine and the UI (ui/) and runs the tests on Linux, macOS and
 # Windows. Only the committed corpus subset is available here; the
 # full-corpus test reports itself as skipped.
+#
+# Not on a push (2026-12-02): it is started by hand (Actions, "Run
+# workflow", or `gh workflow run CI --ref BRANCH`) or by a pull request.
 on:
-  push:
   pull_request:
   workflow_dispatch:
 

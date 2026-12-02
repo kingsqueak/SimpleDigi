@@ -99,7 +99,7 @@ struct Host::Impl : simpledigi::HookSink {
 
 	// level meter, on the source's own samples
 	double lv_peak = 0, lv_sumsq = 0;
-	long lv_n = 0, lv_clipped = 0;
+	long lv_n = 0, lv_clipped = 0, lv_over = 0, lv_post_clipped = 0;
 
 	// latest values from the modem, reported a few times a second
 	double cur_metric = 0, freq = 0, bw = 0;
@@ -572,12 +572,17 @@ void Host::service_tasks()
 	push_batch();
 }
 
-void Host::measure(const std::vector<float> &s, int rate)
+// The level meter: the source's own samples, and the same after the gain
+// (what the modem is given). gain is the factor in force for this chunk; the
+// "post" numbers use the latest one, so they settle within a second of a change.
+void Host::measure(const std::vector<float> &s, int rate, double gain)
 {
 	for (float v : s) {
 		double a = fabs(v);
 		if (a > d->lv_peak) d->lv_peak = a;
 		if (a >= 0.999) d->lv_clipped++;
+		if (a > 1.0) d->lv_over++;                    // float audio can run over full scale without being flattened
+		if (a * gain >= 0.999) d->lv_post_clipped++;
 		d->lv_sumsq += (double)v * v;
 	}
 	d->lv_n += (long)s.size();
@@ -588,9 +593,14 @@ void Host::measure(const std::vector<float> &s, int rate)
 	j["rmsDbfs"] = round(dbfs(sqrt(d->lv_sumsq / d->lv_n)) * 10) / 10;
 	j["clippedPct"] = round(pct * 100) / 100;
 	j["clipping"] = pct > 0.1;
+	j["overPct"] = round(100.0 * d->lv_over / d->lv_n * 100) / 100;
+	j["postPeakDbfs"] = round(dbfs(d->lv_peak * gain) * 10) / 10;
+	j["postRmsDbfs"] = round(dbfs(sqrt(d->lv_sumsq / d->lv_n) * gain) * 10) / 10;
+	j["postClipping"] = 100.0 * d->lv_post_clipped / d->lv_n > 0.1;
+	j["gainDb"] = gain_db.load();
 	emit(Event::state("audio.level", j));
 	d->lv_peak = d->lv_sumsq = 0;
-	d->lv_n = d->lv_clipped = 0;
+	d->lv_n = d->lv_clipped = d->lv_over = d->lv_post_clipped = 0;
 }
 
 void Host::process(Chunk &c)
@@ -601,7 +611,7 @@ void Host::process(Chunk &c)
 		d->acc.clear();
 		if (d->in_src) src_reset(d->in_src);
 		d->lv_peak = d->lv_sumsq = 0;
-		d->lv_n = d->lv_clipped = 0;
+		d->lv_n = d->lv_clipped = d->lv_over = d->lv_post_clipped = 0;
 		d->clock_ms = c.t0;
 	} else if (!c.end) {
 		// Where the clock says this chunk should start, against where its
@@ -638,8 +648,8 @@ void Host::process(Chunk &c)
 		return;
 	}
 
-	measure(c.s, c.rate);
 	double g = pow(10.0, gain_db / 20.0);
+	measure(c.s, c.rate, g);
 
 	if (c.rate == BASE_RATE) {
 		for (float v : c.s) d->acc.push_back(v * g);

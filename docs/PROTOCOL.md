@@ -121,7 +121,7 @@ word it does not know as `failed`.
 |---|---|---|
 | `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0); or `"wav"` with `path`, `pace` (`"realtime"` or `"fast"`, default realtime), `loop` (bool) | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered: the engine reconnects to it the next time it starts. A recording is not remembered. |
 | `audio.close` | | Event `audio` with state `closed`. |
-| `audio.set` | `gainDb` (-60 to 60) | Gain applied to receive audio before the modem. Event `audio`. |
+| `audio.set` | `gainDb` (-60 to 60) | Gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). |
 
 ### High-rate streams
 
@@ -265,7 +265,7 @@ Every `rx.*` event also carries:
 | `rx.channelText` | `channel`, `audioHz`, `text` | Text from the multi-signal scanner. |
 | `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text (`rx.channelText`) since it was last cleared. |
 | `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
-| `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping` | Once a second while audio runs, measured on the source's own samples before gain. `clippedPct` is the share of samples at or beyond full scale; `clipping` is true above 0.1 %. |
+| `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting` | Rig state as the radio reports it. |
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `tx`, `tune`), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first) | The lock, the holder or the transmit state changed. Not sent for every change of `queued`. |
 | `settings` | `key`, `value` | A setting changed. |

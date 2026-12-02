@@ -33,6 +33,11 @@ on macOS, `$XDG_CONFIG_HOME/simpledigi/engine.json` (else `~/.config/...`) on
 Linux, `%APPDATA%\SimpleDigi\engine.json` on Windows. It holds the engine's
 own values and only those modem settings that differ from fldigi's defaults.
 
+Receive level: `sdcli.py --gain -12` (command `audio.set`) attenuates the
+audio before the modem, for a TCI server that sends at full scale. With
+`-s` the client prints a line a second with the source's level and the
+level the modem is given.
+
 `clients/sdcli.py --help` lists what the command-line client can do; `-i`
 lets you type `mode RTTY`, `carrier 1500`, `afc off` and so on while it
 prints decodes.

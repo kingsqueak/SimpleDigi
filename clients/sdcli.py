@@ -16,7 +16,7 @@ levels, rig state, replies) goes to stderr. Python standard library only.
     sdcli.py --mode BPSK31 --unlock --tx "CQ CQ de KC2RGW k"
 
 With -i, lines on stdin are commands: mode NAME, carrier HZ, afc on|off,
-sql on|off|LEVEL, rev on|off, modes, state, history, tci HOST:PORT,
+sql on|off|LEVEL, rev on|off, gain DB, modes, state, history, tci HOST:PORT,
 wav PATH, close, json {...}, quit (leave), shutdown (stop the engine);
 for the radio: freq HZ, rigmode NAME; and to transmit: unlock, lock,
 send TEXT (queue text), tx (key and send the queue; "tx hold" stays keyed
@@ -246,6 +246,10 @@ class Client:
         elif self.show_status and ev:
             if ev == "hello":
                 self.note("[hello] engine %s, protocol %s, can: %s" % (j.get("engine"), j.get("version"), " ".join(j.get("capabilities", []))))
+            elif ev == "audio.level" and "postRmsDbfs" in j:
+                self.note("level: source %.1f peak / %.1f rms dBFS%s, to modem %.1f / %.1f%s, gain %g dB" % (
+                    j.get("peakDbfs", 0), j.get("rmsDbfs", 0), " (clipping)" if j.get("clipping") else "",
+                    j.get("postPeakDbfs", 0), j.get("postRmsDbfs", 0), " (CLIPPING)" if j.get("postClipping") else "", j.get("gainDb", 0)))
             elif ev in ("rx.metric", "rx.channelClear"):
                 pass   # too many (rx.status has S/N); a scanner channel going quiet is for a UI
             else:
@@ -373,6 +377,8 @@ def interactive_line(c, line):
             r = c.command("audio.open", source="wav", path=arg)
         elif verb == "close":
             r = c.command("audio.close")
+        elif verb == "gain":
+            r = c.command("audio.set", gainDb=float(arg))
         elif verb == "freq":
             r = c.command("rig.set", frequencyHz=float(arg))
         elif verb == "rigmode":
@@ -398,7 +404,7 @@ def interactive_line(c, line):
             r = c.command(**json.loads(arg))
             c.note(json.dumps(r))
         else:
-            c.note("commands: mode carrier afc sql rev modes state history tci wav close json quit shutdown\n"
+            c.note("commands: mode carrier afc sql rev gain modes state history tci wav close json quit shutdown\n"
                    "radio: freq rigmode   transmit: unlock lock send tx stop abort tune level")
             return True
         if not r.get("ok"):
@@ -416,6 +422,7 @@ def main():
     ap.add_argument("--afc", help="on or off")
     ap.add_argument("--squelch", help="on, off, or a level 0-100")
     ap.add_argument("--reverse", help="on or off")
+    ap.add_argument("--gain", type=float, metavar="DB", help="gain on receive audio before the modem, -60 to 60 (negative attenuates)")
     ap.add_argument("--tci", metavar="HOST:PORT", help="take audio and rig state from this TCI server")
     ap.add_argument("--receiver", type=int, default=0, help="TCI receiver number")
     ap.add_argument("--wav", metavar="PATH", help="play this recording as the audio source (path as the engine sees it)")
@@ -476,6 +483,8 @@ def main():
                 rx["squelch"] = on_off(a.squelch)
         if rx:
             c.must("rx.set", **rx)
+        if a.gain is not None:
+            c.must("audio.set", gainDb=a.gain)
         if a.spectrum:
             c.must("stream.set", spectrum={"enabled": True})
         for raw in a.send:

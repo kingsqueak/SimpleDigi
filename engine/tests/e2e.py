@@ -202,9 +202,11 @@ def test_tci():
               "rig state arrived: connected, 14070000 Hz, DIGU")
         m = re.search(r'\[audio\] \{"source": "tci", "state": "running".*"sampleRate": 48000', err)
         check(m is not None, "audio event: tci running at 48000 Hz")
-        levels = [json.loads(l.split("] ", 1)[1]) for l in err.splitlines() if l.startswith("[audio.level]")]
-        check(len(levels) >= 10 and all(not l["clipping"] for l in levels[:15]) and -20 < levels[3]["rmsDbfs"] < 0,
-              "audio.level once a second, not clipping (%d reports, rms %.1f dBFS)" % (len(levels), levels[3]["rmsDbfs"] if len(levels) > 3 else 0))
+        # sdcli -s prints each audio.level as one line: "level: source P peak / R rms dBFS, to modem ..."
+        levels = [(float(m.group(1)), float(m.group(2)), "lipping" in l) for l in err.splitlines()
+                  for m in [re.match(r"level: source (-?[\d.]+) peak / (-?[\d.]+) rms dBFS", l)] if m]
+        check(len(levels) >= 10 and all(not l[2] for l in levels[:15]) and -20 < levels[3][1] < 0,
+              "audio.level once a second, not clipping (%d reports, rms %.1f dBFS)" % (len(levels), levels[3][1] if len(levels) > 3 else 0))
 
         # the saved source comes back when the engine restarts
         state, _ = cli(eng.url, "--state")
@@ -372,6 +374,37 @@ def test_protocol():
               "rx.text timeMs keeps its milliseconds (whole ones) and is within %.0f ms of a spectrum row" % off)
         hist = c.must("rx.history", maxChars=10)
         check(hist["offset"] + len(hist["text"]) == pos and text.endswith(hist["text"]), "rx.history gives the stream offset of what it returns")
+
+        # the receive level control: levels before and after the gain
+        def play(gain):
+            c.must("audio.set", gainDb=gain)
+            c.must("mode.set", mode=mode)             # a fresh decoder, as modem_decode has
+            c.must("rx.set", carrierHz=carrier)
+            c.must("audio.open", source="wav", path=wav, pace="fast")
+            got, lv, done, t_end = "", [], False, time.time() + rows[mode]["seconds"] + 30
+            while time.time() < t_end and not done:
+                m = c.ws.recv(0.5)
+                if m and m[0] == "text":
+                    j = json.loads(m[1])
+                    if j.get("event") == "rx.text" and j["channel"] == "rx":
+                        got += j["text"]
+                    elif j.get("event") == "audio.level":
+                        lv.append(j)
+                    done = j.get("event") == "audio" and j.get("state") == "ended"
+            return norm(got), lv
+        c.must("stream.set", spectrum={"enabled": False})
+        text0, lv0 = play(0)
+        text12, lv12 = play(-12)
+        check(err_of("audio.set", gainDb=80) == "out_of_range", "audio.set gainDb 80 -> out_of_range")
+        c.must("audio.set", gainDb=0)
+        a0, a12 = lv0[2], lv12[2]
+        check(len(lv0) >= 5 and a0["postRmsDbfs"] == a0["rmsDbfs"] and a0["postPeakDbfs"] == a0["peakDbfs"] and a0["gainDb"] == 0
+              and a0["overPct"] == 0 and a0["postClipping"] is False, "audio.level at 0 dB gain: the level to the modem equals the source's")
+        check(abs(a12["postRmsDbfs"] - (a12["rmsDbfs"] - 12)) <= 0.3 and abs(a12["postPeakDbfs"] - (a12["peakDbfs"] - 12)) <= 0.3
+              and a12["gainDb"] == -12 and abs(a12["peakDbfs"] - a0["peakDbfs"]) <= 0.3 and abs(a12["rmsDbfs"] - a0["rmsDbfs"]) <= 0.5,
+              "at -12 dB the level to the modem is 12 dB lower (%.1f dBFS rms) and the source level is unchanged (%.1f)" % (a12["postRmsDbfs"], a12["rmsDbfs"]))
+        ref = reference(mode, carrier, wav)
+        check(text0 == ref and text12 == ref, "the decode is the same at 0 and at -12 dB, and equals modem_decode's")
 
         # a binary frame from a client is refused
         c.ws._send(2, b"\x00\x01")

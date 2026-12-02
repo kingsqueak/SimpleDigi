@@ -1212,6 +1212,18 @@ def test_decoders():
             log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, nwant1, got2, nwant2))
             fail("the NAVTEX and SITOR-B decoders did not decode as modem_decode does")
         log("ok: NAVTEX and SITOR-B decoders at once (NAVTEX at 1000 Hz, SITOR-B at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        # The NAVTEX transmission ("ZCZC ZI01" ... "NNNN") is one bulletin;
+        # SITOR-B has no header or trailer and sends none. audioHz is where
+        # the decoder is when the bulletin ends: NAVTEX's AFC wanders within
+        # its 170 Hz shift.
+        ms = [j for j in c.events[n:] if j.get("event") == "rx.message"]
+        b = ms[0] if ms else {}
+        check(len(ms) == 1 and b["decoder"] == 0 and b["protocol"] == "navtex" and b["kind"] == "bulletin" and b["mode"] == "NAVTEX"
+              and b["text"] == ntext1 and abs(b["audioHz"] - 1000) < 85
+              and b["fields"] == {"id": "ZI01", "origin": "Z", "subject": "I", "subjectText": "Not used", "number": "01",
+                                  "lostHeader": "0", "lostTrailer": "0", "timedOut": "0"},
+              "NAVTEX: the bulletin is one rx.message (navtex bulletin) with the header's fields; SITOR-B sends none")
+        check(c.must("rx.history", kind="messages")["messages"] == ms, "NAVTEX: the bulletin is in rx.history")
         c.ws.close()
     finally:
         eng.stop()

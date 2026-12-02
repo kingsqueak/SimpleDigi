@@ -38,7 +38,7 @@ public sealed record SignalTag(string Source, string Mode, string Label, double 
     public string TimeText => Heard.ToString("HH:mm:ss");
 }
 
-/// <summary>An <c>rx.message</c>: FSQ, IFKP, WEFAX today; slot protocols later.</summary>
+/// <summary>An <c>rx.message</c>: FSQ, IFKP, WEFAX, NAVTEX bulletins today; slot protocols later.</summary>
 public sealed record MessageRow(long Id, string Time, string Protocol, string Kind, string Text, double AudioHz, string Fields)
 {
     public string HzText => $"{AudioHz:0}";

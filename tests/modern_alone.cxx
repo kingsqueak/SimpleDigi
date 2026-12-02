@@ -15,13 +15,15 @@
 // signal with secondary text and a DOMEX8 signal sent with FEC. Then an
 // MT63-500S and an MT63-1KL signal, one decoder with long integration.
 // Then a NAVTEX and a SITOR-B signal, the SITOR-B pair with ITA2 figures, and
-// a NAVTEX transmission aborted part way.
+// a NAVTEX transmission aborted part way; each NAVTEX decoder sends the
+// transmission as one bulletin (navtex.bulletin) with the header's fields.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
 #include <string>
 #include <vector>
 #include <cstring>
+#include <map>
 #include "psk.h"
 #include "rtty.h"
 #include "scamp.h"
@@ -34,13 +36,26 @@ namespace {
 
 struct Sink : simpledigi::EventSink {
 	std::string rx, sec, echo;
+	// The protocol messages (message()): kind, text, and the fields.
+	struct Message {
+		std::string kind, text;
+		std::map<std::string, std::string> fields;
+	};
+	std::vector<Message> messages;
 	void text(int channel, unsigned int c, int) override
 	{
 		if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.';
 		if (channel == TEXT_SECONDARY && c) sec += (c >= 32 && c < 127) ? (char)c : '.';
 		if (channel == TEXT_ECHO) echo += c < 256 ? (char)c : '?';
 	}
-
+	void message(const char *kind, const char *text, const char *const *fields, int nfields) override
+	{
+		Message m;
+		m.kind = kind;
+		m.text = text;
+		for (int i = 0; i < nfields; i++) m.fields[fields[2 * i]] = fields[2 * i + 1];
+		messages.push_back(m);
+	}
 };
 // A host with no spectrum to offer: every band is empty.
 struct NoSpectrum : simpledigi::Spectrum {
@@ -413,6 +428,26 @@ bool two_navtex()
 		&& sink3.rx.find(text1) != std::string::npos
 		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("ALPHA") == std::string::npos)) {
 		fprintf(stderr, "the NAVTEX decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	// The NAVTEX transmission is one bulletin, "ZCZC ZI01" ... "NNNN": the
+	// first modem's first message (origin Z, subject I, number 01), whole.
+	// SITOR-B has no header and no trailer, so no bulletin.
+	const std::map<std::string, std::string> want = {
+		{ "id", "ZI01" }, { "origin", "Z" }, { "subject", "I" }, { "subjectText", "Not used" },
+		{ "number", "01" }, { "lostHeader", "0" }, { "lostTrailer", "0" }, { "timedOut", "0" } };
+	for (Sink *s : { &sink1, &sink3 }) {
+		const Sink::Message *m = s->messages.size() == 1 ? &s->messages[0] : 0;
+		if (m) printf("NAVTEX bulletin: %s [%s] id=%s subjectText=%s\n", m->kind.c_str(), m->text.c_str(),
+			m->fields.count("id") ? m->fields.at("id").c_str() : "-",
+			m->fields.count("subjectText") ? m->fields.at("subjectText").c_str() : "-");
+		if (!m || m->kind != "navtex.bulletin" || m->text != text1 || m->fields != want) {
+			fprintf(stderr, "a NAVTEX decoder sent %zu messages, not the one bulletin with its fields\n", s->messages.size());
+			ok = false;
+		}
+	}
+	if (!sink2.messages.empty()) {
+		fprintf(stderr, "the SITOR-B decoder sent %zu messages, not none\n", sink2.messages.size());
 		ok = false;
 	}
 	return ok;

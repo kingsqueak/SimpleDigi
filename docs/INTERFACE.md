@@ -155,7 +155,7 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |
 | `put_MODEstatus("text", ...)` (Olivia, Contestia) | `status`, slot `mode` |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
-| `QsoHelper` (NAVTEX log records), KML output | dropped for now; later a `message` event with fields |
+| `QsoHelper` (NAVTEX log records), KML output | `message` (`navtex.bulletin`: the bulletin's text, with its header's parts as fields; docs/PROTOCOL.md, "NAVTEX bulletins"). No log file or KML file: a client that wants one writes it. |
 | `start_deadman`, `stop_deadman` | dropped: fldigi's own transmit time-out. The host has its own (section 4), which a modem cannot switch off. |
 | `MilliSleep` | no-op: modems use it to wait for hardware; the audio sink does the pacing |
 | `pskmail_notify_s2n`, FSK and CW keying outputs, `Cserial` | no-ops: the engine keys nothing but TCI |
@@ -215,7 +215,8 @@ nothing or only count):
   S4b, and with it fldigi's SYNOP weather decoder, whose only outputs
   were a log and a KML file.)
 - Records for a log: `QsoHelper` (NAVTEX bulletins; gone with S4b, and
-  with them the NAVTEX settings `NVTX_AdifLog`, `NVTX_KmlLog`, `myLocator`),
+  with them the NAVTEX settings `NVTX_AdifLog`, `NVTX_KmlLog`, `myLocator`;
+  each bulletin is now a `navtex.bulletin` message instead),
   `note_qrg` (the frequency before an RSID switch).
 - PSKmail and KISS: `pskmail_notify_s2n`, `pskmail_notify_rsid`,
   `bcast_rsid_kiss_frame`.

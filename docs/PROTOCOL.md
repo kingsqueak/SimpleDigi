@@ -861,8 +861,8 @@ Three kinds, and a field's name says which:
 ### Messages
 
 Some protocols deliver whole messages rather than a stream of characters:
-FSQ's directed messages and heard list, a fax that was saved, and, when
-they are added, the slot protocols (FT8, JS8). Each is one `rx.message`:
+FSQ's directed messages and heard list, a fax that was saved, a NAVTEX
+bulletin, and, when they are added, the slot protocols (FT8, JS8). Each is one `rx.message`:
 
 ```json
 {"event":"rx.message","seq":812,"decoder":0,"timeMs":1764547215000,"messageId":57,
@@ -875,8 +875,8 @@ they are added, the slot protocols (FT8, JS8). Each is one `rx.message`:
 | Field | Type | Always there | Meaning |
 |---|---|---|---|
 | `messageId` | whole number | yes | Counts the messages of this decoder from 1 in this session. Never used twice. The stable name of the message. |
-| `protocol` | string | yes | Lower case name of the message protocol: `fsq`, `ifkp`, `wefax`, `ft8`, ... Not always the mode's name. |
-| `kind` | string | yes | What sort of message, within the protocol: `text` for a decoded message; FSQ also has `rx`, `reply`, `alert`, `file`, `fileRequest`, `imageSend`, `heard`, `heardClear`, `heardAged`; WEFAX `image` and `log`. A client ignores a `kind` it does not know. |
+| `protocol` | string | yes | Lower case name of the message protocol: `fsq`, `ifkp`, `wefax`, `navtex`, `ft8`, ... Not always the mode's name. |
+| `kind` | string | yes | What sort of message, within the protocol: `text` for a decoded message; FSQ also has `rx`, `reply`, `alert`, `file`, `fileRequest`, `imageSend`, `heard`, `heardClear`, `heardAged`; WEFAX `image` and `log`; NAVTEX `bulletin`. A client ignores a `kind` it does not know. |
 | `mode` | string | yes | The decoder's mode, as in `mode.list`. |
 | `text` | string | yes | The message as text; may be empty. |
 | `fields` | object | yes | What the protocol took the message apart into. Keys are camelCase names; values are strings, numbers or booleans, never objects or lists. Today's producers give strings only. Names in use: `from`, `to`, `call`, `grid`, `report`, `time`, `snr`, `name`. May be empty. |
@@ -904,8 +904,49 @@ they are added, the slot protocols (FT8, JS8). Each is one `rx.message`:
   holds transmit; if it agrees it sends the text with `tx.send` and
   `tx.start` like any other, under the same lock and the same limits.
 
-No slot protocol is built yet; FSQ, IFKP and WEFAX messages are sent
-today.
+No slot protocol is built yet; FSQ, IFKP, WEFAX and NAVTEX messages are
+sent today.
+
+**NAVTEX bulletins** (`protocol` `navtex`, `kind` `bulletin`, mode
+`NAVTEX`). A NAVTEX bulletin runs from its header `ZCZC B1B2B3B4` to its
+trailer `NNNN`. The characters also arrive as `rx.text` as they are
+decoded, header and trailer included. When a bulletin ends, the decoder
+sends it once more as one `rx.message`:
+
+```json
+{"event":"rx.message","decoder":0,"messageId":3,"protocol":"navtex","kind":"bulletin","mode":"NAVTEX",
+ "audioHz":1004,"text":"BOSTON RADIO\nNAVAREA IV 123/26 ...",
+ "fields":{"id":"FA07","origin":"F","subject":"A","subjectText":"Navigational warning","number":"07",
+           "lostHeader":"0","lostTrailer":"0","timedOut":"0"}, ...}
+```
+
+- `text` is the bulletin between header and trailer, tidied up: no
+  leading or trailing blanks, a run of spaces is one space, and every line
+  break, however many, is one `\n`. Neither the header nor the trailer
+  is part of it.
+- `lostHeader`, `lostTrailer`, `timedOut` (`"1"` or `"0"`, always there)
+  say how the bulletin ended. Normally the trailer was read. With
+  `lostTrailer` a new header came before the trailer, so the text may
+  stop part way. With `timedOut`, 600 seconds passed with no trailer and
+  no new header. With `lostHeader` the decoder came in after the header,
+  so it holds only what was received since.
+- `id`, `origin` (B1, the station), `subject` (B2, the kind of message),
+  `subjectText` (B2 in words, as fldigi words it: "Navigational warning",
+  "Meteorological forecast", ...; "Invalid navtex subject" for a letter
+  NAVTEX does not use) and `number` (B3B4, two digits) are there only
+  when the header was read. A receiver keeps a list of the `id`s it has
+  and skips a bulletin it already has: a station repeats a bulletin at
+  later broadcasts.
+- `audioHz` is where the decoder is when the bulletin ends. NAVTEX's AFC
+  moves within the 170 Hz shift, so this can be some tens of Hz off the
+  carrier.
+- A bulletin shorter than the setting `NVTX_MinSizLoggedMsg` (characters;
+  default 0) is not sent, and neither is one with
+  no text left after tidying, such as the time-out of a decoder that has
+  received nothing.
+- **SITOR-B sends no bulletins.** SITOR-B (mode `SITORB`) is the same
+  signal with no header and no trailer, so nothing marks where a message
+  starts or ends: its text arrives only as `rx.text`.
 
 ### Pictures
 

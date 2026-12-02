@@ -387,7 +387,13 @@ class ccir_message : public std::string {
 	char m_subject ;
 	int  m_number ;
 public:
-	// SimpleDigi: fldigi put this in the logbook record; nothing reads it now.
+	// SimpleDigi: the header's parts, for the navtex.bulletin event ('?' and
+	// 0 when no header was read).
+	char origin() const { return m_origin; }
+	char subject() const { return m_subject; }
+	int number() const { return m_number; }
+	// fldigi put this in the logbook record; SimpleDigi sends it in the
+	// navtex.bulletin event.
 	const char * msg_type(void) const
 	{
 		switch(m_subject) {
@@ -722,16 +728,16 @@ private:
 	}
 
 	/// The parameter is appended at the message end.
-	void flush_message(const std::string & extra_info)
+	void flush_message(const std::string & extra_info, int flags = 0)
 	{
 		if( m_header_found )
 		{
 			m_header_found = false;
-			display_message( m_curr_msg, m_curr_msg + extra_info );
+			display_message( m_curr_msg, m_curr_msg + extra_info, flags );
 		}
 		else
 		{
-			display_message( m_curr_msg, "[Lost header]:" + m_curr_msg + extra_info );
+			display_message( m_curr_msg, "[Lost header]:" + m_curr_msg + extra_info, flags | LOST_HEADER );
 		}
 		m_curr_msg.reset_msg();
 		m_message_time = m_time_sec;
@@ -748,7 +754,7 @@ private:
 		logf(simpledigi::EventSink::LOG_INFO, __func__, "Timeout: time_sec=%lf, message_time=%lf", m_time_sec, m_message_time );
 
 		// TODO: Headerless messages could be dropped if shorter than X chars.
-		flush_message(":<TIMEOUT>");
+		flush_message(":<TIMEOUT>", TIMED_OUT);
 	}
 
 	void process_messages(int c) {
@@ -766,14 +772,14 @@ private:
 			/// Maybe the message was already valid.
 			if( m_header_found )
 			{
-				display_message( msg_cut.second, msg_cut.second + ":[Lost trailer]" );
+				display_message( msg_cut.second, msg_cut.second + ":[Lost trailer]", LOST_TRAILER );
 			}
 			else
 			{
 				/// Maybe only non-significant chars.
 				if( ! msg_cut.second.empty() )
 				{
-					display_message( msg_cut.second, "[Lost header]:" + msg_cut.second + ":[Lost trailer]" );
+					display_message( msg_cut.second, "[Lost header]:" + msg_cut.second + ":[Lost trailer]", LOST_HEADER | LOST_TRAILER );
 				}
 			}
 			m_header_found = true;
@@ -1395,13 +1401,20 @@ private:
 	}
 
 private:
-	void display_message( ccir_message & ccir_msg, const std::string & alt_string ) {
+	// What went wrong with a message, for the navtex.bulletin event.
+	enum { LOST_HEADER = 1, LOST_TRAILER = 2, TIMED_OUT = 4 };
+
+	void display_message( ccir_message & ccir_msg, const std::string & alt_string, int flags ) {
 		if( ccir_msg.size() >= (size_t)m_ptr_navtex->cfg.NVTX_MinSizLoggedMsg )
 		{
 			try
 			{
+				// The text without the markers, cleaned as display() cleans it
+				// (which then puts the markers into ccir_msg).
+				const ccir_message body( ccir_msg, ccir_msg.origin(), ccir_msg.subject(), ccir_msg.number() );
 				ccir_msg.display(alt_string);
 				put_received_message( alt_string );
+				send_bulletin( body, flags );
 			} catch( const std::exception & exc ) {
 				logf(simpledigi::EventSink::LOG_WARN, __func__, "Caught %s", exc.what() );
 			}
@@ -1418,6 +1431,31 @@ private:
 	void put_received_message( const std::string &message )
 	{
 		logf(simpledigi::EventSink::LOG_INFO, __func__, "%s", message.c_str() );
+	}
+
+	/// SimpleDigi: the message as a navtex.bulletin event (docs/PROTOCOL.md,
+	/// "NAVTEX bulletins"), in place of fldigi's logbook record and KML file.
+	/// The header's fields only when it was read; a message with no text
+	/// left (the timeout with nothing received) is not sent.
+	void send_bulletin( const ccir_message & body, int flags ) const
+	{
+		simpledigi::EventSink * events = m_ptr_navtex->ctx.events;
+		if( ! events || body.empty() ) return;
+		const bool header = ! ( flags & LOST_HEADER );
+		char id[8], number[4], origin[2] = { body.origin(), 0 }, subject[2] = { body.subject(), 0 };
+		snprintf( number, sizeof number, "%02d", body.number() % 100 );
+		snprintf( id, sizeof id, "%c%c%s", body.origin(), body.subject(), number );
+		const char * fields[] = {
+			"lostHeader", header ? "0" : "1",
+			"lostTrailer", flags & LOST_TRAILER ? "1" : "0",
+			"timedOut", flags & TIMED_OUT ? "1" : "0",
+			"id", id,
+			"origin", origin,
+			"subject", subject,
+			"subjectText", body.msg_type(),
+			"number", number,
+		};
+		events->message( "navtex.bulletin", body.c_str(), fields, header ? 8 : 3 );
 	}
 
 public:

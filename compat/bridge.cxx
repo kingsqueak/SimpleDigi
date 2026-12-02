@@ -98,7 +98,7 @@ struct GlobalSpectrum : Spectrum {
 
 // ---- events: the shim's hooks ------------------------------------------------
 // Only the kinds of event a modernised modem emits so far are handed on.
-// Moving a modem that emits another kind (pictures, messages) adds it here.
+// Moving a modem that emits another kind (pictures) adds it here.
 struct ShimEvents : EventSink {
 	void text(int channel, unsigned int c, int style) override
 	{
@@ -129,6 +129,13 @@ struct ShimEvents : EventSink {
 	void log(int level, const char *func, const char *msg) override
 	{
 		debug::log((debug::level_e)level, func, "", 0, "%s", msg);
+	}
+	// NAVTEX's bulletins: the way FSQ's messages go (fl_digi.h).
+	void message(const char *kind, const char *text, const char *const *fields, int nfields) override
+	{
+		std::vector<std::string> f;
+		for (int i = 0; i < 2 * nfields; i++) f.push_back(fields[i] ? fields[i] : "");
+		proto_message(kind, text ? text : "", f);
 	}
 };
 

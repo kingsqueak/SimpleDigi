@@ -25,10 +25,12 @@ public partial class MainWindow : Window
         vm.TextArrived += RxLog.Append;
         vm.TextCleared += RxLog.Clear;
         vm.SpectrumArrived += Waterfall.PushRow;
+        vm.SpectrumCleared += Waterfall.Clear;
         vm.ImageStarted += Picture.Start;
         vm.ImageRowArrived += Picture.Row;
         vm.ImageEnded += Picture.End;
-        Waterfall.TuneRequested += vm.TuneTo;
+        Waterfall.TuneRequested += vm.TuneView;
+        Waterfall.CenterRequested += vm.SetCenter;
         Waterfall.TagClicked += vm.GoToTag;
     }
 
@@ -96,10 +98,7 @@ public partial class MainWindow : Window
 
     private void OnZoom(object? sender, RoutedEventArgs e)
     {
-        if (Vm is not { } vm) return;
-        double lo = Math.Clamp(vm.CarrierHz - 250, 0, 3500);
-        vm.ViewLoHz = lo;
-        vm.ViewHiHz = lo + 500;
+        Vm?.ZoomAroundCarrier();
     }
 
     private void OnTagSelected(object? sender, SelectionChangedEventArgs e)
@@ -115,7 +114,7 @@ public partial class MainWindow : Window
     {
         if (sender is ListBox lb && lb.SelectedItem is ChannelRow r)
         {
-            Vm?.TuneTo(r.AudioHz);
+            Vm?.TuneAudio(r.AudioHz);
             lb.SelectedItem = null;
         }
     }

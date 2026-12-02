@@ -43,6 +43,9 @@
                       <Button Content="Connect" Command="{Binding ConnectTciCommand}" />
                     </StackPanel>
                   </Grid>
+                  <CheckBox IsChecked="{Binding TciIq}">
+                    <TextBlock TextWrapping="Wrap" Text="Wideband IQ: a 9 kHz window around the radio's centre, tuned by frequency. A transmission moves the radio's dial to the decoder's frequency." />
+                  </CheckBox>
                   <Separator />
                   <TextBlock Text="A recording (WAV)" FontWeight="SemiBold" />
                   <StackPanel Orientation="Horizontal" Spacing="12">
@@ -56,6 +59,8 @@
               </Flyout>
             </Button.Flyout>
           </Button>
+          <ToggleButton Classes="seg" Content="I/Q swap" IsChecked="{Binding IqSwap}" IsVisible="{Binding IsIq}" VerticalAlignment="Center"
+                        ToolTip.Tip="Swaps I and Q, for a radio whose IQ stream is mirrored. Check it with a station you know: tune the radio's dial below it and the station must show above the dial on the waterfall, at its own frequency. If it shows below, turn this on. Remembered for this TCI server." />
           <StackPanel VerticalAlignment="Center" Width="130" Spacing="2" ToolTip.Tip="The level the modem gets (after the gain)">
             <ProgressBar Classes="meter" Classes.clip="{Binding Clipping}" Minimum="-80" Maximum="0" Value="{Binding LevelDb}" />
             <TextBlock Text="{Binding LevelText}" Classes="muted" FontSize="10" />
@@ -69,11 +74,29 @@
       <Border Grid.Column="2" Classes="panel" Margin="0,0,6,0">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <TextBox Classes="freq" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
+                   IsVisible="{Binding IsAudioView}"
                    ToolTip.Tip="The radio's dial in MHz. Type and press Enter to tune the radio.">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitRigFrequencyCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
+          <!-- Wideband IQ: the dial (VFO) and the window's centre (DDC) are two frequencies. -->
+          <Grid IsVisible="{Binding IsIq}" ColumnDefinitions="Auto,6,Auto" RowDefinitions="Auto,2,Auto" VerticalAlignment="Center">
+            <TextBlock Text="Dial" Classes="label" VerticalAlignment="Center" />
+            <TextBox Grid.Column="2" Classes="freqsm" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
+                     ToolTip.Tip="The radio's dial (VFO) in MHz. Type and press Enter to tune the radio. A transmission moves it so that the signal goes out on the decoder's frequency.">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Enter" Command="{Binding CommitRigFrequencyCommand}" />
+              </TextBox.KeyBindings>
+            </TextBox>
+            <TextBlock Grid.Row="2" Text="Centre" Classes="label" VerticalAlignment="Center" />
+            <TextBox Grid.Row="2" Grid.Column="2" Classes="freqsm" Text="{Binding CenterText}" PlaceholderText="not known"
+                     ToolTip.Tip="The middle of the 9 kHz window (the radio's DDC centre) in MHz. Type and press Enter, or drag the waterfall's scale. Not while transmitting.">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Enter" Command="{Binding CommitCenterCommand}" />
+              </TextBox.KeyBindings>
+            </TextBox>
+          </Grid>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="{Binding RigModulation}" FontWeight="SemiBold" IsVisible="{Binding RigConnected}" />
             <TextBlock Text="{Binding RigText}" Classes="muted" FontSize="10" />
@@ -142,8 +165,9 @@
     <!-- ===== Waterfall ===== -->
     <Border Grid.Row="2" CornerRadius="6" ClipToBounds="True">
       <c:WaterfallView Name="Waterfall"
-                       CarrierHz="{Binding CarrierHz}" BandwidthHz="{Binding BandwidthHz}" TrackedHz="{Binding TrackedHz}"
-                       LoHz="{Binding ViewLoHz}" HiHz="{Binding ViewHiHz}" RangeDb="{Binding WaterfallRangeDb}"
+                       CarrierHz="{Binding WfCarrierHz}" BandwidthHz="{Binding BandwidthHz}" TrackedHz="{Binding WfTrackedHz}"
+                       LoHz="{Binding WfLoHz}" HiHz="{Binding WfHiHz}" RangeDb="{Binding WaterfallRangeDb}"
+                       WindowCenterRfHz="{Binding WfCenterRfHz}" DialHz="{Binding WfDialHz}"
                        Tags="{Binding Tags}" Cursor="Cross" />
     </Border>
     <GridSplitter Grid.Row="3" ResizeDirection="Rows" Background="Transparent" />
@@ -152,14 +176,22 @@
     <Border Grid.Row="4" Classes="panel" Margin="0,0,0,6">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBlock Text="Carrier" Classes="label" />
-          <TextBox Text="{Binding CarrierText}" Width="70" HorizontalContentAlignment="Right"
+          <TextBlock Text="Carrier" Classes="label" IsVisible="{Binding IsAudioView}" />
+          <TextBox Text="{Binding CarrierText}" Width="70" HorizontalContentAlignment="Right" IsVisible="{Binding IsAudioView}"
                    ToolTip.Tip="Audio frequency of the decoder. Or click the waterfall; the wheel moves it 10 Hz (Shift: 1 Hz).">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitCarrierCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
-          <TextBlock Text="Hz" Classes="label" />
+          <TextBlock Text="Hz" Classes="label" IsVisible="{Binding IsAudioView}" />
+          <TextBlock Text="Frequency" Classes="label" IsVisible="{Binding IsIq}" />
+          <TextBox Text="{Binding RxRfText}" Width="110" HorizontalContentAlignment="Right" IsVisible="{Binding IsIq}"
+                   ToolTip.Tip="The decoder's frequency on the air, MHz: it receives and transmits there. Or click the waterfall; the wheel moves it 10 Hz (Shift: 1 Hz).">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding CommitRxRfCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <TextBlock Text="MHz" Classes="label" IsVisible="{Binding IsIq}" />
           <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="Follow the signal's drift" />
           <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="Reverse sideband (mark and space swapped)" />
           <ToggleButton Classes="seg" Content="SQL" IsChecked="{Binding Squelch}" ToolTip.Tip="Squelch: print only while a signal is there" />
@@ -178,9 +210,13 @@
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
           <TextBlock Text="View" Classes="label" />
-          <Button Classes="chip" Content="0–4000" Command="{Binding SetSpanCommand}" CommandParameter="0-4000" />
-          <Button Classes="chip" Content="0–3000" Command="{Binding SetSpanCommand}" CommandParameter="0-3000" />
-          <Button Classes="chip" Content="300–2700" Command="{Binding SetSpanCommand}" CommandParameter="300-2700" />
+          <Button Classes="chip" Content="0–4000" Command="{Binding SetSpanCommand}" CommandParameter="0-4000" IsVisible="{Binding IsAudioView}" />
+          <Button Classes="chip" Content="0–3000" Command="{Binding SetSpanCommand}" CommandParameter="0-3000" IsVisible="{Binding IsAudioView}" />
+          <Button Classes="chip" Content="300–2700" Command="{Binding SetSpanCommand}" CommandParameter="300-2700" IsVisible="{Binding IsAudioView}" />
+          <Button Classes="chip" Content="9 kHz" Command="{Binding SetIqSpanCommand}" CommandParameter="window" IsVisible="{Binding IsIq}"
+                  ToolTip.Tip="The whole IQ window" />
+          <Button Classes="chip" Content="4 kHz" Command="{Binding SetIqSpanCommand}" CommandParameter="around" IsVisible="{Binding IsIq}"
+                  ToolTip.Tip="4 kHz around the decoder" />
           <Button Classes="chip" Content="Zoom" Click="OnZoom" ToolTip.Tip="500 Hz around the carrier" />
           <TextBlock Text="Contrast" Classes="label" Margin="8,0,4,0" />
           <Slider Minimum="20" Maximum="90" Value="{Binding WaterfallRangeDb}" Width="80" IsDirectionReversed="True"

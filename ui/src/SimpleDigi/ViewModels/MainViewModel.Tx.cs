@@ -22,6 +22,9 @@ public sealed partial class MainViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private long _txQueued;
     [ObservableProperty] private double _txLevelDb = -6;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private string _txReason = "";
+    /// <summary>The RF frequency the transmission goes out on, and the dial it moves the radio to (IQ sources).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private double? _txRfHz;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private double? _txVfoHz;
     [ObservableProperty] private string _txInput = "";
     /// <summary>Set while this window has asked for a transmission that has not ended.</summary>
     [ObservableProperty] private bool _txIsSending;
@@ -56,7 +59,14 @@ public sealed partial class MainViewModel
                 _ => TxState,
             };
             var q = TxQueued > 0 ? $" · {TxQueued} bytes queued" : "";
-            return $"{state}{q} · {who}";
+            var on = TxState != "rx" && TxRfHz is { } rf ? $" on {SimpleDigi.Protocol.Rf.Mhz(rf)} MHz" : "";
+            if (TxState == "starting" && TxVfoHz is { } vfo) on += $", dial to {SimpleDigi.Protocol.Rf.Mhz(vfo)}";
+            var why = TxState == "rx" && TxReason is "vfo" or "tx_filter" ? $" · last start refused: {TxReason switch
+            {
+                "vfo" => "the radio did not take the dial it needed",
+                _ => "the signal would fall outside the radio's filter",
+            }}" : "";
+            return $"{state}{on}{q} · {who}{why}";
         }
     }
 
@@ -79,6 +89,8 @@ public sealed partial class MainViewModel
         if (e["queued"] is { } q) TxQueued = q.GetValue<long>();
         if (e["levelDb"] is { } lv) TxLevelDb = lv.GetValue<double>();
         TxReason = e["reason"]?.GetValue<string>() ?? "";
+        TxRfHz = e["rfHz"]?.GetValue<double>();
+        TxVfoHz = e["vfoHz"]?.GetValue<double>();
         if (TxState == "rx" && Ptt == "off") TxIsSending = false;
         OnPropertyChanged(nameof(CanTune));
     }

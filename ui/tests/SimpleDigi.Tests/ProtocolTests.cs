@@ -39,6 +39,53 @@ public class FrameTests
         Assert.Equal(7_074_000 - 1500, r.RfHz(1500));
     }
 
+    /// <summary>Stream 1, the IQ window: signed bins from the centre, refRfHz the centre.</summary>
+    [Fact]
+    public void WidebandRow()
+    {
+        var b = Header(1, 52, 3);
+        b[18] = 1;
+        b[24] = 1; b[25] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(26), 3);
+        BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(28), -4500f);
+        BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(32), 1f);
+        BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(40), 0.5f);
+        BinaryPrimitives.WriteDoubleLittleEndian(b.AsSpan(44), 14_071_000);
+        var r = Assert.IsType<SpectrumRow>(Frames.Parse(b));
+        Assert.True(r.IsWideband);
+        Assert.Equal(-4498, r.BinHz(2));
+        Assert.Equal(14_071_000 - 4498, r.RfHz(r.BinHz(2)));
+    }
+
+    [Theory]
+    [InlineData("14.074", 14_074_000)]
+    [InlineData("14,0715", 14_071_500)]
+    [InlineData(" 14074000 ", 14_074_000)]
+    [InlineData("7.0385 MHz", 7_038_500)]
+    [InlineData("14074123.5", 14_074_123.5)]
+    public void FrequenciesAsTyped(string text, double hz)
+    {
+        Assert.True(Rf.TryParse(text, out var got));
+        Assert.Equal(hz, got, 3);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("abc")]
+    [InlineData("0.005")]      // 5 kHz: below the engine's range
+    [InlineData("NaN")]
+    public void FrequenciesRefused(string text) => Assert.False(Rf.TryParse(text, out _));
+
+    [Fact]
+    public void DraggingTheScaleMovesTheCentreTheOtherWay()
+    {
+        Assert.Equal("14.071000", Rf.Mhz(14_071_000));
+        // The picture pulled 1234 Hz up: the centre goes 1234 Hz down, to 10 Hz steps.
+        Assert.Equal(14_069_770, Rf.DragCenter(14_071_000, 1234));
+        Assert.Equal(14_072_000, Rf.DragCenter(14_071_000, -1000));
+        Assert.Equal(Rf.MinHz, Rf.DragCenter(12_000, 5000));
+    }
+
     [Fact]
     public void LongerHeaderIsSkipped()
     {
@@ -59,8 +106,10 @@ public class FrameTests
     public void UnknownTypesStreamsAndShortFramesAreIgnored()
     {
         Assert.Null(Frames.Parse(Header(9, 24, 0)));
-        var s = Header(1, 52, 0); s[18] = 1;
+        var s = Header(1, 52, 0); s[24] = 1; s[18] = 2;   // stream 2: reserved
         Assert.Null(Frames.Parse(s));
+        var scope = Header(2, 32, 0); scope[18] = 1;      // stream 1 carries spectrum rows only
+        Assert.Null(Frames.Parse(scope));
         Assert.Null(Frames.Parse(new byte[10]));
         var img = Header(3, 36, 1); img[32] = 7; // unknown format
         Assert.Null(Frames.Parse(img));

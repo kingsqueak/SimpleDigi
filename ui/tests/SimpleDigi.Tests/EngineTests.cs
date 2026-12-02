@@ -181,6 +181,92 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         Assert.EndsWith(text.ToString()[^20..], got.Text);
     }
 
+    /// <summary>What the UI does with a wideband IQ source, against the fake
+    /// TCI server (engine/tests/tci_fake.py, which needs python3): the window's
+    /// centre and its rows, a carrier where the fake put it, tuning by RF
+    /// frequency, moving the centre and iq.swap. Receive only.</summary>
+    [Fact]
+    public async Task WidebandIqWindow()
+    {
+        if (_engine == null) return;
+        var root = RepoRoot();
+        Assert.NotNull(root);
+        int port = FreePort();
+        const double centre = 14_071_000, tone = 14_072_500;
+        var psi = new System.Diagnostics.ProcessStartInfo("python3")
+        {
+            ArgumentList = { Path.Combine(root!, "engine", "tests", "tci_fake.py"), "--port", port.ToString(), "--tone", tone.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        System.Diagnostics.Process? fake;
+        try { fake = System.Diagnostics.Process.Start(psi); }
+        catch (System.ComponentModel.Win32Exception) { log.WriteLine("python3 not found: skipped"); return; }
+        Assert.NotNull(fake);
+        try
+        {
+            Assert.Contains("listening", await fake!.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+            var events = new BlockingCollection<JsonObject>();
+            var rows = new BlockingCollection<SpectrumRow>();
+            await using var c = new EngineConnection();
+            c.EventReceived += events.Add;
+            c.FrameReceived += f => { if (f is SpectrumRow { IsWideband: true } r) rows.Add(r); };
+            await c.ConnectAsync(_uri!, _token, CancellationToken.None);
+            var hello = Next(events, "hello");
+            Assert.Contains(hello["capabilities"]!.AsArray(), x => x!.GetValue<string>() == "audio.iq");
+            Assert.True((await c.SendAsync("stream.set", new JsonObject
+            {
+                ["wideband"] = new JsonObject { ["enabled"] = true, ["loHz"] = -4500, ["hiHz"] = 4500, ["every"] = 1 },
+            })).Ok);
+            Assert.True((await c.SendAsync("mode.set", new JsonObject { ["mode"] = "BPSK31" })).Ok);
+            Assert.True((await c.SendAsync("audio.open", new JsonObject
+            {
+                ["source"] = "tci", ["kind"] = "iq", ["host"] = "127.0.0.1", ["port"] = port,
+            })).Ok);
+            var audio = Until(events, e => e["event"]?.GetValue<string>() == "audio" && e["state"]?.GetValue<string>() == "running"
+                && e["centerRfHz"]?.GetValue<double>() == centre, 15, "the IQ source running with its centre");
+            Assert.Equal("iq", audio["kind"]!.GetValue<string>());
+            Assert.Equal(9000, audio["spanHz"]!.GetValue<int>());
+            Assert.False(audio["iqSwap"]!.GetValue<bool>());
+
+            // A settled row: the fake's carrier is the peak, at its frequency.
+            SpectrumRow? row = null;
+            for (int i = 0; i < 30 && rows.TryTake(out var r, 2000); i++) row = r;
+            Assert.NotNull(row);
+            Assert.Equal(-4500, row!.StartHz);
+            Assert.Equal(9000, row.Bins.Length);
+            int peak = Array.IndexOf(row.Bins, row.Bins.Max());
+            Assert.InRange(row.RfHz(row.BinHz(peak))!.Value, tone - 2, tone + 2);
+
+            // Tuning by RF frequency: the rx event says it back.
+            Assert.True((await c.SendAsync("rx.set", new JsonObject { ["rfHz"] = 14_072_400, ["afc"] = false })).Ok);
+            Until(events, e => e["event"]?.GetValue<string>() == "rx" && e["rfHz"]?.GetValue<double>() == 14_072_400, 5, "rx at 14072400");
+            var outside = await c.SendAsync("rx.set", new JsonObject { ["rfHz"] = centre + 6000 });
+            Assert.Equal("out_of_range", outside.Error);
+
+            // The centre moves; the decoder keeps its frequency.
+            Assert.True((await c.SendAsync("rig.set", new JsonObject { ["centerRfHz"] = centre + 1000 })).Ok);
+            Until(events, e => e["event"]?.GetValue<string>() == "audio" && e["centerRfHz"]?.GetValue<double>() == centre + 1000, 5, "the new centre");
+            Assert.True((await c.SendAsync("audio.set", new JsonObject { ["iqSwap"] = true })).Ok);
+            Until(events, e => e["event"]?.GetValue<string>() == "audio" && e["iqSwap"]?.GetValue<bool>() == true, 5, "iqSwap on");
+            Assert.True((await c.SendAsync("audio.set", new JsonObject { ["iqSwap"] = false })).Ok);
+            var st = await c.SendAsync("state.get");
+            Assert.Equal(14_072_400, st.Json["state"]!["decoders"]![0]!["rx"]!["rfHz"]!.GetValue<double>());
+        }
+        finally
+        {
+            try { fake!.Kill(); } catch (InvalidOperationException) { }
+            fake?.Dispose();
+        }
+    }
+
+    private static JsonObject Until(BlockingCollection<JsonObject> q, Func<JsonObject, bool> pred, double seconds, string what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (DateTime.UtcNow < deadline)
+            if (q.TryTake(out var e, 200) && pred(e)) return e;
+        throw new TimeoutException("no " + what);
+    }
+
     private static JsonObject Next(BlockingCollection<JsonObject> q, string name)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);

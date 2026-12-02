@@ -28,6 +28,8 @@ public sealed class UiSettings
     public string TciHost { get; set; } = "127.0.0.1";
     public int TciPort { get; set; } = 50001;
     public int TciReceiver { get; set; }
+    /// <summary>Take the radio's wideband IQ (a 9 kHz window) rather than its audio.</summary>
+    public bool TciIq { get; set; }
     public bool WavFast { get; set; }
     public bool WavLoop { get; set; }
     /// <summary>Decoder 0 follows the signals SigID names.</summary>

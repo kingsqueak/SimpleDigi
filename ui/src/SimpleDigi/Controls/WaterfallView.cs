@@ -18,6 +18,11 @@ namespace SimpleDigi.Controls;
 ///
 /// The colours follow the noise floor by themselves: the floor sits near the
 /// bottom of the palette and <see cref="RangeDb"/> above it is the top.
+///
+/// With an IQ source (<see cref="WindowCenterRfHz"/> set) every frequency the
+/// control is given or reports is Hz from the window's centre, the rows are
+/// the window's (stream 1), the scale is in MHz, the radio's dial is marked,
+/// and dragging the scale moves the window's centre.
 /// </summary>
 public sealed class WaterfallView : Control
 {
@@ -35,6 +40,10 @@ public sealed class WaterfallView : Control
         AvaloniaProperty.Register<WaterfallView, double>(nameof(RangeDb), 50);
     public static readonly StyledProperty<IEnumerable<SignalTag>?> TagsProperty =
         AvaloniaProperty.Register<WaterfallView, IEnumerable<SignalTag>?>(nameof(Tags));
+    public static readonly StyledProperty<double> WindowCenterRfHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(WindowCenterRfHz));
+    public static readonly StyledProperty<double?> DialHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double?>(nameof(DialHz));
 
     public double CarrierHz { get => GetValue(CarrierHzProperty); set => SetValue(CarrierHzProperty, value); }
     public double BandwidthHz { get => GetValue(BandwidthHzProperty); set => SetValue(BandwidthHzProperty, value); }
@@ -43,14 +52,23 @@ public sealed class WaterfallView : Control
     public double HiHz { get => GetValue(HiHzProperty); set => SetValue(HiHzProperty, value); }
     public double RangeDb { get => GetValue(RangeDbProperty); set => SetValue(RangeDbProperty, value); }
     public IEnumerable<SignalTag>? Tags { get => GetValue(TagsProperty); set => SetValue(TagsProperty, value); }
+    /// <summary>IQ source: the window's centre on the air, Hz; 0 with an audio source.</summary>
+    public double WindowCenterRfHz { get => GetValue(WindowCenterRfHzProperty); set => SetValue(WindowCenterRfHzProperty, value); }
+    /// <summary>IQ source: the radio's dial (VFO), Hz from the centre; null when not known.</summary>
+    public double? DialHz { get => GetValue(DialHzProperty); set => SetValue(DialHzProperty, value); }
 
-    /// <summary>The user clicked or scrolled to an audio frequency.</summary>
+    private bool Iq => WindowCenterRfHz > 0;
+
+    /// <summary>The user clicked or scrolled to a frequency (audio Hz, or Hz from the window's centre).</summary>
     public event Action<double>? TuneRequested;
+    /// <summary>IQ source: the user dragged the scale; the new centre on the air, Hz.</summary>
+    public event Action<double>? CenterRequested;
     public event Action<SignalTag>? TagClicked;
 
     static WaterfallView()
     {
-        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, TrackedHzProperty, LoHzProperty, HiHzProperty, TagsProperty);
+        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, TrackedHzProperty, LoHzProperty, HiHzProperty, TagsProperty,
+            WindowCenterRfHzProperty, DialHzProperty);
         ClipToBoundsProperty.OverrideDefaultValue<WaterfallView>(true);
         FocusableProperty.OverrideDefaultValue<WaterfallView>(true);
     }
@@ -66,6 +84,8 @@ public sealed class WaterfallView : Control
     private int _rowsWritten;
     private SpectrumRow? _last;
     private Point? _hover;
+    private double? _dragFrom;              // IQ: where a drag of the scale began (x)
+    private double _dragDx;
     private readonly List<(Rect r, SignalTag t)> _tagHits = [];
     private static readonly uint[] Palette = MakePalette();
 
@@ -185,19 +205,36 @@ public sealed class WaterfallView : Control
         // Scale.
         ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(24, 28, 36)), new Rect(0, 0, w, ScaleH));
         double span = HiHz - LoHz;
-        double step = span > 2500 ? 500 : span > 1200 ? 200 : span > 500 ? 100 : 50;
+        double step = span > 5000 ? 1000 : span > 2500 ? 500 : span > 1200 ? 200 : span > 500 ? 100 : 50;
         var tick = new Pen(new SolidColorBrush(Color.FromArgb(160, 200, 210, 230)), 1);
         var grid = new Pen(new SolidColorBrush(Color.FromArgb(40, 200, 210, 230)), 1);
-        for (double f = Math.Ceiling(LoHz / step) * step; f <= HiHz; f += step)
+        if (Iq)
         {
-            double x = Math.Round(HzToX(f)) + 0.5;
-            ctx.DrawLine(tick, new Point(x, ScaleH - 5), new Point(x, ScaleH));
-            ctx.DrawLine(grid, new Point(x, ScaleH), new Point(x, ScaleH + TraceH));
-            var ft = Text($"{f:0}", 10, Brushes.LightGray);
-            ctx.DrawText(ft, new Point(Math.Clamp(x - ft.Width / 2, 0, w - ft.Width), 2));
+            // On the air: ticks on round frequencies, labelled in MHz.
+            double c = WindowCenterRfHz;
+            string fmt = step >= 1000 ? "0.000" : step >= 100 ? "0.0000" : "0.00000";
+            for (double f = Math.Ceiling((c + LoHz) / step) * step; f <= c + HiHz; f += step)
+            {
+                double x = Math.Round(HzToX(f - c)) + 0.5;
+                ctx.DrawLine(tick, new Point(x, ScaleH - 5), new Point(x, ScaleH));
+                ctx.DrawLine(grid, new Point(x, ScaleH), new Point(x, ScaleH + TraceH));
+                var ft = Text((f / 1e6).ToString(fmt, CultureInfo.InvariantCulture), 10, Brushes.LightGray);
+                ctx.DrawText(ft, new Point(Math.Clamp(x - ft.Width / 2, 0, w - ft.Width), 2));
+            }
+            DrawWindowMarks(ctx, w, h);
         }
-
-        DrawRfScale(ctx, w, h, step);
+        else
+        {
+            for (double f = Math.Ceiling(LoHz / step) * step; f <= HiHz; f += step)
+            {
+                double x = Math.Round(HzToX(f)) + 0.5;
+                ctx.DrawLine(tick, new Point(x, ScaleH - 5), new Point(x, ScaleH));
+                ctx.DrawLine(grid, new Point(x, ScaleH), new Point(x, ScaleH + TraceH));
+                var ft = Text($"{f:0}", 10, Brushes.LightGray);
+                ctx.DrawText(ft, new Point(Math.Clamp(x - ft.Width / 2, 0, w - ft.Width), 2));
+            }
+            DrawRfScale(ctx, w, h, step);
+        }
 
         // The carrier and the modem's width.
         double cx = HzToX(CarrierHz);
@@ -229,14 +266,16 @@ public sealed class WaterfallView : Control
             double y = wfTop + 4;
             foreach (var t in Tags.Take(12))
             {
-                if (t.AudioHz < LoHz || t.AudioHz > HiHz) continue;
+                // IQ: placed by the frequency on the air; a tag without one is not drawn.
+                double tagHz = Iq ? (t.RfHz is { } trf ? trf - WindowCenterRfHz : double.NaN) : t.AudioHz;
+                if (double.IsNaN(tagHz) || tagHz < LoHz || tagHz > HiHz) continue;
                 var ft = Text(t.Display, 11, Brushes.Black);
-                double x = Math.Clamp(HzToX(t.AudioHz) - ft.Width / 2 - 4, 0, w - ft.Width - 8);
+                double x = Math.Clamp(HzToX(tagHz) - ft.Width / 2 - 4, 0, w - ft.Width - 8);
                 var r = new Rect(x, y, ft.Width + 8, ft.Height + 2);
                 var fill = t.Source == "rsid" ? Color.FromRgb(255, 140, 220) : Color.FromRgb(140, 220, 255);
                 ctx.DrawRectangle(new SolidColorBrush(fill, 0.9), null, r, 3, 3);
                 ctx.DrawText(ft, new Point(x + 4, y + 1));
-                ctx.DrawLine(new Pen(new SolidColorBrush(fill, 0.7), 1), new Point(HzToX(t.AudioHz), wfTop), new Point(HzToX(t.AudioHz), y));
+                ctx.DrawLine(new Pen(new SolidColorBrush(fill, 0.7), 1), new Point(HzToX(tagHz), wfTop), new Point(HzToX(tagHz), y));
                 _tagHits.Add((r, t));
                 y += r.Height + 3;
                 if (y > h - 20) break;
@@ -248,14 +287,59 @@ public sealed class WaterfallView : Control
         {
             double hz = XToHz(hp.X);
             ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)), 1), new Point(hp.X, ScaleH), new Point(hp.X, h));
-            var rf = _last?.RfHz(hz);
-            var label = rf is { } f ? $"{hz:0} Hz  ·  {f / 1e6:0.000000} MHz" : $"{hz:0} Hz";
+            var rf = Iq ? WindowCenterRfHz + hz : _last?.RfHz(hz);
+            var label = Iq ? $"{rf / 1e6:0.000000} MHz  ·  {hz:+0;-0;0} Hz from the centre"
+                : rf is { } f ? $"{hz:0} Hz  ·  {f / 1e6:0.000000} MHz" : $"{hz:0} Hz";
             var ft = Text(label, 11, Brushes.White);
             double lx = hp.X + 8 + ft.Width > w ? hp.X - ft.Width - 8 : hp.X + 8;
             ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)), null, new Rect(lx - 3, ScaleH + 3, ft.Width + 6, ft.Height + 2));
             ctx.DrawText(ft, new Point(lx, ScaleH + 4));
         }
     }
+
+    /// <summary>IQ: the window's centre (a notch in the scale), the radio's
+    /// dial (a dashed line: where its own audio passband starts; a
+    /// transmission moves it), and while the scale is dragged, where the
+    /// centre will go.</summary>
+    private void DrawWindowMarks(DrawingContext ctx, double w, double h)
+    {
+        var centreBrush = new SolidColorBrush(Color.FromRgb(200, 160, 255));
+        double x0 = HzToX(0);
+        if (x0 >= 0 && x0 <= w)
+        {
+            var notch = new StreamGeometry();
+            using (var g = notch.Open())
+            {
+                g.BeginFigure(new Point(x0 - 5, ScaleH), true);
+                g.LineTo(new Point(x0 + 5, ScaleH));
+                g.LineTo(new Point(x0, ScaleH - 6));
+                g.EndFigure(true);
+            }
+            ctx.DrawGeometry(centreBrush, null, notch);
+        }
+        if (DialHz is { } d && d >= LoHz && d <= HiHz)
+        {
+            double x = Math.Round(HzToX(d)) + 0.5;
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), 1, new DashStyle([6, 4], 0));
+            ctx.DrawLine(pen, new Point(x, ScaleH), new Point(x, h));
+            var ft = Text("dial", 10, Brushes.White);
+            double lx = Math.Clamp(x + 3, 0, w - ft.Width);
+            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(160, 0, 0, 0)), null, new Rect(lx - 2, h - ft.Height - 4, ft.Width + 4, ft.Height + 2));
+            ctx.DrawText(ft, new Point(lx, h - ft.Height - 3));
+        }
+        if (_dragFrom != null && Math.Abs(_dragDx) > 2)
+        {
+            double newCentre = Rf.DragCenter(WindowCenterRfHz, _dragDx * HzPerPixel);
+            double x = HzToX(newCentre - WindowCenterRfHz);
+            ctx.DrawLine(new Pen(centreBrush, 2), new Point(x, 0), new Point(x, h));
+            var ft = Text($"centre to {Rf.Mhz(newCentre)} MHz", 11, Brushes.White);
+            double lx = x + 8 + ft.Width > w ? x - ft.Width - 8 : x + 8;
+            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(200, 40, 20, 70)), null, new Rect(lx - 3, ScaleH + 22, ft.Width + 6, ft.Height + 2));
+            ctx.DrawText(ft, new Point(lx, ScaleH + 23));
+        }
+    }
+
+    private double HzPerPixel => (HiHz - LoHz) / Math.Max(1, Bounds.Width);
 
     /// <summary>The frequency on the air along the bottom edge, at the same
     /// spacing as the audio scale on top, when the radio has told us its
@@ -293,6 +377,15 @@ public sealed class WaterfallView : Control
         base.OnPointerPressed(e);
         var p = e.GetPosition(this);
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        // IQ: the scale is a handle; dragging it moves the window's centre.
+        if (Iq && p.Y < ScaleH)
+        {
+            _dragFrom = p.X;
+            _dragDx = 0;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
         foreach (var (r, t) in _tagHits)
             if (r.Contains(p)) { TagClicked?.Invoke(t); e.Handled = true; return; }
         TuneRequested?.Invoke(XToHz(p.X));
@@ -303,6 +396,29 @@ public sealed class WaterfallView : Control
     {
         base.OnPointerMoved(e);
         _hover = e.GetPosition(this);
+        if (_dragFrom is { } from) _dragDx = _hover.Value.X - from;
+        Cursor = Iq && (_dragFrom != null || _hover.Value.Y < ScaleH) ? new Cursor(StandardCursorType.SizeWestEast) : new Cursor(StandardCursorType.Cross);
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_dragFrom == null) return;
+        double dx = _dragDx;
+        _dragFrom = null;
+        _dragDx = 0;
+        e.Pointer.Capture(null);
+        if (Iq && Math.Abs(dx) > 2) CenterRequested?.Invoke(Rf.DragCenter(WindowCenterRfHz, dx * HzPerPixel));
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        _dragFrom = null;
+        _dragDx = 0;
         InvalidateVisual();
     }
 

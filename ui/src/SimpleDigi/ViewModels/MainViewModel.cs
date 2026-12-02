@@ -45,6 +45,7 @@ public sealed partial class MainViewModel : ObservableObject
         _wavFast = settings.WavFast;
         _wavLoop = settings.WavLoop;
         _follow = settings.FollowSigid;
+        _tciIq = settings.TciIq;
     }
 
     public UiSettings Settings => _settings;
@@ -53,6 +54,8 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action<string, TextKind>? TextArrived;
     public event Action? TextCleared;
     public event Action<SpectrumRow>? SpectrumArrived;
+    /// <summary>The waterfall starts again (the source changed between audio and IQ).</summary>
+    public event Action? SpectrumCleared;
     public event Action<JsonObject>? ImageStarted;
     public event Action<ImageRow>? ImageRowArrived;
     public event Action<JsonObject>? ImageEnded;
@@ -312,7 +315,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         switch (f)
         {
-            case SpectrumRow s: SpectrumArrived?.Invoke(s); break;
+            case SpectrumRow s when WantsRow(s): SpectrumArrived?.Invoke(s); break;
             case ImageRow r: ImageRowArrived?.Invoke(r); break;
         }
     }
@@ -364,11 +367,15 @@ public sealed partial class MainViewModel : ObservableObject
     {
         try
         {
-            await c.SendAsync("stream.set", new JsonObject
+            var streams = new JsonObject
             {
                 ["spectrum"] = new JsonObject { ["enabled"] = true, ["loHz"] = 0, ["hiHz"] = 4000, ["every"] = 1 },
                 ["images"] = new JsonObject { ["enabled"] = true },
-            });
+            };
+            // The IQ window (rows come only while the source is IQ), from an engine that has it.
+            if (_caps.Contains("audio.iq"))
+                streams["wideband"] = new JsonObject { ["enabled"] = true, ["loHz"] = -4500, ["hiHz"] = 4500, ["every"] = 1 };
+            await c.SendAsync("stream.set", streams);
             if (Modes.Count == 0)
             {
                 var ml = await c.SendAsync("mode.list");

@@ -35,6 +35,14 @@
     <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
+  <Style Selector="TextBox.freqsm">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+    <Setter Property="MinWidth" Value="96" />
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="Padding" Value="4,1" />
+    <Setter Property="HorizontalContentAlignment" Value="Right" />
+  </Style>
   <Style Selector="TextBox.freq">
     <Setter Property="FontSize" Value="18" />
     <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />

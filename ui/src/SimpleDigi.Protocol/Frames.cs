@@ -39,6 +39,10 @@ public sealed class SpectrumRow
     public double RefRfHz { get; init; }
     public byte[] Bins { get; init; } = [];
 
+    /// <summary>Stream 1: the IQ window around the radio's DDC centre (RefRfHz).
+    /// StartHz and BinHz are then signed, from the centre.</summary>
+    public bool IsWideband => Header.Stream == 1;
+
     public double BinHz(int i) => StartHz + i * HzPerBin;
     public double LevelDb(int i) => RefDb - (255 - Bins[i]) * DbPerStep;
 
@@ -77,7 +81,8 @@ public static class Frames
     public static object? Parse(ReadOnlySpan<byte> b)
     {
         if (!FrameHeader.TryRead(b, out var h)) return null;
-        if (h.Stream != 0) return null;              // wideband streams: reserved
+        // Stream 1 is the IQ window (spectrum rows only); other streams are reserved.
+        if (h.Stream != 0 && !(h.Stream == 1 && h.Type == 1)) return null;
         var p = b[h.HeaderLen..];
         switch (h.Type)
         {

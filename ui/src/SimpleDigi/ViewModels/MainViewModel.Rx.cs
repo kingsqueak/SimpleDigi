@@ -84,6 +84,7 @@ public sealed partial class MainViewModel
         if (e["squelch"] is { } s) Squelch = s.GetValue<bool>();
         if (e["squelchLevel"] is { } l) SquelchLevel = l.GetValue<double>();
         if (e["reverse"] is { } r) Reverse = r.GetValue<bool>();
+        ApplyIqRx(e);
     }
 
     private void RxSet(string key, JsonNode value)
@@ -147,6 +148,7 @@ public sealed partial class MainViewModel
         TrackedText = TrackedHz is { } a
             ? $"{a:0.0} Hz" + (rf is { } r ? $"  ·  {r / 1e6:0.000000} MHz" : "")
             : "";
+        ApplyIqFrequency(e);
     }
 
     private void ApplyStatus(string? slot, JsonObject e)
@@ -189,12 +191,14 @@ public sealed partial class MainViewModel
         if (e["gainDb"] is { } g) { _applying = true; try { GainDb = g.GetValue<double>(); } finally { _applying = false; } }
         var what = AudioSource switch
         {
+            "tci" when e["kind"]?.GetValue<string>() == "iq" => "TCI IQ " + detail,
             "tci" => "TCI " + detail,
             "wav" => Path.GetFileName(detail),
             _ => "No audio",
         };
         AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
         if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
+        ApplyIqAudio(e);
     }
 
     private void ApplyLevel(JsonObject e)
@@ -229,8 +233,13 @@ public sealed partial class MainViewModel
         _settings.TciHost = TciHost.Trim();
         _settings.TciPort = port;
         _settings.TciReceiver = TciReceiver;
+        _settings.TciIq = TciIq;
         _settings.Save();
-        Send("audio.open", new JsonObject { ["source"] = "tci", ["host"] = _settings.TciHost, ["port"] = port, ["receiver"] = TciReceiver });
+        Send("audio.open", new JsonObject
+        {
+            ["source"] = "tci", ["host"] = _settings.TciHost, ["port"] = port, ["receiver"] = TciReceiver,
+            ["kind"] = TciIq ? "iq" : "audio",
+        });
     }
 
     public void OpenWav(string path)
@@ -262,15 +271,14 @@ public sealed partial class MainViewModel
         RigTransmitting = e["transmitting"]?.GetValue<bool>() ?? false;
         RigFrequencyText = RigConnected && RigFrequencyHz > 0 ? (RigFrequencyHz / 1e6).ToString("0.000000", CultureInfo.InvariantCulture) : "";
         RigText = RigConnected ? (e["device"]?.GetValue<string>() ?? "radio") : "No radio";
+        RefreshWaterfall();
     }
 
     /// <summary>The dial: MHz as typed (14.070 or 14070000 both work).</summary>
     [RelayCommand]
     private void CommitRigFrequency()
     {
-        if (!double.TryParse(RigFrequencyText.Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
-        double hz = v < 100_000 ? v * 1e6 : v;
-        if (hz < 10_000 || hz > 25e9) { Notify("Frequency out of range", error: true); return; }
+        if (!SimpleDigi.Protocol.Rf.TryParse(RigFrequencyText, out var hz)) { Notify("Dial: a frequency in MHz (14.070) or Hz", error: true); return; }
         Send("rig.set", new JsonObject { ["frequencyHz"] = Math.Round(hz) });
     }
 
@@ -355,7 +363,8 @@ public sealed partial class MainViewModel
     {
         if (tag == null) return;
         if (Find(tag.Mode) is { } m && !string.Equals(m.Name, ModeName, StringComparison.OrdinalIgnoreCase)) SetMode(m.Name);
-        TuneTo(tag.AudioHz);
+        if (IsIq && tag.RfHz is { } rf) TuneRf(rf);
+        else TuneAudio(tag.AudioHz);
         if (tag == RsidPrompt) RsidPrompt = null;
     }
 

@@ -361,13 +361,16 @@ Where things stand:
   SigID, the engine host (receive and transmit), the WebSocket protocol,
   the transmit lock and watchdog, and the command-line client
   `clients/sdcli.py`.
-- Sessions S0, S0b, S1a, S1b, S1c, S2a and S2b are finished. Branches
-  `engine-host` and `engine-tx` are fully merged and can be deleted.
-- Worktrees: `~/src/SimpleDigi-engine` has `main`. `~/src/SimpleDigi-s3b`
-  and `~/src/SimpleDigi/.claude/worktrees/s3c-wideband-iq-b5c317` are
-  left over from S3b and S3c. The first checkout `~/src/SimpleDigi` is
-  still on `review-fixes` with old uncommitted copies of files that are
-  in `main`.
+- Sessions S0, S0b, S1a, S1b, S1c, S2a and S2b are finished.
+- Branches and worktrees (cleaned up 2026-12-02): every merged branch is
+  deleted, here and on GitHub, so the branches this section says "can be
+  deleted" are gone. Left: `main`, checked out in the worktree
+  `~/src/SimpleDigi-engine`, and `claude/s3c-wideband-iq-b5c317` (also on
+  GitHub, merged) in `~/src/SimpleDigi/.claude/worktrees/s3c-wideband-iq-b5c317`,
+  kept while the S3c session is open. The worktrees `~/src/SimpleDigi-s3b`,
+  `-s4a` and `-s4b` are removed. The first checkout `~/src/SimpleDigi` is
+  clean, at `main`'s commit with no branch (`main` cannot be checked out
+  twice): start new work there with `git switch -c <branch>`.
 - Transmissions into a real radio so far: S3c's, into a dummy load
   (2026-12-02). Every session that transmits asks the user first whether
   the radio is on a dummy load.

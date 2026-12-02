@@ -16,7 +16,7 @@ Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/context.h` (the six things, as `ModemContext`),
 `modems/base/modem_api.h` (what a host calls) and
 `modems/base/modem_base.h` (the base class of a modernised modem). PSK,
-RTTY and SCAMP (S4b) are written against it; the other modems still go
+RTTY, SCAMP and Throb (S4b) are written against it; the other modems still go
 through the adapter. Section
 6 and `docs/MODERNISING.md` say how a modem moves from one to the other.
 
@@ -485,7 +485,7 @@ different modes, chosen by signal identification. The interface allows it
 as it stands: a modem gets everything through its context and emits
 through its sink, and the host adds the decoder number (`Event::decoder`
 in `engine/events.h`). Built since S4a for the modernised modems (PSK,
-and RTTY and SCAMP since S4b):
+and RTTY, SCAMP and Throb since S4b):
 a client makes decoders with `decoder.create`, all on decoder 0's audio
 (section 6). Still to come: signal identification as a module on this
 interface, which reads the spectrum service and emits `message` events

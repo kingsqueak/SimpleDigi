@@ -16,7 +16,7 @@ client refuses to send the command that keys the radio (`tci.cxx`,
 ```bash
 build/engine/simpledigi-engine            # listens on ws://127.0.0.1:52701
 python3 clients/sdcli.py --tci 192.168.1.20:50001 --mode BPSK31 --carrier 1500 -s
-# a second decoder beside the first (modernised modes only: PSK, RTTY and SCAMP so far)
+# a second decoder beside the first (modernised modes only: PSK, RTTY, SCAMP and Throb so far)
 python3 clients/sdcli.py --mode BPSK31 --carrier 1000 --add-decoder BPSK63@1800 -s
 ```
 

@@ -231,7 +231,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | psk | 53 | yes (S4a, 2026-12-02) |
 | rtty | 1 | yes (S4b, 2026-12-02) |
 | scamp | 6 | yes (S4b, 2026-12-02) |
-| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, thor, throb, wefax | 100 | no |
+| throb | 6 | yes (S4b, 2026-12-02) |
+| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, thor, wefax | 94 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -307,3 +308,26 @@ mode: it listens beside decoder 0 and is the host's.
   commit. `searchDown()` found a signal and stayed where it was (fldigi
   never set the frequency to what it found); `modem_decode` does not
   search, so no reference file shows the fix.
+
+## Things Throb taught
+
+- A small modem is quick, and the reference is still the whole of it.
+  Throb read three settings and used no static besides its tone tables,
+  so the change itself was small. Its reference (S4b, 164 files) is
+  all six modes, each sent with `rx_lowercase`, with the sweet spot
+  settings and with `TxOffset`; decoded on frequency, 3 and 10 Hz off, 4 Hz
+  off with AFC and squelch off, with a lead and tail; the corpus clips of
+  five channels on and 5 Hz off; and a THROB2 + THRBX2 recording.
+- Settings that only chose where a modem starts (`StartAtSweetSpot`,
+  `PSKsweetspot`, the carrier saved in `progStatus`, the waterfall's) are
+  not read: the host sets the carrier after `init()`. They stay in the
+  store for the modems that still read them.
+- Members that only fed fldigi's drawing (`syncpos`, where the scope drew
+  its sync marker) go with a comment; so do declared functions with no
+  body (`update_syncscope`).
+- What fldigi did oddly is kept: Throb sends `-` as shift and the pair of
+  `I`, which its receiver reads as `=`, and a Throb (not ThrobX) signal 10 Hz
+  off is not pulled in by AFC. The reference holds both.
+- The idle symbol is a NUL character from `put_rx_char`. The engine's
+  sink and `modem_decode` drop it; a test's own sink sees it, so compare
+  with `find`, not `==`.

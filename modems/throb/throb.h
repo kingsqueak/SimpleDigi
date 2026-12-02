@@ -23,13 +23,14 @@
 #ifndef _THROB_H
 #define _THROB_H
 
-#include "modem.h"
+#include "modem_base.h"
 #include "globals.h"
 #include "fftfilt.h"
 #include "filters.h"
 #include "complex.h"
 
 #include "mbuffer.h"
+#include "throb_settings.h"
 
 #define	THROB_SAMPLE_RATE	8000
 #define	SYMLEN			512
@@ -47,7 +48,7 @@
 
 #define	FilterFFTLen	8192
 
-class throb : public modem {
+class throb : public simpledigi::ModemBase {
 	
 static double ThrobToneFreqsNar[];
 static double ThrobToneFreqsWid[];
@@ -121,16 +122,19 @@ protected:
 	double			*mk_full_pulse(int len);
 	void			send(int);
 
+	ThrobSettings	cfg;
+	void			own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+	char			throbmsg[80];	// fldigi: a global, the S/N status line
+
 public:
-	throb(trx_mode);
+	throb(trx_mode mode, const simpledigi::ModemContext &context);
 	~throb();
-	void	init();
-	void	rx_init();
-	void	tx_init();
-	void 	restart() {};
-	int		rx_process(const double *buf, int len);
-	int		tx_process();
-	void	update_syncscope();
+	void	init() override;
+	void	rx_init() override;
+	void	tx_init() override;
+	void 	restart() override {};
+	int		rx_process(const double *buf, int len) override;
+	int		tx_process() override;
 
 };
 

@@ -10,8 +10,10 @@
 // decoded by two more, both fed the same audio. Then the same for RTTY, with
 // settings that differ: 45 baud and 170 Hz shift at 1000 Hz, 75 baud and
 // 850 Hz shift at 2200 Hz, each modem reading its own settings. Then two
-// SCAMPFSK signals, one sent with resync and repeated frames.
+// SCAMPFSK signals, one sent with resync and repeated frames. Then a THROB2
+// and a THRBX2 signal, one decoder printing in lower case.
 #include <config.h>
+#include <cctype>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@
 #include "psk.h"
 #include "rtty.h"
 #include "scamp.h"
+#include "throb.h"
 
 namespace {
 
@@ -51,7 +54,12 @@ struct Text : simpledigi::TxText {
 // A host's settings: a few named values, the rest left to the modem's defaults.
 struct Settings : simpledigi::SettingsSource {
 	std::vector<std::pair<const char *, int>> ints;
-	bool get(const char *, bool &) const override { return false; }
+	std::vector<std::pair<const char *, bool>> bools;
+	bool get(const char *name, bool &v) const override
+	{
+		for (const auto &p : bools) if (!strcmp(p.first, name)) { v = p.second; return true; }
+		return false;
+	}
 	bool get(const char *name, int &v) const override
 	{
 		for (const auto &p : ints) if (!strcmp(p.first, name)) { v = p.second; return true; }
@@ -178,6 +186,52 @@ bool two_scamp()
 	return ok;
 }
 
+// A THROB2 and a THRBX2 modem, one stream of audio: two modes of the one
+// modem, each decoder keeping its own symbol state. The second decoder reads
+// rx_lowercase, the first does not; a third has no spectrum service.
+bool two_throb()
+{
+	const std::string text1 = "CQ DE FIRST ALPHA 12345";
+	const std::string text2 = "SECOND ZULU 67890";
+	std::vector<double> a = transmit<throb>(MODE_THROB2, 1000, text1), b = transmit<throb>(MODE_THROBX2, 2000, text2);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a Throb modem transmitted nothing\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Settings lower;
+	lower.bools = { { "rx_lowercase", true } };
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c2.settings = &lower;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	throb m1(MODE_THROB2, c1), m2(MODE_THROBX2, c2), m3(MODE_THROB2, c3);
+	m1.init(); m1.set_freq(1000); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(1000); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("THROB2 decoder 1 at 1000 Hz: [%s]\n", sink1.rx.c_str());
+	printf("THRBX2 decoder 2 at 2000 Hz (rx_lowercase): [%s]\n", sink2.rx.c_str());
+	printf("THROB2 decoder 3, no spectrum, at 1000 Hz: [%s]\n", sink3.rx.c_str());
+	std::string want2 = text2;
+	for (char &ch : want2) ch = (char)tolower((unsigned char)ch);
+	bool ok = sink1.rx.find(text1) != std::string::npos && sink2.rx.find(want2) != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("alpha") == std::string::npos;
+	if (!ok) fprintf(stderr, "the Throb decoders did not each decode their own signal\n");
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -229,6 +283,7 @@ int main()
 	}
 	if (!two_rtty()) ok = false;
 	if (!two_scamp()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY and two SCAMP modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_throb()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP and two Throb modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

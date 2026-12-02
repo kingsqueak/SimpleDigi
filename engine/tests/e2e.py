@@ -862,8 +862,8 @@ def text_of(c, decoder, since=0):
 def test_decoders():
     """Several decoders in one engine (docs/PROTOCOL.md, "Decoders"):
     two PSK signals in one recording, each decoded by its own decoder exactly
-    as modem_decode decodes it alone; then two RTTY signals the same way, and
-    two SCAMP signals of two SCAMP modes."""
+    as modem_decode decodes it alone; then two RTTY signals the same way,
+    two SCAMP signals of two SCAMP modes, and a Throb and a ThrobX signal."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -922,7 +922,7 @@ def test_decoders():
         check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
               "decoder.list (a monitor may ask) has both")
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
-        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is False,
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is False,
               "mode.list says which modes can run beside decoder 0")
 
         # both decode the same recording at once, each as modem_decode does alone
@@ -1076,6 +1076,36 @@ def test_decoders():
             log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, swant1, got2, swant2))
             fail("the two SCAMP decoders did not decode as modem_decode does")
         log("ok: two SCAMP decoders at once (SCAMPFSK at 1000 Hz, SCFSKSLW at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # Throb (S4b): THROB2 at 1000 Hz on decoder 0, THRBX2 at 2000 Hz on
+    # decoder 1, each as modem_decode decodes it alone.
+    t1, t2, tboth = (os.path.join(work, n) for n in ("throb1.wav", "throb2.wav", "throb_both.wav"))
+    ttext1 = "CQ DE SD1TEST THROB 12345 K"
+    ttext2 = "DE SD2TEST THROBX 67890 SK"
+    for mode, hz, path, text in (("THROB2", 1000, t1, ttext1), ("THRBX2", 2000, t2, ttext2)):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(tboth, [t1, t2])
+    twant1, twant2 = reference("THROB2", 1000, tboth), reference("THRBX2", 2000, tboth)
+    check(ttext1 in twant1 and ttext2 in twant2, "modem_decode decodes each of the two Throb signals in the mixed recording")
+    eng = Engine("decoders-throb")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="THROB2")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="THRBX2", carrierHz=2000).get("decoder") == 1, "a ThrobX decoder beside a Throb decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=tboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the Throb recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != twant1 or got2 != twant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, twant1, got2, twant2))
+            fail("the two Throb decoders did not decode as modem_decode does")
+        log("ok: two Throb decoders at once (THROB2 at 1000 Hz, THRBX2 at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
         c.ws.close()
     finally:
         eng.stop()

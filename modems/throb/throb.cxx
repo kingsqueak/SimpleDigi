@@ -33,22 +33,17 @@
 
 #include "throb.h"
 #include "ascii.h"
-#include "configuration.h"
-#include "fl_digi.h"
-#include "status.h"
 
 #define MAX_TONES	15
 
 #undef  CLAMP
 #define CLAMP(x,low,high)       (((x)>(high))?(high):(((x)<(low))?(low):(x)))
 
-char throbmsg[80];
-
 void  throb::tx_init()
 {
 	preamble = 4;
 	reset_syms();
-	videoText();
+	// fldigi: videoText(). The video ID is the host's (host/txout.h).
 }
 
 void  throb::rx_init()
@@ -60,24 +55,20 @@ void  throb::rx_init()
 	shift = 0;
 	lastchar = '\0';
 	reset_syms();
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
 }
 
 void throb::init()
 {
-	modem::init();
+	// the operator's reverse, on the sideband received (fldigi: the
+	// waterfall's Reverse() and USB()), and stopflag = false
+	ModemBase::init();
 	rx_init();
-	set_scope_mode(Digiscope::SCOPE);
+	// fldigi: set_scope_mode(Digiscope::SCOPE). Drawing only.
 
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
+	// fldigi chose where to start here (the sweet spot, the carrier saved in
+	// progStatus, else the waterfall's): a host always sets the carrier with
+	// set_freq() right after init().
 }
 
 throb::~throb()
@@ -129,8 +120,18 @@ void throb::reset_syms() //call when switching from TX to RX or vice versa
 	}
 }
 
-throb::throb(trx_mode throb_mode) : modem()
+void throb::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
 {
+	decls = throb_setting_decls;
+	n = THROB_SETTING_COUNT;
+	obj = &cfg;
+}
+
+throb::throb(trx_mode throb_mode, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(throb_mode, context)
+{
+	settings_changed();		// reads cfg: before anything uses a setting
+
 	cap |= CAP_AFC | CAP_REV;
 
 	double bw;
@@ -241,7 +242,7 @@ throb::throb(trx_mode throb_mode) : modem()
 	samplerate = THROB_SAMPLE_RATE;
 	fragmentsize = symlen;
 	bandwidth = freqs[num_tones - 1] - freqs[0];
-	syncpos = 0.5;
+	// fldigi: syncpos = 0.5, where its scope drew the sync marker. Drawing only.
 
 	scope_data	= new double [SCOPE_DATA_LEN];
 
@@ -350,8 +351,8 @@ int throb::findtones(cmplx *word, int &tone1, int &tone2)
 }
 
 void throb::show_char(int c) {
-	if (metric > progStatus.sldrSquelchValue || progStatus.sqlonoff == false)
-		put_rx_char(progdefaults.rx_lowercase ? tolower(c) : c);
+	if (metric > ModemBase::rx().squelch_level || ModemBase::rx().squelch == false)
+		put_rx_char(cfg.rx_lowercase ? tolower(c) : c);
 }
 
 void throb::decodechar(int tone1, int tone2)
@@ -439,7 +440,7 @@ void throb::rx(cmplx in)
 	else
 		decodechar (tone1, tone2);
 
-	if (progStatus.afconoff == true && (metric >= progStatus.sldrSquelchValue || progStatus.sqlonoff == false)) {
+	if (ModemBase::rx().afc == true && (metric >= ModemBase::rx().squelch_level || ModemBase::rx().squelch == false)) {
 		cmplx z1, z2;
 		double f;
 
@@ -493,7 +494,7 @@ void throb::sync(cmplx in)
 	/* correct sync */
 	rxcntr += (maxpos - rxsymlen / 2) / (num_tones - 1);
 	waitsync = 0;
-	if (metric >= progStatus.sldrSquelchValue || progStatus.sqlonoff == false)
+	if (metric >= ModemBase::rx().squelch_level || ModemBase::rx().squelch == false)
 		set_scope(dispbuf, rxsymlen);
 	else {
 		dispbuf[0] = 0.0;
@@ -618,7 +619,8 @@ void throb::send(int symbol)
 
 int throb::tx_process()
 {
-	modem::tx_process();
+	// fldigi: modem::tx_process(), which sent a video ID asked for by a
+	// macro. The video ID is the host's.
 
 	int i, c, sym;
 
@@ -632,14 +634,14 @@ int throb::tx_process()
 	c = get_tx_char();
 
 // end of transmission
-	if (c == GET_TX_CHAR_ETX || stopflag) {
+	if (c == simpledigi::TxText::ETX || stopflag) {
 		send(idlesym);
 //		reset_syms(); //prepare RX. idle/space syms always start as 0 and 1, respectively.
 		return -1;
 	}
 
 // TX buffer empty
-	if (c == GET_TX_CHAR_NODATA) {
+	if (c == simpledigi::TxText::NODATA) {
 		send(idlesym);	/* send idle throbs */
 		flip_syms();
 		return 0;
@@ -715,7 +717,7 @@ int throb::tx_process()
 	}
 
 	send(sym);
-	put_echo_char(progdefaults.rx_lowercase ? tolower(c) : c);
+	put_echo_char(cfg.rx_lowercase ? tolower(c) : c);
 
 	return 0;
 }

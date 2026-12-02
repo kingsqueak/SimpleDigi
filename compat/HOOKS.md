@@ -14,7 +14,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | PSK | 34 | the baseline; includes the globals `progdefaults`, `progStatus`, `active_modem`, `wf`, `trx_state`, `cbq`, `bHistory`, `mode_info`, `TXscard`, `debug::*` |
 | MT63 | 0 (+1 stub-header call) | `Fl::awake` |
 | DominoEX | 3 (+1 header) | `put_sec_char`, `set_scope`, `set_video`; `tcidigi_version.h` |
-| Throb | 0 | |
+| Throb | 0 (0 since S4b) | Modernised in S4b: none |
 | NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
 | SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
 | RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
@@ -727,6 +727,14 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.DOMINOEX_BW`, `progdefaults.DOMINOEX_FEC`, `progdefaults.DOMINOEX_FILTER`, `progdefaults.DomCWI`, `progdefaults.PSKsweetspot`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.secText`, `progdefaults.slowcpu`, `progdefaults.softDOMINOEX`
 
 ## Throb
+
+**Since S4b (2026-12-02) Throb uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), like PSK, RTTY and SCAMP, and `modern_alone`
+links it with `ModemBase` and the DSP library alone. It reads one setting
+of its own, `rx_lowercase`; the sweet spot settings and the saved carrier,
+which it read only to choose where to start, are the host's choice now. The
+idle NUL still holds: the engine's event sink and `modem_decode` drop it.
+The rest of this section is what Throb needed before.
 
 No new function or global. Behaviour to keep: Throb calls `put_rx_char(0)` for
 idle symbols; the receiving side must ignore a NUL, not store it.

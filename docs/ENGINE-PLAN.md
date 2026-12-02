@@ -31,6 +31,27 @@ A new session should read this section first.
 
 Where things stand:
 
+- **S4b for Throb is done (2026-12-02)** on branch `s4b-modernise-throb`
+  (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. Throb (6 modes)
+  uses no global: one setting of its own in `modems/throb/throb_settings.h`
+  (`rx_lowercase`); the global S/N status buffer is a member. The sweet
+  spot settings and the saved carrier, which fldigi's Throb read only to
+  choose where to start, are not read: the host sets the carrier. Checked
+  against a reference made before the change (164 files: all six modes,
+  each sent with each setting Throb read and with `TxOffset`, decoded on
+  and off frequency, with and without squelch and AFC; the corpus clips of
+  five channels; a THROB2 + THRBX2 recording): every transmission bit for
+  bit the same, every decode character for character, and the same with
+  the heap scribbled. Only hook counts differ (no mode label or scope mode
+  from the modem, one starting frequency report fewer), as for PSK, RTTY
+  and SCAMP. Tests: `modern_alone` runs a THROB2 and a THRBX2 modem (one
+  printing in lower case) and one with no spectrum; `engine_decoders` runs
+  THROB2 on decoder 0 and THRBX2 on decoder 1, each equal to
+  `modem_decode` alone. `--check-registry` 160 modes, 0 mismatched. On
+  air (14.070 MHz DIGU, the Anan into the dummy load at -12 dB, the
+  SunSDR2 DX receiving): THROB2 at 1000 Hz and THRBX2 at 2000 Hz, each
+  decoded without a fault on its own decoder of one engine.
+
 - **S4b for SCAMP is done (2026-12-02) and in `main`** (`0c8dd15`, not
   yet pushed; branch `s4b-modernise-scamp` in the worktree
   `~/src/SimpleDigi-s4b`, which can be deleted). SCAMP (6 modes) uses no global:
@@ -118,9 +139,9 @@ Where things stand:
   runs the S4a push started were cancelled, so **S4a has not been built
   or tested on Linux and Windows**; start CI by hand when that result is
   wanted.
-- **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY and
-  SCAMP done (above), the others to come; the small modems of group A
-  (Throb, DominoEX, MT63, NAVTEX) are the next easiest.
+- **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
+  SCAMP and Throb done (above), the others to come; the small modems of
+  group A (DominoEX, MT63, NAVTEX) are the next easiest.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -619,8 +640,8 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-RTTY and SCAMP are done (S4b, 2026-12-02); 13 modem families (100 modes)
-are left, one session each (S4b).
+RTTY, SCAMP and Throb are done (S4b, 2026-12-02); 12 modem families (94
+modes) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -643,8 +664,8 @@ work is finished when that table says "yes" in every row.
       others of modernised modes. `decoder.create`, `decoder.destroy`,
       `decoder.list`.)
 
-Each step is checked by the corpus. PSK, RTTY and SCAMP are done; the
-small modems of group A (Throb, DominoEX, MT63, NAVTEX) are the next
+Each step is checked by the corpus. PSK, RTTY, SCAMP and Throb are done;
+the small modems of group A (DominoEX, MT63, NAVTEX) are the next
 easiest.
 
 What S4a built, and where:

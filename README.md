@@ -284,4 +284,4 @@ first to look at if it changes:
 `.github/workflows/ci.yml` builds and tests on Linux, macOS and Windows
 (MSYS2 UCRT64) on every push. All three passed on 2026-12-01 with the same
 baseline, so the noisy recordings decode alike on x86-64 and arm64. The
-repository is private: `kingsqueak/SimpleDigi`.
+repository is `kingsqueak/SimpleDigi` on GitHub.

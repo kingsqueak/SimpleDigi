@@ -937,7 +937,7 @@ everything needed to draw the whole display without having seen an event:
 
 ```json
 {"event":"state","sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"rev":17,
- "audio": {"source":"tci","state":"running","detail":"192.168.16.1:50001","sampleRate":48000,"gainDb":0},
+ "audio": {"source":"tci","state":"running","detail":"192.168.1.20:50001","sampleRate":48000,"gainDb":0},
  "timeline": {"discontinuity":1,"sample":1248000,"sampleRate":8000,"timeMs":1764547215000.25,"reason":"periodic"},
  "rig":   {"connected":true,"protocol":"ExpertSDR3,2.0","device":"SimpleHPSDR","frequencyHz":14070000,
            "modulation":"DIGU","sideband":"usb","filterLoHz":100,"filterHiHz":3000,"transmitting":false},

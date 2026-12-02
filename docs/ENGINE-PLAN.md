@@ -50,6 +50,11 @@ Where things stand:
   both real and fixed before the commit (a scope frame could follow its
   decoder's `decoder.destroyed`; `reverse` was dropped by a modem whose
   host has no spectrum service).
+- **The repository is public since 2026-12-02** (the user's decision;
+  no release has been made). Before that the tree, all history and
+  GitHub's side were searched for private information: none found. With
+  it the limit on GitHub Actions minutes is gone, so a push may run CI
+  again; a push still waits for the user's word.
 - **Next: S4b**, one session per modem, per `docs/MODERNISING.md`; RTTY
   first. And before it, when the user says: push `s4a-modernise-psk` and
   merge it into `main`.
@@ -62,7 +67,7 @@ Where things stand:
 - `main` holds everything up to and including S3c (S4a is on its own
   branch, see above): S3b and S3c were
   merged on 2026-12-02 (fast-forward to `157a822`) and pushed to the
-  private GitHub repository `kingsqueak/SimpleDigi`. Checked on that
+  GitHub repository `kingsqueak/SimpleDigi`. Checked on that
   code before the merge: GitHub's Linux and Windows jobs green; on the
   Mac Studio `ctest` 29 of 29 and `dotnet test` 38 of 38. The branches
   `s3b-settings-packaging`, `claude/s3c-wideband-iq-b5c317`, `ui-shell`
@@ -72,14 +77,15 @@ Where things stand:
   design review are fixed, and so are the points of Kimi's second and
   third reviews. The protocol is version 2 and breaks version 1. Summary
   and the list of protocol changes for a UI author:
-  `~/obsidian/Projects/TCIdigi/SimpleDigi S2c review fixes 2026-12-01.md`.
+  the note "SimpleDigi S2c review fixes 2026-12-01" (kept with the
+  project's notes, outside this repository).
   The third review (of `97bd595`) is answered in `200498d`: the radio is
   not keyed again before it confirmed the unkey, the `txId` checks,
   `rx.cleared.timeMs`, and the cause of the red CI on Linux and Windows
   (a fault in the test `engine_protocol_v2`, not in the numbering: an
   engine that is still starting sends events just after the snapshot).
   The review is in
-  `~/obsidian/Projects/TCIdigi/SimpleDigi design review 3 (Kimi) 2026-12-02.md`.
+  the note "SimpleDigi design review 3 (Kimi) 2026-12-02".
 - **S3a (UI shell) is done (2026-12-02) and merged into `main`** (branch
   `ui-shell`, which can be deleted): see `ui/README.md`. A .NET 10 / Avalonia 12 client
   of protocol version 2: it connects with the token (or as a monitor),
@@ -141,8 +147,8 @@ Where things stand:
   was SimpleHPSDR's: dropouts and phase jumps in its TCI transmit audio.
   That is fixed in SimpleHPSDR's pull request 12 (its engine:
   `kingsqueak/station-engine` pull request 1), measured clean on the air
-  from local test builds, not yet merged or released. Vault:
-  `Projects/SimpleHPSDR/TCI transmit dropouts 2026-12-02.md`.
+  from local test builds, not yet merged or released. Note:
+  "TCI transmit dropouts 2026-12-02" (SimpleHPSDR's).
 - **Next, in this order:**
   1. The user releases SimpleHPSDR with its transmit fix (the reminder at
      the end of this document).
@@ -178,8 +184,8 @@ Where things stand:
 **Done in S2c: every finding of the design review fixed.** The user's
 instruction (2026-12-01) was to fix all of them, not a selection.
 
-The review is in the vault:
-`~/obsidian/Projects/TCIdigi/SimpleDigi design review (Kimi) 2026-12-01.md`
+The review is in the project notes:
+the note "SimpleDigi design review (Kimi) 2026-12-01"
 (20 findings, with file and line for each, against `1ebec3c`). It covers
 `docs/INTERFACE.md`, `docs/PROTOCOL.md` and the code in `engine/`.
 Findings 1, 4, 5 and 13 were confirmed against the code; 2 and 3 are real
@@ -253,7 +259,7 @@ changed documents reviewed again (Grok or Kimi) before S3a starts.
 Done in S2c (2026-12-01): all 20 are fixed on the branch `review-fixes`
 of `~/src/SimpleDigi` (seven commits, `f0f1a39` to `97bd595`, not merged
 and not pushed: the coordinator session checks and merges). Kimi's second
-review is in the vault (`SimpleDigi design review 2 (Kimi) 2026-12-01.md`,
+review is in the project notes (`SimpleDigi design review 2 (Kimi) 2026-12-01.md`,
 with what was done about each point); the last commit is the answer to it. The protocol
 is now version 2 (`simpledigi-v2`); `docs/PROTOCOL.md` ends with the list
 "What changed from version 1", which is what the UI session (S3a) reads
@@ -342,7 +348,7 @@ Estimate: 1 week.
       its own.)
 - [x] CI on GitHub Actions for Linux, macOS and Windows from the first
       commit. Windows is the unknown: fldigi's code assumes MinGW there.
-      (Green on all three 2026-12-01, private repo kingsqueak/SimpleDigi.)
+      (Green on all three 2026-12-01, kingsqueak/SimpleDigi.)
 - [ ] Record the same corpus through the Qt TCIdigi once, so the baseline
       is "what TCIdigi decodes today" and not "what the engine decodes".
 
@@ -473,7 +479,7 @@ decoded.
       swapped stream mirrors the window. The user had to swap I/Q in
       another app to work with SimpleHPSDR; a read-only check of its code
       found SimpleHPSDR's TCI IQ on convention and the swaps in the apps
-      that use it (vault: `SimpleHPSDR IQ orientation 2026-12`), so off
+      that use it (project notes: "SimpleHPSDR IQ orientation 2026-12"), so off
       matches ExpertSDR3 and SimpleHPSDR. A setting `iq.swap` (`false` by
       default), stored per TCI server (host and port, plus the device name
       TCI reports) and applied whenever that server is opened again. No
@@ -654,5 +660,5 @@ air, and it runs here only from a local test build (the app still says
 4. Version 0.18.2 with a What's New entry, the Packages run, the tag, the
    GitHub release, and the DMG installed here.
 
-Detail: vault, `Projects/SimpleHPSDR/SimpleHPSDR.md` (the 2026-12-02 entry)
-and `Projects/SimpleHPSDR/TCI transmit dropouts 2026-12-02.md`.
+Detail: SimpleHPSDR's notes (the 2026-12-02 entry and "TCI transmit
+dropouts 2026-12-02").

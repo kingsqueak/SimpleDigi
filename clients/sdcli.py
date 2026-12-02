@@ -8,7 +8,7 @@ levels, rig state, replies) goes to stderr. Python standard library only.
     sdcli.py                                   watch decodes from a running engine
     sdcli.py --modes                           list the engine's modes
     sdcli.py --mode RTTY --carrier 1500        set mode and carrier, then watch
-    sdcli.py --tci 192.168.16.1:50001 -s       take audio from a TCI server, show status lines
+    sdcli.py --tci 192.168.1.20:50001 -s       take audio from a TCI server, show status lines
     sdcli.py --wav clip.wav --fast --until-ended
     sdcli.py --send '{"cmd":"settings.get","key":"modem.rtty_shift"}'
     sdcli.py -i                                type commands while watching

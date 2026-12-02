@@ -27,8 +27,9 @@ swap on|off (iq.swap); and to transmit: unlock, lock, send TEXT (queue
 text), tx (key and send the queue; "tx hold" stays keyed until stop),
 stop, abort, tune on|off, level DB.
 
-With an IQ source (--iq) the engine receives a 9 kHz window around the
-radio's DDC centre and transmits on the decoder's RF frequency: it moves
+With an IQ source (--iq) the engine cuts a 9 kHz window out of the radio's
+IQ stream (--center moves it inside the stream; the radio is not retuned)
+and transmits on the decoder's RF frequency: it moves
 the radio's VFO first, so a transmission retunes the radio's dial.
 
 The engine lets only a client that presents its token send commands that
@@ -532,7 +533,7 @@ def main():
     ap.add_argument("--receiver", type=int, default=0, help="TCI receiver number")
     ap.add_argument("--iq", action="store_true", help="with --tci: take the radio's wideband IQ (a 9 kHz window) instead of its audio")
     ap.add_argument("--rf", type=float, metavar="HZ", help="IQ source: tune the decoder to this RF frequency (inside the window)")
-    ap.add_argument("--center", type=float, metavar="HZ", help="IQ source: move the window's centre (the radio's DDC) here")
+    ap.add_argument("--center", type=float, metavar="HZ", help="IQ source: move the window's centre here, inside the radio's IQ stream (the radio is not retuned)")
     ap.add_argument("--iq-swap", metavar="ON|OFF", help="IQ source: swap I and Q (a mirrored stream); remembered for this TCI server")
     ap.add_argument("--wideband", action="store_true", help="IQ source: ask for the window's spectrum rows (summarised with -s)")
     ap.add_argument("--tx-rf", type=float, metavar="HZ", help="IQ source: with --tx or --tune, send on this RF frequency instead of the decoder's")

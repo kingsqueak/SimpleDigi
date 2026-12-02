@@ -18,17 +18,23 @@ public:
 	TciClient(Host &host, EventQueue &events);
 	~TciClient();
 	// Starts a thread that connects, and reconnects every 3 s if the link drops.
-	// iq: take the receiver's IQ stream (a 9 kHz window around the radio's
-	// DDC centre, docs/INTERFACE.md section 3b) instead of its demodulated audio.
+	// iq: take the receiver's IQ stream (a 9 kHz window cut out of it, at
+	// first around the radio's DDC centre, docs/INTERFACE.md section 3b)
+	// instead of its demodulated audio.
 	void open(const std::string &host, int port, int receiver, bool iq = false);
 	void close();
 	bool is_open() const { return thread.joinable(); }
 	// Ask the radio to change frequency (hz > 0) and/or mode (not empty). Any
 	// thread. False when no server is connected or too many requests wait.
 	bool set_rig(unsigned long long hz, const std::string &modulation);
-	// Ask the radio to move its DDC centre (the middle of the IQ window). The
-	// same rules as set_rig: never sent while a transmission starts or runs.
-	bool set_center(unsigned long long hz);
+	// Move the IQ window inside the radio's IQ stream: no command goes to the
+	// radio. hz must lie where the stream reaches (window_range); otherwise
+	// false with code and message for the client. Any thread.
+	bool set_center(unsigned long long hz, std::string &code, std::string &message);
+	// The receive filter to ask the radio for when it is opened, Hz wide
+	// (0 to 9000 on USB, mirrored on LSB); 0 leaves the radio's filter alone.
+	// Any thread; until it is given, nothing is asked.
+	void set_filter_wanted(int hz) { filter_want = hz; }
 	// I/Q orientation of an IQ source: true exchanges I and Q (a source that
 	// is mirrored). Any thread; applies from the next block.
 	void set_swap(bool on) { swap = on; }
@@ -47,6 +53,12 @@ private:
 	int port = 0, receiver = 0;
 	bool iq_mode = false;
 	std::atomic<bool> swap{false};
+	std::atomic<int> filter_want{-1};
+	// The IQ window's centre the user asked for (0: the stream's centre), and
+	// where it may go: the stream's centre +- what the decimator takes clean
+	// (0, 0 until the stream has started). Written by the TCI thread.
+	std::atomic<unsigned long long> window_want{0};
+	std::atomic<long long> window_min{0}, window_max{0};
 	std::mutex id_m;
 	std::string ident;
 	std::mutex req_m;

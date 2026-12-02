@@ -84,6 +84,9 @@ public class FrameTests
         Assert.Equal(14_069_770, Rf.DragCenter(14_071_000, 1234));
         Assert.Equal(14_072_000, Rf.DragCenter(14_071_000, -1000));
         Assert.Equal(Rf.MinHz, Rf.DragCenter(12_000, 5000));
+        // No further than the radio's IQ stream reaches.
+        Assert.Equal(14_053_900, Rf.DragCenter(14_071_000, 40_000, minHz: 14_053_900, maxHz: 14_088_100));
+        Assert.Equal(14_088_100, Rf.DragCenter(14_071_000, -40_000, minHz: 14_053_900, maxHz: 14_088_100));
     }
 
     [Fact]

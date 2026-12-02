@@ -39,7 +39,7 @@ public sealed class SpectrumRow
     public double RefRfHz { get; init; }
     public byte[] Bins { get; init; } = [];
 
-    /// <summary>Stream 1: the IQ window around the radio's DDC centre (RefRfHz).
+    /// <summary>Stream 1: the IQ window, a 9 kHz piece of the radio's stream around RefRfHz.
     /// StartHz and BinHz are then signed, from the centre.</summary>
     public bool IsWideband => Header.Stream == 1;
 

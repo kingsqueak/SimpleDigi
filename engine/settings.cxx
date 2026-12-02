@@ -167,6 +167,7 @@ const std::vector<EngEntry> &engine_table()
 		{ "txMaxSeconds", "Longest transmission, seconds: the engine unkeys after it (1 to 1800; read when a transmission starts)", K_INT, &e.txMaxSeconds, &d.txMaxSeconds },
 		{ "txTuneMaxSeconds", "Longest tune carrier, seconds (1 to 120; read when a tune starts)", K_INT, &e.txTuneMaxSeconds, &d.txTuneMaxSeconds },
 		{ "txLevelDb", "Level of transmit audio, dB (-60 to 0); set it with tx.set", K_DOUBLE, &e.txLevelDb, &d.txLevelDb },
+		{ "tciFilterHz", "The receive filter asked of the radio when a TCI server is opened, Hz wide (0 to N on USB, mirrored on LSB; 0 leaves the radio's filter alone). A radio that keeps a narrower one gets a warning", K_INT, &e.tciFilterHz, &d.tciFilterHz },
 		{ "txAudioHz", "IQ source: the audio frequency the transmitted tone is placed at, Hz (200 to 3500); the VFO is moved so the signal goes out on the frequency received on", K_INT, &e.txAudioHz, &d.txAudioHz },
 	};
 	return t;

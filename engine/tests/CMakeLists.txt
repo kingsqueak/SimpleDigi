@@ -10,6 +10,10 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(wav8k wav8k.cxx)
 target_link_libraries(wav8k PRIVATE PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
 
+# The IQ decimator and the window's spectrum, at 48 to 1536 kHz (no engine, no radio).
+add_executable(iq_test iq_test.cxx ../iq.cxx)
+add_test(NAME engine_iq_dsp COMMAND iq_test)
+
 set(e2e
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e2e.py
   --engine $<TARGET_FILE:simpledigi-engine>

@@ -80,7 +80,7 @@
               <KeyBinding Gesture="Enter" Command="{Binding CommitRigFrequencyCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
-          <!-- Wideband IQ: the dial (VFO) and the window's centre (DDC) are two frequencies. -->
+          <!-- Wideband IQ: the dial (VFO) and the window's centre (a piece of the radio's stream) are two frequencies. -->
           <Grid IsVisible="{Binding IsIq}" ColumnDefinitions="Auto,6,Auto" RowDefinitions="Auto,2,Auto" VerticalAlignment="Center">
             <TextBlock Text="Dial" Classes="label" VerticalAlignment="Center" />
             <TextBox Grid.Column="2" Classes="freqsm" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
@@ -91,7 +91,7 @@
             </TextBox>
             <TextBlock Grid.Row="2" Text="Centre" Classes="label" VerticalAlignment="Center" />
             <TextBox Grid.Row="2" Grid.Column="2" Classes="freqsm" Text="{Binding CenterText}" PlaceholderText="not known"
-                     ToolTip.Tip="The middle of the 9 kHz window (the radio's DDC centre) in MHz. Type and press Enter, or drag the waterfall's scale. Not while transmitting.">
+                     ToolTip.Tip="The middle of the 9 kHz window in MHz. The window is a piece of the radio's IQ stream: moving it never retunes the radio, and it goes as far as the stream reaches (tune the radio to go further). Type and press Enter, or drag the waterfall's scale. Not while transmitting.">
               <TextBox.KeyBindings>
                 <KeyBinding Gesture="Enter" Command="{Binding CommitCenterCommand}" />
               </TextBox.KeyBindings>
@@ -148,6 +148,12 @@
       <Border Classes="warn" IsVisible="{Binding SourceWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
         <TextBlock Text="{Binding SourceWarning}" Foreground="{StaticResource WarnText}" />
       </Border>
+      <Border Classes="warn" IsVisible="{Binding FilterWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding FilterWarning}" Foreground="{StaticResource WarnText}" TextWrapping="Wrap" />
+      </Border>
+      <Border Classes="warn" IsVisible="{Binding TxFilterWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding TxFilterWarning}" Foreground="{StaticResource WarnText}" TextWrapping="Wrap" />
+      </Border>
       <Border Classes="warn" IsVisible="{Binding RsidPrompt, Converter={x:Static ObjectConverters.IsNotNull}}">
         <StackPanel Orientation="Horizontal" Spacing="10">
           <TextBlock VerticalAlignment="Center" Foreground="{StaticResource WarnText}">
@@ -168,6 +174,7 @@
                        CarrierHz="{Binding WfCarrierHz}" BandwidthHz="{Binding BandwidthHz}" TrackedHz="{Binding WfTrackedHz}"
                        LoHz="{Binding WfLoHz}" HiHz="{Binding WfHiHz}" RangeDb="{Binding WaterfallRangeDb}"
                        WindowCenterRfHz="{Binding WfCenterRfHz}" DialHz="{Binding WfDialHz}"
+                       CenterMinHz="{Binding CenterMinHz}" CenterMaxHz="{Binding CenterMaxHz}"
                        Tags="{Binding Tags}" Cursor="Cross" />
     </Border>
     <GridSplitter Grid.Row="3" ResizeDirection="Rows" Background="Transparent" />

@@ -243,9 +243,13 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
             var outside = await c.SendAsync("rx.set", new JsonObject { ["rfHz"] = centre + 6000 });
             Assert.Equal("out_of_range", outside.Error);
 
-            // The centre moves; the decoder keeps its frequency.
+            // The window moves inside the stream (the radio is not retuned); the decoder keeps its frequency.
             Assert.True((await c.SendAsync("rig.set", new JsonObject { ["centerRfHz"] = centre + 1000 })).Ok);
-            Until(events, e => e["event"]?.GetValue<string>() == "audio" && e["centerRfHz"]?.GetValue<double>() == centre + 1000, 5, "the new centre");
+            var moved = Until(events, e => e["event"]?.GetValue<string>() == "audio" && e["centerRfHz"]?.GetValue<double>() == centre + 1000, 5, "the new centre");
+            // A 48 kHz stream reaches 17100 Hz either side of the radio's centre.
+            Assert.Equal(centre - 17_100, moved["centerMinHz"]!.GetValue<double>());
+            Assert.Equal(centre + 17_100, moved["centerMaxHz"]!.GetValue<double>());
+            Assert.Equal("out_of_range", (await c.SendAsync("rig.set", new JsonObject { ["centerRfHz"] = centre + 20_000 })).Error);
             Assert.True((await c.SendAsync("audio.set", new JsonObject { ["iqSwap"] = true })).Ok);
             Until(events, e => e["event"]?.GetValue<string>() == "audio" && e["iqSwap"]?.GetValue<bool>() == true, 5, "iqSwap on");
             Assert.True((await c.SendAsync("audio.set", new JsonObject { ["iqSwap"] = false })).Ok);

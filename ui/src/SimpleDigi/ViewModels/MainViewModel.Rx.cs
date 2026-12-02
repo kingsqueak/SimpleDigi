@@ -262,6 +262,32 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _rigModulation = "";
     [ObservableProperty] private string _rigText = "No radio";
     [ObservableProperty] private bool _rigTransmitting;
+    [ObservableProperty] private string _filterWarning = "";
+    /// <summary>The carrier (audio source) is where the radio's filters would not let it out.</summary>
+    [ObservableProperty] private string _txFilterWarning = "";
+    private (int Lo, int Hi)? _rxFilter, _txFilter;
+
+    partial void OnCarrierHzChanged(double value) => RefreshTxFilterWarning();
+    partial void OnBandwidthHzChanged(double value) => RefreshTxFilterWarning();
+    partial void OnIsIqChanged(bool value) => RefreshTxFilterWarning();
+
+    /// <summary>What the engine checks before a transmission (PROTOCOL.md "The
+    /// receive filter"): the signal must fit where the radio's receive and
+    /// transmit filters both pass. With an IQ source the engine places the
+    /// tone itself, so only an audio source's carrier is shown here.</summary>
+    private void RefreshTxFilterWarning()
+    {
+        string w = "";
+        if (!IsIq && RigConnected && (_rxFilter ?? _txFilter) is not null)
+        {
+            int lo = int.MinValue, hi = int.MaxValue;
+            foreach (var f in new[] { _rxFilter, _txFilter })
+                if (f is { } v) { lo = Math.Max(lo, Math.Min(Math.Abs(v.Lo), Math.Abs(v.Hi))); hi = Math.Min(hi, Math.Max(Math.Abs(v.Lo), Math.Abs(v.Hi))); }
+            if (CarrierHz - BandwidthHz / 2 < lo || CarrierHz + BandwidthHz / 2 > hi)
+                w = $"The carrier at {CarrierHz:0} Hz is outside the radio's filter ({lo} to {hi} Hz): it cannot be transmitted there. Move it inside, or widen the filter on the radio.";
+        }
+        TxFilterWarning = w;
+    }
 
     private void ApplyRig(JsonObject e)
     {
@@ -269,6 +295,12 @@ public sealed partial class MainViewModel
         RigFrequencyHz = e["frequencyHz"]?.GetValue<double>() ?? 0;
         RigModulation = e["modulation"]?.GetValue<string>() ?? "";
         RigTransmitting = e["transmitting"]?.GetValue<bool>() ?? false;
+        // The receive filter the engine asked the radio for, and the radio kept narrower.
+        FilterWarning = RigConnected ? e["filterWarning"]?.GetValue<string>() ?? "" : "";
+        int rl = e["filterLoHz"]?.GetValue<int>() ?? 0, rh = e["filterHiHz"]?.GetValue<int>() ?? 0;
+        _rxFilter = rl != 0 || rh != 0 ? (rl, rh) : null;
+        _txFilter = e["txFilterLoHz"] is { } tl && e["txFilterHiHz"] is { } th ? (tl.GetValue<int>(), th.GetValue<int>()) : null;
+        RefreshTxFilterWarning();
         RigFrequencyText = RigConnected && RigFrequencyHz > 0 ? (RigFrequencyHz / 1e6).ToString("0.000000", CultureInfo.InvariantCulture) : "";
         RigText = RigConnected ? (e["device"]?.GetValue<string>() ?? "radio") : "No radio";
         RefreshWaterfall();

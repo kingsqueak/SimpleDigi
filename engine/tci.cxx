@@ -42,9 +42,11 @@
 // IQ (docs/INTERFACE.md section 3b): with an IQ source this thread asks for
 // the receiver's IQ stream as well as its audio (the audio stream is what
 // carries transmit audio back), takes 16 kHz complex out of the IQ with
-// iq::IqDecimator and hands that to the host. The window's centre is the
-// receiver's DDC centre ("dds"), which the radio reports and the user moves
-// with set_center(); the VFO ("vfo") is apart from it. To transmit on the
+// iq::IqDecimator and hands that to the host. The window is a segment of the
+// radio's stream: its centre is the receiver's DDC centre ("dds") until the
+// user moves it with set_center(), which only changes how the stream is
+// mixed down here (no command to the radio), anywhere the stream reaches.
+// The VFO ("vfo") is apart from both. To transmit on the
 // frequency it receives on, the host asks for a VFO before the transmission
 // begins (TxControl::want_vfo): this thread sends it while nothing is keyed,
 // marks it confirmed when the radio reports it, and keys only for a
@@ -81,8 +83,8 @@ enum { TCI_IQ = 0, TCI_RX_AUDIO = 1, TCI_TX_AUDIO = 2, TCI_TX_CHRONO = 3, TCI_LI
 const char *const ALLOWED[] = {
 	"audio_samplerate", "audio_stream_sample_type", "audio_stream_channels",
 	"audio_stream_samples", "audio_start", "audio_stop", "line_out_start", "line_out_stop",
-	"vfo", "modulation", "trx",
-	"iq_samplerate", "iq_start", "iq_stop", "dds",
+	"vfo", "modulation", "rx_filter_band", "tx_filter_band_ex", "trx",
+	"iq_samplerate", "iq_start", "iq_stop", "dds",   // dds: read only (no frequency)
 };
 
 // For tci_emergency_unkey(): the socket, whether we keyed it, and a
@@ -194,7 +196,16 @@ struct TciClient::Session {
 	unsigned long long freq = 0;
 	int filt_lo = 0, filt_hi = 0;
 	bool trx = false, dirty = true;
-	unsigned long long dds = 0;   // the receiver's DDC centre: the middle of the IQ window; 0 not known
+	unsigned long long dds = 0;   // the receiver's DDC centre: the middle of the radio's IQ stream; 0 not known
+	unsigned long long window = 0;   // the IQ window's centre (dds unless the user moved it); 0 not known
+	bool filter_sent = false;     // the receive filter has been asked for (or is left alone)
+	bool filter_heard = false;    // and the radio has reported its filter since
+	// The transmit filter ("tx_filter_band_ex", no receiver): kept the same as
+	// the receive filter while SimpleDigi manages the filter.
+	int tx_lo = 0, tx_hi = 0;
+	bool tx_known = false;        // the radio has reported it
+	bool tx_asked = false, tx_answered = false;   // asked for tx_ask_lo..hi; a report came since
+	int tx_ask_lo = 0, tx_ask_hi = 0;
 	int if_lo = 0, if_hi = 0;     // how far the VFO may be from the DDC centre ("if_limits"); 0, 0 not known
 	// IQ
 	iq::IqDecimator dec;
@@ -281,6 +292,12 @@ struct TciClient::Session {
 			for (const char *a : ALLOWED) ok = ok || name == a;
 			if (!ok) {
 				fprintf(stderr, "simpledigi-engine: refused to send TCI command '%s' (not on the list)\n", name.c_str());
+				return false;
+			}
+			if (name == "dds" && one.find(',') != std::string::npos) {
+				// The engine only reads the DDC centre: its IQ window moves inside
+				// the stream, and other programs on the radio keep their view.
+				fprintf(stderr, "simpledigi-engine: refused to move the radio's DDC centre\n");
 				return false;
 			}
 			if (name == "trx") {
@@ -546,12 +563,15 @@ struct TciClient::Session {
 			// One command a message (ExpertSDR3 stops reading a message at a
 			// command it does not know). The audio stream stays on: transmit
 			// audio goes back through it.
+			// Asked for, not relied on: some servers send at the radio's own
+			// rate whatever is asked (SimpleHPSDR); on_iq takes what comes.
 			send_text("iq_samplerate:48000;");
 			snprintf(b, sizeof b, "iq_start:%d;", c.receiver);
 			send_text(b);
 			snprintf(b, sizeof b, "dds:%d;", c.receiver);   // where the window is, if the server has not said
 			send_text(b);
 		}
+		send_text("tx_filter_band_ex;");   // the transmit filter, if the server tells it
 		update_identity();
 	}
 
@@ -582,10 +602,11 @@ struct TciClient::Session {
 	{
 		if (fmt != 3) return;   // TCI: the IQ stream is always float32
 		if (!dec.set_rate((int)rate)) {
-			if (!iq_rate_warned) fprintf(stderr, "simpledigi-engine: TCI IQ at %u Hz: not a rate this engine takes (48, 96, 192 or 384 kHz)\n", rate);
+			if (!iq_rate_warned) fprintf(stderr, "simpledigi-engine: TCI IQ at %u Hz: not a rate this engine takes (a multiple of 16 kHz from 48 to 1536 kHz)\n", rate);
 			iq_rate_warned = true;
 			return;
 		}
+		place_window((int)rate);
 		const size_t avail = (data.size() - 64) / 4;
 		size_t floats = length > 0 && length <= avail ? length : avail;
 		if (length > 0 && (size_t)length * 2 == avail) floats = avail;   // a server that counts complex samples
@@ -607,6 +628,63 @@ struct TciClient::Session {
 			c.host.push_iq(source, iq_out.data(), iq_out.size() / 2, now_ms() - 1000.0 * n / rate);
 	}
 
+	// Where the window sits in the stream: where the user put it, while the
+	// stream reaches that far, otherwise the stream's centre (a request that
+	// the stream no longer reaches, after the radio was retuned, is dropped).
+	void place_window(int rate)
+	{
+		if (dds == 0) return;
+		const long long lim = (long long)floor(iq::IqDecimator::max_shift(rate));
+		const long long lo = (long long)dds - lim, hi = (long long)dds + lim;
+		bool moved = c.window_min.exchange(lo) != lo;
+		moved = c.window_max.exchange(hi) != hi || moved;
+		unsigned long long want = c.window_want.load(), w = dds;
+		if (want != 0) {
+			if ((long long)want >= lo && (long long)want <= hi) w = want;
+			else c.window_want.compare_exchange_strong(want, 0);
+		}
+		const double shift = (double)w - (double)dds;
+		if (shift != dec.shift()) dec.set_shift(shift);
+		if (w != window || moved) { window = w; push_rig(true); }
+	}
+
+	// The receive filter, once, when the radio is opened: 0 to N Hz in the
+	// sideband's sense. Only while nothing is keyed or starting.
+	void ask_filter()
+	{
+		const int want = c.filter_want.load();
+		if (filter_sent || !subscribed || want < 0) return;
+		if (keyed || c.host.tx.state != TxControl::RX) return;
+		filter_sent = true;
+		if (want == 0) return;
+		char b[80];
+		if (is_lsb(modulation)) snprintf(b, sizeof b, "rx_filter_band:%d,%d,0;", c.receiver, -want);
+		else snprintf(b, sizeof b, "rx_filter_band:%d,0,%d;", c.receiver, want);
+		send_text(b);
+	}
+
+	// The transmit filter follows the receive filter, while SimpleDigi
+	// manages the filter (engine.tciFilterHz > 0) and once the radio has
+	// answered the receive filter request: at open, and whenever the receive
+	// filter changes on the radio after that, so that what the operator sees
+	// is what can be sent. Asked once per receive filter; never while a
+	// transmission is starting or keyed.
+	void track_tx_filter()
+	{
+		if (!filter_heard || c.filter_want.load() <= 0) return;
+		if (filt_lo == 0 && filt_hi == 0) return;
+		if (tx_known && tx_lo == filt_lo && tx_hi == filt_hi) return;
+		if (tx_asked && tx_ask_lo == filt_lo && tx_ask_hi == filt_hi) return;
+		if (keyed || c.host.tx.state != TxControl::RX) return;
+		char b[80];
+		snprintf(b, sizeof b, "tx_filter_band_ex:%d,%d;", filt_lo, filt_hi);
+		if (!send_text(b)) return;
+		tx_asked = true;
+		tx_answered = false;
+		tx_ask_lo = filt_lo;
+		tx_ask_hi = filt_hi;
+	}
+
 	void push_rig(bool connected)
 	{
 		Json j = Json::object();
@@ -619,6 +697,25 @@ struct TciClient::Session {
 		j["filterLoHz"] = filt_lo;
 		j["filterHiHz"] = filt_hi;
 		j["transmitting"] = connected && trx;
+		if (tx_known) { j["txFilterLoHz"] = tx_lo; j["txFilterHiHz"] = tx_hi; }
+		// The filter SimpleDigi asked for and the radio did not take: the
+		// audio (and the waterfall of an audio source) is cut by it, and a
+		// transmission's tone must fit inside it.
+		const int want = c.filter_want.load();
+		const int width = abs(filt_hi - filt_lo);
+		if (connected && filter_heard && want > 0 && (filt_lo != 0 || filt_hi != 0) && width < want - 50) {
+			char w[400];
+			snprintf(w, sizeof w, c.iq_mode
+				? "The radio kept its receive filter at %d to %d Hz (SimpleDigi asked for %d Hz): set it on the radio, or a transmission can only be placed where its tone fits inside it."
+				: "The radio kept its receive filter at %d to %d Hz (SimpleDigi asked for %d Hz): set it on the radio, or be aware that the waterfall shows only what passes it.",
+				filt_lo, filt_hi, want);
+			j["filterWarning"] = std::string(w);
+		} else if (connected && tx_asked && tx_answered && (tx_lo != tx_ask_lo || tx_hi != tx_ask_hi)) {
+			char w[400];
+			snprintf(w, sizeof w, "The radio kept its transmit filter at %d to %d Hz (SimpleDigi asked for %d to %d Hz, the receive filter): set it on the radio, or a transmission can only be placed where it fits inside it.",
+				tx_lo, tx_hi, tx_ask_lo, tx_ask_hi);
+			j["filterWarning"] = std::string(w);
+		}
 		c.events.push(Event::state("rig", j));
 		unsigned long long f = connected ? freq : 0;   // no radio: the dial frequency is not known
 		bool usb = !is_lsb(modulation);
@@ -627,11 +724,13 @@ struct TciClient::Session {
 		ri.vfo_hz = f;
 		ri.usb = usb;
 		ri.filter_lo = filt_lo; ri.filter_hi = filt_hi;
+		if (tx_known) { ri.tx_filter_lo = tx_lo; ri.tx_filter_hi = tx_hi; }
 		ri.if_lo = if_lo; ri.if_hi = if_hi;
+		ri.dds_hz = connected ? dds : 0;
 		h->post([h, ri] { h->set_rig(ri); });
 		if (c.iq_mode) {
-			const double centre = connected ? (double)dds : 0;
-			c.host.audio_center(centre);
+			const double centre = connected ? (double)(window ? window : dds) : 0;
+			c.host.audio_center(centre, connected ? (double)c.window_min.load() : 0, connected ? (double)c.window_max.load() : 0);
 		}
 		dirty = false;
 	}
@@ -663,6 +762,10 @@ struct TciClient::Session {
 				if (atoi(av[0].c_str()) != rx) continue;
 				unsigned long long hz = parse_hz(av[1]);
 				if (hz != 0 && hz != dds) { dds = hz; dirty = true; }
+			} else if (name == "tx_filter_band_ex" && av.size() >= 2) {
+				int lo = atoi(av[0].c_str()), hi = atoi(av[1].c_str());
+				if (!tx_known || lo != tx_lo || hi != tx_hi) { tx_lo = lo; tx_hi = hi; tx_known = true; dirty = true; }
+				if (tx_asked && !tx_answered) { tx_answered = true; dirty = true; }
 			} else if (name == "if_limits" && av.size() >= 2) {
 				int lo = atoi(av[0].c_str()), hi = atoi(av[1].c_str());
 				if (lo < hi && (lo != if_lo || hi != if_hi)) { if_lo = lo; if_hi = hi; dirty = true; }
@@ -680,6 +783,7 @@ struct TciClient::Session {
 				if (atoi(av[0].c_str()) != rx) continue;
 				int lo = atoi(av[1].c_str()), hi = atoi(av[2].c_str());
 				if (lo != filt_lo || hi != filt_hi) { filt_lo = lo; filt_hi = hi; dirty = true; }
+				if (filter_sent && !filter_heard) { filter_heard = true; dirty = true; }
 			} else if (name == "trx" && av.size() >= 2) {
 				if (atoi(av[0].c_str()) != rx) continue;
 				std::string b = lower(av[1]);
@@ -699,6 +803,8 @@ struct TciClient::Session {
 				if (ch == 1 || ch == 2) channels = ch;
 			}
 		}
+		ask_filter();
+		track_tx_filter();
 		if (dirty) push_rig(true);
 	}
 
@@ -779,6 +885,9 @@ void TciClient::open(const std::string &h, int p, int rx, bool iq)
 	server = h; port = p; receiver = rx < 0 ? 0 : rx;
 	iq_mode = iq;
 	swap = false;
+	window_want = 0;
+	window_min = 0;
+	window_max = 0;
 	{ std::lock_guard<std::mutex> l(id_m); ident.clear(); }
 	quit = false;
 	thread = std::thread([this] { run(); });
@@ -812,14 +921,18 @@ bool TciClient::set_rig(unsigned long long hz, const std::string &modulation)
 	return true;
 }
 
-bool TciClient::set_center(unsigned long long hz)
+bool TciClient::set_center(unsigned long long hz, std::string &code, std::string &message)
 {
-	if (!host.tx.radio_up || !iq_mode || hz == 0) return false;
-	char b[96];
-	snprintf(b, sizeof b, "dds:%d,%llu;", receiver, hz);
-	std::lock_guard<std::mutex> l(req_m);
-	if (requests.size() >= 16) return false;
-	requests.push_back(Request{ b, host.tx.radio_gen.load() });
+	if (!iq_mode) { code = "bad_request"; message = "centerRfHz moves an IQ source's window: open one first (audio.open kind iq)"; return false; }
+	const long long lo = window_min.load(), hi = window_max.load();
+	if (!host.tx.radio_up || lo == 0) { code = "no_radio"; message = "the radio's IQ stream has not started yet"; return false; }
+	if ((long long)hz < lo || (long long)hz > hi) {
+		char b[300];
+		snprintf(b, sizeof b, "the window's centre must be from %lld to %lld Hz, where the radio's IQ stream reaches; tune the radio to go further", lo, hi);
+		code = "out_of_range"; message = b;
+		return false;
+	}
+	window_want = hz;
 	return true;
 }
 
@@ -899,6 +1012,8 @@ void TciClient::run()
 				if (!alive) break;
 				if (!ss.subscribed && std::chrono::steady_clock::now() - connected_at > std::chrono::seconds(2))
 					ss.subscribe();   // a server that never says "ready"
+				ss.ask_filter();  // once, when the wanted width is known (it comes from the host thread)
+				ss.track_tx_filter();
 				ss.service();     // key or unkey, the watchdogs, requests from other threads; writes what the socket takes
 				if (ss.broken) { alive = false; break; }
 				if (ss.unkey_waiting && std::chrono::steady_clock::now() > ss.unkey_due) {

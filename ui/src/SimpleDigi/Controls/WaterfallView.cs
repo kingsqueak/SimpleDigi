@@ -42,6 +42,10 @@ public sealed class WaterfallView : Control
         AvaloniaProperty.Register<WaterfallView, IEnumerable<SignalTag>?>(nameof(Tags));
     public static readonly StyledProperty<double> WindowCenterRfHzProperty =
         AvaloniaProperty.Register<WaterfallView, double>(nameof(WindowCenterRfHz));
+    public static readonly StyledProperty<double> CenterMinHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(CenterMinHz));
+    public static readonly StyledProperty<double> CenterMaxHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(CenterMaxHz));
     public static readonly StyledProperty<double?> DialHzProperty =
         AvaloniaProperty.Register<WaterfallView, double?>(nameof(DialHz));
 
@@ -54,6 +58,9 @@ public sealed class WaterfallView : Control
     public IEnumerable<SignalTag>? Tags { get => GetValue(TagsProperty); set => SetValue(TagsProperty, value); }
     /// <summary>IQ source: the window's centre on the air, Hz; 0 with an audio source.</summary>
     public double WindowCenterRfHz { get => GetValue(WindowCenterRfHzProperty); set => SetValue(WindowCenterRfHzProperty, value); }
+    /// <summary>IQ source: how far the centre may be dragged (where the radio's stream reaches), Hz on the air; 0 not known.</summary>
+    public double CenterMinHz { get => GetValue(CenterMinHzProperty); set => SetValue(CenterMinHzProperty, value); }
+    public double CenterMaxHz { get => GetValue(CenterMaxHzProperty); set => SetValue(CenterMaxHzProperty, value); }
     /// <summary>IQ source: the radio's dial (VFO), Hz from the centre; null when not known.</summary>
     public double? DialHz { get => GetValue(DialHzProperty); set => SetValue(DialHzProperty, value); }
 
@@ -329,7 +336,7 @@ public sealed class WaterfallView : Control
         }
         if (_dragFrom != null && Math.Abs(_dragDx) > 2)
         {
-            double newCentre = Rf.DragCenter(WindowCenterRfHz, _dragDx * HzPerPixel);
+            double newCentre = Rf.DragCenter(WindowCenterRfHz, _dragDx * HzPerPixel, 10, CenterMinHz, CenterMaxHz);
             double x = HzToX(newCentre - WindowCenterRfHz);
             ctx.DrawLine(new Pen(centreBrush, 2), new Point(x, 0), new Point(x, h));
             var ft = Text($"centre to {Rf.Mhz(newCentre)} MHz", 11, Brushes.White);
@@ -409,7 +416,7 @@ public sealed class WaterfallView : Control
         _dragFrom = null;
         _dragDx = 0;
         e.Pointer.Capture(null);
-        if (Iq && Math.Abs(dx) > 2) CenterRequested?.Invoke(Rf.DragCenter(WindowCenterRfHz, dx * HzPerPixel));
+        if (Iq && Math.Abs(dx) > 2) CenterRequested?.Invoke(Rf.DragCenter(WindowCenterRfHz, dx * HzPerPixel, 10, CenterMinHz, CenterMaxHz));
         InvalidateVisual();
         e.Handled = true;
     }

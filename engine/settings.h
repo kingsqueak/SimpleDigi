@@ -42,6 +42,7 @@ struct EngineSettings {
 	// With an IQ source the VFO is moved so that the transmitted tone is at
 	// this audio frequency and the signal goes out on the frequency received on.
 	int         txAudioHz = 1500;
+	int         tciFilterHz = 9000;
 };
 
 namespace settings {

@@ -421,7 +421,22 @@ decoded.
       a known station's side of the dial.
 - [x] The user moves the window's centre (a command, `rig.set` with
       `centerRfHz` or the like; drag or step in the UI). Moving it is a rig
-      command and follows the same rule: never while keyed.
+      command and follows the same rule: never while keyed. **Changed
+      2026-12-02 after the first look at a real radio (SimpleHPSDR, 768 kHz
+      IQ):** the window is a segment of the radio's stream, moved by the
+      engine's own mixer, and the radio's DDC is never set, so other
+      programs on the radio keep their view and an operator does not see
+      the radio retune. It goes as far as the stream reaches
+      (`centerMinHz`/`centerMaxHz`; ± 341 kHz at 768 kHz, ± 17 kHz at 48).
+- [x] The filters (decided 2026-12-02): at open the engine asks for a
+      0 to 9000 Hz receive filter (`engine.tciFilterHz`), and the transmit
+      filter follows the receive filter (`tx_filter_band_ex`), at open and
+      whenever the receive filter changes on the radio, so that nothing can
+      be sent where the operator does not see it. A radio that keeps
+      narrower filters gets a warning in the UI. A transmission is refused
+      (`tx_filter`) where it would not fit both filters, with audio sources
+      as well as IQ. The UI warns while an audio source's carrier sits
+      outside them.
 - [x] A channelizer: decoder 0 fed from its own channel, mixed down from
       the IQ stream to the 8 kHz the modems want, named by `rfHz`. Audio
       sources (TCI audio, WAV) stay as they are, 0 to 4000 Hz.
@@ -446,9 +461,9 @@ decoded.
       sent on. Refused (with a reason) when the radio cannot set its VFO
       or the offset would fall outside its transmit filter. (Built: the
       confirmation is the radio's own `vfo` report, checked by the TCI
-      thread before it keys; reasons `vfo` and `tx_filter`; the filter
-      checked is the receive filter TCI reports, which on these radios is
-      the transmit filter too.)
+      thread before it keys; reasons `vfo` and `tx_filter`; the filters
+      checked are the receive and transmit filters TCI reports, where both
+      pass.)
 - [x] The fake TCI server learns IQ (a WAV or a synthetic tone at a given
       RF offset, normal or swapped) and records the VFO at key time, so a test can measure
       that transmit RF equals receive RF.

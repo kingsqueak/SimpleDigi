@@ -715,6 +715,8 @@ void Host::audio_status(const char *source, const char *state, const std::string
 		if (st_iq) {
 			j["centerRfHz"] = st_center > 0 ? Json(st_center) : Json();
 			j["spanHz"] = (int)iq::SPAN_HZ;
+			// Where the centre may be moved: as far as the radio's stream reaches.
+			if (st_cmin > 0 && st_cmax > st_cmin) { j["centerMinHz"] = st_cmin; j["centerMaxHz"] = st_cmax; }
 			j["iqSwap"] = st_swap;
 		}
 	}
@@ -726,15 +728,18 @@ void Host::audio_kind(bool on)
 	std::lock_guard<std::mutex> l(status_m);
 	st_iq = on;
 	st_center = 0;
+	st_cmin = st_cmax = 0;
 	st_swap = false;
 }
 
-void Host::audio_center(double hz)
+void Host::audio_center(double hz, double min_hz, double max_hz)
 {
 	{
 		std::lock_guard<std::mutex> l(status_m);
-		if (!st_iq || hz == st_center) return;
+		if (!st_iq || (hz == st_center && min_hz == st_cmin && max_hz == st_cmax)) return;
 		st_center = hz;
+		st_cmin = min_hz;
+		st_cmax = max_hz;
 	}
 	audio_status(0, 0, "", 0);
 	post([this, hz] { d->set_center(hz); });
@@ -1591,6 +1596,7 @@ void Host::tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<voi
 			return;
 		}
 		if (active_modem && d->rig_hz > 0) tx.set_rf(tx_id, d->rf_of(active_modem->get_txfreq_woffset()));
+		if (active_modem && !tx_fits_filter(tx_id, active_modem->get_txfreq_woffset(), e)) { done(false, e); return; }
 		bool ok = tune ? tx_tune(tx_id, e) : tx_start(tx_id, e);
 		done(ok, e);
 		return;
@@ -1640,19 +1646,10 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	if (fabs(tone - goal) > 0.01) vfo = llround(usb ? rf - tone : rf + tone);
 	const double sent = usb ? (double)vfo + tone : (double)vfo - tone;
 	if (vfo <= 0 || fabs(sent - rf) > 0.5 + 1e-6) return refuse("vfo", "failed", "no VFO puts this mode's tone on that frequency");
-	// The tone, with the width of the signal, must be inside the radio's
-	// filter (the receive filter TCI reports, which on these radios is the
-	// transmit filter as well).
-	int lo = abs(d->radio.filter_lo), hi = abs(d->radio.filter_hi);
-	if (lo > hi) std::swap(lo, hi);
-	const double bw = active_modem->get_bandwidth();
-	if (hi > lo && (tone - bw / 2 < lo || tone + bw / 2 > hi)) {
-		char b[200];
-		snprintf(b, sizeof b, "the tone at %.0f Hz, %.0f Hz wide, would fall outside the radio's filter (%d to %d Hz)", tone, bw, lo, hi);
-		return refuse("tx_filter", "out_of_range", b);
-	}
-	// A VFO the DDC cannot follow without moving would move the window.
-	const double off = (double)vfo - d->center;
+	if (!tx_fits_filter(tx_id, tone, err)) return false;
+	// A VFO the radio cannot reach without moving its DDC would move the
+	// whole stream, and the window with it (or out of its reach).
+	const double off = (double)vfo - (d->radio.dds_hz ? (double)d->radio.dds_hz : d->center);
 	if (d->radio.if_hi > d->radio.if_lo && (off < d->radio.if_lo || off > d->radio.if_hi))
 		return refuse("vfo", "out_of_range", "that VFO is outside the range the radio tunes without moving its DDC centre");
 	// Set again at the start, this gives the same tone: the one asked for, or
@@ -1661,6 +1658,37 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	d->pend_set_freq = goal + progdefaults.TxOffset;
 	d->pend_tone = tone;
 	if (!tx.want_vfo(tx_id, (unsigned long long)vfo, sent)) { err = { "failed", "cancelled before it began" }; return false; }
+	return true;
+}
+
+// The tone, with the width of the signal, must be inside the radio's
+// filters: the transmit filter the radio reports (TCI tx_filter_band_ex, kept
+// the same as the receive filter while SimpleDigi manages the filter) and the
+// receive filter, which on many radios is the transmit filter as well. Where
+// both are known, the part they share: so nothing is sent where the operator
+// cannot see it, nor while a new transmit filter is still on its way. Neither
+// known: not checked.
+bool Host::tx_fits_filter(unsigned tx_id, double tone, Err &err)
+{
+	int lo = 0, hi = 0;
+	bool known = false;
+	auto take = [&](int a, int b) {
+		if (a == 0 && b == 0) return;
+		a = abs(a); b = abs(b);
+		if (a > b) std::swap(a, b);
+		if (!known) { lo = a; hi = b; known = true; }
+		else { lo = std::max(lo, a); hi = std::min(hi, b); }
+	};
+	take(d->radio.filter_lo, d->radio.filter_hi);
+	take(d->radio.tx_filter_lo, d->radio.tx_filter_hi);
+	const double bw = active_modem ? active_modem->get_bandwidth() : 0;
+	if (known && (hi <= lo || tone - bw / 2 < lo || tone + bw / 2 > hi)) {
+		char b[240];
+		snprintf(b, sizeof b, "the tone at %.0f Hz, %.0f Hz wide, would fall outside the radio's filter (%d to %d Hz)", tone, bw, lo, hi);
+		tx.fail_start(tx_id, "tx_filter");
+		err = { "out_of_range", b };
+		return false;
+	}
 	return true;
 }
 

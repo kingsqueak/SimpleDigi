@@ -5,6 +5,7 @@
 #include "ws.h"
 #include "host.h"
 #include "tci.h"
+#include "iq.h"
 #include "settings.h"
 #include "auth.h"
 
@@ -818,7 +819,7 @@ private:
 			put16(f, (uint16_t)(hi - lo));
 			putf32(f, (float)(lo - half));   // startHz: signed, from the centre
 			putf32(f, 1.0f);
-			putf32(f, 0.0f);
+			putf32(f, (float)iq::IqSpectrum::REF_DB);   // refDb: an IQ stream's 1 Hz bins sit far lower than audio's
 			putf32(f, 0.5f);
 			putf64(f, known ? e.rf : 0.0);   // refRfHz: the window's centre
 			f.append((const char *)e.bytes.data() + lo, (size_t)(hi - lo));
@@ -889,7 +890,10 @@ private:
 			const bool iq = kind == "iq";
 			host.audio_kind(iq);
 			host.post([h = &host, iq] { h->set_source_kind(iq); });
+			tci.set_filter_wanted(-1);
 			tci.open(h, (int)port, (int)rx, iq);
+			// The filter to ask the radio for, read where the settings live.
+			host.post([t = &tci] { t->set_filter_wanted(settings::engine.tciFilterHz); });
 			int p = (int)port, r = (int)rx;
 			host.post([h, p, r, kind] {
 				settings::engine.audioSource = "tci";
@@ -1219,7 +1223,10 @@ private:
 			if (!host.tx.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source first")); return; }
 			bool sent = true;
 			if (!f.is_null() || !md.is_null()) sent = tci.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m);
-			if (sent && ce.is_num()) sent = tci.set_center((unsigned long long)(ce.num() + 0.5));
+			if (sent && ce.is_num()) {
+				std::string code, message;
+				if (!tci.set_center((unsigned long long)(ce.num() + 0.5), code, message)) { send_json(c, reply_fail(cmd, id, code, message)); return; }
+			}
 			if (sent) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, "failed", "the request could not be sent to the radio"));
 		} else if (cmd == "tx.unlock") {

@@ -29,7 +29,12 @@ public static class Rf
 
     /// <summary>Where the window's centre goes when its scale is dragged by
     /// dragHz (positive: the picture moves to higher frequencies, so the
-    /// centre moves down), rounded to <paramref name="step"/> Hz.</summary>
-    public static double DragCenter(double centerHz, double dragHz, double step = 10) =>
-        Math.Clamp(Math.Round((centerHz - dragHz) / step) * step, MinHz, MaxHz);
+    /// centre moves down), rounded to <paramref name="step"/> Hz, and kept
+    /// from <paramref name="minHz"/> to <paramref name="maxHz"/> (where the
+    /// radio's IQ stream reaches; 0 when not known).</summary>
+    public static double DragCenter(double centerHz, double dragHz, double step = 10, double minHz = 0, double maxHz = 0)
+    {
+        double lo = Math.Max(MinHz, minHz), hi = maxHz > lo ? Math.Min(MaxHz, maxHz) : MaxHz;
+        return Math.Clamp(Math.Round((centerHz - dragHz) / step) * step, lo, hi);
+    }
 }

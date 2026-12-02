@@ -165,6 +165,20 @@ def upsample_bandlimited(samples, factor, taps_per_phase=48):
     return out
 
 
+
+def clamp_filter(av, width):
+    """A filter request narrowed to what a radio with a narrow filter takes."""
+    try:
+        lo, hi = int(float(av[1])), int(float(av[2]))
+    except ValueError:
+        return av
+    if hi - lo > width:
+        if lo < 0 and hi <= 0:
+            lo = hi - width
+        else:
+            hi = lo + width
+    return [av[0], str(lo), str(hi)]
+
 class FakeTci:
     def __init__(self, host="127.0.0.1", port=50701, rx_source=None, loop=False, log=None, pace="realtime", rcvbuf=None):
         if host not in ("127.0.0.1", "localhost", "::1"):
@@ -181,7 +195,7 @@ class FakeTci:
         self.recording = None
         self.tx_frames = 0
         self.state = {"vfo": "0,0,14070000", "modulation": "0,DIGU",
-            "rx_filter_band": "0,100,3000"}
+            "rx_filter_band": "0,100,3000", "tx_filter_band_ex": "100,3000"}
         self.quit = False
         self.connected = threading.Event()
         self.pace = pace                # "realtime" or "asap" (transmit audio only)
@@ -195,6 +209,7 @@ class FakeTci:
         self.send_failed = None         # the connection on which a send failed (the client reset it)
         self.key_cmds = 0               # how many "trx true" commands arrived, obeyed or not
         self.stuck_on = False           # True: act as a radio that takes the unkey command and goes on transmitting, saying nothing
+        self.filter_max = None          # a radio whose receive filter is no wider than this (Hz)
         # IQ
         self.iq_on = False
         self.iq_rate = RATE
@@ -449,8 +464,15 @@ class FakeTci:
                     self.iq_on = False
             elif name in ("modulation", "rx_filter_band"):
                 if len(av) >= (2 if name == "modulation" else 3):
+                    if name == "rx_filter_band" and self.filter_max:
+                        av = clamp_filter(av, self.filter_max)
                     self.state[name] = ",".join(av)
                 replies.append("%s:%s;" % (name, self.state[name]))
+            elif name == "tx_filter_band_ex":
+                if len(av) >= 2:
+                    got = clamp_filter(["0"] + av[:2], self.filter_max) if self.filter_max else ["0"] + av[:2]
+                    self.state["tx_filter_band_ex"] = ",".join(got[1:])
+                replies.append("tx_filter_band_ex:%s;" % self.state["tx_filter_band_ex"])
             elif name == "modulations_list":
                 replies.append("modulations_list:AM,SAM,DSB,LSB,USB,CW,NFM,DIGL,DIGU,WFM,DRM;")
             elif name.startswith("audio_"):
@@ -585,9 +607,10 @@ def main():
     ap.add_argument("--play", help="16-bit WAV to stream as receive audio")
     ap.add_argument("--loop", action="store_true", help="repeat the WAV")
     ap.add_argument("--tone", type=float, action="append", default=[], metavar="RF_HZ",
-                    help="a carrier at this RF frequency in the IQ stream (repeatable; the DDC centre starts at 14071000)")
+                    help="a -50 dBFS carrier at this RF frequency in the IQ stream (repeatable; the DDC centre starts at 14071000)")
     ap.add_argument("--iq-play", nargs=3, metavar=("WAV", "AUDIO_HZ", "RF_HZ"),
                     help="the narrow signal at AUDIO_HZ in a recording, placed at RF_HZ in the IQ stream, repeated")
+    ap.add_argument("--filter-max", type=int, metavar="HZ", help="act as a radio whose receive filter is no wider than HZ")
     ap.add_argument("--swapped", action="store_true", help="send the IQ stream with I and Q swapped (a mirrored radio)")
     args = ap.parse_args()
     rx = []
@@ -597,11 +620,12 @@ def main():
     srv = FakeTci(port=args.port, rx_source=rx, loop=args.loop,
         log=lambda m: print("tci_fake: " + m, flush=True))
     for rf in args.tone:
-        srv.add_tone(rf)
+        srv.add_tone(rf, 0.003)          # -50 dBFS: on the wideband scale (top -40 dBFS)
     if args.iq_play:
         rate, mono = read_wav_mono(args.iq_play[0])
         srv.add_audio(iq_from_audio(resample_linear(mono, rate, RATE), float(args.iq_play[1])), float(args.iq_play[2]))
     srv.iq_swapped = args.swapped
+    srv.filter_max = args.filter_max
     srv.start()
     print("tci_fake: listening on 127.0.0.1:%d" % args.port, flush=True)
     try:

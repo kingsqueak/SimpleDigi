@@ -500,9 +500,15 @@ client's side is "Wideband IQ input" in `docs/PROTOCOL.md`. The source is
 complex samples around the radio's DDC centre in place of real audio, and
 the host puts a channeliser between source and modem (`engine/iq.h`):
 
-- On the TCI thread, `IqDecimator` brings the radio's IQ (48 kHz, or
-  another whole multiple of 16 kHz) to 16 kHz complex, swapping I and Q
-  first when `iq.swap` is on for that server.
+- On the TCI thread, `IqDecimator` brings the radio's IQ (48 kHz to
+  1536 kHz, any whole multiple of 16 kHz) to 16 kHz complex, swapping I
+  and Q first when `iq.swap` is on for that server. The 9 kHz window is a
+  segment of that stream: the decimator mixes the stream by the window's
+  offset from the DDC centre (`set_shift`, an NCO) before its filter, so
+  the user moves the window anywhere the stream reaches clean
+  (`max_shift`: 0.45 × the rate − 4500 Hz either side) without a command
+  to the radio. The engine never sets the DDC (`send_text` refuses a
+  `dds` with a frequency).
 - On the modem thread, `IqSpectrum` makes the spectrum of the 9 kHz window
   (stream 1, for clients), and `IqChannel` cuts the decoder's channel out
   of it: the 4 kHz above the channel's dial, mixed down to the 8 kHz real

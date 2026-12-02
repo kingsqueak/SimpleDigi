@@ -53,7 +53,7 @@ public:
 	// (0: not known) and the I/Q swap in use: reported in the "audio" event
 	// and state. Any thread. audio_center also tells the decoder.
 	void audio_kind(bool iq);
-	void audio_center(double hz);
+	void audio_center(double hz, double min_hz = 0, double max_hz = 0);
 	void audio_swap(bool on);
 	// The I/Q swap remembered for a TCI server ("host:port/device"), and
 	// remembering it (kept in the settings file, engine.iqSwapServers). Any thread.
@@ -81,7 +81,9 @@ public:
 		unsigned long long vfo_hz = 0;   // 0: not known (no radio)
 		bool usb = true;
 		int filter_lo = 0, filter_hi = 0;   // its filter, audio Hz; 0, 0 not known
+		int tx_filter_lo = 0, tx_filter_hi = 0;   // its transmit filter, audio Hz; 0, 0 not known
 		int if_lo = 0, if_hi = 0;           // how far the VFO may be from the DDC centre; 0, 0 not known
+		unsigned long long dds_hz = 0;      // IQ: the radio's DDC centre (the stream's centre); 0 not known
 	};
 	void set_rig(const RigInfo &ri);
 	// The source is (iq) or is not a TCI IQ window. Network thread, through post.
@@ -132,6 +134,7 @@ private:
 	void tx_finish(const char *why);    // back to receive
 	void tx_poll();                     // a start waiting for the radio's VFO: begin it, or give up
 	bool tx_place(unsigned tx_id, double rf_hz, Err &err);   // work out the VFO and the tone; ask for the VFO
+	bool tx_fits_filter(unsigned tx_id, double tone, Err &err);   // the signal at tone inside the radio's transmit filter
 	void iq_block(Chunk &c);            // the window's spectrum, and the decoder's channel as 8 kHz audio
 
 	EventQueue &events;
@@ -155,7 +158,7 @@ private:
 	std::string st_source = "none", st_state = "closed", st_detail;
 	int st_rate = 0;
 	bool st_iq = false, st_swap = false;
-	double st_center = 0;
+	double st_center = 0, st_cmin = 0, st_cmax = 0;
 	std::mutex swap_m;
 	std::string swap_list;   // engine.iqSwapServers: the servers whose I/Q is swapped, separated by ';'
 	std::atomic<double> gain_db{0.0};

@@ -7,7 +7,8 @@ namespace SimpleDigi.ViewModels;
 
 /// <summary>
 /// Wideband IQ (PROTOCOL.md "Wideband IQ input"): with a TCI source of kind
-/// "iq" the engine receives a 9 kHz window around the radio's DDC centre, the
+/// "iq" the engine takes a 9 kHz window out of the radio's IQ stream (moving it
+/// never retunes the radio; it goes as far as the stream reaches), the
 /// decoder is tuned by its RF frequency, and the waterfall shows the window
 /// (stream 1) with an MHz scale. The radio's dial (VFO) and the window's
 /// centre are two different things: a transmission moves the dial so that the
@@ -22,8 +23,11 @@ public sealed partial class MainViewModel
     /// <summary>The source is a TCI server's IQ stream.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsAudioView))] private bool _isIq;
     public bool IsAudioView => !IsIq;
-    /// <summary>The window's centre (the radio's DDC), when known.</summary>
+    /// <summary>The window's centre, when known.</summary>
     [ObservableProperty] private double? _centerRfHz;
+    /// <summary>How far the centre may go: as far as the radio's IQ stream reaches (0: not known).</summary>
+    [ObservableProperty] private double _centerMinHz;
+    [ObservableProperty] private double _centerMaxHz;
     [ObservableProperty] private string _centerText = "";
     /// <summary>iq.swap: I and Q are exchanged (a mirrored stream).</summary>
     [ObservableProperty] private bool _iqSwap;
@@ -69,6 +73,8 @@ public sealed partial class MainViewModel
         if (iq != IsIq) { IsIq = iq; SpectrumCleared?.Invoke(); }
         CenterRfHz = iq ? e["centerRfHz"]?.GetValue<double>() : null;
         CenterText = CenterRfHz is { } c ? Rf.Mhz(c) : "";
+        CenterMinHz = iq ? e["centerMinHz"]?.GetValue<double>() ?? 0 : 0;
+        CenterMaxHz = iq ? e["centerMaxHz"]?.GetValue<double>() ?? 0 : 0;
         if (e["iqSwap"] is { } s) IqSwap = s.GetValue<bool>();
         else if (!iq) IqSwap = false;
         RefreshWaterfall();
@@ -119,10 +125,17 @@ public sealed partial class MainViewModel
         else TuneTo(audioHz);
     }
 
-    /// <summary>Move the window's centre (the radio's DDC). The engine refuses while transmitting.</summary>
+    /// <summary>Move the window's centre inside the radio's IQ stream (no
+    /// command to the radio). The engine refuses while transmitting.</summary>
     public void SetCenter(double rfHz)
     {
         if (!IsIq) return;
+        if (CenterMaxHz > CenterMinHz && (rfHz < CenterMinHz || rfHz > CenterMaxHz))
+        {
+            rfHz = Math.Clamp(rfHz, CenterMinHz, CenterMaxHz);
+            Notify($"The window goes from {Rf.Mhz(CenterMinHz)} to {Rf.Mhz(CenterMaxHz)} MHz, as far as the radio's IQ stream reaches: tune the radio to go further");
+            CenterText = Rf.Mhz(rfHz);
+        }
         Send("rig.set", new JsonObject { ["centerRfHz"] = Math.Round(rfHz) });
     }
 

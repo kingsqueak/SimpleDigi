@@ -265,7 +265,7 @@ A command that is refused changes nothing.
 | | `value` | the setting's type | yes | |
 | `rig.set` | `frequencyHz` | number | one of the three | 10,000 to 25,000,000,000 |
 | | `modulation` | string | one of the three | letters, digits, `-`, `_`; 16 at most |
-| | `centerRfHz` | number | one of the three | 10,000 to 25,000,000,000; an open IQ source |
+| | `centerRfHz` | number | one of the three | an open IQ source; from `centerMinHz` to `centerMaxHz` |
 | `tx.send` | `text` | string | yes | 1 to 16,000 bytes, no NUL |
 | `tx.start` | `stopWhenEmpty` | boolean | | default true |
 | | `rfHz` | number | | 10,000 to 25,000,000,000; IQ source: inside the window |
@@ -337,18 +337,30 @@ event does: the time of the last text before it.
 
 `audio.open` with `source` `tci` and `kind` `iq` takes the radio's IQ
 stream instead of its receiver's audio (TCI `iq_samplerate`, `iq_start`;
-48 kHz is asked for). The engine keeps a window of **9 kHz around the
-radio's DDC centre** (TCI `dds`), and:
+48 kHz is asked for, but a server may send its own rate: the engine takes
+any multiple of 16 kHz from 48 to 1536 kHz). The engine cuts a **9 kHz
+window out of the radio's stream**, at first around the radio's DDC
+centre (TCI `dds`), and:
 
 - **The window's centre** is in the `audio` event and state as
   `centerRfHz` (null until the radio has reported it), with `spanHz` 9000
   and `kind` `iq`. The centre is not the dial: the radio's VFO
   (`rig.frequencyHz`) may sit anywhere the radio allows around it.
-  `rig.set` with `centerRfHz` moves the centre (TCI `dds`). Like every rig
-  command it is `busy` from the moment a transmission is accepted until it
-  is over, and is never sent to a keyed radio. When the centre moves, the
-  decoder keeps its frequency on the air if that is still in the window;
-  otherwise it goes to the nearest edge.
+- **`rig.set` with `centerRfHz` moves the window inside the stream**: the
+  engine mixes the stream down from another place, and **nothing is sent
+  to the radio** (its DDC stays where it is, so other programs on the same
+  radio are not disturbed). The window goes as far as the stream gives it
+  clean: `centerMinHz` to `centerMaxHz` in the `audio` event and state
+  (the DDC centre ± 0.45 × the stream's rate − 4500 Hz: ± 17,100 Hz at
+  48 kHz, ± 341,100 Hz at 768 kHz). Outside that it is `out_of_range`,
+  with a message naming the range; to go further the user tunes the
+  radio. `no_radio` before the stream has started. Like every rig
+  command it is `busy` from the moment a transmission is accepted until
+  it is over. The window stays on its frequency when the radio's DDC
+  moves, while the stream still reaches it; when it no longer does (the
+  radio went to another band) the window goes back to the DDC centre.
+  When the centre moves, the decoder keeps its frequency on the air if
+  that is still in the window; otherwise it goes to the nearest edge.
 - **The decoder is tuned by its frequency on the air:** `rx.set` with
   `rfHz`. It hears a 4 kHz channel cut out of the window as 8 kHz audio
   (upper sideband), so `carrierHz` and `audioHz` are still there, as
@@ -360,7 +372,10 @@ radio's DDC centre** (TCI `dds`), and:
   (-4500 for the whole window), `refRfHz` the centre, `rfDirection` +1
   (0 while the centre is not known). A row every 1024 samples at 16 kHz
   (15.6 a second, the rate of the audio spectrum), on the same time line
-  and the same dBFS scale: a complex sine of full-scale magnitude reads 0.
+  as the audio spectrum. Its dBFS scale is lower: `refDb` -40, so a byte
+  covers -40 to -167.5 dBFS (a complex sine of full-scale magnitude reads
+  0 dBFS, clipped at the top; radios' IQ streams carry a noise floor far
+  below -127.5 dBFS in a 1 Hz bin).
   Stream 0 (the decoder's own channel) is still sent when asked for.
 - **`iqSwap`** (`audio.set`) exchanges I and Q, for a radio that sends its
   stream mirrored: with it wrong, every station shows on the other side of
@@ -372,6 +387,31 @@ radio's DDC centre** (TCI `dds`), and:
   `audio` event and state carry it as `iqSwap`. `bad_request` without an
   open IQ source, `no_radio` before the server has said what it is.
 - Gain (`gainDb`) and the level events work as for audio.
+
+**The receive and transmit filters.** On opening a TCI source, of either
+kind, the engine asks the radio for a receive filter of 0 to
+`engine.tciFilterHz` (default 9000 Hz; -9000 to 0 on LSB) with
+`rx_filter_band`, once. Once the radio has answered, **the transmit filter
+follows the receive filter** (`tx_filter_band_ex`, which has no receiver
+number): set the same at open, and again whenever the receive filter
+changes on the radio, so that what the operator sees is what can be sent.
+Neither is ever sent while a transmission is starting or keyed. 0 leaves
+both filters alone. `rig` carries `txFilterLoHz` and `txFilterHiHz` once
+the radio has reported its transmit filter.
+
+When the radio reports a receive filter more than 50 Hz narrower than
+asked, or keeps a transmit filter other than the receive filter it was
+asked to follow, `rig` carries `filterWarning`, a sentence for the user:
+with an audio source the waterfall shows only what passes the filter; a
+transmission can only go where it fits. The user may set the filter on
+the radio; the warning goes when the radio reports one wide enough.
+
+**A transmission must fit the filters**, with either kind of source: the
+tone (an audio source: the carrier), with the width of the mode's signal,
+must lie where the receive and transmit filters both pass (one alone when
+only one is known; not checked when neither is). Otherwise `tx.start` and
+`tx.tune` fail with `out_of_range`, the message naming the range, and the
+`tx` event's `reason` is `tx_filter`; nothing is sent to the radio.
 
 **Transmitting with an IQ source.** The radio transmits at its VFO plus
 the audio tone, so the engine moves the VFO to put the signal on the
@@ -403,7 +443,7 @@ reason, the reply has the code):
 |---|---|---|
 | The centre or the radio's VFO is not known yet | `vfo` | `no_radio` |
 | `rfHz` outside the window | `failed` | `out_of_range` |
-| The tone with the signal's width would fall outside the radio's filter (`rig.filterLoHz` to `filterHiHz`) | `tx_filter` | `out_of_range` |
+| The tone with the signal's width would fall outside the radio's filters (where `rig.filterLoHz` to `filterHiHz` and `txFilterLoHz` to `txFilterHiHz` overlap) | `tx_filter` | `out_of_range` |
 | The VFO would be further from the centre than the radio tunes without moving its DDC (TCI `if_limits`) | `vfo` | `out_of_range` |
 
 With an audio source nothing changes: the radio sends where its dial is,
@@ -584,7 +624,7 @@ Every transmission ends in a `tx` event with `state` `rx` and a `reason`:
 | `radio` | The TCI connection was lost or closed, the audio source was closed or changed, the radio asked for no audio for 3 seconds while keyed, took nothing the engine sent for 1 second while keyed, or asked at a sample rate the transmission was not made for. |
 | `failed` | The transmission could not begin (no modem, a mode that sends only pictures, `rfHz` outside the IQ window). |
 | `vfo` | IQ source: the radio did not confirm the VFO the transmission needs within 5 seconds, or that VFO could not be worked out (centre or VFO not known, beyond the radio's `if_limits`). Nothing was keyed. |
-| `tx_filter` | IQ source: the tone would fall outside the radio's filter. Nothing was sent to the radio. |
+| `tx_filter` | The tone (an audio source: the carrier) would fall outside the radio's receive or transmit filter. Nothing was sent to the radio. |
 | `engine_exit` | The engine is stopping. |
 
 A client that does not know a `reason` shows it as it is.
@@ -673,10 +713,10 @@ Every `rx.*` and `image.*` event also carries:
 | `rx.frequency` | `audioHz`, `bandwidthHz`, `rfHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second; also when the radio's dial moved. |
 | `rx.channelText` | `channel`, `audioHz`, `rfHz`, `text` | Text from the multi-signal scanner. |
 | `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text since it was last cleared. |
-| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `kind` (`audio`, `iq`), `rev`; with `kind` `iq` also `centerRfHz` (null until known), `spanHz`, `iqSwap` | The audio source changed state, or (IQ) its centre or swap changed. `ended` means a file was played to its end and the decoder has been flushed. |
+| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `kind` (`audio`, `iq`), `rev`; with `kind` `iq` also `centerRfHz` (null until known), `centerMinHz` and `centerMaxHz` (once the stream has started), `spanHz`, `iqSwap` | The audio source changed state, or (IQ) its centre or swap changed. `ended` means a file was played to its end and the decoder has been flushed. |
 | `audio.timeline` | `discontinuity`, `sample`, `sampleRate`, `timeMs`, `reason` (`source`, `gap`, `periodic`) | Ties sample numbers to time. See "Time". |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
-| `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev` | Rig state as the radio reports it. |
+| `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for | Rig state as the radio reports it. |
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
 | `settings` | `key`, `value` | A setting changed. |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
@@ -733,7 +773,8 @@ Three kinds, and a field's name says which:
 | `audioHz`, `carrierHz`, `loHz`, `hiHz`, `startHz` (audio stream) | An offset in the audio a decoder hears: 0 to 4000 Hz today. Every decoder has this, also one fed from a channel cut out of a wideband source, where it is the offset inside that channel. |
 | `rfHz`, `frequencyHz`, `refRfHz` | A frequency on the air, in Hz. |
 | `startHz` (stream 1), `loHz`/`hiHz` of `stream.set` `wideband`; `sourceHz` (reserved) | A signed offset from the centre of an IQ source's window. |
-| `centerRfHz` | The IQ window's centre on the air (the radio's DDC). |
+| `centerRfHz` | The IQ window's centre on the air (inside the radio's stream; the DDC centre until moved). |
+| `centerMinHz`, `centerMaxHz` | How far the IQ window's centre may go: as far as the radio's stream reaches. |
 
 - `rfHz` is given beside `audioHz` wherever the engine knows the dial
   frequency (a connected radio that has reported it): `rfHz` =
@@ -1022,7 +1063,7 @@ as a WAV file for the test corpus.
 Built for one decoder (version 2, additive): see "Wideband IQ input". What
 is left for later:
 
-- A window wider than 9 kHz (TCI gives 48 to 384 kHz): the decimator,
+- A window wider than 9 kHz (TCI gives 48 to 1536 kHz): the decimator,
   `spanHz` and the `wideband` slice already allow for it; a row holds at
   most 65,535 bins, so a wide span would use wider bins.
 - A decoder per signal in the window (point 1), each with its own channel
@@ -1154,7 +1195,7 @@ Frequency on the air of bin `i` = `refRfHz` + `rfDirection` * (`startHz` +
 
 Level of a bin in dBFS = `refDb - (255 - value) * dbPerStep`. The engine
 sends 1 Hz bins, `refDb` 0 and `dbPerStep` 0.5, so a byte covers 0 to
--127.5 dBFS, and a full-scale sine reads 0. A row is made every 512 samples
+-127.5 dBFS, and a full-scale sine reads 0 (stream 1: `refDb` -40). A row is made every 512 samples
 at 8 kHz: 15.6 rows a second, about 62 kB a second for the full 4000 bins.
 This is the same spectrum the modems use for squelch and AFC. Stream 1
 rows are described in "Wideband IQ input": 9000 bins for the whole window,
@@ -1311,3 +1352,9 @@ version 2 client relied on changed)
   `rx.set` `rfHz` and `rx` `rfHz`; `stream.set` `wideband` and binary
   `stream` 1; `tx.start` and `tx.tune` `rfHz`; `tx` `rfHz` and `vfoHz`;
   `reason`s `vfo` and `tx_filter`; the setting `engine.txAudioHz`.
+  The window is a part of the radio's stream (`rig.set` `centerRfHz`
+  sends the radio nothing), `audio` `centerMinHz` and `centerMaxHz`;
+  stream 1 `refDb` -40; the receive filter request and the transmit
+  filter following it, `rig` `txFilterLoHz`, `txFilterHiHz` and
+  `filterWarning`, the `tx_filter` check for audio sources too, and the
+  setting `engine.tciFilterHz`.

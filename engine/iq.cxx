@@ -49,7 +49,7 @@ inline void fir(const std::vector<float> &taps, const std::vector<float> &hist, 
 bool IqDecimator::set_rate(int rate)
 {
 	if (rate == in_rate && factor) return true;
-	if (rate < 48000 || rate > 384000 || rate % RATE != 0) { in_rate = factor = 0; return false; }
+	if (rate < 48000 || rate > MAX_RATE || rate % RATE != 0) { in_rate = factor = 0; return false; }
 	in_rate = rate;
 	factor = rate / RATE;
 	// -6 dB at 8 kHz (the output's Nyquist frequency); flat to about 5 kHz,
@@ -57,7 +57,16 @@ bool IqDecimator::set_rate(int rate)
 	// fold back into the window (16 kHz - 4.5 kHz).
 	taps = lowpass(16 * factor + 1, 8000.0 / rate);
 	reset();
+	set_shift(shift_hz);
 	return true;
+}
+
+void IqDecimator::set_shift(double hz)
+{
+	shift_hz = hz;
+	const double w = in_rate ? -2 * PI * hz / in_rate : 0;
+	step_r = cos(w);
+	step_i = sin(w);
 }
 
 void IqDecimator::reset()
@@ -71,14 +80,29 @@ void IqDecimator::process(const float *in, size_t n, std::vector<float> &out)
 {
 	if (!factor) return;
 	const size_t len = taps.size();
+	const bool mix = shift_hz != 0;
 	for (size_t i = 0; i < n; i++) {
-		push(hist, len, at, in[2 * i], in[2 * i + 1]);
+		if (mix) {
+			// The window's centre down to 0 Hz.
+			const double xi = in[2 * i], xq = in[2 * i + 1];
+			push(hist, len, at, (float)(xi * nco_r - xq * nco_i), (float)(xi * nco_i + xq * nco_r));
+			const double r = nco_r * step_r - nco_i * step_i;
+			nco_i = nco_r * step_i + nco_i * step_r;
+			nco_r = r;
+		} else {
+			push(hist, len, at, in[2 * i], in[2 * i + 1]);
+		}
 		if (++phase < factor) continue;
 		phase = 0;
 		double yi, yq;
 		fir(taps, hist, at, yi, yq);
 		out.push_back((float)yi);
 		out.push_back((float)yq);
+	}
+	if (mix) {   // keep the oscillator's magnitude at 1
+		const double g = 1.0 / sqrt(nco_r * nco_r + nco_i * nco_i);
+		nco_r *= g;
+		nco_i *= g;
 	}
 }
 
@@ -136,7 +160,7 @@ void IqSpectrum::row(std::vector<unsigned char> &out) const
 	}
 	out.resize(SPAN_HZ);
 	for (size_t k = 0; k < (size_t)SPAN_HZ; k++) {
-		int v = p[k] > 0 ? (int)lround(255.0 + 2.0 * 10.0 * log10(p[k])) : 0;
+		int v = p[k] > 0 ? (int)lround(255.0 + 2.0 * (10.0 * log10(p[k]) - REF_DB)) : 0;
 		out[k] = (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v);
 	}
 }

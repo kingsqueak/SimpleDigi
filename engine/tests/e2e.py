@@ -1223,6 +1223,8 @@ def test_safety():
         r = reply(9304, n)
         check(ev2["reason"] == "tx_filter" and r["ok"] is False and r["error"] == "out_of_range" and "vfo" not in fake.commands[mark:],
               "the tone at 1500 Hz with the radio's filter at 100 to 1400 Hz: refused (out_of_range, reason tx_filter), no VFO sent: %s" % r.get("message"))
+        check(fake.state["tx_filter_band_ex"] == "100,1400" and "tx_filter_band_ex" in fake.commands[mark:],
+              "the radio's receive filter changed: the engine set its transmit filter the same (tx_filter_band_ex 100,1400)")
         fake.set_filter(100, 3000)
         time.sleep(0.5)
 
@@ -1276,6 +1278,9 @@ def test_tx():
         check(err_of(c, "tx.abort") is None and err_of(c, "tx.lock") is None, "tx.abort and tx.lock are accepted while locked")
         time.sleep(0.3)
         check(not fake.ptt_log and "trx" not in fake.commands, "locked: the radio was sent no trx command at all")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("filterHiHz") == 9000 and j.get("txFilterHiHz") == 9000, 5, "the filters set at open", 0)
+        check(fake.state["rx_filter_band"] == "0,0,9000" and fake.state["tx_filter_band_ex"] == "0,9000",
+              "at open the engine set the radio's receive filter to 0 to 9000 Hz and its transmit filter the same")
 
         # rig.set needs no unlock: it keys nothing
         n = len(c.events)
@@ -1318,8 +1323,25 @@ def test_tx():
         ev = wait_for(c, is_tx(), 5, "the tx event after abort", n)
         check(ev["queued"] == 0 and ev["locked"] is False, "tx.abort from another client empties the queue and leaves the lock as it was")
 
-        # ---- a transmission --------------------------------------------------
+        # ---- a carrier outside the radio's filters is not sent -----------------
         c.must("mode.set", mode="BPSK250")
+        n, mark = len(c.events), len(fake.commands)
+        fake.set_filter(100, 2000)     # the operator narrows the filter on the radio
+        rig = wait_for(c, lambda j: j.get("event") == "rig" and j.get("filterHiHz") == 2000 and j.get("txFilterHiHz") == 2000, 5, "the transmit filter following", n)
+        check(fake.state["tx_filter_band_ex"] == "100,2000" and rig["txFilterLoHz"] == 100,
+              "the receive filter narrowed to 100 to 2000 Hz on the radio: the engine set the transmit filter the same")
+        c.must("rx.set", carrierHz=2100)
+        for cmd, f in (("tx.tune", {"on": True}), ("tx.start", {})):
+            r = c.command(cmd, **f)
+            check(r["ok"] is False and r["error"] == "out_of_range" and "filter" in r.get("message", ""),
+                  "%s with the carrier at 2100 Hz, outside the filter: out_of_range (%s)" % (cmd, r.get("message")))
+        time.sleep(0.3)
+        check(not fake.ptt_log and "trx" not in fake.commands, "nothing was keyed")
+        n = len(c.events)
+        fake.set_filter(0, 9000)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("txFilterHiHz") == 9000, 5, "the transmit filter back to 9000", n)
+
+        # ---- a transmission --------------------------------------------------
         c.must("rx.set", carrierHz=1500)
         fake.start_recording()
         n = len(c.events)
@@ -2282,8 +2304,10 @@ def test_iq():
 
     # ---- A. the window, its centre, the swap ----------------------------------
     fake = start_fake()
-    fake.add_tone(centre + 2000, 0.1)
+    fake.add_tone(centre + 2000, 0.001)
+    fake.add_tone(centre + 12000, 0.001)   # outside the window until it is moved there
     other = start_fake()
+    other.filter_max = 2700                # a radio that will not open its filter to 9 kHz
     eng = Engine("iq-a")
     try:
         c = make_client(sd, eng.url)
@@ -2297,6 +2321,12 @@ def test_iq():
         check(ev["kind"] == "iq" and ev["spanHz"] == 9000 and ev["iqSwap"] is False and ev["sampleRate"] == 48000,
               "audio: kind iq, centre %d (the DDC centre, not the VFO), span 9000 Hz, iqSwap false, 48 kHz" % centre)
         check({"iq_samplerate", "iq_start", "audio_start"} <= set(fake.commands), "the engine asked for the IQ stream (and the audio stream, for transmit audio)")
+        reach = int(0.45 * 48000 - 4500)
+        check(ev.get("centerMinHz") == centre - reach and ev.get("centerMaxHz") == centre + reach,
+              "audio: the centre may move %d to %d Hz, as far as the 48 kHz stream reaches clean" % (ev.get("centerMinHz", 0), ev.get("centerMaxHz", 0)))
+        rig = wait_for(c, lambda j: j.get("event") == "rig" and j.get("filterHiHz") == 9000 and j.get("txFilterHiHz") == 9000, 5, "the radio's filters opened to 9 kHz", n)
+        check(fake.state["rx_filter_band"] == "0,0,9000" and rig["filterLoHz"] == 0 and rig["txFilterLoHz"] == 0 and "filterWarning" not in rig,
+              "the engine asked the radio for a 0 to 9000 Hz receive filter at open (engine.tciFilterHz), and the transmit filter the same; taken, no warning")
         rx = wait_for(c, lambda j: j.get("event") == "rx" and "rfHz" in j, 5, "the decoder placed in the window", n)
         check(abs(rx["rfHz"] - centre) < 0.01, "a new window starts with the decoder at its centre (rx.rfHz %.1f)" % rx["rfHz"])
 
@@ -2311,24 +2341,28 @@ def test_iq():
               "stream 1 rows: 9000 bins of 1 Hz from -4500 Hz, refRfHz the centre, rfDirection +1")
         check(abs(peak - 2000) <= 1, "a carrier 2000 Hz above the centre shows at +2000 Hz (%+.0f)" % peak)
         level = b["refDb"] - (255 - b["data"][int(peak + 4500)]) * b["dbPerStep"]
-        check(-23 < level < -17, "its level: magnitude 0.1 reads -20 dBFS (%.1f)" % level)
+        check(b["refDb"] == -40 and -63 < level < -57, "its level: magnitude 0.001 reads -60 dBFS on a scale from -40 dBFS (%.1f)" % level)
         c.must("stream.set", wideband={"loHz": 1000, "hiHz": 3000})
         k = c.frame_count
         peak, b = wideband_peak(c, k + 1)
         check(b["bins"] == 2000 and b["startHz"] == 1000 and abs(peak - 2000) <= 1, "a slice of the window: 2000 bins from +1000 Hz, the carrier still at +2000")
         c.must("stream.set", wideband={"loHz": -4500, "hiHz": 4500})
 
-        # the centre moves; the VFO does not
+        # the window moves inside the radio's stream; nothing is sent to the radio
         vfo = fake.vfo_hz()
         check(err_of(c, "rx.set", rfHz=centre + 4600) == "out_of_range", "rx.set rfHz outside the window: out_of_range")
-        n = len(c.events)
-        c.must("rig.set", centerRfHz=centre + 1000)
-        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre + 1000, 5, "the new centre", n)
+        n, mark = len(c.events), len(fake.commands)
+        c.must("rig.set", centerRfHz=centre + 11000)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre + 11000, 5, "the new centre", n)
         k = c.frame_count
         c.pump(1.5)
         peak, b = wideband_peak(c, k + 1)
-        check(fake.dds == centre + 1000 and fake.vfo_hz() == vfo and b["refRfHz"] == centre + 1000 and abs(peak - 1000) <= 1,
-              "rig.set centerRfHz moves the DDC centre (the VFO stays at %d); the carrier is now at +1000 Hz" % vfo)
+        check(fake.dds == centre and fake.vfo_hz() == vfo and b["refRfHz"] == centre + 11000 and abs(peak - 1000) <= 1,
+              "rig.set centerRfHz moves the window, not the radio (DDC %d, VFO %d unchanged); the carrier at +12000 now shows at +1000 Hz" % (fake.dds, vfo))
+        check(not fake.commands[mark:], "moving the window sent the radio nothing (%s)" % fake.commands[mark:])
+        r = c.command("rig.set", centerRfHz=centre + reach + 1)
+        check(r["ok"] is False and r["error"] == "out_of_range" and str(centre + reach) in r.get("message", ""),
+              "a centre beyond the stream's reach: out_of_range, naming the range (%s)" % r.get("message"))
         c.must("rig.set", centerRfHz=centre)
         wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre, 5, "the centre back", n)
 
@@ -2354,6 +2388,13 @@ def test_iq():
         c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=other.port)
         ev = wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "running" and j.get("detail", "").endswith(":%d" % other.port), 15, "the other server", n)
         check(c.must("state.get")["state"]["audio"]["iqSwap"] is False, "another server (another port) starts with the swap off")
+        rig = wait_for(c, lambda j: j.get("event") == "rig" and "filterWarning" in j, 5, "a warning about the narrow filter", n)
+        check(rig["filterHiHz"] == 2700 and "2700" in rig["filterWarning"] and "transmission" in rig["filterWarning"],
+              "a radio that keeps its filter at 0 to 2700 Hz: the rig event warns that a transmission must fit inside it (IQ)")
+        n = len(c.events)
+        c.must("audio.open", source="tci", host="127.0.0.1", port=other.port)
+        rig = wait_for(c, lambda j: j.get("event") == "rig" and "filterWarning" in j, 15, "the warning for an audio source", n)
+        check("waterfall" in rig["filterWarning"], "with its audio instead, the warning says the waterfall shows only what passes the filter")
         n = len(c.events)
         c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=fake.port)
         wait_for(c, lambda j: j.get("event") == "audio" and j.get("iqSwap") is True, 15, "the swap applied again", n)

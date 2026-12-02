@@ -9,6 +9,7 @@
 #include "auth.h"
 
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -59,7 +60,7 @@ const int HOLDER_PING_S = 2, HOLDER_SILENCE_S = 10;
 // connect"). A command that is not here does not exist. What a monitor may
 // send changes nothing for anyone else, with one exception on purpose:
 // stopping a transmission (tx.abort, tx.lock) is never refused.
-struct CommandInfo { const char *name; bool control; };
+struct CommandInfo { const char *name; bool control; bool reserved; };
 const CommandInfo COMMANDS[] = {
 	{ "ping", false }, { "auth", false }, { "state.get", false }, { "mode.list", false },
 	{ "rx.history", false }, { "stream.set", false }, { "settings.list", false }, { "settings.get", false },
@@ -69,14 +70,72 @@ const CommandInfo COMMANDS[] = {
 	{ "settings.set", true }, { "settings.save", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true },
-	// reserved (not_implemented)
-	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
-	{ "audio.buffer", false }, { "audio.export", true },
+	// reserved: defined in the protocol, answered with not_implemented
+	{ "decoder.create", true, true }, { "decoder.destroy", true, true }, { "decoder.list", false, true },
+	{ "audio.buffer", false, true }, { "audio.export", true, true },
+	{ "tx.schedule", true, true }, { "tx.cancel", false, true },
 };
 const CommandInfo *find_command(const std::string &name)
 {
 	for (const CommandInfo &ci : COMMANDS) if (name == ci.name) return &ci;
 	return 0;
+}
+
+// Every field of every command and its JSON type: the validation table of
+// docs/PROTOCOL.md. A field that is not here is refused (bad_request), so a
+// misspelt or not yet existing option never looks as if it had been obeyed.
+// A field given as null counts as not given. "a/b" names the fields of the
+// object b of command a.
+enum FieldType { F_BOOL, F_NUM, F_INT, F_STR, F_OBJ, F_ANY };
+struct FieldSpec { const char *cmd, *field; FieldType type; bool required; };
+const FieldSpec FIELDS[] = {
+	{ "auth", "token", F_STR, true },
+	{ "rx.history", "maxChars", F_INT, false }, { "rx.history", "fromOffset", F_INT, false },
+	{ "rx.history", "annotations", F_BOOL, false }, { "rx.history", "kind", F_STR, false }, { "rx.history", "max", F_INT, false },
+	{ "stream.set", "spectrum", F_OBJ, false }, { "stream.set", "scope", F_OBJ, false }, { "stream.set", "images", F_OBJ, false },
+	{ "stream.set", "events", F_ANY, false }, { "stream.set", "decoders", F_ANY, false },
+	{ "stream.set/spectrum", "enabled", F_BOOL, false }, { "stream.set/spectrum", "loHz", F_NUM, false },
+	{ "stream.set/spectrum", "hiHz", F_NUM, false }, { "stream.set/spectrum", "every", F_INT, false },
+	{ "stream.set/scope", "enabled", F_BOOL, false }, { "stream.set/images", "enabled", F_BOOL, false },
+	{ "audio.open", "source", F_STR, true }, { "audio.open", "kind", F_STR, false }, { "audio.open", "host", F_STR, false },
+	{ "audio.open", "port", F_INT, false }, { "audio.open", "receiver", F_INT, false }, { "audio.open", "path", F_STR, false },
+	{ "audio.open", "pace", F_STR, false }, { "audio.open", "loop", F_BOOL, false },
+	{ "audio.set", "gainDb", F_NUM, true },
+	{ "mode.set", "mode", F_STR, true },
+	{ "rx.set", "carrierHz", F_NUM, false }, { "rx.set", "afc", F_BOOL, false }, { "rx.set", "squelch", F_BOOL, false },
+	{ "rx.set", "squelchLevel", F_NUM, false }, { "rx.set", "reverse", F_BOOL, false },
+	{ "settings.list", "prefix", F_STR, false },
+	{ "settings.get", "key", F_STR, true },
+	{ "settings.set", "key", F_STR, true }, { "settings.set", "value", F_ANY, true },
+	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false },
+	{ "tx.send", "text", F_STR, true },
+	{ "tx.start", "stopWhenEmpty", F_BOOL, false },
+	{ "tx.stop", "afterQueue", F_BOOL, false },
+	{ "tx.tune", "on", F_BOOL, true },
+	{ "tx.set", "levelDb", F_NUM, true },
+};
+const double MAX_WHOLE = 9007199254740992.0;   // 2^53: whole numbers up to here are exact in JSON
+bool whole(const Json &v) { return v.is_num() && v.num() == std::floor(v.num()) && std::fabs(v.num()) <= MAX_WHOLE; }
+
+// The fields of j against the table for cmd. top: j is the command itself
+// (cmd, id and decoder belong to every command). False + why.
+bool check_fields(const std::string &cmd, const Json &j, bool top, std::string &why)
+{
+	static const char *const TYPE[] = { "true or false", "a number", "a whole number", "a string", "an object", "" };
+	for (const auto &kv : j.items()) {
+		if (top && (kv.first == "cmd" || kv.first == "id" || kv.first == "decoder")) continue;
+		const FieldSpec *spec = 0;
+		for (const FieldSpec &f : FIELDS) if (cmd == f.cmd && kv.first == f.field) { spec = &f; break; }
+		if (!spec) { why = "no field named " + kv.first.substr(0, 40) + " in " + cmd; return false; }
+		const Json &v = kv.second;
+		if (v.is_null()) continue;
+		bool ok = spec->type == F_BOOL ? v.is_bool() : spec->type == F_NUM ? v.is_num() : spec->type == F_INT ? whole(v) :
+			spec->type == F_STR ? v.is_str() : spec->type == F_OBJ ? v.is_obj() : true;
+		if (!ok) { why = kv.first + " must be " + TYPE[spec->type]; return false; }
+	}
+	for (const FieldSpec &f : FIELDS)
+		if (f.required && cmd == f.cmd && j[f.field].is_null()) { why = std::string(cmd) + " needs " + f.field; return false; }
+	return true;
 }
 
 const size_t MAX_CLIENTS = 32;
@@ -756,22 +815,30 @@ private:
 
 	void on_command(Client &c, const std::string &text)
 	{
-		Json j;
+		Json parsed;
 		std::string perr;
-		if (!Json::parse(text, j, perr) || !j.is_obj()) {
+		// const: reading a field that is not there must not add it (and move the others)
+		const Json &j = parsed;
+		if (!Json::parse(text, parsed, perr) || !j.is_obj()) {
 			send_json(c, reply_fail("", Json(), "bad_json", perr.empty() ? "a command is a JSON object" : perr));
 			return;
 		}
-		const Json id = j["id"];
+		// An id is a string (128 bytes at most) or a whole number from 0 to
+		// 2^53. Anything else is not echoed: the reply has no id.
+		const Json &given = j["id"];
+		const bool id_ok = given.is_null() || (given.is_str() && given.str().size() <= 128) || (whole(given) && given.num() >= 0);
+		const Json id = id_ok ? given : Json();
+		const std::string cmd = j["cmd"].str("").substr(0, 64);
+		if (!id_ok) { send_json(c, reply_fail(cmd, id, "bad_request", "id must be a string (128 bytes at most) or a whole number from 0 to 2^53")); return; }
 		if (!j["cmd"].is_str()) { send_json(c, reply_fail("", id, "bad_request", "no cmd")); return; }
-		const std::string cmd = j["cmd"].str();
 		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, text.c_str());
 		const int cid = c.id;
 		Host *h = &host;
 		// One decoder for now. The field is in the protocol so that more
 		// can be added without changing the shape of any command.
-		if (j.has("decoder") && !(j["decoder"].is_num() && j["decoder"].num() == 0)) {
-			send_json(c, reply_fail(cmd, id, "out_of_range", "this engine has one decoder: 0"));
+		if (!j["decoder"].is_null() && !(j["decoder"].is_num() && j["decoder"].num() == 0)) {
+			if (!whole(j["decoder"])) send_json(c, reply_fail(cmd, id, "bad_request", "decoder must be a whole number"));
+			else send_json(c, reply_fail(cmd, id, "out_of_range", "this engine has one decoder: 0"));
 			return;
 		}
 
@@ -779,6 +846,21 @@ private:
 		if (known && known->control && !c.control) {
 			send_json(c, reply_fail(cmd, id, "not_authorized", "this connection is a monitor: present the token (auth) to send this command"));
 			return;
+		}
+
+		if (!known) { send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd)); return; }
+		if (known->reserved) {
+			// Several decoders, the audio buffer, scheduled transmissions: in the protocol, not built yet.
+			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
+			return;
+		}
+		{
+			std::string why;
+			bool ok = check_fields(cmd, j, true, why);
+			if (ok && cmd == "stream.set")
+				for (const char *part : { "spectrum", "scope", "images" })
+					if (ok && j[part].is_obj()) ok = check_fields(std::string("stream.set/") + part, j[part], false, why);
+			if (!ok) { send_json(c, reply_fail(cmd, id, "bad_request", why)); return; }
 		}
 
 		if (cmd == "ping") {
@@ -791,7 +873,7 @@ private:
 				r["role"] = "control";
 				send_json(c, r);
 			} else {
-				send_json(c, reply_fail(cmd, id, j["token"].is_str() ? "not_authorized" : "bad_request", "wrong token"));
+				send_json(c, reply_fail(cmd, id, "not_authorized", "wrong token"));
 				if (++c.auth_fails >= 3) {   // no guessing over one connection
 					close_with(c, "\x03\xf0");   // 1008 policy violation
 				}
@@ -804,28 +886,55 @@ private:
 			send_json(c, reply_ok(cmd, id));
 			quit = true;
 		} else if (cmd == "rx.history") {
+			// The text of channel rx the engine still holds. Offsets and
+			// counts are characters (Unicode code points), never bytes.
+			if (j["annotations"].boolean(false)) {
+				send_json(c, reply_fail(cmd, id, "not_implemented", "annotations are not in this engine yet")); return;
+			}
+			const Json &mc = j["maxChars"], &fo = j["fromOffset"];
+			if ((mc.is_num() && mc.num() < 0) || (fo.is_num() && fo.num() < 0)) {
+				send_json(c, reply_fail(cmd, id, "out_of_range", "maxChars and fromOffset are not negative")); return;
+			}
+			const unsigned long long next = text_next[0];
+			unsigned long long from = hist_start;
 			Json r = reply_ok(cmd, id);
-			double want = j["maxChars"].num(-1);
-			size_t max = want >= 0 && want < (double)history.size() ? (size_t)want : history.size();
-			size_t at = history.size() > max ? history.size() - max : 0;
-			while (at < history.size() && ((unsigned char)history[at] & 0xC0) == 0x80) at++;
-			std::string part = history.substr(at);
-			unsigned long long chars = 0;
-			for (unsigned char b : part) if ((b & 0xC0) != 0x80) chars++;
-			r["offset"] = (double)(text_next[0] - chars);   // stream offset of the first character returned
-			r["text"] = part;
+			if (fo.is_num()) {
+				unsigned long long want = (unsigned long long)fo.num();
+				if (want > next) want = next;
+				if (want < hist_start) r["missed"] = (double)(hist_start - want);   // that many characters are no longer held
+				else from = want;
+			}
+			if (mc.is_num() && mc.num() < (double)(next - from)) from = next - (unsigned long long)mc.num();
+			size_t at = 0;
+			for (unsigned long long k = hist_start; k < from && at < history.size(); k++) {   // to the byte where character "from" starts
+				at++;
+				while (at < history.size() && ((unsigned char)history[at] & 0xC0) == 0x80) at++;
+			}
+			r["offset"] = (double)from;    // stream offset of the first character returned
+			r["next"] = (double)next;      // the offset the next received character will have
+			r["text"] = history.substr(at);
 			send_json(c, r);
 		} else if (cmd == "rx.clear") {
+			// Empties the text the engine keeps for rx.history, for everyone,
+			// and says so: a client that shows the shared receive text clears
+			// what it shows. Offsets do not start again.
 			history.clear();
+			hist_start = text_next[0];
 			send_json(c, reply_ok(cmd, id));
+			Json ev = Json::object();
+			ev["event"] = "rx.cleared";
+			ev["decoder"] = 0;
+			ev["channel"] = "rx";
+			ev["offset"] = (double)text_next[0];
+			broadcast(ev);
 		} else if (cmd == "stream.set") {
-			if (j.has("events")) {   // per-client choice of events: reserved
-				send_json(c, reply_fail(cmd, id, "not_implemented", "choosing events per client is not in this engine yet"));
+			if (!j["events"].is_null() || !j["decoders"].is_null()) {   // per-client choice of events and of decoders: reserved
+				send_json(c, reply_fail(cmd, id, "not_implemented", "choosing events or decoders per client is not in this engine yet"));
 				return;
 			}
 			const Json &sp = j["spectrum"], &sc = j["scope"];
 			if (sp.is_obj()) {
-				if (sp.has("enabled")) c.spectrum = sp["enabled"].boolean();
+				if (sp["enabled"].is_bool()) c.spectrum = sp["enabled"].boolean();
 				double dlo = sp["loHz"].num(c.lo), dhi = sp["hiHz"].num(c.hi), dev = sp["every"].num(c.every);
 				int lo = 0, hi = 0, every = 0;
 				bool ok = dlo >= 0 && dhi <= 4000 && dlo < dhi && dev >= 1 && dev <= 1000;
@@ -836,8 +945,8 @@ private:
 				}
 				c.lo = lo; c.hi = hi; c.every = every;
 			}
-			if (sc.is_obj() && sc.has("enabled")) c.scope = sc["enabled"].boolean();
-			if (j["images"].is_obj() && j["images"].has("enabled")) c.images = j["images"]["enabled"].boolean();
+			if (sc["enabled"].is_bool()) c.scope = sc["enabled"].boolean();
+			if (j["images"]["enabled"].is_bool()) c.images = j["images"]["enabled"].boolean();
 			update_wanted();
 			Json r = reply_ok(cmd, id);
 			Json a = Json::object();
@@ -852,6 +961,11 @@ private:
 			send_json(c, r);
 		} else if (cmd == "audio.open") {
 			std::string code, message;
+			// Complex (IQ) input is in the protocol and not built: asking for
+			// it does not quietly open ordinary audio instead.
+			const std::string kind = j["kind"].str("audio");
+			if (kind == "iq") { send_json(c, reply_fail(cmd, id, "not_implemented", "IQ sources are not in this engine yet")); return; }
+			if (kind != "audio") { send_json(c, reply_fail(cmd, id, "bad_request", "kind is audio or iq")); return; }
 			if (open_source(j, code, message)) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, code, message));
 		} else if (cmd == "audio.close") {
@@ -880,9 +994,11 @@ private:
 				h->emit(Event::reply(cid, h->set_mode(mode, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "rx.set") {
-			host.post([h, cid, cmd, id, j] {
+			Json f = Json::object();   // a field given as null is a field not given
+			for (const auto &kv : j.items()) if (!kv.second.is_null()) f[kv.first] = kv.second;
+			host.post([h, cid, cmd, id, f] {
 				Err e;
-				h->emit(Event::reply(cid, h->set_rx(j, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				h->emit(Event::reply(cid, h->set_rx(f, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "settings.list") {
 			std::string prefix = j["prefix"].str("");
@@ -953,7 +1069,6 @@ private:
 				r["queued"] = (double)queued;
 				send_json(c, r);
 			} else if (cmd == "tx.stop") {
-				if (j.has("afterQueue") && !j["afterQueue"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "afterQueue must be true or false")); return; }
 				t.request_stop(j["afterQueue"].boolean(false));   // also cancels a tx.start that has not begun yet
 				send_json(c, reply_ok(cmd, id));
 			} else if (cmd == "tx.set") {
@@ -965,8 +1080,6 @@ private:
 				});
 			} else {
 				bool tune = cmd == "tx.tune";
-				if (tune && !j["on"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "on must be true or false")); return; }
-				if (!tune && j.has("stopWhenEmpty") && !j["stopWhenEmpty"].is_bool()) { send_json(c, reply_fail(cmd, id, "bad_request", "stopWhenEmpty must be true or false")); return; }
 				if (tune && !j["on"].boolean()) {
 					if (t.kind() == TxControl::TX) { send_json(c, reply_fail(cmd, id, "busy", "transmitting text, not tuning: tx.stop or tx.abort")); return; }
 					t.request_stop(false);   // ends a tune, or cancels one that has not begun yet
@@ -995,10 +1108,6 @@ private:
 					h->emit(Event::reply(cid, r));
 				});
 			}
-		} else if (cmd == "decoder.create" || cmd == "decoder.destroy" || cmd == "decoder.list" ||
-		           cmd == "audio.buffer" || cmd == "audio.export") {
-			// Reserved in the protocol and not built yet: several decoders, the audio buffer.
-			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
 		} else {
 			send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd));
 		}

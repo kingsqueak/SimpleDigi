@@ -497,6 +497,116 @@ def test_protocol():
         ref = reference(mode, carrier, wav)
         check(text0 == ref and text12 == ref, "the decode is the same at 0 and at -12 dB, and equals modem_decode's")
 
+        # ---- design review 14, 15, 16, 17, 20: what a command may hold ---------
+        def raw(text):
+            """Send bytes as one text frame; the next reply."""
+            c.ws._send(1, text if isinstance(text, bytes) else text.encode())
+            while True:
+                m = c.ws.recv(5)
+                if m is None or m[0] == "closed":
+                    fail("no reply to %r" % text)
+                if m[0] == "text" and "reply" in json.loads(m[1]):
+                    return json.loads(m[1])
+        # 16: an id is a string or a whole number from 0 to 2^53
+        for bad in ('{"a":1}', "[1]", "1.5", "-1", "1e300", "true", '"%s"' % ("x" * 129)):
+            r = raw('{"cmd":"ping","id":%s}' % bad)
+            if r.get("error") != "bad_request" or "id" in r:
+                fail("id %s: %r" % (bad[:20], r))
+        log("ok: an id that is an object, an array, a fraction, negative, over 2^53, a boolean or too long -> bad_request, and is not echoed")
+        check(raw('{"cmd":"ping","id":9007199254740992}').get("id") == 9007199254740992 and raw('{"cmd":"ping","id":"a-1"}').get("id") == "a-1"
+              and raw('{"cmd":"ping","id":0}').get("ok") and "id" not in raw('{"cmd":"ping","id":null}'),
+              "ids: 2^53, a string and 0 are echoed; null is no id")
+        # 20: field types are checked, for every command; nothing turns into false or a default
+        wrong = [("stream.set", {"spectrum": {"enabled": "yes"}}), ("stream.set", {"scope": {"enabled": 1}}),
+                 ("stream.set", {"images": {"enabled": "true"}}), ("stream.set", {"spectrum": True}),
+                 ("stream.set", {"spectrum": {"every": 2.5}}), ("audio.open", {"source": "wav", "path": 5}),
+                 ("audio.open", {"source": "wav", "path": "x.wav", "loop": "no"}), ("audio.open", {"source": "tci", "port": "50001"}),
+                 ("audio.open", {}), ("mode.set", {"mode": 31}), ("mode.set", {}), ("rx.set", {"squelch": 0}),
+                 ("rx.set", {"carrierHz": "1500"}), ("rx.history", {"maxChars": 2.5}), ("rx.history", {"maxChars": "10"}),
+                 ("settings.get", {"key": 1}), ("settings.set", {"key": "modem.rsid"}), ("settings.list", {"prefix": 1}),
+                 ("audio.set", {"gainDb": "3"}), ("auth", {"token": 5}), ("auth", {}), ("ping", {"decoder": "0"}), ("ping", {"decoder": 0.5}),
+                 ("tx.stop", {"afterQueue": "yes"}), ("tx.tune", {"on": 1}), ("tx.tune", {}), ("tx.start", {"stopWhenEmpty": 0}),
+                 ("tx.send", {"text": 5}), ("tx.set", {"levelDb": "-6"}), ("rig.set", {"frequencyHz": "14070000"})]
+        for cmd, f in wrong:
+            if err_of(cmd, **f) != "bad_request":
+                fail("%s %r should be bad_request, got %r" % (cmd, f, err_of(cmd, **f)))
+        log("ok: a field of the wrong JSON type, or a required one missing -> bad_request (%d cases over 14 commands)" % len(wrong))
+        check(c.must("stream.set")["spectrum"]["enabled"] is False and c.must("stream.set")["scope"]["enabled"] is False,
+              "a refused stream.set changed nothing")
+        check(err_of("ping", colour="red") == "bad_request" and err_of("mode.set", mode="RTTY", Mode="CW") == "bad_request"
+              and err_of("stream.set", spectrum={"enable": True}) == "bad_request",
+              "a field the command does not have -> bad_request (a misspelt option is not quietly ignored)")
+        check(err_of("rx.set", afc=None) is None and err_of("ping", id2=None) == "bad_request", "a field given as null counts as not given")
+        check(err_of("rx.history", maxChars=-1) == "out_of_range" and err_of("rx.history", fromOffset=-5) == "out_of_range",
+              "rx.history: a negative count or offset -> out_of_range")
+        # 20: JSON that is not valid Unicode is refused
+        for what, text in (("a lone high surrogate", b'{"cmd":"ping","id":"\\ud83d"}'), ("a lone low surrogate", b'{"cmd":"ping","id":"\\ude00x"}'),
+                           ("bytes that are not UTF-8", b'{"cmd":"ping","id":"\xff\xfe"}'), ("an overlong form", b'{"cmd":"ping","id":"\xc0\xaf"}'),
+                           ("a surrogate in UTF-8", b'{"cmd":"ping","id":"\xed\xa0\x80"}'), ("an escape JSON does not have", b'{"cmd":"ping","id":"\\x41"}'),
+                           ("a raw control character", b'{"cmd":"ping","id":"a\x01b"}')):
+            if raw(text).get("error") != "bad_json":
+                fail(what + " should be bad_json")
+        log("ok: lone surrogates, bytes that are not UTF-8, overlong forms, unknown escapes, raw control characters -> bad_json")
+        check(raw(b'{"cmd":"ping","id":"\\ud83d\\ude00 \xc3\xa9"}').get("id") == "\U0001F600 \u00e9", "a surrogate pair and UTF-8 are taken, and echoed as UTF-8")
+        # 14: an option that is in the protocol and not built does not look as if it worked
+        check(err_of("stream.set", decoders=[0]) == "not_implemented", "stream.set decoders -> not_implemented")
+        check(err_of("rx.history", annotations=True) == "not_implemented" and err_of("rx.history", annotations=False) is None,
+              "rx.history annotations:true -> not_implemented")
+        check(err_of("audio.open", source="wav", path=wav, kind="iq") == "not_implemented"
+              and err_of("audio.open", source="wav", path=wav, kind="video") == "bad_request"
+              and c.must("state.get")["state"]["audio"]["state"] != "running",
+              "audio.open kind:iq -> not_implemented, and no ordinary audio is opened in its place")
+        for cmd in ("tx.schedule", "tx.cancel"):
+            if err_of(cmd) != "not_implemented":
+                fail(cmd + " should answer not_implemented")
+        log("ok: the reserved tx.schedule and tx.cancel answer not_implemented")
+
+        # 15: rx.history counts characters, not bytes. A transmission with letters of two bytes each.
+        sent = "gr\u00fc\u00dfe \u00e4\u00f6\u00fc \u00e9\u00e8\u00ea \u00f1 1234 de sd1test"
+        uwav = os.path.join(A.work, "e2e-protocol-utf8.wav")
+        r = run_limited([A.decoder, "tx", "BPSK63", "1500", uwav, sent, "-maxtx", "60"])
+        if r.returncode != 0:
+            fail("modem_decode tx BPSK63 failed: " + r.stderr.decode("utf-8", "replace")[-300:])
+        other = make_client(sd, eng.url, monitor=True)   # a second client, to see what is announced
+        c.must("rx.clear")
+        other.pump(0.3)
+        cleared = [j for j in other.events if j.get("event") == "rx.cleared"]
+        base = c.must("rx.history")
+        check(len(cleared) == 1 and cleared[0]["decoder"] == 0 and cleared[0]["channel"] == "rx" and cleared[0]["offset"] == base["next"]
+              and base["text"] == "" and base["offset"] == base["next"],
+              "rx.clear is announced to the other clients (rx.cleared with the offset, %d) and offsets do not start again" % base["next"])
+        c.must("mode.set", mode="BPSK63")
+        c.must("rx.set", carrierHz=1500)
+        c.must("audio.open", source="wav", path=uwav, pace="fast")
+        got, t_end = "", time.time() + 60
+        while time.time() < t_end:
+            m = c.ws.recv(0.5)
+            if m and m[0] == "text":
+                j = json.loads(m[1])
+                if j.get("event") == "rx.text" and j["channel"] == "rx":
+                    got += j["text"]
+                if j.get("event") == "audio" and j.get("state") == "ended":
+                    break
+        at = got.find("gr\u00fc\u00dfe")
+        check(at >= 0 and sent in got, "a transmission with two-byte letters is received (%r)" % got.strip()[:40])
+        full = c.must("rx.history")
+        check(full["text"] == got and full["offset"] == base["next"] and full["next"] == base["next"] + len(got),
+              "rx.history: offset and next count characters (%d characters, %d bytes)" % (len(got), len(got.encode())))
+        for n in range(0, len(got) + 1):
+            hpart = c.must("rx.history", maxChars=n)
+            if hpart["text"] != got[len(got) - n:] or hpart["offset"] != full["next"] - n:
+                fail("rx.history maxChars=%d gave %r" % (n, hpart))
+        log("ok: rx.history maxChars=n gives the last n characters for every n up to %d, also where a letter has two bytes" % len(got))
+        mid = full["offset"] + at + 3   # between the two-byte letters of "grüße"
+        part = c.must("rx.history", fromOffset=mid)
+        check(part["text"] == got[at + 3:] and part["offset"] == mid and "missed" not in part, "rx.history fromOffset gives the text from that character on")
+        early = c.must("rx.history", fromOffset=0)
+        check(early["offset"] == full["offset"] and early.get("missed") == full["offset"] and early["text"] == got,
+              "rx.history from before what is held: what is held, and how many characters were missed (%s)" % early.get("missed"))
+        check(c.must("rx.history", fromOffset=full["next"] + 99)["text"] == "" and c.must("rx.history", fromOffset=mid, maxChars=4)["text"] == got[-4:],
+              "rx.history: an offset past the end gives nothing; with both, the last maxChars after fromOffset")
+        other.ws.close()
+
         # a binary frame from a client is refused
         c.ws._send(2, b"\x00\x01")
         m = c.ws.recv(5)
@@ -782,7 +892,7 @@ def test_safety():
 
         def start(cid, cmd="tx.start"):
             n = len(c.events)
-            c.ws.send_json({"cmd": cmd, "stopWhenEmpty": False, "on": True, "id": cid})
+            c.ws.send_json(dict({"cmd": cmd, "id": cid}, **({"on": True} if cmd == "tx.tune" else {"stopWhenEmpty": False})))
             ev = wait_for(c, is_tx("starting"), 2, "state starting", n)
             return next(i for i in range(n, len(c.events)) if c.events[i] is ev), ev   # look for what follows from there
 

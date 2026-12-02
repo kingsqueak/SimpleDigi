@@ -189,10 +189,32 @@ private:
 		}
 		return true;
 	}
+	// A string, strictly: what comes out is valid UTF-8 or the text is
+	// refused. No raw control characters, no escapes JSON does not have, no
+	// bytes that are not UTF-8 (overlong forms and encoded surrogates
+	// included), no \u surrogate without its other half.
 	static bool string(const char *&p, const char *end, std::string &out, std::string &err)
 	{
 		p++;   // opening quote
 		while (p < end && *p != '"') {
+			unsigned char u = (unsigned char)*p;
+			if (u < 0x20) { err = "control character in a string"; return false; }
+			if (u >= 0x80) {
+				int n = u >= 0xC2 && u <= 0xDF ? 1 : u >= 0xE0 && u <= 0xEF ? 2 : u >= 0xF0 && u <= 0xF4 ? 3 : 0;
+				if (n == 0 || end - p <= n) { err = "not UTF-8"; return false; }
+				unsigned cp = n == 1 ? u & 0x1Fu : n == 2 ? u & 0x0Fu : u & 0x07u;
+				for (int i = 1; i <= n; i++) {
+					unsigned char c = (unsigned char)p[i];
+					if ((c & 0xC0) != 0x80) { err = "not UTF-8"; return false; }
+					cp = (cp << 6) | (c & 0x3Fu);
+				}
+				if ((n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) {
+					err = "not UTF-8"; return false;
+				}
+				out.append(p, (size_t)n + 1);
+				p += n + 1;
+				continue;
+			}
 			if (*p != '\\') { out += *p++; continue; }
 			if (++p >= end) break;
 			char c = *p++;
@@ -202,20 +224,22 @@ private:
 			case 'r': out += '\r'; break;
 			case 'b': out += '\b'; break;
 			case 'f': out += '\f'; break;
+			case '"': case '\\': case '/': out += c; break;
 			case 'u': {
 				unsigned cp;
 				if (!hex4(p, end, cp)) { err = "bad \\u escape"; return false; }
-				if (cp >= 0xD800 && cp < 0xDC00 && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
-					const char *q = p + 2; unsigned lo;
-					if (hex4(q, end, lo) && lo >= 0xDC00 && lo < 0xE000) {
-						cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-						p = q;
-					}
+				if (cp >= 0xDC00 && cp < 0xE000) { err = "half a surrogate pair in a \\u escape"; return false; }
+				if (cp >= 0xD800 && cp < 0xDC00) {
+					unsigned lo = 0;
+					if (end - p < 6 || p[0] != '\\' || p[1] != 'u') { err = "half a surrogate pair in a \\u escape"; return false; }
+					p += 2;
+					if (!hex4(p, end, lo) || lo < 0xDC00 || lo >= 0xE000) { err = "half a surrogate pair in a \\u escape"; return false; }
+					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
 				}
 				utf8(out, cp);
 				break;
 			}
-			default: out += c;   // \" \\ \/
+			default: err = "unknown escape in a string"; return false;
 			}
 		}
 		if (p >= end) { err = "string not closed"; return false; }

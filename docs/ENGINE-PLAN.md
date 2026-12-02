@@ -31,9 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for DominoEX is done (2026-12-02)** on the branch
-  `s4b-modernise-dominoex` in the worktree `~/src/SimpleDigi-s4b`, cut from
-  `main` `250dfc8`; not yet merged or pushed. DominoEX (9 modes, 8000 and
+- **S4b for DominoEX is done (2026-12-02) and in `main`** (`28b0506`,
+  pushed; branch `s4b-modernise-dominoex` in the worktree
+  `~/src/SimpleDigi-s4b`, which can be deleted). DominoEX (9 modes, 8000 and
   11025 Hz) uses no global: settings in
   `modems/dominoex/dominoex_settings.h` (`DOMINOEX_BW`, `secText`,
   `DOMINOEX_FILTER`, `DOMINOEX_FEC`, `DomCWI`, `slowcpu`, `softDOMINOEX`,

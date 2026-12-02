@@ -77,6 +77,64 @@ bool write(const Entry &e, const Json &v)
 	}
 }
 
+// The page a modem setting goes on, from the source (tools/settings_groups.py).
+struct GroupRow { const char *name, *group; };
+struct PageRow { const char *id, *title; };
+#define SETTING_GROUP(name_, group_) { name_, group_ },
+#define SETTING_PAGE(id_, title_)
+const GroupRow GROUPS[] = {
+#include "settings_groups.inc"
+};
+#undef SETTING_GROUP
+#undef SETTING_PAGE
+#define SETTING_GROUP(name_, group_)
+#define SETTING_PAGE(id_, title_) { id_, title_ },
+const PageRow PAGES[] = {
+	{ "engine", "Engine" },
+#include "settings_groups.inc"
+};
+#undef SETTING_GROUP
+#undef SETTING_PAGE
+
+const char *group_of(const char *name)
+{
+	for (const GroupRow &g : GROUPS)
+		if (strcmp(g.name, name) == 0) return g.group;
+	return "unused";
+}
+
+// Settings that are a position in a list: the names of the positions, first
+// is 0. fldigi keeps these in its dialogs, not in the settings list.
+struct ChoiceRow { const char *name, *labels; };
+const ChoiceRow CHOICES[] = {
+	{ "rtty_shift", "23 Hz|85 Hz|160 Hz|170 Hz|182 Hz|200 Hz|240 Hz|350 Hz|425 Hz|850 Hz|Custom" },
+	{ "rtty_baud", "45|45.45|50|56|75|100|110|150|200|300" },
+	{ "rtty_bits", "5 (Baudot)|7 (ASCII)|8 (ASCII)" },
+	{ "rtty_parity", "None|Even|Odd|Zero|One" },
+	{ "rtty_stop", "1|1.5|2" },
+};
+
+Json choices_of(const char *name)
+{
+	for (const ChoiceRow &c : CHOICES) {
+		if (strcmp(c.name, name) != 0) continue;
+		Json out = Json::array();
+		std::string all = c.labels;
+		size_t at = 0;
+		for (int value = 0; at <= all.size(); value++) {
+			size_t bar = all.find('|', at);
+			if (bar == std::string::npos) bar = all.size();
+			Json e = Json::object();
+			e["value"] = value;
+			e["label"] = all.substr(at, bar - at);
+			out.push(e);
+			at = bar + 1;
+		}
+		return out;
+	}
+	return Json();
+}
+
 const char *kind_name(Kind k)
 {
 	return k == K_BOOL ? "bool" : k == K_INT ? "int" : k == K_DOUBLE ? "double" : "string";
@@ -224,7 +282,7 @@ bool set(const std::string &key, const Json &value, std::string &err)
 Json list(const std::string &prefix)
 {
 	Json out = Json::array();
-	auto add = [&](const std::string &key, Kind k, const void *p, const void *d, const char *doc) {
+	auto add = [&](const std::string &key, Kind k, const void *p, const void *d, const char *doc, const char *group, const Json &choices) {
 		if (key.compare(0, prefix.size(), prefix) != 0) return;
 		Json e = Json::object();
 		e["key"] = key;
@@ -232,11 +290,25 @@ Json list(const std::string &prefix)
 		e["value"] = read(k, p);
 		e["default"] = read(k, d);
 		e["doc"] = doc;
+		e["group"] = group;
+		if (!choices.is_null()) e["choices"] = choices;
 		out.push(e);
 	};
-	for (const EngEntry &e : engine_table()) add(std::string("engine.") + e.name, e.kind, e.ptr, e.dflt, e.doc);
+	for (const EngEntry &e : engine_table()) add(std::string("engine.") + e.name, e.kind, e.ptr, e.dflt, e.doc, "engine", Json());
 	for (const Entry &e : table())
-		if (e.kind != K_OTHER) add(std::string("modem.") + e.name, e.kind, e.ptr, e.dflt, e.doc);
+		if (e.kind != K_OTHER) add(std::string("modem.") + e.name, e.kind, e.ptr, e.dflt, e.doc, group_of(e.name), choices_of(e.name));
+	return out;
+}
+
+Json pages()
+{
+	Json out = Json::array();
+	for (const PageRow &p : PAGES) {
+		Json e = Json::object();
+		e["id"] = p.id;
+		e["title"] = p.title;
+		out.push(e);
+	}
 	return out;
 }
 

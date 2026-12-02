@@ -14,9 +14,42 @@ endif()
 
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
-pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
+# A build for a package (scripts/build-engine.sh): libsndfile and libsamplerate
+# are compiled from their release sources and linked statically, and so is the
+# C++ runtime where the system does not supply it, so that the engine needs
+# nothing a clean machine lacks. libsndfile is built without its optional
+# codecs: the engine reads and writes WAV only.
+option(SIMPLEDIGI_PACKAGE "Build the engine for a package: its libraries linked statically" OFF)
+if(SIMPLEDIGI_PACKAGE)
+  include(FetchContent)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+  set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(ENABLE_EXTERNAL_LIBS OFF CACHE BOOL "" FORCE)
+  set(ENABLE_MPEG OFF CACHE BOOL "" FORCE)
+  set(ENABLE_CPACK OFF CACHE BOOL "" FORCE)
+  set(ENABLE_PACKAGE_CONFIG OFF CACHE BOOL "" FORCE)
+  set(INSTALL_PKGCONFIG_MODULE OFF CACHE BOOL "" FORCE)
+  set(INSTALL_MANPAGES OFF CACHE BOOL "" FORCE)
+  set(LIBSAMPLERATE_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(LIBSAMPLERATE_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(sndfile
+    URL https://github.com/libsndfile/libsndfile/releases/download/1.2.2/libsndfile-1.2.2.tar.xz
+    URL_HASH SHA256=3799ca9924d3125038880367bf1468e53a1b7e3686a934f098b7e1d286cdb80e)
+  FetchContent_Declare(samplerate
+    URL https://github.com/libsndfile/libsamplerate/releases/download/0.2.2/libsamplerate-0.2.2.tar.xz
+    URL_HASH SHA256=3258da280511d24b49d6b08615bbe824d0cacc9842b0e4caf11c52cf2b043893)
+  # Both ask for a CMake older than CMake 4 still pretends to be.
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+  FetchContent_MakeAvailable(sndfile samplerate)
+  set(SIMPLEDIGI_AUDIO_LIBS sndfile samplerate)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+  pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
+  set(SIMPLEDIGI_AUDIO_LIBS PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
+endif()
 
 # compat/config.h.in -> <build>/generated/config.h
 include(CheckCXXSourceCompiles)
@@ -164,7 +197,13 @@ set_source_files_properties(compat/fldigi/compat/regex.c
 # The code copied from fldigi is not warning-clean.
 target_compile_options(simpledigi_modems PUBLIC -w)
 target_link_libraries(simpledigi_modems PUBLIC
-  PkgConfig::SNDFILE PkgConfig::SAMPLERATE Threads::Threads)
+  ${SIMPLEDIGI_AUDIO_LIBS} Threads::Threads)
+if(SIMPLEDIGI_PACKAGE AND MINGW)
+  # Everything from MSYS2 goes into the .exe: libstdc++, libgcc, winpthread.
+  target_link_options(simpledigi_modems PUBLIC -static)
+elseif(SIMPLEDIGI_PACKAGE AND NOT APPLE)
+  target_link_options(simpledigi_modems PUBLIC -static-libstdc++ -static-libgcc)
+endif()
 
 if(WIN32)
   if(NOT MINGW)

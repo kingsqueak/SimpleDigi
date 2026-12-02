@@ -38,7 +38,31 @@ public partial class App : Application
                 PosixSignalRegistration.Create(PosixSignal.SIGINT, ctx => { ctx.Cancel = true; Dispatcher.UIThread.Post(() => desktop.Shutdown()); }),
             ];
             vm.Start();
+            if (Program.Smoke) _ = SmokeTest(vm, desktop);
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>See <see cref="Program.Smoke"/>. The result also goes to standard
+    /// output, for a log; the exit code is what a script reads.</summary>
+    private static async Task SmokeTest(MainViewModel vm, IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(40);
+        string state = "not connected";
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(500);
+            if (!vm.Connected) { state = "not connected: " + vm.ConnectionText; continue; }
+            if (!vm.StartedEngine) { state = "connected to an engine that was already running, not to its own"; continue; }
+            if (!vm.IsControl) { state = "connected without the token (monitor)"; continue; }
+            if (vm.Modes.Count == 0) { state = "no mode list yet"; continue; }
+            int settings = await vm.LoadSettings();
+            if (settings == 0) { state = "no settings list"; continue; }
+            Console.WriteLine($"smoke: ok: SimpleDigi {Version}, engine {vm.EngineVersion}, {vm.Modes.Count} modes, {settings} settings on {vm.SettingsVm.Pages.Count} pages");
+            desktop.Shutdown(0);
+            return;
+        }
+        Console.WriteLine("smoke: FAILED: " + state);
+        desktop.Shutdown(1);
     }
 }

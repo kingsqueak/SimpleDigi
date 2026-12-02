@@ -1,0 +1,86 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        xmlns:p="using:SimpleDigi.Protocol"
+        x:Class="SimpleDigi.Views.SettingsWindow"
+        x:DataType="vm:SettingsViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi settings" Width="920" Height="680" MinWidth="700" MinHeight="400"
+        WindowStartupLocation="CenterOwner">
+
+  <!-- Pages on the left, the settings of one page (or what a search found) on
+       the right. Every row is made from the engine's list: see SettingItem. -->
+  <Grid ColumnDefinitions="230,*" RowDefinitions="Auto,*" Margin="8">
+
+    <TextBox Grid.Row="0" Grid.Column="0" Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search all settings"
+             Margin="0,0,8,8" />
+
+    <ListBox Grid.Row="1" Grid.Column="0" Classes="rows" ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedPage}"
+             Margin="0,0,8,0" Background="{StaticResource PanelBg}" CornerRadius="6">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:SettingsPageVm">
+          <Grid ColumnDefinitions="*,Auto" Margin="2,4">
+            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+            <Border Grid.Column="1" Classes="count" IsVisible="{Binding HasModified}"
+                    ToolTip.Tip="Settings on this page that are not at their default">
+              <TextBlock Text="{Binding ModifiedText}" FontSize="11" Foreground="{StaticResource WarnText}" />
+            </Border>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,8" Spacing="4">
+      <TextBlock Text="{Binding Heading}" FontSize="18" FontWeight="SemiBold" />
+      <TextBlock Text="{Binding Note}" Classes="muted" TextWrapping="Wrap"
+                 IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <Border Classes="warn" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding Status}" Foreground="{StaticResource WarnText}" TextWrapping="Wrap" />
+      </Border>
+    </StackPanel>
+
+    <Border Grid.Row="1" Grid.Column="1" Background="{StaticResource PanelBg}" CornerRadius="6">
+      <ScrollViewer>
+        <ItemsControl ItemsSource="{Binding Shown}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:SettingItem">
+              <Border Classes="setting" Classes.changed="{Binding IsModified}">
+                <Grid ColumnDefinitions="*,Auto,86">
+                  <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding PageTitle}" Classes="muted" FontSize="11"
+                                 IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Searching}" />
+                      <TextBlock Text="{Binding Detail}" Classes="key" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Error}" Classes="error" FontSize="12" TextWrapping="Wrap"
+                               IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+
+                  <Panel Grid.Column="1" VerticalAlignment="Center" IsEnabled="{Binding CanEdit}">
+                    <ToggleSwitch IsVisible="{Binding IsBool}" IsChecked="{Binding BoolValue}" OnContent="On" OffContent="Off"
+                                  MinWidth="0" />
+                    <ComboBox IsVisible="{Binding IsChoice}" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}"
+                              MinWidth="150">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="p:SettingChoice">
+                          <TextBlock Text="{Binding Label}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <TextBox IsVisible="{Binding IsText}" Text="{Binding Text}" Width="150" Classes.wide="{Binding IsWide}"
+                             LostFocus="OnEditorLostFocus" KeyDown="OnEditorKey" />
+                  </Panel>
+
+                  <Button Grid.Column="2" Content="Default" Command="{Binding ResetCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
+                          IsVisible="{Binding IsModified}" IsEnabled="{Binding CanEdit}"
+                          ToolTip.Tip="Put this setting back to its default" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</Window>

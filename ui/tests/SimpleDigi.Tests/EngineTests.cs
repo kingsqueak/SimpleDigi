@@ -83,6 +83,41 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         await Assert.ThrowsAnyAsync<Exception>(() => c.ConnectAsync(_uri!, new string('0', 64), CancellationToken.None));
     }
 
+    /// <summary>What the settings window does: the pages from the engine, a
+    /// change, the event another window would get, and the value read back.</summary>
+    [Fact]
+    public async Task SettingsPagesComeFromTheEngine()
+    {
+        if (_engine == null) return;
+        var events = new BlockingCollection<JsonObject>();
+        await using var c = new EngineConnection();
+        c.EventReceived += events.Add;
+        await c.ConnectAsync(_uri!, _token, CancellationToken.None);
+        Next(events, "state");
+
+        var list = SettingsList.Parse((await c.SendAsync("settings.list")).Json);
+        Assert.Equal(["engine", "general"], list.Pages.Take(2).Select(p => p.Id));
+        foreach (var id in new[] { "psk", "rtty", "cw", "rsid", "sigid" }) Assert.Contains(list.Pages, p => p.Id == id);
+        // Every setting has a page or is unused, and no page is a wall of everything.
+        Assert.All(list.Settings, s => Assert.True(s.Group == SettingsList.Unused || list.Pages.Any(p => p.Id == s.Group), s.Key));
+        Assert.All(list.Pages, p => Assert.InRange(list.On(p.Id).Count(), 0, 120));
+        Assert.Contains(list.On("engine"), s => s.Key == "engine.tciHost");
+        log.WriteLine(string.Join(", ", list.Pages.Select(p => $"{p.Title} {list.On(p.Id).Count()}")));
+
+        var shift = list.On("rtty").Single(s => s.Key == "modem.rtty_shift");
+        Assert.Equal("170 Hz", shift.Choices.Single(ch => SettingsList.Same(ch.Value, shift.Value)).Label);
+        var wide = shift.Choices.Single(ch => ch.Label == "850 Hz");
+        Assert.True((await c.SendAsync("settings.set", new JsonObject { ["key"] = shift.Key, ["value"] = wide.Value.DeepClone() })).Ok);
+        var e = Next(events, "settings");
+        Assert.Equal(shift.Key, e["key"]!.GetValue<string>());
+        var again = SettingsList.Parse((await c.SendAsync("settings.list", new JsonObject { ["prefix"] = "modem.rtty_shift" })).Json);
+        Assert.True(SettingsList.Same(again.Settings.Single(s => s.Key == shift.Key).Value, wide.Value));
+        // A value of the wrong type is refused with words for the user.
+        var bad = await c.SendAsync("settings.set", new JsonObject { ["key"] = shift.Key, ["value"] = "wide" });
+        Assert.Equal("bad_request", bad.Error);
+        Assert.False(string.IsNullOrEmpty(bad.Message));
+    }
+
     /// <summary>What the UI does at start: hello, state, modes, streams, a
     /// recording as the source, then decoded text and spectrum rows arrive.</summary>
     [Fact]

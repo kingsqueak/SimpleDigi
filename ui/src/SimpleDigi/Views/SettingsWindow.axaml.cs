@@ -1,0 +1,32 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using SimpleDigi.ViewModels;
+
+namespace SimpleDigi.Views;
+
+public partial class SettingsWindow : Window
+{
+    public SettingsWindow()
+    {
+        InitializeComponent();
+        // Escape closes this window; in the main window it unkeys, and it
+        // still does there.
+        KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
+    }
+
+    /// <summary>A text or number box is sent when it is left, or on Enter.</summary>
+    private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: SettingItem item }) item.CommitText();
+    }
+
+    private void OnEditorKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && sender is Control { DataContext: SettingItem item })
+        {
+            item.CommitText();
+            e.Handled = true;
+        }
+    }
+}

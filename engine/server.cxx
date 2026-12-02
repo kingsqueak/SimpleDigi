@@ -1101,6 +1101,7 @@ private:
 			host.post([h, cid, cmd, id, prefix] {
 				Json r = reply_ok(cmd, id);
 				r["settings"] = settings::list(prefix);
+				r["pages"] = settings::pages();
 				h->emit(Event::reply(cid, r));
 			});
 		} else if (cmd == "settings.get") {

@@ -4,6 +4,7 @@
         xmlns:c="using:SimpleDigi.Controls"
         x:Class="SimpleDigi.Views.MainWindow"
         x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
         Title="SimpleDigi" Width="1280" Height="860" MinWidth="900" MinHeight="600">
 
   <Window.KeyBindings>
@@ -21,6 +22,7 @@
           <Ellipse Width="10" Height="10" Fill="#3DD68C" IsVisible="{Binding Connected}" />
           <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" MaxWidth="230" TextTrimming="CharacterEllipsis"
                      ToolTip.Tip="{Binding ConnectionText}" />
+          <Button Content="Settings" Click="OnSettings" ToolTip.Tip="Settings of the engine, of each modem and of this program" />
         </StackPanel>
       </Border>
 

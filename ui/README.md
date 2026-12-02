@@ -60,5 +60,41 @@ dotnet run --project src/SimpleDigi -- --config /tmp/sd-test/engine.json --port 
   radio has confirmed it is unkeyed, and a red banner appears if the
   connection to the radio was lost while keyed.
 
+- **Settings**: a page for this program, one for the engine and one for each
+  modem that has settings, with a search over all of them. The pages are
+  built from the engine's `settings.list` (its `group`, `pages` and
+  `choices`), so a new modem's settings appear with no code here. A change
+  is sent at once and the engine writes its settings file a moment later; a
+  setting that is not at its default is marked and has a *Default* button.
+  A monitor can read the settings, not change them.
+
+## Packages
+
+`.github/workflows/packages.yml` (run by hand) builds the DMGs, the deb, RPM
+and Arch packages and the Windows installer, each with the engine inside,
+and starts each on a clean machine of its kind. The scripts are in
+`scripts/`, after SimpleHPSDR's:
+
+```bash
+scripts/make-dmg.sh osx-arm64     # or osx-x64: artifacts/SimpleDigi-<version>-<arch>.dmg
+scripts/make-linux.sh             # dist/*.deb, and .rpm and .pkg.tar.zst with fpm
+scripts/smoke-test.sh artifacts/mac/SimpleDigi.app/Contents/MacOS/SimpleDigi
+```
+
+- `scripts/build-engine.sh` builds the engine for a package (CMake option
+  `SIMPLEDIGI_PACKAGE`): libsndfile and libsamplerate are compiled from
+  their release sources and linked in, so the engine loads nothing but the
+  system's own libraries. The script fails if it would.
+- `scripts/check-mac-bundle.sh` fails a bundle that loads a library from
+  Homebrew or needs a newer macOS than it says (14.0).
+- `SimpleDigi --smoke --config FILE --port N` is the check a package gets:
+  the window opens, the engine that came with it is started and connected
+  to with its token, modes and settings are read, and the program ends
+  with exit code 0, or 1 if that had not happened in 40 seconds.
+- The version is `<Version>` in `Directory.Build.props`. The icon is drawn
+  by `scripts/make-icon.py`.
+- Nothing is signed with a certificate: macOS needs a right-click and Open
+  the first time, and Windows warns.
+
 The UI's own settings (engine address, TCI server, macros, recent modes,
 waterfall view) are in `ui.json` beside the engine's `engine.json`.

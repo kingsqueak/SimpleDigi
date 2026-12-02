@@ -333,7 +333,7 @@ event does: the time of the last text before it.
 
 | Command | Fields | Does |
 |---|---|---|
-| `settings.list` | `prefix` (optional) | Reply has `settings`: a list of `{"key","type","value","default","doc"}`. `type` is `bool`, `int`, `double` or `string`. |
+| `settings.list` | `prefix` (optional) | Reply has `settings`: a list of `{"key","type","value","default","doc","group"}`, some with `choices`; and `pages`: a list of `{"id","title"}`. `type` is `bool`, `int`, `double` or `string`. See "Settings pages" below. |
 | `settings.get` | `key` | Reply has `value`. |
 | `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so the value takes effect. |
 | `settings.save` | | Writes the settings file now. It is also written when the engine stops. |
@@ -346,6 +346,28 @@ carrier). The `engine.` values are what the engine starts with: `mode.set`,
 `settings.set` changes the file, not the running engine. The exceptions are
 the transmit limits `engine.txMaxSeconds` and `engine.txTuneMaxSeconds`,
 which are read each time a transmission starts.
+
+#### Settings pages
+
+A client builds its settings pages from `settings.list`, so a modem's
+settings appear without the client knowing the modem.
+
+- `group` names the page a setting goes on: `engine` for the engine's own,
+  a modem's name (`rtty`, `psk`, `cw`) for a setting only that modem reads
+  or that is named after it, `general` for one several modems share, and
+  `unused` for a fldigi setting that no code in the engine reads. A client
+  does not show `unused` settings: setting one changes nothing.
+- `pages` lists the pages in the order to show them, each with the `id`
+  that `group` uses and a `title`. It is always the whole list, whatever
+  the `prefix`. A page may have no settings.
+- `choices`, where present, is a list of `{"value","label"}`: the setting is
+  one of these values (`modem.rtty_shift` 3 is `170 Hz`). Show the labels,
+  send the value. Another value is not refused by the engine.
+- `doc` is the text to show beside the setting; it can be empty.
+
+The pages of the modem settings are found from the source when the engine
+is built (`tools/settings_groups.py`): which modem's code reads which
+setting. Nothing is listed by hand.
 
 ### Rig
 

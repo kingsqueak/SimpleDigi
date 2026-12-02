@@ -67,6 +67,21 @@ public partial class MainWindow : Window
         bmp.Save(stream, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
     }
 
+    private SettingsWindow? _settingsWindow;
+
+    /// <summary>One settings window; a second click brings it to the front.</summary>
+    private void OnSettings(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_settingsWindow is { } open) { open.Activate(); return; }
+        var w = new SettingsWindow { DataContext = vm.SettingsVm };
+        _settingsWindow = w;
+        vm.SettingsOpen = true;
+        w.Closed += (_, _) => { _settingsWindow = null; vm.SettingsOpen = false; };
+        _ = vm.LoadSettings();
+        w.Show(this);
+    }
+
     private void OnModeChip(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: string name }) Vm?.SetModeCommand.Execute(name);

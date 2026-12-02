@@ -49,8 +49,12 @@ bool save(const std::string &path, std::string &err);
 // key is "engine.x" or "modem.x". False when there is no such key, or the value has the wrong type.
 bool get(const std::string &key, Json &value);
 bool set(const std::string &key, const Json &value, std::string &err);
-// [{key, type, value, default, doc}], keys starting with prefix
+// [{key, type, value, default, doc, group, choices?}], keys starting with prefix.
+// group: the settings page ("engine", a modem's, "general"), or "unused" for a
+// fldigi setting no code in the engine reads.
 Json list(const std::string &prefix);
+// [{id, title}]: the pages, in the order to show them
+Json pages();
 
 }
 #endif

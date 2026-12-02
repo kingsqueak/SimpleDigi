@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S3a)
+## Resume here (state on 2026-12-02, after S3b was written)
 
 A new session should read this section first.
 
@@ -80,11 +80,27 @@ Where things stand:
   and test locally (a throwaway worktree and build folder) and count that
   as the macOS result; GitHub's Linux and Windows jobs still count. Until
   there is a CI job for public DMG packages (S3b).
-- **Next: S3b** (settings pages and packaging), then **S3c** (wideband IQ
-  input, tuning and transmitting by RF frequency: section 3b). Open in the UI: no settings
-  pages yet (S3b), no scope display, macros are plain text, the WAV and
-  TCI choices live in a flyout. The list of findings below is kept as the
-  record of what S2c fixed.
+- **S3b (settings pages and packaging) is written (2026-12-02), on the
+  branch `s3b-settings-packaging`** in the worktree `~/src/SimpleDigi-s3b`,
+  not committed at the time of writing. Settings: `settings.list` gives
+  each setting a `group`, some `choices`, and lists the `pages`
+  (PROTOCOL.md, "Settings pages"; an addition, still version 2); the UI's
+  Settings window is built from that list alone, with a search and a
+  *Default* button. Packaging: `scripts/` and
+  `.github/workflows/packages.yml`, after SimpleHPSDR's; `ui/README.md`,
+  "Packages". Checked on the Mac Studio: `ctest` 27 of 27, `dotnet test`
+  26 of 26, both DMGs built, bundle check clean, each started with
+  `--smoke` (the Intel one under Rosetta), the Settings window used by
+  hand on a throwaway settings file. **Not checked: the Linux packages
+  and the Windows installer have never been built or started.** The
+  Packages workflow has to be run on GitHub for that (it needs a push),
+  and what it finds fixed, before S3b is done.
+- **Next: run the Packages workflow, then S3c** (wideband IQ
+  input, tuning and transmitting by RF frequency: section 3b). Open in the UI:
+  no scope display, macros are plain text, the WAV and
+  TCI choices live in a flyout, settings that are a number standing for a
+  choice show the number (only RTTY's five have names so far). The list of
+  findings below is kept as the record of what S2c fixed.
 - In `main`: all modems of groups A, B and C, the mode registry, RSID and
   SigID, the engine host (receive and transmit), the WebSocket protocol,
   the transmit lock and watchdog, and the command-line client
@@ -336,7 +352,8 @@ transmission into a dummy load, driven from the command line.
 
 ## 3. Avalonia UI
 
-Status: in progress (S3a done 2026-12-02, `ui/`; S3b next). Estimate: 4-6
+Status: in progress (S3a done 2026-12-02, `ui/`; S3b written the same day,
+its Linux and Windows packages not yet run). Estimate: 4-6
 weeks to daily use.
 
 - [x] Shell, connection to the engine, engine started as a child process.
@@ -344,10 +361,17 @@ weeks to daily use.
 - [x] Receive and transmit text panes, macros.
 - [x] Mode and frequency controls, AFC, squelch, RSID.
 - [x] Multi-signal browser.
-- [ ] Settings pages, generated from the engine's settings list where
-      possible so a new modem brings its own settings.
+- [x] Settings pages, generated from the engine's settings list where
+      possible so a new modem brings its own settings. (S3b: `settings.list`
+      gives each setting a `group` and lists the `pages`; the groups are
+      found from which modem's source reads a setting,
+      `tools/settings_groups.py`. 270 of fldigi's 865 settings are read by
+      engine code; the rest are `unused` and not shown.)
 - [ ] Packaging: reuse the SimpleHPSDR pipeline (DMG, deb, RPM, Arch,
-      Windows), with the engine binary inside the package.
+      Windows), with the engine binary inside the package. (S3b: scripts
+      and `.github/workflows/packages.yml` written. Both DMGs built and
+      started on the Mac Studio. The Linux and Windows parts have never
+      run: the workflow has to be run on GitHub once, then tick this.)
 
 Done when: a normal PSK31 or RTTY contact can be made with it.
 

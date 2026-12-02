@@ -5,3 +5,5 @@ __pycache__/
 .cache/
 ui/**/bin/
 ui/**/obj/
+artifacts/
+dist/

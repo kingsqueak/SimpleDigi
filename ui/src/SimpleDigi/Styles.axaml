@@ -119,6 +119,31 @@
     <Setter Property="Foreground" Value="#3DD68C" />
   </Style>
 
+  <!-- Settings window -->
+  <Style Selector="TextBlock.key">
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+  </Style>
+  <Style Selector="Border.setting">
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="BorderBrush" Value="#232834" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.setting.changed">
+    <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+    <Setter Property="BorderThickness" Value="2,0,0,1" />
+  </Style>
+  <Style Selector="TextBox.wide">
+    <Setter Property="Width" Value="280" />
+  </Style>
+  <Style Selector="Border.count">
+    <Setter Property="Background" Value="#3A2E12" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="6,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
   <Style Selector="ListBox.rows ListBoxItem">
     <Setter Property="Padding" Value="6,2" />
     <Setter Property="MinHeight" Value="0" />

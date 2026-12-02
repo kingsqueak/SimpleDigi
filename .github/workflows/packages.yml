@@ -1,0 +1,190 @@
+name: Packages
+
+# Builds the macOS DMGs, the deb, RPM and Arch packages for x86-64 and arm64,
+# and the Windows installer, each with simpledigi-engine inside, and starts
+# every one of them on a clean machine of its kind: the program has to open,
+# start its engine, connect and read the modes and settings (--smoke).
+# Runs by hand only; the packages are the run's artifacts. A release is made
+# from a run on main, checked, and tagged afterwards. The pipeline is SimpleHPSDR's.
+on:
+  workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Build only the Windows installer
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}-${{ inputs.windows_only }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: ${{ !inputs.windows_only }}
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ruby rpm libarchive-tools zstd
+          sudo gem install --no-document fpm
+      - name: Build the packages
+        # The engine is built in Debian 12 so it runs on that glibc and newer.
+        env:
+          ENGINE_DOCKER_IMAGE: debian:bookworm
+        run: ./scripts/make-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simpledigi-linux-${{ runner.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  # The debs on what people run: Debian 13 (Trixie, also Raspberry Pi OS) and
+  # Debian 12 (Bookworm). Install with apt, check every bundled library
+  # resolves, then start it under a virtual display.
+  debian:
+    if: ${{ !inputs.windows_only }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: X64, os: trixie }
+          - { runner: ubuntu-24.04-arm, arch: ARM64, os: trixie }
+          - { runner: ubuntu-24.04, arch: X64, os: bookworm }
+          - { runner: ubuntu-24.04-arm, arch: ARM64, os: bookworm }
+    runs-on: ${{ matrix.runner }}
+    container: debian:${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: simpledigi-linux-${{ matrix.arch }}
+          path: dist
+      - name: Install the deb with apt
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./dist/simpledigi_*.deb
+      - name: Check every bundled library resolves
+        # liblttng-ust is only for .NET's optional tracing library
+        # (libcoreclrtraceptprovider.so) and isn't needed.
+        run: |
+          missing=$(find /usr/lib/simpledigi -type f \( -name '*.so*' -o -name SimpleDigi -o -name simpledigi-engine \) |
+            while read -r f; do LD_LIBRARY_PATH=$(dirname "$f") ldd "$f" 2>/dev/null | sed "s|^|$f: |"; done |
+            grep 'not found' | grep -v 'liblttng-ust' | sort -u || true)
+          [ -z "$missing" ] || { echo "$missing"; exit 1; }
+          /usr/lib/simpledigi/engine/simpledigi-engine --version
+      - name: Start it under a virtual display
+        run: |
+          apt-get install -y --no-install-recommends xvfb xauth
+          export HOME=$(mktemp -d)
+          bash scripts/smoke-test.sh xvfb-run -a simpledigi
+
+  dmg:
+    if: ${{ !inputs.windows_only }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the build tools
+        run: brew install ninja
+      - name: Build the DMG
+        # Includes scripts/check-mac-bundle.sh: nothing in the bundle may load
+        # a library from Homebrew or need a newer macOS than it says.
+        run: ./scripts/make-dmg.sh ${{ matrix.rid }}
+      - name: Start it
+        # From the DMG, as a user would have it. The x64 build runs under Rosetta.
+        run: |
+          hdiutil attach artifacts/SimpleDigi-*.dmg -nobrowse -mountpoint /Volumes/sd-smoke
+          cp -R /Volumes/sd-smoke/SimpleDigi.app "$RUNNER_TEMP/"
+          hdiutil detach /Volumes/sd-smoke
+          ./scripts/smoke-test.sh "$RUNNER_TEMP/SimpleDigi.app/Contents/MacOS/SimpleDigi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simpledigi-dmg-${{ matrix.rid }}
+          path: artifacts/*.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+      - name: Build the engine
+        # One .exe with no MSYS2 DLL beside it; the script checks that.
+        shell: msys2 {0}
+        run: ./scripts/build-engine.sh artifacts/engine
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the program folder
+        shell: bash
+        env:
+          ENGINE_BIN: artifacts/engine/simpledigi-engine.exe
+        run: ./scripts/make-windows.sh
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $dir = (Get-Item artifacts/win/SimpleDigi-*).FullName
+          $ver = (Select-Xml -Path ui/Directory.Build.props -XPath '//Version').Node.InnerText
+          & $iscc /Q "/DAppVersion=$ver" "/DSourceDir=$dir" scripts/windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed: $LASTEXITCODE" }
+          Get-Item artifacts/*-setup.exe | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simpledigi-windows-x64
+          path: artifacts/*-setup.exe
+          if-no-files-found: error
+      - name: Install it
+        shell: pwsh
+        run: |
+          $setup = (Get-Item artifacts/*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=desktopicon' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\SimpleDigi"
+          foreach ($f in 'SimpleDigi.exe', 'engine\simpledigi-engine.exe', 'unins000.exe') {
+            if (-not (Test-Path "$dir\$f")) { throw "installer left out $f" }
+          }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SimpleDigi.lnk")) { throw 'no Start menu entry' }
+          Write-Host "installed in $dir"
+      - name: Start it
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1 "$env:LOCALAPPDATA\Programs\SimpleDigi"
+      - name: Uninstall it
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\SimpleDigi"
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\SimpleDigi.exe") { throw 'uninstall left the program behind' }
+          Write-Host 'uninstalled'

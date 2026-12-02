@@ -9,7 +9,14 @@
     <Product>SimpleDigi</Product>
     <AssemblyName>SimpleDigi</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The .exe's icon on Windows; the window's icon is the PNG below.
+         All three are made by scripts/make-icon.py from Assets/icon.svg. -->
+    <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/icon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.5" />

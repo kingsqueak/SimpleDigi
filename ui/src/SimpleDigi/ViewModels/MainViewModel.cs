@@ -67,6 +67,8 @@ public sealed partial class MainViewModel : ObservableObject
     private HashSet<string> _caps = [];
 
     public bool IsControl => Role == "control";
+    /// <summary>The engine connected to is one this program started.</summary>
+    public bool StartedEngine => _child is { HasExited: false };
     public string RoleText => Role switch
     {
         "control" => "",
@@ -381,6 +383,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
             await ReadSigid(c);
+            if (SettingsOpen) await Dispatcher.UIThread.InvokeAsync(LoadSettings);
             long next = _text.Next(0, "rx");
             var hist = await c.SendAsync("rx.history", next >= 0
                 ? new JsonObject { ["fromOffset"] = next }

@@ -924,7 +924,10 @@ def test_safety():
 
     # ---- A. tx.start waits 6 s for the modem thread (a test fault); meanwhile things happen
     fake = start_fake()
-    eng = Engine("safety-slow", env={"SIMPLEDIGI_TEST_FAULT": "slow_start:6000"})
+    hold = os.path.join(A.work, "e2e-safety-hold")   # while this file exists the modem thread does not get to a start
+    if os.path.exists(hold):
+        os.remove(hold)
+    eng = Engine("safety-slow", env={"SIMPLEDIGI_TEST_FAULT": "slow_start:6000:" + hold})
     try:
         c = make_client(sd, eng.url)
         open_radio(c, fake)
@@ -955,7 +958,10 @@ def test_safety():
         time.sleep(1.0)
         check(keys(fake) == 0 and c.tx["state"] == "rx", "the radio connection that came afterwards was not keyed")
 
-        # 2. the radio link breaks and comes back while the start waits
+        # 2. the radio link breaks and comes back while the start waits. The
+        # start is held until the new connection has been seen, however long
+        # that takes on this machine (the engine waits 3 s before it tries).
+        open(hold, "w").close()
         n, ev = start(9102)
         txid = ev["txId"]
         t0 = time.monotonic()
@@ -965,8 +971,11 @@ def test_safety():
               "the TCI link broke: the waiting start is cancelled at once, reason radio")
         wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", len(c.events))
         back = time.monotonic() - t0
-        r = reply(9102, n)
-        check(r["ok"] is False and back < 5.5, "the engine was connected again (after %.1f s) before the modem thread got to the start, which then failed" % back)
+        n_back = len(c.events)
+        check(not any(j.get("id") == 9102 and "reply" in j for j in c.events[n:]), "the start is still waiting for the modem thread when the engine is connected again (after %.1f s)" % back)
+        os.remove(hold)
+        r = reply(9102, n_back)
+        check(r["ok"] is False and r["txId"] == txid, "the modem thread gets to the start with the new radio session there: it fails")
         time.sleep(1.0)
         check(keys(fake) == 0 and not fake.tx_on, "the new radio session was not keyed by the old start")
 
@@ -988,6 +997,8 @@ def test_safety():
         time.sleep(0.5)
         check(keys(fake) == 0 and "trx" not in fake.commands, "in all of that the radio was sent no trx command")
     finally:
+        if os.path.exists(hold):
+            os.remove(hold)
         eng.stop()
         fake.stop()
 
@@ -1326,7 +1337,9 @@ def test_tx():
         fake.start_recording()
         out, err = cli(eng.url, "--mode", "BPSK250", "--unlock", "--tx", TX_TEXT, "--no-watch", timeout=60)
         rec = fake.stop_recording()
-        check("transmission ended: done" in err and len(rec) > 48000 and not fake.tx_on, "sdcli --unlock --tx sends the text and leaves with the radio unkeyed")
+        wait_ptt(fake, False, 3, "PTT off after sdcli left")   # "ended" is the engine's word; the radio takes the unkey a moment later
+        check("transmission ended: done" in err and len(rec) > 48000,
+              "sdcli --unlock --tx sends the text and leaves with the radio unkeyed (%d samples; sdcli said: %s)" % (len(rec), err.strip().splitlines()[-1:] ))
         time.sleep(0.3)
         st = json.loads(cli(eng.url, "--state")[0])["tx"]
         check(st["locked"] is True and st["holder"] is None, "when sdcli leaves, the engine is locked again")

@@ -1164,13 +1164,23 @@ static int clamp_int(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi :
 // Test only (engine/tests/e2e.py, "a start that waits"): SIMPLEDIGI_TEST_FAULT
 // =slow_start:MS makes the modem thread take that long to get to a tx.start or
 // tx.tune, as if it were busy, so that the test can close the source, break
-// the radio link or just wait meanwhile.
+// the radio link or just wait meanwhile. =slow_start:MS:FILE waits on after
+// that for as long as FILE exists (30 s at most): the test holds the start
+// until it has seen what it waits for, however slow the machine is.
 static void test_slow_start()
 {
 	const char *f = getenv("SIMPLEDIGI_TEST_FAULT");
 	if (!f || strncmp(f, "slow_start:", 11) != 0) return;
 	int ms = atoi(f + 11);
 	if (ms > 0 && ms <= 20000) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+	const char *file = strchr(f + 11, ':');
+	if (!file || !file[1]) return;
+	for (int i = 0; i < 1500; i++) {
+		FILE *h = fopen(file + 1, "rb");
+		if (!h) return;
+		fclose(h);
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	}
 }
 
 bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)

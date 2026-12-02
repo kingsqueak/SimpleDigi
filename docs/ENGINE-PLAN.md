@@ -76,6 +76,10 @@ Where things stand:
   2026-12-02, three different checks, while the same commit passed all
   27 tests on the Mac Studio. To look at before S3c changes the transmit
   path: whether the limits or the engine are at fault.
+- **macOS CI runs on the Mac Studio for now** (user, 2026-12-02): build
+  and test locally (a throwaway worktree and build folder) and count that
+  as the macOS result; GitHub's Linux and Windows jobs still count. Until
+  there is a CI job for public DMG packages (S3b).
 - **Next: S3b** (settings pages and packaging), then **S3c** (wideband IQ
   input, tuning and transmitting by RF frequency: section 3b). Open in the UI: no settings
   pages yet (S3b), no scope display, macros are plain text, the WAV and

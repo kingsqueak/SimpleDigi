@@ -28,11 +28,11 @@
 
 //#include "rtty.h"
 #include "complex.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "globals.h"
 #include "filters.h"
 #include "fftfilt.h"
-#include "digiscope.h"
+#include "rtty_settings.h"
 
 #define	VIEW_RTTY_SampleRate	8000
 
@@ -40,8 +40,21 @@
 #define	VIEW_RTTY_MAXBITS	(2 * VIEW_RTTY_SampleRate / 23 + 1)
 
 #define MAX_CHANNELS 30
+// The audio comes in blocks of this many samples (fldigi: WF_BLOCKSIZE);
+// the time-outs are counted in blocks.
+#define VRTTY_BLOCKSIZE 512
+// With a browser that keeps text, a channel searches again this many
+// seconds after its signal has gone (fldigi-qt: VDECODEHOLD).
+#define VRTTY_DECODEHOLD 15
+#ifndef NULLFREQ
+#define NULLFREQ 1e6
+#endif
 
-class view_rtty : public modem {
+// Modernised (docs/MODERNISING.md): the scanner inside one rtty modem. It
+// is handed that modem's settings, its spectrum service, its event sink and
+// the modem itself (for its reverse), and uses no global. fldigi made it a
+// modem of its own; it never was one to a host.
+class view_rtty {
 public:
 enum CHANNEL_STATE {IDLE, SRCHG, RCVNG, WAITING};
 enum RTTY_RX_STATE {
@@ -136,6 +149,24 @@ struct RTTY_CHANNEL {
 	int			sigsearch;
 };
 
+	const RttySettings &cfg;
+	const simpledigi::BaseSettings &base;
+	simpledigi::Spectrum *spectrum;
+	simpledigi::EventSink *events;
+	const simpledigi::Modem *owner;
+
+	// fldigi's UI hooks of these names, to the event sink
+	void		viewaddchr(int ch, int freq, char c) { if (events) events->channel_char(ch, freq, c); }
+	void		viewclearchannel(int ch) { if (events) events->channel_clear(ch); }
+
+	// what fldigi's modem base class gave it
+	trx_mode	mode;
+	int			samplerate;
+	bool		reverse;
+	double		bandwidth;
+	const char	*figures;		// the figures case in use (fldigi: a file static)
+	bool		rx_bit;			// rx_process (fldigi: a function static)
+
 	double shift;
 	int symbollen;
 	int nbits;
@@ -178,12 +209,16 @@ struct RTTY_CHANNEL {
 	void reset_channel(int ch);
 	void clear_text(int ch);
 public:
-	view_rtty(trx_mode mode);
+	view_rtty(trx_mode mode, const RttySettings &rtty_settings,
+			  const simpledigi::BaseSettings &base_settings, simpledigi::Spectrum *spectrum,
+			  simpledigi::EventSink *event_sink, const simpledigi::Modem *owning_modem);
 	~view_rtty();
 	void init();
 	void rx_init();
 	void tx_init() {}
-	void restart();
+	// filter_bw: the receive filter's bandwidth, which the modem works out
+	// (fldigi: the setting RTTY_BW, which the modem wrote)
+	void restart(double filter_bw);
 	void reset_filters(int ch);
 	int rx_process(const double *buf, int len);
 	int tx_process();

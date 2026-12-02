@@ -32,15 +32,12 @@
 #include <iostream>
 
 #include "complex.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "globals.h"
 #include "filters.h"
 #include "fftfilt.h"
-#include "digiscope.h"
 #include "view_rtty.h"
-#include "serial.h"
-
-#include "fsk.h"
+#include "rtty_settings.h"
 
 #define	RTTY_SampleRate	8000
 //#define RTTY_SampleRate 11025
@@ -70,7 +67,8 @@ private:
 class SymbolShaper
 {
 public:
-	SymbolShaper(double baud = 45.45, double sr = 8000.0);
+	// events: where Preset() logs (fldigi: LOG_INFO); may be null
+	SymbolShaper(double baud = 45.45, double sr = 8000.0, simpledigi::EventSink *events = 0);
 	~SymbolShaper();
 	void reset();
 	void Preset(double baud, double sr);
@@ -99,11 +97,16 @@ private:
 
 	double		baudrate;
 	double		samplerate;
+	simpledigi::EventSink *m_events;
 };
 
 //enum TTY_MODE { LETTERS, FIGURES };
 
-class rtty : public modem {
+// Modernised (docs/MODERNISING.md): made with its context, reaches nothing
+// else. fldigi's keying of a rig's FSK input (serial DTR/RTS, FLRIG,
+// nanoIO, Navigator, WinKeyer) and its SYNOP weather decoder are not here:
+// this RTTY transmits audio only.
+class rtty : public simpledigi::ModemBase {
 public:
 enum RTTY_RX_STATE {
 	RTTY_RX_STATE_IDLE = 0,
@@ -208,6 +211,21 @@ private:
 
 	unsigned char lastchar;
 
+	RttySettings cfg;
+	void own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+
+	// once fldigi's globals and function statics, now this modem's own
+	const char *figures;		// the figures case in use, USTTY or ITA2
+	int    dspcnt;
+	char   msg1[20];
+	double maxamp;				// the shaped transmit's peak, for scaling
+	int    line_char_count;
+	int    showxy;				// rx_process: blocks to the next XY scope frame
+	int    bitcount;			// rx_process: samples to the sync scope's clearing
+	bool   rx_statics_set;		// showxy and bitcount took their first values
+	double freqerr;				// fldigi's modem class had it
+	int    rttyparity(unsigned int c, int nbits) const;
+
 	int rxmode;
 	int shift_state;
 	bool preamble;
@@ -238,43 +256,24 @@ private:
 	bool is_mark_space(int &);
 	bool is_mark();
 
-//----------------------------------------------------------------------
-// FSK via signal control line [serial DTR or RTS pin]
-//----------------------------------------------------------------------
-	FSK  *fsk_tty;
-	void send_FSK(int);
-
-// FSK via flrig DTR/RTS
-	void flrig_fsk_send(char c);
-	double rtty_now();
-	int rtty_sleep (double);
-
-	inline void wait_one_byte( double baud, double stopbits) {
-		rtty_sleep( (6.0 + stopbits) / baud);
-	}
-
 public:
-	rtty(trx_mode mode);
+	rtty(trx_mode mode, const simpledigi::ModemContext &context);
 	~rtty();
-	void init();
-	void rx_init();
-	void tx_init();
-	void restart();
+	void init() override;
+	void rx_init() override;
+	void tx_init() override;
+	void restart() override;
 	void reset_filters();
-	int rx_process(const double *buf, int len);
-	int tx_process();
+	int rx_process(const double *buf, int len) override;
+	int tx_process() override;
 	void flush_stream();
 
 	void clear_viewer() { rttyviewer->clear(); }
 	void clear_ch(int n) { rttyviewer->clearch(n); }
 	int  viewer_get_freq(int n) { return rttyviewer->get_freq(n); }
 
-	void searchDown();
-	void searchUp();
-
-	void resetFSK();
+	void searchDown() override;
+	void searchUp() override;
 };
-
-int rttyparity(unsigned int, int);
 
 #endif

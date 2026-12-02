@@ -7,18 +7,23 @@
 // It then does what those globals made impossible: two modems of one kind in
 // one process, each with its own context. A BPSK31 signal at 1000 Hz and a
 // BPSK63 signal at 1800 Hz are made by two modems, added together, and
-// decoded by two more, both fed the same audio.
+// decoded by two more, both fed the same audio. Then the same for RTTY, with
+// settings that differ: 45 baud and 170 Hz shift at 1000 Hz, 75 baud and
+// 850 Hz shift at 2200 Hz, each modem reading its own settings.
 #include <config.h>
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <cstring>
 #include "psk.h"
+#include "rtty.h"
 
 namespace {
 
 struct Sink : simpledigi::EventSink {
 	std::string rx;
 	void text(int channel, unsigned int c, int) override { if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.'; }
+
 };
 // A host with no spectrum to offer: every band is empty.
 struct NoSpectrum : simpledigi::Spectrum {
@@ -41,12 +46,25 @@ struct Text : simpledigi::TxText {
 		return ETX;
 	}
 };
+// A host's settings: a few named values, the rest left to the modem's defaults.
+struct Settings : simpledigi::SettingsSource {
+	std::vector<std::pair<const char *, int>> ints;
+	bool get(const char *, bool &) const override { return false; }
+	bool get(const char *name, int &v) const override
+	{
+		for (const auto &p : ints) if (!strcmp(p.first, name)) { v = p.second; return true; }
+		return false;
+	}
+	bool get(const char *, double &) const override { return false; }
+	bool get(const char *, std::string &) const override { return false; }
+};
 struct Audio : simpledigi::TxAudio {
 	std::vector<double> out;
 	void write(const double *s, int n) override { out.insert(out.end(), s, s + n); }
 };
 
-std::vector<double> transmit(trx_mode mode, double hz, const std::string &text)
+template <class M>
+std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, const Settings *settings = 0)
 {
 	NoSpectrum spectrum;
 	simpledigi::RxControls rxc;
@@ -55,13 +73,62 @@ std::vector<double> transmit(trx_mode mode, double hz, const std::string &text)
 	Audio audio;
 	src.s = text;
 	simpledigi::ModemContext c;
+	c.settings = settings;
 	c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio;
-	psk m(mode, c);
+	M m(mode, c);
 	m.init();
 	m.set_freq(hz);
 	m.tx_init();
 	for (long k = 0; k < 2000000 && m.tx_process() >= 0; k++) ;
 	return audio.out;
+}
+
+// Two RTTY modems with different settings, one stream of audio.
+bool two_rtty()
+{
+	const std::string text1 = "CQ CQ DE FIRST SIGNAL ALPHA BRAVO 12345";
+	const std::string text2 = "SECOND SIGNAL ZULU YANKEE XRAY 67890";
+	Settings fast;   // 75 baud, 850 Hz shift
+	fast.ints = { { "rtty_baud", 4 }, { "rtty_shift", 9 } };
+	std::vector<double> a = transmit<rtty>(MODE_RTTY, 1000, text1), b = transmit<rtty>(MODE_RTTY, 2200, text2, &fast);
+	if (a.empty() || b.empty()) { fprintf(stderr, "an RTTY modem transmitted nothing\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	NoSpectrum spectrum;
+	// RTTY's S/N comes from the spectrum; an empty one reads as a very weak
+	// signal (fldigi puts the noise at 100 times the signal when it reads
+	// none), which a squelch would hold shut. So the squelch is off for the
+	// two that have that spectrum, and on for the one that has none.
+	simpledigi::RxControls rxc, rx3;
+	rxc.squelch = false;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = &rxc;
+	c3.rx = &rx3;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	c2.settings = &fast;
+	rtty m1(MODE_RTTY, c1), m2(MODE_RTTY, c2), m3(MODE_RTTY, c3);
+	m1.init(); m1.set_freq(1000); m1.rx_init();
+	m2.init(); m2.set_freq(2200); m2.rx_init();
+	m3.init(); m3.set_freq(1000); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("RTTY decoder 1, 45/170 at 1000 Hz: [%s]\n", sink1.rx.c_str());
+	printf("RTTY decoder 2, 75/850 at 2200 Hz: [%s]\n", sink2.rx.c_str());
+	printf("RTTY decoder 3, no spectrum, at 1000 Hz: [%s]\n", sink3.rx.c_str());
+	bool ok = sink1.rx.find(text1) != std::string::npos && sink2.rx.find(text2) != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("ALPHA") == std::string::npos;
+	if (!ok) fprintf(stderr, "the RTTY decoders did not each decode their own signal\n");
+	return ok;
 }
 
 } // namespace
@@ -70,7 +137,7 @@ int main()
 {
 	const std::string text1 = "first signal: alpha bravo charlie delta echo 11111";
 	const std::string text2 = "second signal: zulu yankee xray whiskey victor uniform tango 22222";
-	std::vector<double> a = transmit(MODE_PSK31, 1000, text1), b = transmit(MODE_PSK63, 1800, text2);
+	std::vector<double> a = transmit<psk>(MODE_PSK31, 1000, text1), b = transmit<psk>(MODE_PSK63, 1800, text2);
 	if (a.empty() || b.empty()) { fprintf(stderr, "a modem transmitted nothing\n"); return 1; }
 	// both in one stream of audio, each at half scale, a second of silence after
 	std::vector<double> mix((std::max(a.size(), b.size()) + 8000 + 511) / 512 * 512, 0.0);
@@ -113,6 +180,7 @@ int main()
 		m3.set_reverse(false);
 		if (m3.get_reverse()) { fprintf(stderr, "reverse stayed on without a spectrum service\n"); ok = false; }
 	}
-	puts(ok ? "PASS: two PSK modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_rtty()) ok = false;
+	puts(ok ? "PASS: two PSK modems and two RTTY modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

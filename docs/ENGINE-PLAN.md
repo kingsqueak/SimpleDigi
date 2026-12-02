@@ -25,11 +25,43 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S4a)
+## Resume here (state on 2026-12-02, after S4b RTTY)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for RTTY is done (2026-12-02) on the branch
+  `s4b-modernise-rtty`** (worktree `~/src/SimpleDigi-s4b`), not yet
+  merged. RTTY uses no global: settings in `modems/rtty/rtty_settings.h`,
+  its scanner `view_rtty` a plain class on the modem's context, eleven
+  globals and function statics made members. Checked against a reference
+  made before the change (273 files: every baud rate, shift, bit length
+  with each parity, stop length and RTTY setting; transmitted, decoded on
+  and off frequency, with and without squelch and AFC; the corpus clips; a
+  recording with two signals): every transmission bit for bit the same,
+  every decode character for character, and the same again with the heap
+  scribbled. The only differences are hook counts (no mode label or scope
+  mode from the modem, one starting frequency report fewer, and two
+  bandwidth reports fewer: the scanner had reported its own). Taken out,
+  as dead in SimpleDigi: the keying of a rig's FSK input (FLRIG, nanoIO,
+  Navigator, WinKeyer, serial DTR/RTS; `fsk.cxx`) and the SYNOP weather
+  decoder (`synop.cxx`, whose only outputs were a log record and a KML
+  file, both stand-ins). Their settings (`useFSK`, `fsk_*`,
+  `flrig_fsk_*`, `use_FLRIG_FSK`, `PseudoFSK`, `Synop*`, and
+  `PreferXhairScope`, `RTTYsweetspot`) are no longer read and drop out of
+  the Settings window; `RTTY_BW` is now on SCAMP's page. Tests:
+  `modern_alone` runs two RTTY modems with different settings (45/170 and
+  75/850) and one with no spectrum service; `engine_decoders` runs two
+  RTTY decoders in one engine, each equal to modem_decode alone.
+  On air (2026-12-02, 14.070 MHz DIGU): the Anan (SimpleHPSDR, TCI
+  50001) sent RTTY 45/170 into the dummy load at 1000 Hz and then at
+  2200 Hz, at -12 dB; one engine on the SunSDR2 DX (TCI 40001), with
+  RTTY decoder 0 at 1000 and decoder 1 at 2200, read each on its own
+  decoder, one character wrong in each, from the dummy load's leak at
+  about -20 dB S/N. `docs/MODERNISING.md` has "Things RTTY taught". Next in S4b: another
+  modem; SCAMP is the obvious one, since it borrows RTTY's tables and
+  settings.
 
 - **S4a (modernise PSK) is done (2026-12-02) and in `main`** (branch
   `s4a-modernise-psk`, which can be deleted; built and tested on the Mac
@@ -59,8 +91,8 @@ Where things stand:
   runs the S4a push started were cancelled, so **S4a has not been built
   or tested on Linux and Windows**; start CI by hand when that result is
   wanted.
-- **Next: S4b**, one session per modem, per `docs/MODERNISING.md`; RTTY
-  first.
+- **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY done
+  (above), the others to come.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -559,7 +591,8 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-15 modem families (107 modes) are left, one session each (S4b).
+RTTY is done (S4b, 2026-12-02); 14 modem families (106 modes) are left,
+one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -582,7 +615,8 @@ work is finished when that table says "yes" in every row.
       others of modernised modes. `decoder.create`, `decoder.destroy`,
       `decoder.list`.)
 
-Each step is checked by the corpus. PSK is done; RTTY is next.
+Each step is checked by the corpus. PSK and RTTY are done; SCAMP, which
+borrows RTTY's tables and settings, is a good next one.
 
 What S4a built, and where:
 

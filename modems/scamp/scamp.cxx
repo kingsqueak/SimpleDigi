@@ -25,6 +25,7 @@
 #include <config.h>
 #include <iostream>
 #include <fstream>
+#include <sys/time.h>	// gettimeofday: rtty.h brought it in before (through fsk.h)
 
 #include "view_scamp.h"
 #include "fl_digi.h"
@@ -37,7 +38,6 @@
 #include "digiscope.h"
 #include "trx.h"
 #include "debug.h"
-#include "synop.h"
 #include "main.h"
 #include "modem.h"
 

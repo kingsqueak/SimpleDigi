@@ -122,7 +122,9 @@ struct EventSink {
 	// The multi-signal scanner inside one modem: text on another signal.
 	virtual void channel_char(int channel, int freq, char c) {}
 	virtual void channel_clear(int channel) {}
-	// A line for the engine's own log; not an event.
+	// A line for the engine's own log; not an event. level: LOG_ERROR to
+	// LOG_DEBUG (the numbers of fldigi's debug levels).
+	enum { LOG_ERROR = 1, LOG_WARN, LOG_INFO, LOG_VERBOSE, LOG_DEBUG };
 	virtual void log(int level, const char *func, const char *msg) {}
 	// Received pictures: start, then rows of RGB (3 bytes a pixel), then end.
 	virtual void image_start(int width, int height) {}

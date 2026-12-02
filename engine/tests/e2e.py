@@ -862,7 +862,7 @@ def text_of(c, decoder, since=0):
 def test_decoders():
     """Several decoders in one engine (docs/PROTOCOL.md, "Decoders"):
     two PSK signals in one recording, each decoded by its own decoder exactly
-    as modem_decode decodes it alone."""
+    as modem_decode decodes it alone; then two RTTY signals the same way."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -885,7 +885,7 @@ def test_decoders():
         c.must("rx.set", carrierHz=1000)
 
         # what is refused, and how
-        check(err_of(c, "decoder.create", mode="RTTY", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
+        check(err_of(c, "decoder.create", mode="MFSK16", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
         check(err_of(c, "decoder.create", mode="NOPE", carrierHz=1500) == "unknown_mode", "an unknown mode -> unknown_mode")
         check(err_of(c, "decoder.create", mode="BPSK63") == "bad_request", "neither carrierHz nor rfHz -> bad_request")
         check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, rfHz=14070000) == "bad_request", "both carrierHz and rfHz -> bad_request")
@@ -921,7 +921,8 @@ def test_decoders():
         check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
               "decoder.list (a monitor may ask) has both")
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
-        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is False, "mode.list says which modes can run beside decoder 0")
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is False,
+              "mode.list says which modes can run beside decoder 0")
 
         # both decode the same recording at once, each as modem_decode does alone
         n = len(c.events)
@@ -970,7 +971,7 @@ def test_decoders():
         e = wait_for(c, lambda j: j.get("event") == "mode", 5, "mode of decoder 1", n)
         check(e["decoder"] == 1 and e["mode"] == "QPSK31" and c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31",
               "mode.set with decoder 1 changes decoder 1 only")
-        check(err_of(c, "mode.set", decoder=1, mode="RTTY") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
+        check(err_of(c, "mode.set", decoder=1, mode="MFSK16") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
         check(err_of(c, "tx.start", decoder=1) == "tx_locked", "the transmit lock comes first, whichever decoder is named")
         c.must("tx.unlock")
         check(err_of(c, "tx.start", decoder=1) == "not_implemented" and err_of(c, "tx.tune", decoder=1, on=True) == "not_implemented",
@@ -1015,6 +1016,36 @@ def test_decoders():
         check([x["decoder"] for x in c.must("decoder.list")["decoders"]] == [0], "all destroyed: decoder 0 is left")
         c.ws.close()
         mon.ws.close()
+    finally:
+        eng.stop()
+
+    # RTTY (S4b): two RTTY signals in one recording, decoder 0 on one and
+    # decoder 1 on the other, each as modem_decode decodes it alone.
+    r1, r2, rboth = (os.path.join(work, n) for n in ("rtty1.wav", "rtty2.wav", "rtty_both.wav"))
+    rtext1 = "CQ CQ DE SD1TEST SD1TEST FIRST RTTY SIGNAL 599 12345 K"
+    rtext2 = "QRZ DE SD2TEST SECOND RTTY SIGNAL 73 67890 SK"
+    for hz, path, text in ((1000, r1, rtext1), (2200, r2, rtext2)):
+        r = run_limited([A.decoder, "tx", "RTTY", str(hz), path, text, "-maxtx", "120"])
+        if r.returncode != 0:
+            fail("modem_decode tx RTTY failed: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    mix_wavs(rboth, [r1, r2])
+    rwant1, rwant2 = reference("RTTY", 1000, rboth), reference("RTTY", 2200, rboth)
+    check(rtext1 in rwant1 and rtext2 in rwant2, "modem_decode decodes each of the two RTTY signals in the mixed recording")
+    eng = Engine("decoders-rtty")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="RTTY")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="RTTY", carrierHz=2200).get("decoder") == 1, "an RTTY decoder beside decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=rboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the RTTY recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != rwant1 or got2 != rwant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, rwant1, got2, rwant2))
+            fail("the two RTTY decoders did not decode as modem_decode does")
+        log("ok: two RTTY decoders at once (1000 Hz, 2200 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
     finally:
         eng.stop()
 

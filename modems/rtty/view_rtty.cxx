@@ -25,24 +25,17 @@
 #include <iostream>
 
 //#include "rtty.h"
-#include "view_rtty.h"
-#include "fl_digi.h"
-#include "digiscope.h"
+#include <stdlib.h>
+#include <math.h>
+
+#include "rtty.h"		// LETTERS, FIGURES; and view_rtty.h
 #include "misc.h"
-#include "waterfall.h"
-#include "confdialog.h"
-#include "configuration.h"
-#include "status.h"
-#include "digiscope.h"
-#include "Viewer.h"
-#include "qrunner.h"
-#include "psk_browser.h"
 
 //=====================================================================
 // Baudot support
 //=====================================================================
 
-static char letters[32] = {
+static const char letters[32] = {
 	'\0',	'E',	'\n',	'A',	' ',	'S',	'I',	'U',
 	'\r',	'D',	'R',	'J',	'N',	'F',	'C',	'K',
 	'T',	'Z',	'L',	'W',	'H',	'Y',	'P',	'Q',
@@ -52,7 +45,7 @@ static char letters[32] = {
 /*
  * U.S. version of the figures case.
  */
-static char USTTY_figures[32] = {
+static const char USTTY_figures[32] = {
 	'\0',	'3',	'\n',	'-',	' ',	'\a',	'8',	'7',
 	'\r',	'$',	'4',	'\'',	',',	'!',	':',	'(',
 	'5',	'"',	')',	'2',	'#',	'6',	'0',	'1',
@@ -62,14 +55,12 @@ static char USTTY_figures[32] = {
 /*
  * ITA-2 version of the figures case
  */
-static char ITA2_figures[32] = {
+static const char ITA2_figures[32] = {
 	'\0',	'3',	'\n',	'-',	' ',	'\'',	'8',	'7',
 	'\r',	' ',	'4',	'\a',	',',	'!',	':',	'(',
 	'5',	'+',	')',	'2',	'#',	'6',	'0',	'1',
 	'9',	'?',	'&',	' ',	'.',	'/',	'=',	' '
 };
-
-static char *figures;
 
 
 const double	view_rtty::SHIFT[] = {23, 85, 160, 170, 182, 200, 240, 350, 425, 850};
@@ -82,7 +73,7 @@ const int		view_rtty::numbauds = (int)(sizeof(BAUD) / sizeof(*BAUD));
 
 void view_rtty::rx_init()
 {
-	for (int ch = 0; ch < progdefaults.VIEWERchannels; ch++) {
+	for (int ch = 0; ch < cfg.VIEWERchannels; ch++) {
 		channel[ch].state = IDLE;
 		channel[ch].rxstate = RTTY_RX_STATE_IDLE;
 		channel[ch].rxmode = LETTERS;
@@ -111,9 +102,7 @@ void view_rtty::rx_init()
 
 void view_rtty::init()
 {
-	bool wfrev = wf->Reverse();
-	bool wfsb = wf->USB();
-	reverse = wfrev ^ !wfsb;
+	reverse = owner->get_reverse();		// fldigi: the waterfall's Reverse() and USB()
 	rx_init();
 }
 
@@ -136,20 +125,20 @@ void view_rtty::reset_filters(int ch)
 	channel[ch].space_filt->rtty_filter(rtty_baud/samplerate);
 }
 
-void view_rtty::restart()
+void view_rtty::restart(double filter_bw)
 {
 	double stl;
 
-	rtty_shift = shift = (progdefaults.rtty_shift < rtty::numshifts ?
-			      SHIFT[progdefaults.rtty_shift] : progdefaults.rtty_custom_shift);
-	rtty_baud = BAUD[progdefaults.rtty_baud];
-	filter_length = FILTLEN[progdefaults.rtty_baud];
+	rtty_shift = shift = (cfg.rtty_shift < numshifts ?
+			      SHIFT[cfg.rtty_shift] : cfg.rtty_custom_shift);
+	rtty_baud = BAUD[cfg.rtty_baud];
+	filter_length = FILTLEN[cfg.rtty_baud];
 
-	nbits = rtty_bits = BITS[progdefaults.rtty_bits];
+	nbits = rtty_bits = BITS[cfg.rtty_bits];
 	if (rtty_bits == 5)
 		rtty_parity = RTTY_PARITY_NONE;
 	else
-		switch (progdefaults.rtty_parity) {
+		switch (cfg.rtty_parity) {
 			case 0 : rtty_parity = RTTY_PARITY_NONE; break;
 			case 1 : rtty_parity = RTTY_PARITY_EVEN; break;
 			case 2 : rtty_parity = RTTY_PARITY_ODD; break;
@@ -157,15 +146,15 @@ void view_rtty::restart()
 			case 4 : rtty_parity = RTTY_PARITY_ONE; break;
 			default : rtty_parity = RTTY_PARITY_NONE; break;
 		}
-	rtty_stop = progdefaults.rtty_stop;
+	rtty_stop = cfg.rtty_stop;
 
 
 	symbollen = (int) (samplerate / rtty_baud + 0.5);
 	bflen = symbollen/3;
 
-	set_bandwidth(shift);
+	bandwidth = shift;		// fldigi: set_bandwidth(shift), of this scanner's own modem object
 
-	rtty_BW = progdefaults.RTTY_BW;
+	rtty_BW = filter_bw;
 
 	bp_filt_lo = (shift/2.0 - rtty_BW/2.0) / samplerate;
 	if (bp_filt_lo < 0) bp_filt_lo = 0;
@@ -210,7 +199,7 @@ void view_rtty::restart()
 	}
 
 // stop length = 1, 1.5 or 2 bits
-	rtty_stop = progdefaults.rtty_stop;
+	rtty_stop = cfg.rtty_stop;
 	if (rtty_stop == 0) stl = 1.0;
 	else if (rtty_stop == 1) stl = 1.5;
 	else stl = 2.0;
@@ -219,21 +208,38 @@ void view_rtty::restart()
 	rx_init();
 }
 
-view_rtty::view_rtty(trx_mode tty_mode)
+view_rtty::view_rtty(trx_mode tty_mode, const RttySettings &rtty_settings,
+					 const simpledigi::BaseSettings &base_settings, simpledigi::Spectrum *spectrum_service,
+					 simpledigi::EventSink *event_sink, const simpledigi::Modem *owning_modem)
+	: cfg(rtty_settings), base(base_settings), spectrum(spectrum_service),
+	  events(event_sink), owner(owning_modem)
 {
-	cap |= CAP_AFC | CAP_REV;
-
 	mode = tty_mode;
 
-	samplerate = RTTY_SampleRate;
+	samplerate = VIEW_RTTY_SampleRate;
+	reverse = false;
+	bandwidth = 0;
+	figures = USTTY_figures;
+	rx_bit = true;		// fldigi: static bool bit = true
 
 	for (int ch = 0; ch < MAX_CHANNELS; ch ++) {
 		channel[ch].mark_filt = (fftfilt *)0;
 		channel[ch].space_filt = (fftfilt *)0;
 		channel[ch].bits = (Cmovavg *)0;
+		// fldigi left these for the first character to set; they started as
+		// whatever the heap held, zeros in a process that has just started
+		channel[ch].rxdata = channel[ch].bitcntr = 0;
+		channel[ch].noise_floor = 0;
+		channel[ch].phase = channel[ch].posfreq = channel[ch].negfreq = 0;
+		channel[ch].freqerrhi = channel[ch].freqerrlo = 0;
+		channel[ch].poscnt = channel[ch].negcnt = 0;
+		channel[ch].avgsig = channel[ch].prevsymbol = 0;
+		channel[ch].prevsmpl = cmplx(0, 0);
 	}
 
-	restart();
+	// fldigi read the setting RTTY_BW here, at its stored value; the modem
+	// restarts this at once with its own. It sets nothing that is used.
+	restart(68.0);
 }
 
 cmplx view_rtty::mixer(double &phase, double f, cmplx in)
@@ -377,11 +383,11 @@ bool view_rtty::rx(int ch, bool bit)
 						// from the last one. The same station keeps its QSO.
 						if (channel[ch].held) {
 							if (fabs(channel[ch].textfreq - channel[ch].frequency) > rtty_baud)
-								REQ(&viewclearchannel, ch);
+								viewclearchannel(ch);
 							channel[ch].held = false;
 							channel[ch].textfreq = NULLFREQ;
 						}
-						REQ(&viewaddchr, ch, (int)channel[ch].frequency, c, mode);
+						viewaddchr(ch, (int)channel[ch].frequency, c);
 					}
 				}
 				flag = true;
@@ -398,10 +404,12 @@ bool view_rtty::rx(int ch, bool bit)
 void view_rtty::Metric(int ch)
 {
 	double delta = rtty_baud/2.0;
-	double np = wf->powerDensity(channel[ch].frequency, delta) * 3000 / delta;
+	// a host with no spectrum: no power anywhere (fldigi's waterfall gave 0
+	// outside its span), so no channel opens
+	double np = spectrum ? spectrum->power_density(channel[ch].frequency, delta) * 3000 / delta : 0;
 	double sp =
-		wf->powerDensity(channel[ch].frequency - shift/2, delta) +
-		wf->powerDensity(channel[ch].frequency + shift/2, delta) + 1e-10;
+		(spectrum ? spectrum->power_density(channel[ch].frequency - shift/2, delta) +
+		            spectrum->power_density(channel[ch].frequency + shift/2, delta) : 0) + 1e-10;
 
 	channel[ch].sigpwr = decayavg( channel[ch].sigpwr, sp, sp - channel[ch].sigpwr > 0 ? 2 : 16);
 
@@ -423,7 +431,7 @@ void view_rtty::Metric(int ch)
 	if (channel[ch].timeout) {
 		channel[ch].timeout--;
 		if (!channel[ch].timeout) {
-			bool keep = psk_browser_keeps_text() && channel[ch].textage > 0;
+			bool keep = cfg.browser_keeps_text && channel[ch].textage > 0;
 			if (keep && !channel[ch].held) {
 				channel[ch].held = true;
 				channel[ch].textfreq = channel[ch].frequency;
@@ -443,16 +451,16 @@ void view_rtty::Metric(int ch)
 // Otherwise both use VIEWERtimeout. Metric counts the hold down.
 int view_rtty::decode_hold()
 {
-	int secs = progdefaults.VIEWERtimeout;
-	if (psk_browser_keeps_text() && secs > VDECODEHOLD)
-		secs = VDECODEHOLD;
-	return secs * samplerate / WF_BLOCKSIZE;
+	int secs = cfg.VIEWERtimeout;
+	if (cfg.browser_keeps_text && secs > VRTTY_DECODEHOLD)
+		secs = VRTTY_DECODEHOLD;
+	return secs * samplerate / VRTTY_BLOCKSIZE;
 }
 
 // find_signals counts this down, once per block.
 int view_rtty::text_hold()
 {
-	return progdefaults.VIEWERtimeout * samplerate / WF_BLOCKSIZE;
+	return cfg.VIEWERtimeout * samplerate / VRTTY_BLOCKSIZE;
 }
 
 void view_rtty::clear_text(int ch)
@@ -460,14 +468,15 @@ void view_rtty::clear_text(int ch)
 	channel[ch].held = false;
 	channel[ch].textage = 0;
 	channel[ch].textfreq = NULLFREQ;
-	REQ(&viewclearchannel, ch);
+	viewclearchannel(ch);
 }
 
 void view_rtty::find_signals()
 {
 	double spwrhi = 0.0, spwrlo = 0.0, npwr = 0.0;
-	double rtty_squelch = pow(10, progStatus.VIEWER_rttysquelch / 10.0);
-	for (int i = 0; i < progdefaults.VIEWERchannels; i++) {
+	if (!spectrum) return;		// nothing to find signals in
+	double rtty_squelch = pow(10, cfg.VIEWER_rttysquelch / 10.0);
+	for (int i = 0; i < cfg.VIEWERchannels; i++) {
 		if (channel[i].state == RCVNG)
 			channel[i].textage = text_hold();
 		else if (channel[i].textage) {
@@ -476,34 +485,34 @@ void view_rtty::find_signals()
 				clear_text(i);
 		}
 	}
-	for (int i = 0; i < progdefaults.VIEWERchannels; i++) {
+	for (int i = 0; i < cfg.VIEWERchannels; i++) {
 		if (channel[i].state != IDLE) continue;
-		int cf = progdefaults.LowFreqCutoff + 100 * i;
+		int cf = base.LowFreqCutoff + 100 * i;
 		if (cf < shift) cf = shift;
 		double delta = rtty_baud / 8;
 		for (int chf = cf; chf < cf + 100 - rtty_baud / 4; chf += 5) {
-			spwrlo = wf->powerDensity(chf - shift/2, delta);
-			spwrhi = wf->powerDensity(chf + shift/2, delta);
-			npwr = (wf->powerDensity(chf, delta) * 3000 / rtty_baud) + 1e-10;
+			spwrlo = spectrum->power_density(chf - shift/2, delta);
+			spwrhi = spectrum->power_density(chf + shift/2, delta);
+			npwr = (spectrum->power_density(chf, delta) * 3000 / rtty_baud) + 1e-10;
 			if ((spwrlo / npwr > rtty_squelch) && (spwrhi / npwr > rtty_squelch)) {
 				if (!i && (channel[i+1].state == SRCHG || channel[i+1].state == RCVNG)) break;
-				if ((i == (progdefaults.VIEWERchannels -2)) &&
+				if ((i == (cfg.VIEWERchannels -2)) &&
 					(channel[i+1].state == SRCHG || channel[i+1].state == RCVNG)) break;
 				if (i && (channel[i-1].state == SRCHG || channel[i-1].state == RCVNG)) break;
 				if (i > 3 && (channel[i-2].state == SRCHG || channel[i-2].state == RCVNG)) break;
 				channel[i].frequency = chf;
-				channel[i].sigsearch = SIGSEARCH;
+				channel[i].sigsearch = simpledigi::ModemBase::SIGSEARCH;
 				channel[i].state = SRCHG;
 				// Held text keeps its frequency until this one decodes.
 				if (!channel[i].held)
-					REQ(&viewaddchr, i, (int)channel[i].frequency, 0, mode);
+					viewaddchr(i, (int)channel[i].frequency, 0);
 				break;
 			}
 		}
 	}
 	// Two idle channels both read NULLFREQ and match here. Reset them
 	// without touching the text a held channel still shows.
-	for (int i = 1; i < progdefaults.VIEWERchannels; i++ )
+	for (int i = 1; i < cfg.VIEWERchannels; i++ )
 		if (fabs(channel[i].frequency - channel[i-1].frequency) < rtty_baud/2) {
 			if (channel[i].frequency == NULLFREQ)
 				reset_channel(i);
@@ -530,7 +539,7 @@ void view_rtty::clearch(int ch)
 
 void view_rtty::clear()
 {
-	for (int ch = 0; ch < progdefaults.VIEWERchannels; ch++) {
+	for (int ch = 0; ch < cfg.VIEWERchannels; ch++) {
 		channel[ch].state = IDLE;
 		channel[ch].rxstate = RTTY_RX_STATE_IDLE;
 		channel[ch].rxmode = LETTERS;
@@ -546,16 +555,14 @@ void view_rtty::clear()
 int view_rtty::rx_process(const double *buf, int buflen)
 {
 	cmplx z, zmark, zspace, *zp_mark, *zp_space;
-	static bool bit = true;
+	bool &bit = rx_bit;
 	int n = 0;
 
-{
-	reverse = wf->Reverse() ^ !wf->USB();
-}
+	reverse = owner->get_reverse();		// fldigi: the waterfall's Reverse() and USB()
 
-	rtty_squelch = pow(10, progStatus.VIEWER_rttysquelch / 10.0);
+	rtty_squelch = pow(10, cfg.VIEWER_rttysquelch / 10.0);
 
-	for (int ch = 0; ch < progdefaults.VIEWERchannels; ch++) {
+	for (int ch = 0; ch < cfg.VIEWERchannels; ch++) {
 		if (channel[ch].state == IDLE)
 			continue;
 		if (channel[ch].sigsearch) {
@@ -627,9 +634,9 @@ int view_rtty::rx_process(const double *buf, int buflen)
 						arg(conj(channel[ch].space_history[mp1]) * channel[ch].space_history[mp0]));
 					if (fabs(ferr) > rtty_baud / 2) ferr = 0;
 					channel[ch].freqerr = decayavg ( channel[ch].freqerr, ferr / 4,
-						progdefaults.rtty_afcspeed == 0 ? 8 :
-						progdefaults.rtty_afcspeed == 1 ? 4 : 1 );
-					if (channel[ch].metric > pow(10, progStatus.VIEWER_rttysquelch / 10.0))
+						cfg.rtty_afcspeed == 0 ? 8 :
+						cfg.rtty_afcspeed == 1 ? 4 : 1 );
+					if (channel[ch].metric > pow(10, cfg.VIEWER_rttysquelch / 10.0))
 						channel[ch].frequency -= ferr;
 				}
 			}
@@ -645,7 +652,7 @@ char view_rtty::baudot_dec(int ch, unsigned char data)
 {
 	int out = 0;
 
-	if (progdefaults.ITA2)
+	if (cfg.ITA2)
 		figures = ITA2_figures;
 	else
 		figures = USTTY_figures;
@@ -658,7 +665,7 @@ char view_rtty::baudot_dec(int ch, unsigned char data)
 		channel[ch].rxmode = FIGURES;
 		break;
 	case 0x04:		/* unshift-on-space */
-		if (progdefaults.UOSrx)
+		if (cfg.UOSrx)
 			channel[ch].rxmode = LETTERS;
 		return ' ';
 		break;

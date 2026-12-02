@@ -86,11 +86,13 @@ set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)
 # Two tests hold that: modern_alone links the modernised modems with their
 # base class and the DSP library ONLY (no shim, no fldigi modem base, no
 # settings), so a global used anywhere in them is a link error; then it runs
-# two PSK modems on one stream of audio. modern_guard reads the sources for
+# two PSK modems on one stream of audio, and two RTTY modems with different
+# settings on another. modern_guard reads the sources for
 # an include or a name that is not allowed, and says where it is.
 # A modem that is modernised adds its directory and its sources here.
 set(MODERNISED_DIRS
-  ${PROJECT_SOURCE_DIR}/modems/psk)
+  ${PROJECT_SOURCE_DIR}/modems/psk
+  ${PROJECT_SOURCE_DIR}/modems/rtty)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
@@ -98,6 +100,9 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/pskeval.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/pskvaricode.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/viewpsk.cxx
+  ${PROJECT_SOURCE_DIR}/modems/rtty/rtty.cxx
+  ${PROJECT_SOURCE_DIR}/modems/rtty/view_rtty.cxx
+  ${PROJECT_SOURCE_DIR}/dsp/fftfilt.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/interleave.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx
   ${PROJECT_SOURCE_DIR}/dsp/filters.cxx

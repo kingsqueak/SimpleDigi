@@ -17,7 +17,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Throb | 0 | |
 | NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
 | SCAMP | 0 (+2) | `redraw_marker`, `Viewer.h` contents; needs RTTY built |
-| RTTY | 20 | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP |
+| RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
 | MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
 | Olivia | 2 | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)` |
 | Contestia | 1 | `set_contestia_tab_widgets` (same) |
@@ -791,7 +791,9 @@ No new function or global, but three dependencies worth knowing:
 `waterfall::redraw_marker()` (repaint the carrier marker; a no-op here), (3) `Viewer.h`
 must bring in `viewpsk.h` for `NULLFREQ` and declare `dlgViewer`, as the real header
 does (the stand-in `confdialog.h` includes `Viewer.h` for the same reason). Uses
-the RTTY settings (`rtty_*`, `RTTY_BW`, ...) for its viewer. `synop.h` is only included.
+the RTTY settings (`rtty_*`, `RTTY_BW`, ...) for its viewer. (It included `synop.h`
+for nothing; that include went with SYNOP in S4b, and `scamp.cxx` now includes
+`<sys/time.h>` itself, which it had through RTTY's `fsk.h`.)
 Functions and globals it needs from the shim (symbols the object files leave undefined):
 
 - `viewaddchr(int, int, char, int)`
@@ -813,6 +815,16 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.VIEWER_rttysquelch`, `progStatus.carrier`, `progStatus.show_channels`, `progdefaults.LowFreqCutoff`, `progdefaults.RTTY_BW`, `progdefaults.ScampRepeat`, `progdefaults.ScampResync`, `progdefaults.UOSrx`, `progdefaults.VIEWERchannels`, `progdefaults.VIEWERtimeout`, `progdefaults.report_when_visible`, `progdefaults.rtty_afcspeed`, `progdefaults.rtty_baud`, `progdefaults.rtty_bits`, `progdefaults.rtty_custom_shift`, `progdefaults.rtty_parity`, `progdefaults.rtty_shift`, `progdefaults.rtty_stop`
 
 ## RTTY (with SYNOP)
+
+**Since S4b (2026-12-02) RTTY uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), like PSK, and `modern_alone` links it with
+`ModemBase` and the DSP library alone. Two things went with the change:
+the keying of a rig's FSK input (FLRIG, nanoIO, Navigator, WinKeyer, a
+serial port's DTR or RTS: `fsk.cxx` is gone, and so are the shim's stubs
+that only RTTY called) and SYNOP (`compat/fldigi/synop.cxx` and
+`synop.h` are gone, with `PKGDATADIR`). Both were dead here: the engine
+has no keying outputs, and SYNOP's only outputs were a log record and a
+KML file, which are stand-ins. The list below is what RTTY needed before.
 
 New: the rig FSK keying outputs, all transmit side, all no-ops here:
 `flrig_fskio_send_text`, `flrig_get_idles/stopbits/baud` (FLRIG), `nano_send_char`

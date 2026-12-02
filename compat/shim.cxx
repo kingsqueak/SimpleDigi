@@ -195,8 +195,9 @@ namespace poc {
 		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
 		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
 		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx",
-	"flrig_fskio_send_text", "flrig_get_idles", "flrig_get_stopbits", "flrig_get_baud",
-	"start_deadman", "stop_deadman", "nano_send_char", "Nav_send_char", "WKFSK_send_char", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
+	// 22-25, 29, 30: RTTY's keying of a rig's FSK input, which left with S4b
+	"-", "-", "-", "-",
+	"start_deadman", "stop_deadman", "nano_send_char", "-", "-", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
 	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
 	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item",
 	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "activate_thor_image_item",
@@ -282,12 +283,12 @@ void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char c) { HOOK(18); SINK->text(2, (unsigned char)c, 0); }   // DominoEX secondary channel text
 void start_tx() { HOOK(21); }   // NAVTEX: its transmit queue asks the UI to switch to transmit
-// logbook records (NAVTEX bulletins, SYNOP weather reports): dropped
+// logbook records (NAVTEX bulletins): dropped
 QsoHelper::QsoHelper(int) : qso_rec(0) { HOOK(31); }
 QsoHelper::~QsoHelper() {}
 void QsoHelper::Push(ADIF_FIELD_POS, const std::string &) {}
-// RTTY transmit keying outputs (rig FSK through FLRIG, nanoIO, Navigator, WinKeyer, serial port)
-// Serial port keying (DTR/RTS) of a rig's FSK input: left out. fldigi's
+// CW keying outputs (nanoIO, serial port)
+// Serial port keying (DTR/RTS): left out. fldigi's
 // serial.cxx opens real devices; the engine has no hardware outputs yet.
 #ifndef __MINGW32__   // the Windows class (serial.h) has an inline constructor and a BOOL OpenPort
 Cserial::Cserial() : fd(-1) {}
@@ -303,16 +304,9 @@ Cserial rigio;
 bool bHighSpeed = false;   // set by the history/high-speed receive loop, which is not here
 void MilliSleep(long) { HOOK(36); }   // modems pace themselves with this; audio time is not wall time here
 void set_zdata(cmplx *d, int n) { HOOK(37); SINK->scope_xy(d, n); }
-bool use_Nav = false;
-void flrig_fskio_send_text(std::string) { HOOK(22); }
-void flrig_get_idles() { HOOK(23); }
-void flrig_get_stopbits() { HOOK(24); }
-void flrig_get_baud() { HOOK(25); }
 void start_deadman() { HOOK(26); }
 void stop_deadman() { HOOK(27); }
 void nano_send_char(int) { HOOK(28); }
-void Nav_send_char(int) { HOOK(29); }
-void WKFSK_send_char(int) { HOOK(30); }
 void set_scope(double *d, int n, bool a) { HOOK(19); SINK->scope(2, d, n, a); }   // oscilloscope trace
 void set_video(double *d, int n, bool a) { HOOK(20); SINK->scope(3, d, n, a); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }

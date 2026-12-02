@@ -130,7 +130,6 @@ add_library(simpledigi_modems OBJECT
   modems/psk/viewpsk.cxx
   modems/rtty/register.cxx
   modems/rsid/rsid.cxx
-  modems/rtty/fsk.cxx
   modems/rtty/rtty.cxx
   modems/rtty/view_rtty.cxx
   modems/scamp/register.cxx
@@ -157,7 +156,6 @@ add_library(simpledigi_modems OBJECT
   compat/fldigi/locator.cxx
   compat/fldigi/re.cxx
   compat/fldigi/strutil.cxx
-  compat/fldigi/synop.cxx
   compat/fldigi/threads.cxx
   compat/fldigi/timeops.cxx
   compat/picture.cxx
@@ -193,7 +191,7 @@ target_include_directories(simpledigi_modems PUBLIC
   sigid
   dsp
 )
-target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI PKGDATADIR="data")
+target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI)
 # fldigi's bundled regex.c uses intptr_t and relies on some other header to
 # declare it; glibc's headers do not. The file stays as it is.
 set_source_files_properties(compat/fldigi/compat/regex.c
@@ -218,7 +216,7 @@ if(WIN32)
   target_compile_definitions(simpledigi_modems PUBLIC __WOE32__ _WINDOWS)
   target_compile_options(simpledigi_modems PUBLIC -mthreads)
   target_link_options(simpledigi_modems PUBLIC -mthreads)
-  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in rtty, scamp, fsk
+  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in scamp, cw
 endif()
 
 add_executable(modem_decode tools/modem_decode.cxx tools/hell_ocr.cxx)

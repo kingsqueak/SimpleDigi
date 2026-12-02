@@ -229,7 +229,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | Modem | Modes | Modernised |
 |---|---|---|
 | psk | 53 | yes (S4a, 2026-12-02) |
-| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, rtty, scamp, thor, throb, wefax | 107 | no |
+| rtty | 1 | yes (S4b, 2026-12-02) |
+| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, scamp, thor, throb, wefax | 106 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -250,3 +251,36 @@ mode: it listens beside decoder 0 and is the host's.
   tone of the transmission. With `TxOffset` 0, the default, they are the
   same, sample for sample; so are the video ID and the pretone
   (`tests/id_check.py` holds the host's against a CW decode).
+
+## Things RTTY taught
+
+- One mode is not one case. RTTY has one mode and a hundred ways to set it
+  up, so its reference (S4b, 273 files) runs every baud rate, every shift,
+  5, 7 and 8 bits with each parity, each stop length, and the settings the
+  modem reads (ITA2, unshift on space, CR CR LF, line length, soft start,
+  LTRS, mark-only and space-only, AFC speed), each one transmitted, then
+  decoded on frequency, 20 Hz off, and with squelch and AFC off; plus the
+  corpus clips and a recording with two signals for the scanner.
+- A scanner that fldigi built as a modem of its own (`view_rtty`, from
+  `modem`) reported its bandwidth to the display through the global hook.
+  Made a plain class, it reports nothing; the main modem's bandwidth is
+  the one a host sees. That is two `put_Bandwidth` calls fewer in every
+  reference file, and the only change besides the ones PSK named.
+- A modem that writes a setting (RTTY wrote `RTTY_BW` for its scanner and
+  for fldigi's settings tab) keeps the value and hands it to whoever reads
+  it. Settings are read only.
+- Hardware a host does not have goes, rather than becoming a fixed
+  setting: the code needs functions no modern modem may call (FLRIG, a
+  serial port). What a modem fed into a program-wide service (SYNOP: one
+  decoder for the whole program, set up by callback) goes too, when its
+  only outputs are stand-ins; say so where the settings are, since those
+  settings then stop showing in a client.
+- `rx()` is a name a modem may already have (RTTY's bit-level receive is
+  `rx(bool)`): the base class's receive controls are then
+  `ModemBase::rx()`.
+- A test spectrum that is empty is not neutral. RTTY puts the noise at 100
+  times the signal when it measures none, so the metric comes out small and
+  a squelch holds; with no spectrum service at all, the modem leaves the
+  squelch open (metric 100).
+- `tools/settings_groups.py` counts `progdefaults.NAME` in comments too: a
+  comment about a setting that is no longer read must not spell it that way.

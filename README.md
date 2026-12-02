@@ -230,8 +230,8 @@ Only the files the build includes were copied.
 | `modems/base/modem.cxx` | `trx/` |
 | `modems/psk/*.cxx` | `psk/` |
 | `modems/mfsk/*.cxx` | `mfsk/` |
-| `modems/{mt63,dominoex,throb,navtex,scamp,rtty}/` | the same directory names in `src/` (`rtty` also holds `fsk.cxx`) |
-| `compat/fldigi/{coordinate,locator,strutil,re,synop}.cxx`, `compat/fldigi/compat/regex.c` | `misc/`, `synop-src/`, `compat/`: helpers NAVTEX and RTTY use |
+| `modems/{mt63,dominoex,throb,navtex,scamp,rtty}/` | the same directory names in `src/` (fldigi's `rtty/fsk.cxx`, FSK keying through a serial port, is not taken: S4b) |
+| `compat/fldigi/{coordinate,locator,strutil,re}.cxx`, `compat/fldigi/compat/regex.c` | `misc/`, `compat/`: helpers NAVTEX uses (`synop-src/`, the SYNOP decoder RTTY fed, was dropped in S4b) |
 | `modems/cw/morse.cxx` | `cw/` |
 | `modems/feld/*.cxx` (the modem and its 15 fonts), `modems/fsq/{fsq,fsq_varicode}.cxx`, `modems/ifkp/{ifkp,ifkp_varicode,tux}.cxx`, `modems/wefax/wefax.cxx` | `feld/`, `fsq/`, `ifkp/`, `wefax/` |
 | `dsp/{filters,fftfilt,viterbi}.cxx` | `filters/` |

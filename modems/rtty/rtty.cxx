@@ -29,27 +29,19 @@
 #include <config.h>
 #include <iostream>
 #include <fstream>
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
+// rtty is modernised (docs/MODERNISING.md): no header that declares one of
+// fldigi's globals (modem.h, fl_digi.h, configuration.h, status.h,
+// waterfall.h, trx.h, main.h, ...) may be included here, so that a global
+// still in use does not compile.
 #include "view_rtty.h"
-#include "fl_digi.h"
-#include "digiscope.h"
 #include "misc.h"
-#include "waterfall.h"
-#include "confdialog.h"
-#include "configuration.h"
-#include "status.h"
-#include "digiscope.h"
-#include "trx.h"
-#include "debug.h"
-#include "synop.h"
-#include "main.h"
-#include "modem.h"
-
-#include "threads.h"
 
 #include "rtty.h"
-
-#include "fsk.h"
 
 #define FILTER_DEBUG 0
 
@@ -59,7 +51,7 @@
 // Baudot support
 //=====================================================================
 
-static char letters[32] = {
+static const char letters[32] = {
 	'\0',	'E',	'\n',	'A',	' ',	'S',	'I',	'U',
 	'\r',	'D',	'R',	'J',	'N',	'F',	'C',	'K',
 	'T',	'Z',	'L',	'W',	'H',	'Y',	'P',	'Q',
@@ -69,7 +61,7 @@ static char letters[32] = {
 /*
  * U.S. version of the figures case.
  */
-static char USTTY_figures[32] = {
+static const char USTTY_figures[32] = {
 	'\0',	'3',	'\n',	'-',	' ',	'\a',	'8',	'7',
 	'\r',	'$',	'4',	'\'',	',',	'!',	':',	'(',
 	'5',	'"',	')',	'2',	'#',	'6',	'0',	'1',
@@ -79,18 +71,12 @@ static char USTTY_figures[32] = {
 /*
  * ITA-2 version of the figures case
  */
-static char ITA2_figures[32] = {
+static const char ITA2_figures[32] = {
 	'\0',	'3',	'\n',	'-',	' ',	'\'',	'8',	'7',
 	'\r',	' ',	'4',	'\a',	',',	'!',	':',	'(',
 	'5',	'+',	')',	'2',	'#',	'6',	'0',	'1',
 	'9',	'?',	'&',	' ',	'.',	'/',	'=',	' '
 };
-
-static char *figures;
-
-int dspcnt = 0;
-
-static char msg1[20];
 
 const double	rtty::SHIFT[] = {23, 85, 160, 170, 182, 200, 240, 350, 425, 850};
 // FILTLEN must be same size as BAUD
@@ -100,36 +86,24 @@ const int		rtty::BITS[]  = {5, 7, 8};
 const int		rtty::numshifts = (int)(sizeof(SHIFT) / sizeof(*SHIFT));
 const int		rtty::numbauds = (int)(sizeof(BAUD) / sizeof(*BAUD));
 
+void rtty::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
+{
+	decls = rtty_setting_decls;
+	n = RTTY_SETTING_COUNT;
+	obj = &cfg;
+}
+
 void rtty::tx_init()
 {
 	phaseacc = 0;
 	preamble = true;
-	videoText();
+	// fldigi sent the video ID here (videoText()): that is the host's now.
 
 	symbols = 0;
 	acc_symbols = 0;
 	ovhd_symbols = 0;
 
 }
-
-// Customizes output of Synop decoded data.
-struct rtty_callback : public synop_callback {
-	// Callback for writing decoded synop messages.
-	void print(const char * str, size_t nb, bool bold ) const {
-		// Could choose: FTextBase::CTRL,XMIT,RECV
-		int style = bold ? FTextBase::XMIT : FTextBase::RECV;
-		for( size_t i = 0; i < nb; ++i ) {
-			unsigned char c = str[i];
-			put_rx_char(progdefaults.rx_lowercase ? tolower(c) : c, style );
-		}
-	}
-	// Should we log new Synop messages to the current Adif log file ?
-	bool log_adif(void) const { return progdefaults.SynopAdifDecoding ;}
-	// Should we log new Synop messages to KML file ?
-	bool log_kml(void) const { return progdefaults.SynopKmlDecoding ;}
-
-	bool interleaved(void) const { return progdefaults.SynopInterleaved ;}
-};
 
 void rtty::rx_init()
 {
@@ -153,46 +127,29 @@ void rtty::rx_init()
 
 	lastchar = 0;
 
-	// Synop file is reloaded each time we enter this modem. Ideally do that when the file is changed.
-	static bool wmo_loaded = false ;
-	if( wmo_loaded == false ) {
-		wmo_loaded = true ;
-		SynopDB::Init(PKGDATADIR);
-	}
-	/// Used by weather reports decoding.
-	synop::setup<rtty_callback>();
-	synop::instance()->init();
+	// fldigi set up its SYNOP decoder here (SynopDB::Init, synop::setup):
+	// one for the whole program, fed by this modem's text. Its only outputs
+	// were fldigi's logbook and a KML file, which SimpleDigi does not have.
 }
 
 void rtty::init()
 {
-	bool wfrev = wf->Reverse();
-	bool wfsb = wf->USB();
-	// Probably not necessary because similar to modem::set_reverse
-	reverse = wfrev ^ !wfsb;
-	stopflag = false;
+	// the operator's reverse, on the sideband received (fldigi: the
+	// waterfall's Reverse() and USB()), and stopflag = false
+	ModemBase::init();
 
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.RTTYsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
+	// fldigi chose where to start here (StartAtSweetSpot, the carrier saved
+	// in progStatus, else the waterfall's): a host always sets the carrier
+	// with set_freq() right after init().
 
 	rx_init();
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
 	if ((rtty_baud - (int)rtty_baud) == 0)
 		snprintf(msg1, sizeof(msg1), "%-3.0f/%-4.0f", rtty_baud, rtty_shift);
 	else
 		snprintf(msg1, sizeof(msg1), "%-4.2f/%-4.0f", rtty_baud, rtty_shift);
 	put_Status1(msg1);
-	if (progdefaults.PreferXhairScope)
-		set_scope_mode(Digiscope::XHAIRS);
-	else
-		set_scope_mode(Digiscope::RTTY);
+	// fldigi: set_scope_mode(), XHAIRS or RTTY as PreferXhairScope says. Drawing only.
 	for (int i = 0; i < MAXPIPE; i++) mark_history[i] = space_history[i] = cmplx(0,0);
 
 	lastchar = 0;
@@ -211,11 +168,6 @@ rtty::~rtty()
 	delete m_Osc2;
 	delete m_SymShaper1;
 	delete m_SymShaper2;
-
-	if (fsk_tty) {
-		delete fsk_tty;
-		fsk_tty = 0;
-	}
 }
 
 void rtty::reset_filters()
@@ -232,17 +184,18 @@ void rtty::restart()
 {
 	double stl;
 
-	rtty_shift = shift = (progdefaults.rtty_shift < numshifts ?
-				  SHIFT[progdefaults.rtty_shift] : progdefaults.rtty_custom_shift);
-	if (progdefaults.rtty_baud > numbauds - 1) progdefaults.rtty_baud = numbauds - 1;
-	rtty_baud = BAUD[progdefaults.rtty_baud];
-	filter_length = FILTLEN[progdefaults.rtty_baud];
+	rtty_shift = shift = (cfg.rtty_shift < numshifts ?
+				  SHIFT[cfg.rtty_shift] : cfg.rtty_custom_shift);
+	// fldigi wrote the corrected index back to the setting
+	if (cfg.rtty_baud > numbauds - 1) cfg.rtty_baud = numbauds - 1;
+	rtty_baud = BAUD[cfg.rtty_baud];
+	filter_length = FILTLEN[cfg.rtty_baud];
 
-	nbits = rtty_bits = BITS[progdefaults.rtty_bits];
+	nbits = rtty_bits = BITS[cfg.rtty_bits];
 	if (rtty_bits == 5)
 		rtty_parity = RTTY_PARITY_NONE;
 	else
-		switch (progdefaults.rtty_parity) {
+		switch (cfg.rtty_parity) {
 			case 0 : rtty_parity = RTTY_PARITY_NONE; break;
 			case 1 : rtty_parity = RTTY_PARITY_EVEN; break;
 			case 2 : rtty_parity = RTTY_PARITY_ODD; break;
@@ -257,9 +210,11 @@ void rtty::restart()
 
 	set_bandwidth(shift);
 
-	rtty_BW = progdefaults.RTTY_BW = rtty_baud * 2;
+	// fldigi also wrote this to the setting RTTY_BW, for its settings tab
+	// and its scanner; the scanner takes it from here now.
+	rtty_BW = rtty_baud * 2;
 
-	wf->redraw_marker();
+	// fldigi: wf->redraw_marker(). Drawing only.
 
 	reset_filters();
 
@@ -271,7 +226,7 @@ void rtty::restart()
 	bit = nubit = true;
 
 // stop length = 1, 1.5 or 2 bits
-	rtty_stop = progdefaults.rtty_stop;
+	rtty_stop = cfg.rtty_stop;
 	if (rtty_stop == 0) stl = 1.0;
 	else if (rtty_stop == 1) stl = 1.5;
 	else stl = 2.0;
@@ -288,7 +243,7 @@ void rtty::restart()
 	else
 		snprintf(msg1, sizeof(msg1), "%-4.2f/%-4.0f", rtty_baud, rtty_shift);
 	put_Status1(msg1);
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
 	for (int i = 0; i < MAXPIPE; i++)
 		QI[i] = cmplx(0.0, 0.0);
 	sigpwr = 0.0;
@@ -301,6 +256,7 @@ void rtty::restart()
 	// restart symbol-rtty_shaper
 	m_SymShaper1->Preset(rtty_baud, samplerate);
 	m_SymShaper2->Preset(rtty_baud, samplerate);
+	maxamp = 0;		// fldigi: in SymbolShaper::Preset, of a global
 
 	mark_phase = 0;
 	space_phase = 0;
@@ -315,40 +271,57 @@ void rtty::restart()
 
 	for (int i = 0; i < MAXPIPE; i++) mark_history[i] = space_history[i] = cmplx(0,0);
 
-	if (rttyviewer) rttyviewer->restart();
+	if (rttyviewer) rttyviewer->restart(rtty_BW);
 
-	progStatus.rtty_filter_changed = false;
-
+	// fldigi: progStatus.rtty_filter_changed = false. Its settings tab set
+	// that flag to have the filters remade; a host calls restart() instead.
 }
 
-void rtty::resetFSK() {
-	delete fsk_tty;
-	fsk_tty = 0;
-
-	if (progdefaults.useFSK) {
-		fsk_tty = new FSK;
-		if (progdefaults.fsk_shares_port) {
-			fsk_tty->fsk_shares_port(&rigio);
-		} else if (!progdefaults.fsk_port.empty()) {
-			fsk_tty->open_port(progdefaults.fsk_port);
-		}
-		fsk_tty->shift_on_space(progdefaults.fsk_shift_on_space);
-		fsk_tty->reverse(progdefaults.fsk_reverse);
-		if (progdefaults.fsk_on_dtr)
-			fsk_tty->dtr(true);
-		else
-			fsk_tty->rts(true);
-		if (progdefaults.softRTTY) sig_start = true;
-	}
-}
-
-rtty::rtty(trx_mode tty_mode)
+rtty::rtty(trx_mode tty_mode, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(tty_mode, context)
 {
+	settings_changed();		// reads cfg: before anything uses a setting
+
 	cap |= CAP_AFC | CAP_REV;
 
-	mode = tty_mode;
-
 	samplerate = RTTY_SampleRate;
+
+	// Globals and function statics in fldigi, members now. dspcnt and
+	// maxamp started at 0 there, line_char_count too; restart() sets dspcnt.
+	figures = USTTY_figures;
+	dspcnt = 0;
+	msg1[0] = 0;
+	maxamp = 0;
+	line_char_count = 0;
+	showxy = bitcount = 0;
+	rx_statics_set = false;
+	freqerr = 0;
+	// fldigi left these for init(), rx_init() or restart() to set, and some
+	// are read before any of those runs (a modem that is only made and
+	// transmits). They started as whatever the heap held: zeros in a
+	// process that has just started. Now always zeros.
+	phaseacc = FSKphaseacc = 0;
+	mark_phase = space_phase = xy_phase = 0;
+	mark_mag = space_mag = mark_env = space_env = noise_floor = 0;
+	mark_noise = space_noise = 0;
+	sigpwr = noisepwr = avgsig = 0;
+	counter = bitcntr = rxdata = 0;
+	inp_ptr = pipeptr = 0;
+	rxstate = RTTY_RX_STATE_IDLE;
+	rxmode = shift_state = LETTERS;
+	preamble = false;
+	lastchar = 0;
+	clear_zdata = false;
+	nubit = bit = true;
+	prevsymbol = 0;
+	rotate = 0;
+	cfreq = shift_offset = IF_freq = 0;
+	for (int i = 0; i < MAXBITS; i++) bit_buf[i] = 0;
+	for (int i = 0; i < MAXPIPE; i++) {
+		mark_history[i] = space_history[i] = QI[i] = cmplx(0, 0);
+	}
+	xy = prevsmpl = cmplx(0, 0);
+	memset(FSKbuf, 0, sizeof FSKbuf);
 
 	mark_filt = (fftfilt *)0;
 	space_filt = (fftfilt *)0;
@@ -357,18 +330,19 @@ rtty::rtty(trx_mode tty_mode)
 
 	pipe = new double[MAXPIPE];
 	dsppipe = new double [MAXPIPE];
+	for (int i = 0; i < MAXPIPE; i++) pipe[i] = dsppipe[i] = 0;
 
-	rttyviewer = new view_rtty(mode);
+	rttyviewer = new view_rtty(mode, cfg, base, ctx.spectrum, ctx.events, this);
 
 	m_Osc1 = new Oscillator( samplerate );
 	m_Osc2 = new Oscillator( samplerate );
 
-	m_SymShaper1 = new SymbolShaper( 45, samplerate );
-	m_SymShaper2 = new SymbolShaper( 45, samplerate );
+	m_SymShaper1 = new SymbolShaper( 45, samplerate, ctx.events );
+	m_SymShaper2 = new SymbolShaper( 45, samplerate, ctx.events );
 
-	fsk_tty = 0;
-
-	resetFSK();
+	// fldigi opened the serial port for FSK keying here (resetFSK()); and
+	// with softRTTY asked for a soft start once that was done. There is no
+	// FSK keying: this RTTY transmits audio.
 
 	restart();
 
@@ -421,11 +395,11 @@ static int rparity(int c)
 	return p & 1;
 }
 
-int rttyparity(unsigned int c, int nbits)
+int rtty::rttyparity(unsigned int c, int nbits) const
 {
 	c &= (1 << nbits) - 1;
 
-	switch (progdefaults.rtty_parity) {
+	switch (cfg.rtty_parity) {
 	default:
 	case rtty::RTTY_PARITY_NONE:
 		return 0;
@@ -520,23 +494,17 @@ bool rtty::rx(bool bit) // original modified for probability test
 	case RTTY_RX_STATE_STOP:
 		if (--counter == 0) {
 			if (is_mark()) {
-				if ((metric >= progStatus.sldrSquelchValue && progStatus.sqlonoff) || !progStatus.sqlonoff) {
+				if ((metric >= ModemBase::rx().squelch_level && ModemBase::rx().squelch) || !ModemBase::rx().squelch) {
 					c = decode_char();
-					if( progdefaults.SynopAdifDecoding || progdefaults.SynopKmlDecoding ) {
-						if (c != 0 && c != '\r')  {
-							synop::instance()->add(c);
-						} else {
-							if( synop::instance()->enabled() )
-								synop::instance()->flush(false);
-							put_rx_char(c);
-						}
-					} else if ( c != 0 ) {
+					// fldigi fed the text to its SYNOP decoder here when
+					// SynopAdifDecoding or SynopKmlDecoding was set.
+					if ( c != 0 ) {
 // supress <CR><CR> and <LF><LF> sequences
 // these were observed during the RTTY contest 2/9/2013
 						if (c == '\r' && lastchar == '\r');
 						else if (c == '\n' && lastchar == '\n');
 						else
-							put_rx_char(progdefaults.rx_lowercase ? tolower(c) : c);
+							put_rx_char(cfg.rx_lowercase ? tolower(c) : c);
 						lastchar = c;
 					}
 					flag = true;
@@ -551,14 +519,18 @@ bool rtty::rx(bool bit) // original modified for probability test
 	return flag;
 }
 
-char snrmsg[80];
 void rtty::Metric()
 {
+	// A host with no spectrum: no S/N to measure, so nothing to hold the
+	// squelch shut with. (An empty spectrum is another thing: it reads as a
+	// very weak signal, below.)
+	if (!ctx.spectrum) { metric = 100; return; }
+	char snrmsg[80];
 	double delta = rtty_baud/8.0;
-	double np = wf->powerDensity(frequency, delta) * 3000 / delta + 1e-8;
+	double np = ctx.spectrum->power_density(frequency, delta) * 3000 / delta + 1e-8;
 	double sp =
-		wf->powerDensity(frequency - shift/2, delta) +
-		wf->powerDensity(frequency + shift/2, delta) + 1e-8;
+		ctx.spectrum->power_density(frequency - shift/2, delta) +
+		ctx.spectrum->power_density(frequency + shift/2, delta) + 1e-8;
 	double snr = 0;
 
 	if (np < 1e-6) np = sp * 100;
@@ -576,13 +548,14 @@ void rtty::Metric()
 
 void rtty::searchDown()
 {
+	if (!ctx.spectrum) return;
 	double srchfreq = frequency - shift -100;
 	double minfreq = shift * 2 + 100;
 	double spwrlo, spwrhi, npwr;
 	while (srchfreq > minfreq) {
-		spwrlo = wf->powerDensity(srchfreq - shift/2, 2*rtty_baud);
-		spwrhi = wf->powerDensity(srchfreq + shift/2, 2*rtty_baud);
-		npwr = wf->powerDensity(srchfreq + shift, 2*rtty_baud) + 1e-10;
+		spwrlo = ctx.spectrum->power_density(srchfreq - shift/2, 2*rtty_baud);
+		spwrhi = ctx.spectrum->power_density(srchfreq + shift/2, 2*rtty_baud);
+		npwr = ctx.spectrum->power_density(srchfreq + shift, 2*rtty_baud) + 1e-10;
 		if ((spwrlo / npwr > 10.0) && (spwrhi / npwr > 10.0)) {
 			frequency = srchfreq;
 			set_freq(frequency);
@@ -595,13 +568,14 @@ void rtty::searchDown()
 
 void rtty::searchUp()
 {
+	if (!ctx.spectrum) return;
 	double srchfreq = frequency + shift +100;
-	double maxfreq = IMAGE_WIDTH - shift * 2 - 100;
+	double maxfreq = ctx.spectrum->span_hz() - shift * 2 - 100;
 	double spwrhi, spwrlo, npwr;
 	while (srchfreq < maxfreq) {
-		spwrlo = wf->powerDensity(srchfreq - shift/2, 2*rtty_baud);
-		spwrhi = wf->powerDensity(srchfreq + shift/2, 2*rtty_baud);
-		npwr = wf->powerDensity(srchfreq - shift, 2*rtty_baud) + 1e-10;
+		spwrlo = ctx.spectrum->power_density(srchfreq - shift/2, 2*rtty_baud);
+		spwrhi = ctx.spectrum->power_density(srchfreq + shift/2, 2*rtty_baud);
+		npwr = ctx.spectrum->power_density(srchfreq - shift, 2*rtty_baud) + 1e-10;
 		if ((spwrlo / npwr > 10.0) && (spwrhi / npwr > 10.0)) {
 			frequency = srchfreq;
 			set_freq(frequency);
@@ -629,24 +603,28 @@ int rtty::rx_process(const double *buf, int len)
 {
 	const double *buffer = buf;
 	int length = len;
-	static int showxy = symbollen;
 
 	cmplx z, zmark, zspace, *zp_mark, *zp_space;
 
 	int n_out = 0;
-	static int bitcount = 5 * nbits * symbollen;
-
-	if ( !progdefaults.report_when_visible ||
-		 dlgViewer->visible() || progStatus.show_channels )
-		if (!bHistory && rttyviewer) rttyviewer->rx_process(buf, len);
-
-	if (progStatus.rtty_filter_changed) {
-		progStatus.rtty_filter_changed = false;
-		reset_filters();
+	// fldigi: function statics, given these values at the first call
+	if (!rx_statics_set) {
+		rx_statics_set = true;
+		showxy = symbollen;
+		bitcount = 5 * nbits * symbollen;
 	}
-{
-	reverse = wf->Reverse() ^ !wf->USB();
-}
+
+	// The operator's reverse, read every block (fldigi: the waterfall's
+	// Reverse() and USB()); first, since the scanner follows it.
+	set_reverse(ModemBase::rx().reverse);
+
+	// fldigi: when a signal browser is shown (or reports are wanted
+	// without one) and no history is being replayed
+	if (cfg.scanner_runs)
+		if (rttyviewer) rttyviewer->rx_process(buf, len);
+
+	// fldigi remade the filters here when its settings tab had changed
+	// RTTY_BW (progStatus.rtty_filter_changed); restart() does that.
 
 	Metric();
 #if FILTER_DEBUG == 1
@@ -714,7 +692,7 @@ if (mnum < 2 * filter_length)
 			if (mclipped < noise_floor) mclipped = noise_floor;
 			if (sclipped < noise_floor) sclipped = noise_floor;
 
-			switch (progdefaults.rtty_cwi) {
+			switch (cfg.rtty_cwi) {
 				case 1 : // mark only decode
 					space_env = sclipped = noise_floor;
 					break;
@@ -772,7 +750,7 @@ if (mnum < 2 * filter_length)
 
 // XY scope signal generation
 
-			if (progdefaults.true_scope) {
+			if (cfg.true_scope) {
 //----------------------------------------------------------------------
 // "true" scope implementation------------------------------------------
 //----------------------------------------------------------------------
@@ -844,7 +822,7 @@ if (mnum < 2 * filter_length)
 // either character or idle signal
 			if ( rx( reverse ? !bit : bit ) ) {
 				dspcnt = symbollen * (nbits + 2);
-				if (!bHighSpeed) Update_syncscope();
+				if (!cfg.high_speed) Update_syncscope();
 				clear_zdata = true;
 				bitcount = 5 * nbits * symbollen;
 				if (sigsearch) sigsearch--;
@@ -858,15 +836,15 @@ if (mnum < 2 * filter_length)
 							arg(conj(space_history[mp1]) * space_history[mp0]));
 				if (fabs(ferr) > rtty_baud / 2) ferr = 0;
 				freqerr = decayavg ( freqerr, ferr / 8,
-					progdefaults.rtty_afcspeed == 0 ? 8 :
-					progdefaults.rtty_afcspeed == 1 ? 4 : 1 );
-				if (progStatus.afconoff &&
-					(metric > progStatus.sldrSquelchValue || !progStatus.sqlonoff))
+					cfg.rtty_afcspeed == 0 ? 8 :
+					cfg.rtty_afcspeed == 1 ? 4 : 1 );
+				if (ModemBase::rx().afc &&
+					(metric > ModemBase::rx().squelch_level || !ModemBase::rx().squelch))
 					set_freq(frequency - freqerr);
 			} else
 				if (bitcount) --bitcount;
 		}
-		if (!bHighSpeed) {
+		if (!cfg.high_speed) {
 			if (!bitcount) {
 				if (clear_zdata) {
 					clear_zdata = false;
@@ -888,7 +866,6 @@ if (mnum < 2 * filter_length)
 // RTTY transmit
 //=====================================================================
 //double freq1;
-double maxamp = 0;
 
 double rtty::nco(double freq)
 {
@@ -909,16 +886,13 @@ double rtty::FSKnco()
 
 }
 
-extern Cserial CW_KEYLINE_serial;
-extern bool CW_KEYLINE_isopen;
-
 void rtty::send_symbol(int symbol, int len)
 {
 	if (reverse) symbol = !symbol;
 
 	acc_symbols += len;
 
-	if (!progStatus.shaped_rtty) {
+	if (!cfg.shaped_rtty) {
 		double freq;
 
 		if (symbol)
@@ -972,16 +946,14 @@ void rtty::send_symbol(int symbol, int len)
 		}
 	}
 
-	if (progdefaults.PseudoFSK)
-		ModulateStereo(outbuf, FSKbuf, symbollen);
-	else
-		ModulateXmtr(outbuf, symbollen);
+	// fldigi: with PseudoFSK, ModulateStereo(outbuf, FSKbuf, symbollen)
+	ModulateXmtr(outbuf, symbollen);
 
 }
 
 void rtty::send_stop()
 {
-	if (!progStatus.shaped_rtty) {
+	if (!cfg.shaped_rtty) {
 		double freq;
 		bool invert = reverse;
 
@@ -1022,10 +994,8 @@ void rtty::send_stop()
 		}
 	}
 
-	if (progdefaults.PseudoFSK)
-		ModulateStereo(outbuf, FSKbuf, stoplen);
-	else
-		ModulateXmtr(outbuf, stoplen);
+	// fldigi: with PseudoFSK, ModulateStereo(outbuf, FSKbuf, stoplen)
+	ModulateXmtr(outbuf, stoplen);
 
 }
 
@@ -1047,11 +1017,9 @@ void rtty::flush_stream()
 		FSKbuf[i] = 0.0;
 	}
 
-	if (progdefaults.softRTTY) sig_stop = true;
-	if (progdefaults.PseudoFSK)
-		ModulateStereo(outbuf, FSKbuf, symbollen * 6);
-	else
-		ModulateXmtr(outbuf, symbollen * 6);
+	if (cfg.softRTTY) tx_soft_stop();
+	// fldigi: with PseudoFSK, ModulateStereo(outbuf, FSKbuf, symbollen * 6)
+	ModulateXmtr(outbuf, symbollen * 6);
 
 }
 
@@ -1059,7 +1027,7 @@ void rtty::send_char(int c)
 {
 	int i;
 
-	if (progdefaults.ITA2)
+	if (cfg.ITA2)
 		figures = ITA2_figures;
 	else
 		figures = USTTY_figures;
@@ -1092,7 +1060,7 @@ void rtty::send_char(int c)
 			c = figures[c];
 
 		if (c)
-			put_echo_char(progdefaults.rx_lowercase ? tolower(c) : c);
+			put_echo_char(cfg.rx_lowercase ? tolower(c) : c);
 	}
 	else
 		put_echo_char(c);
@@ -1108,227 +1076,34 @@ void rtty::send_idle()
 		send_char(0);
 }
 
-double rtty::rtty_now()
-{
-	static struct timeval t1;
-	gettimeofday(&t1, NULL);
-	return t1.tv_sec + t1.tv_usec / 1e6;
-}
-
-// sub millisecond accurate sleep function
-// sleep_time in seconds
-int rtty::rtty_sleep (double sleep_time)
-{
-	struct timespec tv;
-	double start_at = rtty_now();
-	double end_at = start_at + sleep_time;
-
-	double delay = sleep_time;
-
-	tv.tv_sec = (time_t) delay;
-	tv.tv_nsec = (long) ((delay - tv.tv_sec) * 1000000000L);
-	int rval = 0;
-
-#ifdef __WIN32__
-	timeBeginPeriod(1);
-#endif
-	rval = nano_sleep (&tv, &tv);
-	if (errno == EINTR) {
-		std::cerr << "EINTR error in rtty_sleep" << std::endl;
-	}
-	rval = 0;
-	while (rtty_now() < end_at) rval++;
-// std::cout << "rtty_sleep( " << sleep_time << ") : " << rval << std::endl;
-#ifdef __WIN32__
-	timeEndPeriod(1);
-#endif
-
-	return 0;
-}
-
-static int line_char_count = 0;
-
-void rtty::flrig_fsk_send(char c)
-{
-	static std::string s = " ";
-	s[0] = c;
-	flrig_fskio_send_text(s);
-
-	int shift = baudot_enc(c) & 0x300; // test for LETTERS/FIGURES
-	if (shift != shift_state) {
-		shift_state = shift;
-		wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);
-	}
-	wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);
-	if ( c == '\n' ) {
-		wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);  // FIGURES sent by flrig
-		wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);  // \r      sent by flrig
-		wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);  // LETTERS sent by flrig
-	}
-}
-
-int idles = 8;
-int send_idles = 0;
-
 int rtty::tx_process()
 {
-	modem::tx_process();
+	// fldigi: modem::tx_process() here, which sent a macro's video text and
+	// played an audio file. Both are the host's.
 
 	int c = get_tx_char();
 
-	if (progdefaults.use_FLRIG_FSK) {
-
-// read idles, stop bits, baudrate from flrig
-		flrig_get_idles();
-		flrig_get_stopbits();
-		flrig_get_baud();
-
-		if (preamble) {
-			start_deadman();
-			flrig_fsk_send('[');
-			preamble = false;
-			send_idles = idles = progdefaults.flrig_fsk_idles;
-			while (send_idles) {
-				wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);
-				--send_idles;
-			}
-		}
-		if (c == GET_TX_CHAR_ETX || stopflag) {
-			stopflag = false;
-			flrig_fsk_send(']');
-			put_echo_char('\n');
-			stop_deadman();
-			return -1;
-		}
-		if (c == GET_TX_CHAR_NODATA) {
-			wait_one_byte(progdefaults.flrig_fsk_baud, progdefaults.flrig_fsk_stopbits);
-		} else {
-			flrig_fsk_send(c);
-			put_echo_char(c);
-		}
-		return 0;
-	}
-
-	if (progdefaults.useFSK) {
-
-		if (c == GET_TX_CHAR_ETX || stopflag) {
-			stopflag = false;
-			stop_deadman();
-			if (progdefaults.softRTTY) sig_start = true;
-			return -1;
-		}
-
-		if (c == GET_TX_CHAR_NODATA) {
-			send_FSK(0x03);
-			return 0;
-		}
-
-		send_FSK(c);
-		put_echo_char(toupper(c));
-
-		return 0;
-	}
-
-	if (progStatus.nanoFSK_online) {
-		if (preamble) {
-			start_deadman();
-			if (progdefaults.softRTTY) sig_start = true;
-			for (int i = 0; i < progdefaults.TTY_LTRS; i++)
-				nano_send_char(-1);
-			preamble = false;
-			nano_send_char(-1);
-			nano_send_char(-1);
-		}
-		if (c == GET_TX_CHAR_ETX || stopflag) {
-			stopflag = false;
-			stop_deadman();
-			return -1;
-		}
-
-		nano_send_char(c);
-		if (c == GET_TX_CHAR_NODATA) {
-			return 0;
-		}
-
-		put_echo_char(c);
-		return 0;
-	}
-
-	if (use_Nav) {
-		if (preamble) {
-			start_deadman();
-			for (int i = 0; i < progdefaults.TTY_LTRS; i++)
-				Nav_send_char(-1);
-			preamble = false;
-		}
-
-		if (c == GET_TX_CHAR_ETX || stopflag) {
-			stopflag = false;
-			stop_deadman();
-			return -1;
-		}
-		if (c == GET_TX_CHAR_NODATA) {
-			Nav_send_char(-1);
-			return 0;
-		}
-		Nav_send_char(c);
-		put_echo_char(c);
-		return 0;
-	}
-
-	if (progStatus.WK_online && progStatus.WKFSK_mode) {
-		if (preamble) {
-			start_deadman();
-			WKFSK_send_char('[');
-			preamble = false;
-		}
-
-		if (c == GET_TX_CHAR_ETX || stopflag) {
-			if (stopflag) WKFSK_send_char('\\');
-			WKFSK_send_char(']');
-			stop_deadman();
-			stopflag = false;
-			return -1;
-		}
-// send idle character if c == -1
-// must insert a suitable time delay to account for the idle
-		if (c == GET_TX_CHAR_NODATA) {
-			wait_one_byte(
-				(progStatus.WKFSK_baud == 0 ? 45.45 :
-				 progStatus.WKFSK_baud == 1 ? 50.0 :
-				 progStatus.WKFSK_baud == 2 ? 75.0 : 100.0),
-				 (progStatus.WKFSK_stopbits == 0 ? 2.0 : 1.5));
-			return 0;
-		}
-		else {
-		WKFSK_send_char(c);
-		put_echo_char(c);
-		wait_one_byte(
-			(progStatus.WKFSK_baud == 0 ? 45.45 :
-			 progStatus.WKFSK_baud == 1 ? 50.0 :
-			 progStatus.WKFSK_baud == 2 ? 75.0 : 100.0),
-			 (progStatus.WKFSK_stopbits == 0 ? 2.0 : 1.5));
-		}
-		return 0;
-	}
+	// fldigi keyed a rig's FSK input here instead, when one was set up:
+	// through FLRIG, a serial port's DTR or RTS (useFSK), a nanoIO, a
+	// Navigator or a WinKeyer. This RTTY transmits audio only.
 
 	if (preamble) {
-		if (progdefaults.softRTTY) sig_start = true;
-		for (int i = 0; i < progdefaults.TTY_LTRS; i++)
+		if (cfg.softRTTY) tx_soft_start();
+		for (int i = 0; i < cfg.TTY_LTRS; i++)
 			send_char(LETTERS);
 		preamble = false;
 	}
 
 // TX buffer empty
-	if (c == GET_TX_CHAR_ETX || stopflag) {
+	if (c == simpledigi::TxText::ETX || stopflag) {
 		stopflag = false;
 		line_char_count = 0;
 		if (nbits != 5) {
-			if (progdefaults.rtty_crcrlf) send_char('\r');
+			if (cfg.rtty_crcrlf) send_char('\r');
 			send_char('\r');
 			send_char('\n');
 		} else {
-			if (progdefaults.rtty_crcrlf) send_char(0x08);
+			if (cfg.rtty_crcrlf) send_char(0x08);
 			send_char(0x08);
 			send_char(0x02);
 		}
@@ -1336,7 +1111,7 @@ int rtty::tx_process()
 		return -1;
 	}
 // send idle character if c == -1
-	if (c == GET_TX_CHAR_NODATA) {
+	if (c == simpledigi::TxText::NODATA) {
 		send_idle();
 		return 0;
 	}
@@ -1353,11 +1128,11 @@ int rtty::tx_process()
 		++line_char_count;
 	}
 
-	if (progdefaults.rtty_autocrlf && (c != '\n' && c != '\r') &&
-		(line_char_count == progdefaults.rtty_autocount ||
-		 (line_char_count > progdefaults.rtty_autocount - 5 && c == ' '))) {
+	if (cfg.rtty_autocrlf && (c != '\n' && c != '\r') &&
+		(line_char_count == cfg.rtty_autocount ||
+		 (line_char_count > cfg.rtty_autocount - 5 && c == ' '))) {
 		line_char_count = 0;
-		if (progdefaults.rtty_crcrlf)
+		if (cfg.rtty_crcrlf)
 			send_char(0x08); // CR-CR-LF triplet
 		send_char(0x08);
 		send_char(0x02);
@@ -1371,7 +1146,7 @@ int rtty::tx_process()
 	}
 	if (c == '\n') {
 		line_char_count = 0;
-		if (progdefaults.rtty_crcrlf)
+		if (cfg.rtty_crcrlf)
 			send_char(0x08); // CR-CR-LF triplet
 		send_char(0x02);
 		return 0;
@@ -1380,7 +1155,7 @@ int rtty::tx_process()
 
 /* unshift-on-space */
 	if (c == ' ') {
-		if (progdefaults.UOStx) {
+		if (cfg.UOStx) {
 			send_char(LETTERS);
 			send_char(0x04); // coded value for a space
 			shift_state = LETTERS;
@@ -1418,7 +1193,7 @@ int rtty::baudot_enc(unsigned char data)
 	mode = 0;
 	c = -1;
 
-	if (progdefaults.ITA2)
+	if (cfg.ITA2)
 		figures = ITA2_figures;
 	else
 		figures = USTTY_figures;
@@ -1446,7 +1221,7 @@ char rtty::baudot_dec(unsigned char data)
 {
 	int out = 0;
 
-	if (progdefaults.ITA2)
+	if (cfg.ITA2)
 		figures = ITA2_figures;
 	else
 		figures = USTTY_figures;
@@ -1459,7 +1234,7 @@ char rtty::baudot_dec(unsigned char data)
 		rxmode = FIGURES;
 		break;
 	case 0x04:		/* unshift-on-space */
-		if (progdefaults.UOSrx)
+		if (cfg.UOSrx)
 			rxmode = LETTERS;
 		return ' ';
 		break;
@@ -1472,20 +1247,6 @@ char rtty::baudot_dec(unsigned char data)
 	}
 
 	return out;
-}
-
-// ---------------------------------------------------------------------
-// TTY output on DTR/RTS signal lines
-//----------------------------------------------------------------------
-
-void rtty::send_FSK(int c)
-{
-	if (!fsk_tty) return;
-	int timeout = 1000;
-	fsk_tty->append( (char)c );
-	while (fsk_tty->sending() && timeout--)
-		rtty_sleep(.010);
-//		MilliSleep(1);
 }
 
 //======================================================================
@@ -1507,9 +1268,10 @@ double Oscillator::Update( double frequency )
 	return ( sin( m_phase ) );
 }
 
-SymbolShaper::SymbolShaper(double baud, double sr)
+SymbolShaper::SymbolShaper(double baud, double sr, simpledigi::EventSink *events)
 {
 	m_sinc_table = 0;
+	m_events = events;
 	Preset( baud, sr );
 }
 
@@ -1541,12 +1303,15 @@ void SymbolShaper::Preset(double baud, double sr)
     double baud_rate = baud;
     double sample_rate = sr;
 
-    LOG_INFO("Shaper::reset( %f, %f )",  baud_rate, sample_rate);
+    char line[80];
+    snprintf(line, sizeof line, "Shaper::reset( %f, %f )",  baud_rate, sample_rate);
+    if (m_events) m_events->log(simpledigi::EventSink::LOG_INFO, "Preset", line);
 
 // calculate new table-size for six integrators ----------------------
 
     m_table_size = sample_rate / baud_rate * 5.49;
-    LOG_INFO("Shaper::m_table_size = %d", m_table_size);
+    snprintf(line, sizeof line, "Shaper::m_table_size = %d", m_table_size);
+    if (m_events) m_events->log(simpledigi::EventSink::LOG_INFO, "Preset", line);
 
 // kill old sinc-table and get memory for the new one -----------------
 
@@ -1581,7 +1346,7 @@ void SymbolShaper::Preset(double baud, double sr)
 
 // reset internal states
     reset();
-    maxamp = 0;
+    // fldigi also set the global maxamp to 0 here: rtty does that for its own
 }
 
 double SymbolShaper::Update( bool state )

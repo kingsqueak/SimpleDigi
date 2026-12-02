@@ -15,8 +15,9 @@ There are two halves to this document:
 Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/context.h` (the six things, as `ModemContext`),
 `modems/base/modem_api.h` (what a host calls) and
-`modems/base/modem_base.h` (the base class of a modernised modem). PSK is
-written against it; the other modems still go through the adapter. Section
+`modems/base/modem_base.h` (the base class of a modernised modem). PSK and
+RTTY (S4b) are written against it; the other modems still go through the
+adapter. Section
 6 and `docs/MODERNISING.md` say how a modem moves from one to the other.
 
 Terms: the **host** is the part of the engine that owns the modem, the audio
@@ -154,7 +155,7 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |
 | `put_MODEstatus("text", ...)` (Olivia, Contestia) | `status`, slot `mode` |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
-| `QsoHelper` (NAVTEX, SYNOP log records), KML output | dropped for now; later a `message` event with fields |
+| `QsoHelper` (NAVTEX log records), KML output | dropped for now; later a `message` event with fields |
 | `start_deadman`, `stop_deadman` | dropped: fldigi's own transmit time-out. The host has its own (section 4), which a modem cannot switch off. |
 | `MilliSleep` | no-op: modems use it to wait for hardware; the audio sink does the pacing |
 | `pskmail_notify_s2n`, FSK and CW keying outputs, `Cserial` | no-ops: the engine keys nothing but TCI |
@@ -210,8 +211,10 @@ nothing or only count):
 - Hardware keying: every keying output (`Cserial`, the FLRIG, nanoIO,
   Navigator, WinKeyer, and the KY, ICOM and Yaesu CW keyers, `set_CWwpm`).
   The engine transmits audio over TCI and nothing else; RTTY and CW go out
-  as audio tones.
-- Records for a log: `QsoHelper` (NAVTEX bulletins, SYNOP weather reports),
+  as audio tones. (RTTY's keying of a rig's FSK input left the modem in
+  S4b, and with it fldigi's SYNOP weather decoder, whose only outputs
+  were a log and a KML file.)
+- Records for a log: `QsoHelper` (NAVTEX bulletins),
   `note_qrg` (the frequency before an RSID switch).
 - PSKmail and KISS: `pskmail_notify_s2n`, `pskmail_notify_rsid`,
   `bcast_rsid_kiss_frame`.
@@ -481,7 +484,8 @@ contract in sections 1 and 2. The client's side of each is in
 different modes, chosen by signal identification. The interface allows it
 as it stands: a modem gets everything through its context and emits
 through its sink, and the host adds the decoder number (`Event::decoder`
-in `engine/events.h`). Built since S4a for the modernised modems (PSK):
+in `engine/events.h`). Built since S4a for the modernised modems (PSK,
+and RTTY since S4b):
 a client makes decoders with `decoder.create`, all on decoder 0's audio
 (section 6). Still to come: signal identification as a module on this
 interface, which reads the spectrum service and emits `message` events

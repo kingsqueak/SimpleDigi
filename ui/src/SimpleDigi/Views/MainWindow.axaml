@@ -1,0 +1,324 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        xmlns:c="using:SimpleDigi.Controls"
+        x:Class="SimpleDigi.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="SimpleDigi" Width="1280" Height="860" MinWidth="900" MinHeight="600">
+
+  <Window.KeyBindings>
+    <!-- Escape unkeys, from anywhere in the window. -->
+    <KeyBinding Gesture="Escape" Command="{Binding AbortCommand}" />
+  </Window.KeyBindings>
+
+  <Grid RowDefinitions="Auto,Auto,260,5,Auto,*,5,190,Auto" Margin="8">
+
+    <!-- ===== Top bar: engine, audio source, radio, mode ===== -->
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
+      <Border Grid.Column="0" Classes="panel" Margin="0,0,6,0">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Ellipse Width="10" Height="10" Fill="#E5484D" IsVisible="{Binding !Connected}" />
+          <Ellipse Width="10" Height="10" Fill="#3DD68C" IsVisible="{Binding Connected}" />
+          <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" MaxWidth="230" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding ConnectionText}" />
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Column="1" Classes="panel" Margin="0,0,6,0">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="{Binding AudioText}" MinWidth="150" ToolTip.Tip="Where the engine takes its receive audio from">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Spacing="8" Width="300">
+                  <TextBlock Text="TCI server (the radio)" FontWeight="SemiBold" />
+                  <Grid ColumnDefinitions="*,8,80" RowDefinitions="Auto,6,Auto">
+                    <TextBox Grid.Column="0" Text="{Binding TciHost}" PlaceholderText="host" />
+                    <TextBox Grid.Column="2" Text="{Binding TciPort}" PlaceholderText="port" />
+                    <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="Receiver" VerticalAlignment="Center" Classes="muted" />
+                      <NumericUpDown Value="{Binding TciReceiver}" Minimum="0" Maximum="15" Increment="1" FormatString="0" Width="110" />
+                      <Button Content="Connect" Command="{Binding ConnectTciCommand}" />
+                    </StackPanel>
+                  </Grid>
+                  <Separator />
+                  <TextBlock Text="A recording (WAV)" FontWeight="SemiBold" />
+                  <StackPanel Orientation="Horizontal" Spacing="12">
+                    <CheckBox Content="As fast as possible" IsChecked="{Binding WavFast}" />
+                    <CheckBox Content="Loop" IsChecked="{Binding WavLoop}" />
+                  </StackPanel>
+                  <Button Content="Open a recording…" Click="OnOpenWav" />
+                  <Separator />
+                  <Button Content="Close the audio source" Command="{Binding CloseAudioCommand}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <StackPanel VerticalAlignment="Center" Width="130" Spacing="2" ToolTip.Tip="The level the modem gets (after the gain)">
+            <ProgressBar Classes="meter" Classes.clip="{Binding Clipping}" Minimum="-80" Maximum="0" Value="{Binding LevelDb}" />
+            <TextBlock Text="{Binding LevelText}" Classes="muted" FontSize="10" />
+          </StackPanel>
+          <TextBlock Text="Gain" Classes="label" />
+          <Slider Minimum="-40" Maximum="20" Value="{Binding GainDb}" Width="90" VerticalAlignment="Center"
+                  ToolTip.Tip="{Binding GainDb, StringFormat='Receive gain {0:0.0} dB'}" />
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Column="2" Classes="panel" Margin="0,0,6,0">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBox Classes="freq" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
+                   ToolTip.Tip="The radio's dial in MHz. Type and press Enter to tune the radio.">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding CommitRigFrequencyCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="{Binding RigModulation}" FontWeight="SemiBold" IsVisible="{Binding RigConnected}" />
+            <TextBlock Text="{Binding RigText}" Classes="muted" FontSize="10" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Column="3" Classes="panel" Margin="0,0,6,0" ClipToBounds="True">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" Width="210" VerticalAlignment="Center"
+                    PlaceholderText="Mode" MaxDropDownHeight="520">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ModeInfo">
+                <TextBlock Text="{Binding Display}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <ItemsControl ItemsSource="{Binding RecentModes}" VerticalAlignment="Center">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <Button Classes="chip" Content="{Binding}" Click="OnModeChip" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Column="4" Classes="onair" Classes.on="{Binding OnAir}" VerticalAlignment="Center" ToolTip.Tip="{Binding TxLine}">
+        <TextBlock Text="ON AIR" FontWeight="Bold" />
+      </Border>
+    </Grid>
+
+    <!-- ===== Banners: alarms and offers ===== -->
+    <StackPanel Grid.Row="1" Spacing="4" Margin="0,0,0,4">
+      <Border Classes="alarm" IsVisible="{Binding PttLost}">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBlock Text="{Binding TxLine}" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
+          <Button Content="ABORT" Command="{Binding AbortCommand}" />
+        </StackPanel>
+      </Border>
+      <Border Classes="warn" IsVisible="{Binding RoleText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding RoleText}" Foreground="{StaticResource WarnText}" />
+      </Border>
+      <Border Classes="warn" IsVisible="{Binding SourceWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding SourceWarning}" Foreground="{StaticResource WarnText}" />
+      </Border>
+      <Border Classes="warn" IsVisible="{Binding RsidPrompt, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <TextBlock VerticalAlignment="Center" Foreground="{StaticResource WarnText}">
+            <Run Text="RSID heard:" />
+            <Run Text="{Binding RsidPrompt.Mode, FallbackValue=''}" FontWeight="Bold" />
+            <Run Text="at" />
+            <Run Text="{Binding RsidPrompt.HzText, FallbackValue=''}" />
+          </TextBlock>
+          <Button Content="Switch and tune" Command="{Binding GoToTagCommand}" CommandParameter="{Binding RsidPrompt}" />
+          <Button Content="Ignore" Command="{Binding DismissRsidCommand}" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- ===== Waterfall ===== -->
+    <Border Grid.Row="2" CornerRadius="6" ClipToBounds="True">
+      <c:WaterfallView Name="Waterfall"
+                       CarrierHz="{Binding CarrierHz}" BandwidthHz="{Binding BandwidthHz}" TrackedHz="{Binding TrackedHz}"
+                       LoHz="{Binding ViewLoHz}" HiHz="{Binding ViewHiHz}" RangeDb="{Binding WaterfallRangeDb}"
+                       Tags="{Binding Tags}" Cursor="Cross" />
+    </Border>
+    <GridSplitter Grid.Row="3" ResizeDirection="Rows" Background="Transparent" />
+
+    <!-- ===== Receive controls ===== -->
+    <Border Grid.Row="4" Classes="panel" Margin="0,0,0,6">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="Carrier" Classes="label" />
+          <TextBox Text="{Binding CarrierText}" Width="70" HorizontalContentAlignment="Right"
+                   ToolTip.Tip="Audio frequency of the decoder. Or click the waterfall; the wheel moves it 10 Hz (Shift: 1 Hz).">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding CommitCarrierCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <TextBlock Text="Hz" Classes="label" />
+          <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="Follow the signal's drift" />
+          <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="Reverse sideband (mark and space swapped)" />
+          <ToggleButton Classes="seg" Content="SQL" IsChecked="{Binding Squelch}" ToolTip.Tip="Squelch: print only while a signal is there" />
+          <Slider Minimum="0" Maximum="100" Value="{Binding SquelchLevel}" Width="90" VerticalAlignment="Center"
+                  ToolTip.Tip="{Binding SquelchLevel, StringFormat='Squelch level {0:0}'}" />
+          <StackPanel VerticalAlignment="Center" Width="100" Spacing="2" ToolTip.Tip="Signal quality the modem measures; green while the squelch is open">
+            <ProgressBar Classes="metric" Classes.open="{Binding SquelchOpen}" Minimum="0" Maximum="100" Value="{Binding Metric}" />
+            <TextBlock Text="{Binding TrackedText}" Classes="muted" FontSize="10" />
+          </StackPanel>
+          <TextBlock Text="{Binding BandwidthText}" Classes="muted" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="14" Margin="14,0" VerticalAlignment="Center">
+          <TextBlock Text="{Binding S1}" Classes="muted" />
+          <TextBlock Text="{Binding S2}" Classes="muted" />
+          <TextBlock Text="{Binding CwWpm}" Classes="muted" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <TextBlock Text="View" Classes="label" />
+          <Button Classes="chip" Content="0–4000" Command="{Binding SetSpanCommand}" CommandParameter="0-4000" />
+          <Button Classes="chip" Content="0–3000" Command="{Binding SetSpanCommand}" CommandParameter="0-3000" />
+          <Button Classes="chip" Content="300–2700" Command="{Binding SetSpanCommand}" CommandParameter="300-2700" />
+          <Button Classes="chip" Content="Zoom" Click="OnZoom" ToolTip.Tip="500 Hz around the carrier" />
+          <TextBlock Text="Contrast" Classes="label" Margin="8,0,4,0" />
+          <Slider Minimum="20" Maximum="90" Value="{Binding WaterfallRangeDb}" Width="80" IsDirectionReversed="True"
+                  ToolTip.Tip="{Binding WaterfallRangeDb, StringFormat='{}{0:0} dB from the noise floor to the top colour'}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ===== Received text, messages, pictures | heard signals, browser ===== -->
+    <Grid Grid.Row="5" ColumnDefinitions="*,5,320">
+      <TabControl Grid.Column="0" Padding="0">
+        <TabItem Header="Receive">
+          <Grid ColumnDefinitions="*,Auto">
+            <Border Background="{StaticResource PanelBg}" CornerRadius="6">
+              <c:TextLog Name="RxLog" />
+            </Border>
+            <Button Grid.Column="1" Content="Clear" Command="{Binding ClearRxCommand}" VerticalAlignment="Top"
+                    Margin="4,0,0,0" Padding="8,2" FontSize="11"
+                    ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
+          </Grid>
+        </TabItem>
+        <TabItem Header="Messages">
+          <ListBox Classes="rows" ItemsSource="{Binding Messages}" Background="{StaticResource PanelBg}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:MessageRow">
+                <Grid ColumnDefinitions="64,110,56,*">
+                  <TextBlock Grid.Column="0" Text="{Binding Time}" Classes="muted" />
+                  <TextBlock Grid.Column="1" Classes="muted">
+                    <Run Text="{Binding Protocol}" /> <Run Text="{Binding Kind}" />
+                  </TextBlock>
+                  <TextBlock Grid.Column="2" Text="{Binding HzText}" Classes="muted" />
+                  <StackPanel Grid.Column="3">
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+                    <TextBlock Text="{Binding Fields}" Classes="muted" FontSize="10"
+                               IsVisible="{Binding Fields, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </TabItem>
+        <TabItem Header="Picture">
+          <Grid RowDefinitions="Auto,*">
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="4">
+              <TextBlock Name="PictureCaption" Text="No picture yet" Classes="muted" VerticalAlignment="Center" />
+              <Button Content="Save as PNG…" Click="OnSavePicture" Padding="8,2" />
+            </StackPanel>
+            <c:PictureView Grid.Row="1" Name="Picture" />
+          </Grid>
+        </TabItem>
+      </TabControl>
+      <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent" />
+      <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,2*">
+        <TextBlock Text="Heard (signal ID and RSID) · click to tune" Classes="muted" Margin="2,4,0,4" />
+        <ListBox Grid.Row="1" Classes="rows" ItemsSource="{Binding Tags}" Background="{StaticResource PanelBg}"
+                 SelectionChanged="OnTagSelected">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:SignalTag">
+              <Grid ColumnDefinitions="60,*,70">
+                <TextBlock Text="{Binding TimeText}" Classes="muted" />
+                <TextBlock Grid.Column="1" Text="{Binding Display}" />
+                <TextBlock Grid.Column="2" Text="{Binding HzText}" Classes="muted" HorizontalAlignment="Right" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Grid.Row="2" Text="Signal browser (PSK, RTTY) · click to tune" Classes="muted" Margin="2,8,0,4" />
+        <ListBox Grid.Row="3" Classes="rows" ItemsSource="{Binding Channels}" Background="{StaticResource PanelBg}"
+                 SelectionChanged="OnChannelSelected">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ChannelRow">
+              <Grid ColumnDefinitions="46,*">
+                <TextBlock Text="{Binding HzText}" Classes="muted" />
+                <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="None" ClipToBounds="True"
+                           FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" HorizontalAlignment="Right" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Grid>
+    <GridSplitter Grid.Row="6" ResizeDirection="Rows" Background="Transparent" />
+
+    <!-- ===== Transmit ===== -->
+    <Border Grid.Row="7" Classes="panel">
+      <Grid ColumnDefinitions="*,10,170" RowDefinitions="*,Auto,Auto">
+        <TextBox Name="TxBox" Text="{Binding TxInput}" AcceptsReturn="True" TextWrapping="Wrap"
+                 FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
+                 PlaceholderText="Text to send. Ctrl+Enter (⌘+Enter) sends it; Escape unkeys at once."
+                 IsEnabled="{Binding Connected}" />
+        <ItemsControl Grid.Row="1" ItemsSource="{Binding Macros}" Margin="0,6,0,0">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:MacroButton">
+              <Button Content="{Binding Label}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
+                      Click="OnMacro" ToolTip.Tip="{Binding Text}">
+                <Button.ContextFlyout>
+                  <Flyout Closed="OnMacroEdited">
+                    <StackPanel Spacing="6" Width="340">
+                      <TextBlock Text="Edit this macro (right-click)" FontWeight="SemiBold" />
+                      <TextBox Text="{Binding Label}" PlaceholderText="Label" />
+                      <TextBox Text="{Binding Text}" AcceptsReturn="True" TextWrapping="Wrap" Height="110" PlaceholderText="Text it sends"
+                               FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.ContextFlyout>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="12">
+          <TextBlock Text="{Binding TxLine}" Classes="muted" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Grid.RowSpan="3" Spacing="6">
+          <Button Classes="tx" Content="{Binding LockText}" Command="{Binding ToggleLockCommand}" IsEnabled="{Binding CanUnlock}"
+                  ToolTip.Tip="The engine starts locked. Unlock to let this window transmit; Lock to forbid it again." />
+          <Button Classes="tx" Content="Send" Command="{Binding SendInputCommand}" IsEnabled="{Binding CanSend}"
+                  ToolTip.Tip="Send the text box. Returns to receive when it has been sent." />
+          <Grid ColumnDefinitions="*,6,*">
+            <Button Classes="tx" Content="RX" Command="{Binding StopAfterQueueCommand}" IsEnabled="{Binding CanSend}"
+                    ToolTip.Tip="Back to receive after what is queued has been sent" />
+            <Button Grid.Column="2" Classes="tx" Content="Tune" Command="{Binding ToggleTuneCommand}" IsEnabled="{Binding CanTune}"
+                    ToolTip.Tip="A steady carrier, for tuning an amplifier or tuner. Press again to stop." />
+          </Grid>
+          <Button Classes="abort" Content="ABORT  (Esc)" Command="{Binding AbortCommand}" IsEnabled="{Binding Connected}"
+                  ToolTip.Tip="Unkey now and drop the queue. Never refused." />
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <TextBlock Text="Level" Classes="label" />
+            <Slider Minimum="-30" Maximum="0" Value="{Binding TxLevelDb}" Width="110" IsEnabled="{Binding IsHolder}"
+                    ToolTip.Tip="{Binding TxLevelDb, StringFormat='Transmit audio level {0:0.0} dB'}" />
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ===== Status line ===== -->
+    <Grid Grid.Row="8" ColumnDefinitions="Auto,*,Auto" Margin="2,6,2,0">
+      <TextBlock Text="{Binding StatusMain}" Classes="muted" />
+      <TextBlock Grid.Column="1" Text="{Binding Notice}" Classes.error="{Binding NoticeIsError}" Margin="12,0" FontSize="12" />
+      <TextBlock Grid.Column="2" Classes="muted" Text="{Binding EngineVersion, StringFormat='engine {0}'}" />
+    </Grid>
+  </Grid>
+</Window>

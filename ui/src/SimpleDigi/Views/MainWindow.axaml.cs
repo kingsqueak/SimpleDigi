@@ -1,0 +1,107 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using SimpleDigi.ViewModels;
+
+namespace SimpleDigi.Views;
+
+public partial class MainWindow : Window
+{
+    public MainWindow()
+    {
+        InitializeComponent();
+        TxBox.AddHandler(KeyDownEvent, OnTxKey, RoutingStrategies.Tunnel);
+        Picture.CaptionChanged += () => PictureCaption.Text = Picture.Caption;
+    }
+
+    private MainViewModel? Vm => DataContext as MainViewModel;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (Vm is not { } vm) return;
+        // What is drawn by controls, not bound: text, spectrum rows, pictures.
+        vm.TextArrived += RxLog.Append;
+        vm.TextCleared += RxLog.Clear;
+        vm.SpectrumArrived += Waterfall.PushRow;
+        vm.ImageStarted += Picture.Start;
+        vm.ImageRowArrived += Picture.Row;
+        vm.ImageEnded += Picture.End;
+        Waterfall.TuneRequested += vm.TuneTo;
+        Waterfall.TagClicked += vm.GoToTag;
+    }
+
+    /// <summary>Ctrl+Enter (Cmd+Enter on a Mac) sends the text box.</summary>
+    private void OnTxKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
+        {
+            Vm?.SendInputCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private async void OnOpenWav(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open a recording",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("WAV recordings") { Patterns = ["*.wav", "*.WAV"] }],
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Vm?.OpenWav(path);
+    }
+
+    private async void OnSavePicture(object? sender, RoutedEventArgs e)
+    {
+        if (Picture.Snapshot() is not { } bmp) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save the picture",
+            SuggestedFileName = $"simpledigi-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+            DefaultExtension = "png",
+        });
+        if (file == null) return;
+        await using var stream = await file.OpenWriteAsync();
+        bmp.Save(stream, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    }
+
+    private void OnModeChip(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: string name }) Vm?.SetModeCommand.Execute(name);
+    }
+
+    private void OnMacro(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: MacroButton m }) Vm?.RunMacroCommand.Execute(m);
+    }
+
+    private void OnMacroEdited(object? sender, EventArgs e) => Vm?.SaveMacros();
+
+    private void OnZoom(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        double lo = Math.Clamp(vm.CarrierHz - 250, 0, 3500);
+        vm.ViewLoHz = lo;
+        vm.ViewHiHz = lo + 500;
+    }
+
+    private void OnTagSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ListBox lb && lb.SelectedItem is SignalTag t)
+        {
+            Vm?.GoToTag(t);
+            lb.SelectedItem = null;
+        }
+    }
+
+    private void OnChannelSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ListBox lb && lb.SelectedItem is ChannelRow r)
+        {
+            Vm?.TuneTo(r.AudioHz);
+            lb.SelectedItem = null;
+        }
+    }
+}

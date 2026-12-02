@@ -1,0 +1,156 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json.Nodes;
+using SimpleDigi.Protocol;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace SimpleDigi.Tests;
+
+/// <summary>
+/// Against the real engine (build/engine/simpledigi-engine, or $SIMPLEDIGI_ENGINE),
+/// with its own settings file in a temporary directory and a recording from
+/// tests/corpus as the audio source. No radio: nothing here can transmit.
+/// Skipped (passes with a note) when the engine has not been built.
+/// </summary>
+public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
+{
+    private EngineProcess? _engine;
+    private string _dir = "";
+    private Uri? _uri;
+    private string? _token;
+
+    private static string? RepoRoot()
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "tests", "corpus", "clean", "BPSK31.wav"))) return d.FullName;
+        return null;
+    }
+
+    private static int FreePort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int p = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return p;
+    }
+
+    public async Task InitializeAsync()
+    {
+        var exe = EnginePaths.FindEngine();
+        if (exe == null) { log.WriteLine("simpledigi-engine not built: skipped"); return; }
+        _dir = Directory.CreateTempSubdirectory("sdui-test").FullName;
+        var config = Path.Combine(_dir, "engine.json");
+        _engine = new EngineProcess(exe, Path.Combine(_dir, "engine.log"));
+        await _engine.StartAsync(["--config", config, "--port", FreePort().ToString()], CancellationToken.None);
+        _uri = _engine.Uri;
+        _token = EnginePaths.ReadToken(_engine.TokenFile!);
+        Assert.NotNull(_token);
+        Assert.Equal(EnginePaths.TokenFor(config), _engine.TokenFile);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_engine == null) return;
+        await _engine.StopAsync(TimeSpan.FromSeconds(1));
+        _engine.Dispose();
+        try { Directory.Delete(_dir, true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public async Task MonitorMayNotChangeAnything()
+    {
+        if (_engine == null) return;
+        var events = new BlockingCollection<JsonObject>();
+        await using var c = new EngineConnection();
+        c.EventReceived += events.Add;
+        await c.ConnectAsync(_uri!, null, CancellationToken.None);
+        var hello = Next(events, "hello");
+        Assert.Equal("monitor", hello["role"]!.GetValue<string>());
+        Assert.Equal(2, hello["version"]!.GetValue<int>());
+        var r = await c.SendAsync("mode.set", new JsonObject { ["mode"] = "RTTY" });
+        Assert.Equal("not_authorized", r.Error);
+        Assert.True((await c.SendAsync("mode.list")).Ok);
+    }
+
+    [Fact]
+    public async Task WrongTokenIsRefused()
+    {
+        if (_engine == null) return;
+        await using var c = new EngineConnection();
+        await Assert.ThrowsAnyAsync<Exception>(() => c.ConnectAsync(_uri!, new string('0', 64), CancellationToken.None));
+    }
+
+    /// <summary>What the UI does at start: hello, state, modes, streams, a
+    /// recording as the source, then decoded text and spectrum rows arrive.</summary>
+    [Fact]
+    public async Task DecodesARecording()
+    {
+        if (_engine == null) return;
+        var root = RepoRoot();
+        Assert.NotNull(root);
+        var events = new BlockingCollection<JsonObject>();
+        int rows = 0;
+        await using var c = new EngineConnection();
+        c.EventReceived += events.Add;
+        c.FrameReceived += f => { if (f is SpectrumRow { Bins.Length: > 0 }) Interlocked.Increment(ref rows); };
+        await c.ConnectAsync(_uri!, _token, CancellationToken.None);
+        var hello = Next(events, "hello");
+        Assert.Equal("control", hello["role"]!.GetValue<string>());
+        var state = Next(events, "state");
+        Assert.True(state["tx"]!["locked"]!.GetValue<bool>());   // the engine always starts locked
+
+        var modes = await c.SendAsync("mode.list");
+        Assert.Contains(modes.Json["modes"]!.AsArray(), m => m!["name"]!.GetValue<string>() == "BPSK31");
+        Assert.True((await c.SendAsync("stream.set", new JsonObject
+        {
+            ["spectrum"] = new JsonObject { ["enabled"] = true, ["loHz"] = 0, ["hiHz"] = 4000, ["every"] = 1 },
+        })).Ok);
+        Assert.True((await c.SendAsync("mode.set", new JsonObject { ["mode"] = "BPSK31" })).Ok);
+        // The click-to-tune command: the carrier of the recording, and AFC on.
+        Assert.True((await c.SendAsync("rx.set", new JsonObject { ["carrierHz"] = 2985, ["afc"] = true, ["squelch"] = false })).Ok);
+        var path = Path.Combine(root!, "tests", "corpus", "clean", "BPSK31.wav");
+        Assert.True((await c.SendAsync("audio.open", new JsonObject { ["source"] = "wav", ["path"] = path, ["pace"] = "fast" })).Ok);
+
+        var text = new System.Text.StringBuilder();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        bool ended = false, sawRx = false;
+        while (DateTime.UtcNow < deadline && !ended)
+        {
+            if (!events.TryTake(out var e, 500)) continue;
+            switch (e["event"]?.GetValue<string>())
+            {
+                case "rx.text" when e["channel"]?.GetValue<string>() == "rx":
+                    text.Append(e["text"]!.GetValue<string>());
+                    break;
+                case "rx" when e["carrierHz"]?.GetValue<double>() == 2985:
+                    sawRx = true;
+                    break;
+                case "audio" when e["state"]?.GetValue<string>() == "ended":
+                    ended = true;
+                    break;
+            }
+        }
+        log.WriteLine($"decoded: {text}");
+        Assert.True(ended, "the recording did not end");
+        Assert.True(sawRx, "no rx event for the new carrier");
+        Assert.True(rows > 10, $"only {rows} spectrum rows");
+        Assert.True(text.Length > 40, $"little text decoded: '{text}'");
+
+        // rx.history gives back what the events gave, by offset.
+        var store = new TextStore();
+        var h = await c.SendAsync("rx.history");
+        var got = store.Add(0, "rx", h.Json["offset"]!.GetValue<long>(), h.Json["text"]!.GetValue<string>());
+        Assert.EndsWith(text.ToString()[^20..], got.Text);
+    }
+
+    private static JsonObject Next(BlockingCollection<JsonObject> q, string name)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+            if (q.TryTake(out var e, 200) && e["event"]?.GetValue<string>() == name) return e;
+        throw new TimeoutException("no " + name);
+    }
+}

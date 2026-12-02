@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02)
+## Resume here (state on 2026-12-02, after S3a)
 
 A new session should read this section first.
 
@@ -47,8 +47,29 @@ Where things stand:
   engine that is still starting sends events just after the snapshot).
   The review is in
   `~/obsidian/Projects/TCIdigi/SimpleDigi design review 3 (Kimi) 2026-12-02.md`.
-- **Next: S3a (UI shell), in `ui/` of the same repository.** The list of
-  findings below is kept as the record of what S2c fixed.
+- **S3a (UI shell) is done (2026-12-02), in `ui/`, not yet committed** at
+  the time of writing: see `ui/README.md`. A .NET 10 / Avalonia 12 client
+  of protocol version 2: it connects with the token (or as a monitor),
+  starts the engine as a child when none answers and stops it on close,
+  reconnects and restarts a dead engine, and rebuilds from the snapshot and
+  `rx.history` by text address. Waterfall with click and wheel tuning, an
+  auto-levelled floor, span and zoom; receive pane with echo in red;
+  messages; pictures (Hell as a strip, fax, MFSK) with Save as PNG; mode
+  list from the engine with recent-mode chips; carrier, AFC, squelch, REV;
+  radio dial; TCI and WAV sources; level meter with the clipping advice of
+  `audio.level`; the signal browser; SigID and RSID tags on the waterfall
+  and a Heard list (click: tune and switch mode); an RSID switch offered,
+  not obeyed. Transmit: Unlock/Lock, Send, RX, Tune, level, macros (right
+  click to edit), ABORT and Escape always live, an ON AIR lamp until the
+  radio confirms the unkey, a red banner for `ptt` `lost`; closing the
+  window locks. Tests: 12 (`dotnet test ui/SimpleDigi.slnx`), three of them
+  against the real engine; CI runs them. Checked by hand against the fake
+  TCI server only: live decodes, click to tune, a transmission and its
+  echo, lock, a SigID tag click, the engine killed and restarted.
+- **Next: S3b** (settings pages and packaging). Open in the UI: no settings
+  pages yet (S3b), no scope display, macros are plain text, the WAV and
+  TCI choices live in a flyout. The list of findings below is kept as the
+  record of what S2c fixed.
 - In `main`: all modems of groups A, B and C, the mode registry, RSID and
   SigID, the engine host (receive and transmit), the WebSocket protocol,
   the transmit lock and watchdog, and the command-line client
@@ -300,13 +321,14 @@ transmission into a dummy load, driven from the command line.
 
 ## 3. Avalonia UI
 
-Status: not started. Estimate: 4-6 weeks to daily use.
+Status: in progress (S3a done 2026-12-02, `ui/`; S3b next). Estimate: 4-6
+weeks to daily use.
 
-- [ ] Shell, connection to the engine, engine started as a child process.
-- [ ] Waterfall from spectrum frames, click to tune.
-- [ ] Receive and transmit text panes, macros.
-- [ ] Mode and frequency controls, AFC, squelch, RSID.
-- [ ] Multi-signal browser.
+- [x] Shell, connection to the engine, engine started as a child process.
+- [x] Waterfall from spectrum frames, click to tune.
+- [x] Receive and transmit text panes, macros.
+- [x] Mode and frequency controls, AFC, squelch, RSID.
+- [x] Multi-signal browser.
 - [ ] Settings pages, generated from the engine's settings list where
       possible so a new modem brings its own settings.
 - [ ] Packaging: reuse the SimpleHPSDR pipeline (DMG, deb, RPM, Arch,

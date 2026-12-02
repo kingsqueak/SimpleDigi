@@ -1,0 +1,12 @@
+<Project>
+  <!-- Shared by every project under ui/. net10.0, as SimpleHPSDR; RollForward
+       lets a machine that has only a newer runtime (11 here) run it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>

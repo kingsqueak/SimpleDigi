@@ -1,0 +1,318 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using SimpleDigi.Protocol;
+using SimpleDigi.ViewModels;
+
+namespace SimpleDigi.Controls;
+
+/// <summary>
+/// Frequency scale, spectrum trace and waterfall, from the engine's spectrum
+/// rows (binary type 1). Click to tune; the wheel moves the carrier (10 Hz, or
+/// 1 Hz with Shift). Signals named by SigID or RSID are tagged at their
+/// frequency; clicking a tag tunes there in that mode.
+///
+/// The colours follow the noise floor by themselves: the floor sits near the
+/// bottom of the palette and <see cref="RangeDb"/> above it is the top.
+/// </summary>
+public sealed class WaterfallView : Control
+{
+    public static readonly StyledProperty<double> CarrierHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(CarrierHz), 1000);
+    public static readonly StyledProperty<double> BandwidthHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(BandwidthHz));
+    public static readonly StyledProperty<double?> TrackedHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double?>(nameof(TrackedHz));
+    public static readonly StyledProperty<double> LoHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(LoHz), 0);
+    public static readonly StyledProperty<double> HiHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(HiHz), 3000);
+    public static readonly StyledProperty<double> RangeDbProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(RangeDb), 50);
+    public static readonly StyledProperty<IEnumerable<SignalTag>?> TagsProperty =
+        AvaloniaProperty.Register<WaterfallView, IEnumerable<SignalTag>?>(nameof(Tags));
+
+    public double CarrierHz { get => GetValue(CarrierHzProperty); set => SetValue(CarrierHzProperty, value); }
+    public double BandwidthHz { get => GetValue(BandwidthHzProperty); set => SetValue(BandwidthHzProperty, value); }
+    public double? TrackedHz { get => GetValue(TrackedHzProperty); set => SetValue(TrackedHzProperty, value); }
+    public double LoHz { get => GetValue(LoHzProperty); set => SetValue(LoHzProperty, value); }
+    public double HiHz { get => GetValue(HiHzProperty); set => SetValue(HiHzProperty, value); }
+    public double RangeDb { get => GetValue(RangeDbProperty); set => SetValue(RangeDbProperty, value); }
+    public IEnumerable<SignalTag>? Tags { get => GetValue(TagsProperty); set => SetValue(TagsProperty, value); }
+
+    /// <summary>The user clicked or scrolled to an audio frequency.</summary>
+    public event Action<double>? TuneRequested;
+    public event Action<SignalTag>? TagClicked;
+
+    static WaterfallView()
+    {
+        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, TrackedHzProperty, LoHzProperty, HiHzProperty, TagsProperty);
+        ClipToBoundsProperty.OverrideDefaultValue<WaterfallView>(true);
+        FocusableProperty.OverrideDefaultValue<WaterfallView>(true);
+    }
+
+    private const int Rows = 600;          // waterfall history, about 38 s
+    private const double ScaleH = 20, TraceH = 70;
+    private WriteableBitmap? _bmp;
+    private int _bins, _head;               // _head: the newest row
+    private float _startHz, _hzPerBin = 1;
+    private double _dbPerStep = 0.5, _refDb;
+    private double _floorByte = 60;         // running noise floor, in byte steps
+    private float[] _trace = [];
+    private int _rowsWritten;
+    private SpectrumRow? _last;
+    private Point? _hover;
+    private readonly List<(Rect r, SignalTag t)> _tagHits = [];
+    private static readonly uint[] Palette = MakePalette();
+
+    public void Clear()
+    {
+        _bmp?.Dispose();
+        _bmp = null;
+        _bins = 0;
+        _rowsWritten = 0;
+        InvalidateVisual();
+    }
+
+    public void PushRow(SpectrumRow row)
+    {
+        int n = row.Bins.Length;
+        if (n == 0) return;
+        if (_bmp == null || n != _bins || row.StartHz != _startHz || row.HzPerBin != _hzPerBin)
+        {
+            _bmp?.Dispose();
+            _bins = n;
+            _startHz = row.StartHz;
+            _hzPerBin = row.HzPerBin;
+            _bmp = new WriteableBitmap(new PixelSize(n, Rows), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+            using (var fb = _bmp.Lock()) unsafe
+            {
+                new Span<byte>((void*)fb.Address, fb.RowBytes * Rows).Clear();
+            }
+            _trace = new float[n];
+            _head = 0;
+            _rowsWritten = 0;
+        }
+        _dbPerStep = row.DbPerStep > 0 ? row.DbPerStep : 0.5;
+        _refDb = row.RefDb;
+        _last = row;
+
+        // The floor: a low percentile of this row, followed slowly.
+        Span<int> hist = stackalloc int[256];
+        foreach (var b in row.Bins) hist[b]++;
+        int want = n / 5, acc = 0, p20 = 0;
+        for (int i = 0; i < 256; i++) { acc += hist[i]; if (acc >= want) { p20 = i; break; } }
+        _floorByte = _rowsWritten == 0 ? p20 : _floorByte + (p20 - _floorByte) * 0.05;
+
+        double range = Math.Max(10, RangeDb) / _dbPerStep;
+        double lo = _floorByte - 3 / _dbPerStep;    // the floor a little above black
+        _head = (_head - 1 + Rows) % Rows;
+        using (var fb = _bmp!.Lock()) unsafe
+        {
+            uint* px = (uint*)((byte*)fb.Address + (long)_head * fb.RowBytes);
+            for (int i = 0; i < n; i++)
+            {
+                int c = (int)((row.Bins[i] - lo) / range * 255);
+                px[i] = Palette[Math.Clamp(c, 0, 255)];
+            }
+        }
+        for (int i = 0; i < n; i++)
+        {
+            float db = (float)row.LevelDb(i);
+            _trace[i] = _rowsWritten == 0 ? db : _trace[i] + (db - _trace[i]) * 0.3f;
+        }
+        _rowsWritten++;
+        InvalidateVisual();
+    }
+
+    private double HzToX(double hz) => (hz - LoHz) / Math.Max(1, HiHz - LoHz) * Bounds.Width;
+    private double XToHz(double x) => LoHz + x / Math.Max(1, Bounds.Width) * (HiHz - LoHz);
+
+    public override void Render(DrawingContext ctx)
+    {
+        var w = Bounds.Width;
+        var h = Bounds.Height;
+        ctx.FillRectangle(Brushes.Black, new Rect(0, 0, w, h));
+        var wfTop = ScaleH + TraceH;
+        var wfRect = new Rect(0, wfTop, w, Math.Max(0, h - wfTop));
+
+        // Waterfall: newest row at the top. The ring is drawn in two pieces.
+        if (_bmp != null && _rowsWritten > 0 && wfRect.Height > 0)
+        {
+            double b0 = (LoHz - _startHz) / _hzPerBin, b1 = (HiHz - _startHz) / _hzPerBin;
+            const double rowH = 1;   // one row a pixel: time runs at a steady speed
+            int visible = (int)Math.Min(Math.Min(_rowsWritten, Rows), wfRect.Height);
+            int first = Math.Min(visible, Rows - _head);
+            using (ctx.PushClip(wfRect))
+            {
+                ctx.DrawImage(_bmp, new Rect(b0, _head, b1 - b0, first), new Rect(0, wfTop, w, first * rowH));
+                if (visible > first)
+                    ctx.DrawImage(_bmp, new Rect(b0, 0, b1 - b0, visible - first), new Rect(0, wfTop + first * rowH, w, (visible - first) * rowH));
+            }
+        }
+
+        // Spectrum trace.
+        var traceRect = new Rect(0, ScaleH, w, TraceH);
+        ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(10, 14, 22)), traceRect);
+        if (_trace.Length > 0 && _rowsWritten > 0)
+        {
+            double floorDb = _refDb - (255 - _floorByte) * _dbPerStep;
+            double top = floorDb + Math.Max(10, RangeDb), bottom = floorDb - 6;
+            var geo = new StreamGeometry();
+            using (var g = geo.Open())
+            {
+                bool started = false;
+                for (int x = 0; x < (int)w; x++)
+                {
+                    int i0 = (int)((XToHz(x) - _startHz) / _hzPerBin), i1 = (int)((XToHz(x + 1) - _startHz) / _hzPerBin);
+                    if (i1 <= i0) i1 = i0 + 1;
+                    if (i0 < 0 || i0 >= _trace.Length) continue;
+                    float m = float.MinValue;
+                    for (int i = i0; i < i1 && i < _trace.Length; i++) m = Math.Max(m, _trace[i]);
+                    double y = ScaleH + TraceH * (1 - Math.Clamp((m - bottom) / (top - bottom), 0, 1));
+                    if (!started) { g.BeginFigure(new Point(x, y), false); started = true; }
+                    else g.LineTo(new Point(x, y));
+                }
+                if (started) g.EndFigure(false);
+            }
+            ctx.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(120, 200, 255)), 1), geo);
+        }
+
+        // Scale.
+        ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(24, 28, 36)), new Rect(0, 0, w, ScaleH));
+        double span = HiHz - LoHz;
+        double step = span > 2500 ? 500 : span > 1200 ? 200 : span > 500 ? 100 : 50;
+        var tick = new Pen(new SolidColorBrush(Color.FromArgb(160, 200, 210, 230)), 1);
+        var grid = new Pen(new SolidColorBrush(Color.FromArgb(40, 200, 210, 230)), 1);
+        for (double f = Math.Ceiling(LoHz / step) * step; f <= HiHz; f += step)
+        {
+            double x = Math.Round(HzToX(f)) + 0.5;
+            ctx.DrawLine(tick, new Point(x, ScaleH - 5), new Point(x, ScaleH));
+            ctx.DrawLine(grid, new Point(x, ScaleH), new Point(x, ScaleH + TraceH));
+            var ft = Text($"{f:0}", 10, Brushes.LightGray);
+            ctx.DrawText(ft, new Point(Math.Clamp(x - ft.Width / 2, 0, w - ft.Width), 2));
+        }
+
+        // The carrier and the modem's width.
+        double cx = HzToX(CarrierHz);
+        double bw = Math.Max(2, BandwidthHz / Math.Max(1, span) * w);
+        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(50, 255, 200, 40)), new Rect(cx - bw / 2, ScaleH, bw, h - ScaleH));
+        var carrierPen = new Pen(new SolidColorBrush(Color.FromRgb(255, 200, 40)), 1.5);
+        ctx.DrawLine(carrierPen, new Point(cx - bw / 2, ScaleH), new Point(cx - bw / 2, wfTop + 12));
+        ctx.DrawLine(carrierPen, new Point(cx + bw / 2, ScaleH), new Point(cx + bw / 2, wfTop + 12));
+        var marker = new StreamGeometry();
+        using (var g = marker.Open())
+        {
+            g.BeginFigure(new Point(cx - 6, 0), true);
+            g.LineTo(new Point(cx + 6, 0));
+            g.LineTo(new Point(cx, 8));
+            g.EndFigure(true);
+        }
+        ctx.DrawGeometry(new SolidColorBrush(Color.FromRgb(255, 200, 40)), null, marker);
+        if (TrackedHz is { } th && Math.Abs(th - CarrierHz) > 0.5)
+        {
+            double tx = HzToX(th);
+            ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromRgb(80, 255, 140)), 1, new DashStyle([3, 3], 0)),
+                new Point(tx, ScaleH), new Point(tx, h));
+        }
+
+        // Tags.
+        _tagHits.Clear();
+        if (Tags != null)
+        {
+            double y = wfTop + 4;
+            foreach (var t in Tags.Take(12))
+            {
+                if (t.AudioHz < LoHz || t.AudioHz > HiHz) continue;
+                var ft = Text(t.Display, 11, Brushes.Black);
+                double x = Math.Clamp(HzToX(t.AudioHz) - ft.Width / 2 - 4, 0, w - ft.Width - 8);
+                var r = new Rect(x, y, ft.Width + 8, ft.Height + 2);
+                var fill = t.Source == "rsid" ? Color.FromRgb(255, 140, 220) : Color.FromRgb(140, 220, 255);
+                ctx.DrawRectangle(new SolidColorBrush(fill, 0.9), null, r, 3, 3);
+                ctx.DrawText(ft, new Point(x + 4, y + 1));
+                ctx.DrawLine(new Pen(new SolidColorBrush(fill, 0.7), 1), new Point(HzToX(t.AudioHz), wfTop), new Point(HzToX(t.AudioHz), y));
+                _tagHits.Add((r, t));
+                y += r.Height + 3;
+                if (y > h - 20) break;
+            }
+        }
+
+        // Where the pointer is: audio and, when the dial is known, on the air.
+        if (_hover is { } hp)
+        {
+            double hz = XToHz(hp.X);
+            ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)), 1), new Point(hp.X, ScaleH), new Point(hp.X, h));
+            var rf = _last?.RfHz(hz);
+            var label = rf is { } f ? $"{hz:0} Hz  ·  {f / 1e6:0.000000} MHz" : $"{hz:0} Hz";
+            var ft = Text(label, 11, Brushes.White);
+            double lx = hp.X + 8 + ft.Width > w ? hp.X - ft.Width - 8 : hp.X + 8;
+            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)), null, new Rect(lx - 3, ScaleH + 3, ft.Width + 6, ft.Height + 2));
+            ctx.DrawText(ft, new Point(lx, ScaleH + 4));
+        }
+    }
+
+    private static FormattedText Text(string s, double size, IBrush brush) =>
+        new(s, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, size, brush);
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var p = e.GetPosition(this);
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        foreach (var (r, t) in _tagHits)
+            if (r.Contains(p)) { TagClicked?.Invoke(t); e.Handled = true; return; }
+        TuneRequested?.Invoke(XToHz(p.X));
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        _hover = e.GetPosition(this);
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        _hover = null;
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        double step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 1 : 10;
+        double d = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
+        if (d == 0) return;
+        TuneRequested?.Invoke(CarrierHz + Math.Sign(d) * step);
+        e.Handled = true;
+    }
+
+    /// <summary>Black, deep blue, blue, cyan, yellow, red, white.</summary>
+    private static uint[] MakePalette()
+    {
+        (double at, byte r, byte g, byte b)[] stops =
+        [
+            (0.00, 0, 0, 0), (0.20, 0, 0, 90), (0.40, 0, 60, 200), (0.58, 0, 200, 220),
+            (0.75, 240, 230, 0), (0.90, 255, 60, 0), (1.00, 255, 255, 255),
+        ];
+        var p = new uint[256];
+        for (int i = 0; i < 256; i++)
+        {
+            double t = i / 255.0;
+            int k = 0;
+            while (k < stops.Length - 2 && t > stops[k + 1].at) k++;
+            var (a0, r0, g0, b0) = stops[k];
+            var (a1, r1, g1, b1) = stops[k + 1];
+            double f = (t - a0) / (a1 - a0);
+            byte R = (byte)(r0 + (r1 - r0) * f), G = (byte)(g0 + (g1 - g0) * f), B = (byte)(b0 + (b1 - b0) * f);
+            p[i] = 0xFF000000u | ((uint)R << 16) | ((uint)G << 8) | B;
+        }
+        return p;
+    }
+}

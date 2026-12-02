@@ -1,0 +1,445 @@
+using System.Collections.ObjectModel;
+using System.Net;
+using System.Text.Json.Nodes;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SimpleDigi.Protocol;
+
+namespace SimpleDigi.ViewModels;
+
+public enum TextKind { Rx, Echo, Ctrl, Secondary, Gap }
+
+/// <summary>
+/// The whole window's state, drawn from the engine's events. The UI keeps no
+/// modem state of its own: everything here is what the engine last said, and a
+/// reconnect rebuilds it from the snapshot (PROTOCOL.md, "Reconnecting").
+///
+/// Controls the user changes (carrier, AFC, mode, ...) send a command; the
+/// value shown changes when the engine's event comes back, so two UIs on one
+/// engine always agree.
+/// </summary>
+public sealed partial class MainViewModel : ObservableObject
+{
+    private readonly UiSettings _settings;
+    private EngineConnection? _conn;
+    private EngineProcess? _child;
+    private readonly CancellationTokenSource _quit = new();
+    private string? _sessionId;
+    private readonly TextStore _text = new();
+    private readonly MessageStore _messages = new();
+    private bool _applying;       // an event is being applied: do not send it back as a command
+    private DispatcherTimer? _statusTimer;
+    private DateTime _noticeUntil;
+
+    public MainViewModel(UiSettings settings)
+    {
+        _settings = settings;
+        foreach (var m in settings.Macros) Macros.Add(new MacroButton(m));
+        _viewLoHz = settings.ViewLoHz;
+        _viewHiHz = settings.ViewHiHz;
+        _waterfallRangeDb = settings.WaterfallRangeDb;
+        _tciHost = settings.TciHost;
+        _tciPort = settings.TciPort.ToString();
+        _tciReceiver = settings.TciReceiver;
+        _wavFast = settings.WavFast;
+        _wavLoop = settings.WavLoop;
+    }
+
+    public UiSettings Settings => _settings;
+
+    // ---- view hooks: things drawn by controls rather than bound ----
+    public event Action<string, TextKind>? TextArrived;
+    public event Action? TextCleared;
+    public event Action<SpectrumRow>? SpectrumArrived;
+    public event Action<JsonObject>? ImageStarted;
+    public event Action<ImageRow>? ImageRowArrived;
+    public event Action<JsonObject>? ImageEnded;
+
+    // ---- connection ----
+    [ObservableProperty] private string _connectionText = "Starting…";
+    [ObservableProperty] private bool _connected;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsControl), nameof(RoleText))] private string _role = "";
+    [ObservableProperty] private string _engineVersion = "";
+    [ObservableProperty] private string _notice = "";
+    [ObservableProperty] private bool _noticeIsError;
+    private HashSet<string> _caps = [];
+
+    public bool IsControl => Role == "control";
+    public string RoleText => Role switch
+    {
+        "control" => "",
+        "monitor" => "Monitor only: the engine's token was not found, so this window can watch but not change anything.",
+        _ => "",
+    };
+
+    public void Start() => _ = Task.Run(() => ConnectLoop(_quit.Token));
+
+    private Uri EngineUri => new($"ws://{_settings.EngineHost}:{_settings.EnginePort}/");
+
+    private bool EngineIsLocal =>
+        _settings.EngineHost is "127.0.0.1" or "localhost" or "::1" ||
+        (IPAddress.TryParse(_settings.EngineHost, out var a) && IPAddress.IsLoopback(a));
+
+    private async Task ConnectLoop(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            EngineConnection? conn = null;
+            try
+            {
+                conn = await TryConnect(closed, ct);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception e)
+            {
+                Ui(() => { Connected = false; ConnectionText = "No engine: " + Short(e); });
+            }
+            if (conn != null)
+            {
+                Ui(() => { _conn = conn; Connected = true; });
+                var why = await closed.Task.WaitAsync(ct).ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : "closed");
+                Ui(() =>
+                {
+                    if (_conn == conn) _conn = null;
+                    Connected = false;
+                    ConnectionText = "Engine connection lost: " + why;
+                    TxIsSending = false;
+                });
+                await conn.DisposeAsync();
+            }
+            try { await Task.Delay(2000, ct); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    /// <summary>Connect to a running engine with its token; failing that, start
+    /// one (on loopback, when allowed); failing the token, connect as a monitor.</summary>
+    private async Task<EngineConnection?> TryConnect(TaskCompletionSource<string> closed, CancellationToken ct)
+    {
+        var tokenFile = _child?.TokenFile ?? EnginePaths.TokenFor(UiSettings.EngineConfig);
+        var uri = _child is { HasExited: false, Uri: { } cu } ? cu : EngineUri;
+        Ui(() => ConnectionText = $"Connecting to {uri.Authority}…");
+        try
+        {
+            return await Open(uri, EnginePaths.ReadToken(tokenFile), closed, ct);
+        }
+        catch (Exception first) when (!ct.IsCancellationRequested)
+        {
+            // Nothing listening: start our own engine.
+            if (IsRefused(first) && EngineIsLocal && _settings.StartEngine && _child is null or { HasExited: true })
+            {
+                var exe = EnginePaths.FindEngine() ?? throw new InvalidOperationException(
+                    "simpledigi-engine not found (build it, or set SIMPLEDIGI_ENGINE)");
+                Ui(() => ConnectionText = "Starting the engine…");
+                _child?.Dispose();
+                var log = Path.Combine(Path.GetDirectoryName(UiSettings.EngineConfig)!, "engine.log");
+                _child = new EngineProcess(exe, log);
+                _child.Exited += code => Ui(() => Notify($"The engine stopped (exit code {code}); see {log}", error: true));
+                await _child.StartAsync(["--config", UiSettings.EngineConfig, "--port", _settings.EnginePort.ToString()], ct);
+                return await Open(_child.Uri!, EnginePaths.ReadToken(_child.TokenFile!), closed, ct);
+            }
+            // The engine is there but refused the token (an old token file, or
+            // an engine with another settings file): watch without it.
+            if (IsUnauthorized(first))
+                return await Open(uri, null, closed, ct);
+            throw;
+        }
+    }
+
+    private static bool IsRefused(Exception e)
+    {
+        for (var x = e; x != null; x = x.InnerException)
+            if (x is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused }) return true;
+        return false;
+    }
+
+    private static bool IsUnauthorized(Exception e) =>
+        e.ToString().Contains("401", StringComparison.Ordinal);
+
+    private async Task<EngineConnection> Open(Uri uri, string? token, TaskCompletionSource<string> closed, CancellationToken ct)
+    {
+        var c = new EngineConnection();
+        c.EventReceived += e => Ui(() => { if (_conn == c || _conn == null) OnEvent(c, e); });
+        c.FrameReceived += f => Ui(() => OnFrame(f));
+        c.Closed += why => closed.TrySetResult(why);
+        try
+        {
+            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            t.CancelAfter(TimeSpan.FromSeconds(5));
+            await c.ConnectAsync(uri, token, t.Token);
+        }
+        catch
+        {
+            await c.DisposeAsync();
+            throw;
+        }
+        return c;
+    }
+
+    private static string Short(Exception e)
+    {
+        var x = e;
+        while (x.InnerException != null) x = x.InnerException;
+        return x.Message;
+    }
+
+    private static void Ui(Action a) => Dispatcher.UIThread.Post(a);
+
+    /// <summary>Sends a command; a refusal shows in the notice line.</summary>
+    private void Send(string cmd, JsonObject? fields = null)
+    {
+        var c = _conn;
+        if (c == null) { Notify("Not connected to the engine", error: true); return; }
+        c.Post(cmd, fields, r => Ui(() => Notify($"{cmd}: {r.Message ?? r.Error}", error: true)));
+    }
+
+    private async Task<Reply?> Ask(string cmd, JsonObject? fields = null)
+    {
+        var c = _conn;
+        if (c == null) return null;
+        try { return await c.SendAsync(cmd, fields); }
+        catch (ReplyLostException) { return null; }
+    }
+
+    public void Notify(string text, bool error = false)
+    {
+        Notice = text;
+        NoticeIsError = error;
+        _noticeUntil = DateTime.Now.AddSeconds(error ? 10 : 5);
+        _statusTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => Tick());
+        _statusTimer.Start();
+    }
+
+    private void Tick()
+    {
+        if (Notice.Length > 0 && DateTime.Now > _noticeUntil) Notice = "";
+        // Status lines with a time-out, and tags that are old.
+        var now = DateTime.Now;
+        if (_s1Until is { } a && now > a) { S1 = ""; _s1Until = null; }
+        if (_s2Until is { } b && now > b) { S2 = ""; _s2Until = null; }
+        if (_mainUntil is { } m && now > m) { StatusMain = ""; _mainUntil = null; }
+        for (int i = Tags.Count - 1; i >= 0; i--)
+            if ((now - Tags[i].Heard).TotalSeconds > 120) Tags.RemoveAt(i);
+        for (int i = Channels.Count - 1; i >= 0; i--)
+            if ((now - Channels[i].LastHeard).TotalMinutes > 5) Channels.RemoveAt(i);
+        if (RsidPrompt != null && now > _rsidUntil) RsidPrompt = null;
+    }
+
+    /// <summary>The window is closing. Stop an engine this UI started, unless
+    /// told to leave it running; one that was already running is left alone.</summary>
+    public void Shutdown()
+    {
+        _settings.ViewLoHz = ViewLoHz;
+        _settings.ViewHiHz = ViewHiHz;
+        _settings.WaterfallRangeDb = WaterfallRangeDb;
+        _settings.Save();
+        _quit.Cancel();
+        var conn = _conn;
+        var child = _child;
+        try
+        {
+            Task.Run(async () =>
+            {
+                if (conn != null)
+                {
+                    // Never leave the radio keyed or the lock open behind a closed UI.
+                    if (TxHolder == ClientId && ClientId != null)
+                        try { await conn.SendAsync("tx.lock", timeout: TimeSpan.FromSeconds(1)); } catch { }
+                    if (child != null && _settings.StopEngineOnExit)
+                        try { await conn.SendAsync("engine.quit", timeout: TimeSpan.FromSeconds(1)); } catch { }
+                    await conn.DisposeAsync();
+                }
+                if (child != null && _settings.StopEngineOnExit)
+                {
+                    await child.StopAsync(TimeSpan.FromSeconds(3));
+                    child.Dispose();
+                }
+            }).Wait(TimeSpan.FromSeconds(6));
+        }
+        catch (AggregateException) { }
+    }
+
+    // ---- events ----
+
+    private void OnEvent(EngineConnection c, JsonObject e)
+    {
+        var name = e["event"]?.GetValue<string>();
+        _applying = true;
+        try
+        {
+            switch (name)
+            {
+                case "hello": OnHello(e); break;
+                case "state": OnState(c, e); break;
+                case "resync": Notify($"The engine fell behind and dropped {e["lost"]} events; state reloaded", error: true); break;
+                case "mode": ApplyMode(e); break;
+                case "rx": ApplyRx(e); break;
+                case "rx.text": OnRxText(e); break;
+                case "rx.cleared": OnRxCleared(e); break;
+                case "rx.status": ApplyStatus(e["slot"]?.GetValue<string>(), e); break;
+                case "rx.metric": ApplyMetric(e); break;
+                case "rx.frequency": ApplyFrequency(e); break;
+                case "rx.channelText": OnChannelText(e); break;
+                case "rx.channelClear": OnChannelClear(e); break;
+                case "rx.message": OnMessage(e); break;
+                case "rx.cwSpeed": CwWpm = $"{e["wpm"]?.GetValue<double>():0} WPM"; break;
+                case "rx.rsid": OnRsid(e); break;
+                case "rx.sigid": OnSigid(e); break;
+                case "audio": ApplyAudio(e); break;
+                case "audio.level": ApplyLevel(e); break;
+                case "rig": ApplyRig(e); break;
+                case "tx": ApplyTx(e); break;
+                case "image.start": ImageStarted?.Invoke(e); HasPicture = true; break;
+                case "image.end": ImageEnded?.Invoke(e); break;
+                case "settings": break;
+            }
+        }
+        finally { _applying = false; }
+    }
+
+    private void OnFrame(object f)
+    {
+        switch (f)
+        {
+            case SpectrumRow s: SpectrumArrived?.Invoke(s); break;
+            case ImageRow r: ImageRowArrived?.Invoke(r); break;
+        }
+    }
+
+    [ObservableProperty] private long? _clientId;
+
+    private void OnHello(JsonObject e)
+    {
+        var sid = e["sessionId"]?.GetValue<string>();
+        if (sid != _sessionId)
+        {
+            // Another run of the engine: everything kept belongs to the old one.
+            _sessionId = sid;
+            _text.Reset();
+            _messages.Reset();
+            Messages.Clear();
+            Channels.Clear();
+            Tags.Clear();
+            TextCleared?.Invoke();
+        }
+        Role = e["role"]?.GetValue<string>() ?? "";
+        ClientId = e["clientId"]?.GetValue<long>();
+        EngineVersion = e["engine"]?.GetValue<string>() ?? "";
+        _caps = (e["capabilities"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToHashSet() ?? [];
+        HasTxCapability = _caps.Contains("tx");
+        ConnectionText = $"Engine {EngineVersion} at {EngineUri.Authority}" + (Role == "monitor" ? " (monitor)" : "");
+    }
+
+    private void OnState(EngineConnection c, JsonObject s)
+    {
+        if (s["audio"] is JsonObject a) ApplyAudio(a);
+        if (s["rig"] is JsonObject r) ApplyRig(r);
+        if (s["tx"] is JsonObject t) ApplyTx(t);
+        if (s["decoders"] is JsonArray { Count: > 0 } ds && ds[0] is JsonObject d)
+        {
+            if (d["mode"] is JsonObject m) ApplyMode(m);
+            if (d["rx"] is JsonObject rx) ApplyRx(rx);
+            if (d["frequency"] is JsonObject f) ApplyFrequency(f);
+            if (d["metric"] is JsonObject me) ApplyMetric(me);
+            if (d["status"] is JsonObject st)
+                foreach (var slot in new[] { "main", "s1", "s2" })
+                    if (st[slot] is JsonObject line) ApplyStatus(slot, line);
+        }
+        // Everything after the snapshot: streams, the modes, missed text.
+        _ = AfterState(c);
+    }
+
+    private async Task AfterState(EngineConnection c)
+    {
+        try
+        {
+            await c.SendAsync("stream.set", new JsonObject
+            {
+                ["spectrum"] = new JsonObject { ["enabled"] = true, ["loHz"] = 0, ["hiHz"] = 4000, ["every"] = 1 },
+                ["images"] = new JsonObject { ["enabled"] = true },
+            });
+            if (Modes.Count == 0)
+            {
+                var ml = await c.SendAsync("mode.list");
+                if (ml.Json["modes"] is JsonArray arr)
+                {
+                    var list = arr.OfType<JsonObject>()
+                        .Select(m => new ModeInfo(m["name"]?.GetValue<string>() ?? "",
+                            m["longName"]?.GetValue<string>() ?? "",
+                            m["bandwidthHz"]?.GetValue<double>() ?? 0))
+                        .Where(m => m.Name.Length > 0).ToList();
+                    Ui(() => SetModes(list));
+                }
+            }
+            long next = _text.Next(0, "rx");
+            var hist = await c.SendAsync("rx.history", next >= 0
+                ? new JsonObject { ["fromOffset"] = next }
+                : new JsonObject { ["maxChars"] = 20000 });
+            if (hist.Ok) Ui(() =>
+            {
+                var add = _text.Add(0, "rx", hist.Json["offset"]?.GetValue<long>() ?? 0, hist.Json["text"]?.GetValue<string>() ?? "");
+                long missed = (hist.Json["missed"]?.GetValue<long>() ?? 0) + add.Missed;
+                if (missed > 0) TextArrived?.Invoke($" […{missed} characters not kept by the engine…] ", TextKind.Gap);
+                if (add.Text.Length > 0) TextArrived?.Invoke(add.Text, TextKind.Rx);
+            });
+            var msgs = await c.SendAsync("rx.history", new JsonObject { ["kind"] = "messages", ["max"] = 500 });
+            if (msgs.Json["messages"] is JsonArray ma)
+                Ui(() => { foreach (var m in ma.OfType<JsonObject>()) AddMessage((JsonObject)m.DeepClone()); });
+        }
+        catch (ReplyLostException) { }
+    }
+
+    // ---- receive text ----
+
+    private void OnRxText(JsonObject e)
+    {
+        int dec = e["decoder"]?.GetValue<int>() ?? 0;
+        var ch = e["channel"]?.GetValue<string>() ?? "rx";
+        var add = _text.Add(dec, ch, e["offset"]?.GetValue<long>() ?? 0, e["text"]?.GetValue<string>() ?? "");
+        if (add.Missed > 0) TextArrived?.Invoke($" […{add.Missed} lost…] ", TextKind.Gap);
+        if (add.Text.Length == 0) return;
+        var kind = ch switch
+        {
+            "echo" => TextKind.Echo,
+            "secondary" => TextKind.Secondary,
+            _ => e["style"]?.GetValue<string>() switch
+            {
+                "xmit" => TextKind.Echo,
+                "ctrl" or "skip" => TextKind.Ctrl,
+                _ => TextKind.Rx,
+            },
+        };
+        TextArrived?.Invoke(add.Text, kind);
+    }
+
+    private void OnRxCleared(JsonObject e)
+    {
+        _text.Cleared(e["decoder"]?.GetValue<int>() ?? 0, e["channel"]?.GetValue<string>() ?? "rx", e["offset"]?.GetValue<long>() ?? 0);
+        TextCleared?.Invoke();
+    }
+
+    [RelayCommand] private void ClearRx() => Send("rx.clear");
+
+    // ---- messages ----
+
+    public ObservableCollection<MessageRow> Messages { get; } = [];
+    [ObservableProperty] private bool _hasPicture;
+
+    private void OnMessage(JsonObject e) => AddMessage(e);
+
+    private void AddMessage(JsonObject e)
+    {
+        if (!_messages.Add(e, out var replaced)) return;
+        if (replaced is { } r)
+            for (int i = 0; i < Messages.Count; i++)
+                if (Messages[i].Id == r) { Messages.RemoveAt(i); break; }
+        var fields = e["fields"] is JsonObject f ? string.Join("  ", f.Select(kv => $"{kv.Key}={kv.Value}")) : "";
+        long ms = e["timeMs"]?.GetValue<long>() ?? 0;
+        var time = ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("HH:mm:ss") : "";
+        Messages.Insert(0, new MessageRow(e["messageId"]?.GetValue<long>() ?? 0, time,
+            e["protocol"]?.GetValue<string>() ?? "", e["kind"]?.GetValue<string>() ?? "",
+            e["text"]?.GetValue<string>() ?? "", e["audioHz"]?.GetValue<double>() ?? 0, fields));
+        while (Messages.Count > 500) Messages.RemoveAt(Messages.Count - 1);
+    }
+}

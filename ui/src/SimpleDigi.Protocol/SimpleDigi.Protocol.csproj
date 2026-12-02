@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The engine protocol (docs/PROTOCOL.md, version 2) with no UI toolkit in
+       it: the connection, binary frames, the text store, finding and starting
+       the engine. The Avalonia app and the tests both use it. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+</Project>

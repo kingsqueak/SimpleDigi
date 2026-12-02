@@ -1,0 +1,356 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text.Json.Nodes;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace SimpleDigi.ViewModels;
+
+/// <summary>Mode, receive controls, status, audio source, rig, signals.</summary>
+public sealed partial class MainViewModel
+{
+    // ---- modes ----
+    public ObservableCollection<ModeInfo> Modes { get; } = [];
+    /// <summary>One-click chips: the modes used last.</summary>
+    public ObservableCollection<string> RecentModes { get; } = [];
+    [ObservableProperty] private ModeInfo? _selectedMode;
+    [ObservableProperty] private string _modeName = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(BandwidthText))] private double _bandwidthHz;
+    [ObservableProperty] private int _sampleRate;
+    public string BandwidthText => BandwidthHz > 0 ? $"{BandwidthHz:0.##} Hz wide" : "";
+
+    private void SetModes(List<ModeInfo> list)
+    {
+        Modes.Clear();
+        foreach (var m in list) Modes.Add(m);
+        RecentModes.Clear();
+        foreach (var r in _settings.RecentModes)
+            if (Find(r) is { } m && RecentModes.Count < 5) RecentModes.Add(m.Name);
+        _applying = true;
+        try { SelectedMode = Find(ModeName); }
+        finally { _applying = false; }
+    }
+
+    private ModeInfo? Find(string name) =>
+        Modes.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    partial void OnSelectedModeChanged(ModeInfo? value)
+    {
+        if (_applying || value == null || string.Equals(value.Name, ModeName, StringComparison.OrdinalIgnoreCase)) return;
+        SetMode(value.Name);
+    }
+
+    [RelayCommand]
+    private void SetMode(string name) => Send("mode.set", new JsonObject { ["mode"] = name });
+
+    private void ApplyMode(JsonObject e)
+    {
+        ModeName = e["mode"]?.GetValue<string>() ?? "";
+        BandwidthHz = e["bandwidthHz"]?.GetValue<double>() ?? 0;
+        SampleRate = e["sampleRate"]?.GetValue<int>() ?? 0;
+        SelectedMode = Find(ModeName);
+        CwWpm = "";
+        Channels.Clear();
+        // Keep the recent list: this mode first, six at most.
+        if (ModeName.Length > 0 && Find(ModeName) is { } m)
+        {
+            _settings.RecentModes.RemoveAll(x => string.Equals(x, m.Name, StringComparison.OrdinalIgnoreCase));
+            _settings.RecentModes.Insert(0, m.Name);
+            if (_settings.RecentModes.Count > 8) _settings.RecentModes.RemoveRange(8, _settings.RecentModes.Count - 8);
+            if (!RecentModes.Contains(m.Name))
+            {
+                RecentModes.Insert(0, m.Name);
+                if (RecentModes.Count > 5) RecentModes.RemoveAt(RecentModes.Count - 1);
+            }
+        }
+    }
+
+    // ---- receive controls ----
+    [ObservableProperty] private double _carrierHz = 1000;
+    [ObservableProperty] private string _carrierText = "1000";
+    [ObservableProperty] private bool _afc;
+    [ObservableProperty] private bool _squelch;
+    [ObservableProperty] private double _squelchLevel;
+    [ObservableProperty] private bool _reverse;
+
+    private void ApplyRx(JsonObject e)
+    {
+        if (e["carrierHz"] is { } c) { CarrierHz = c.GetValue<double>(); CarrierText = CarrierHz.ToString("0", CultureInfo.InvariantCulture); }
+        if (e["afc"] is { } a) Afc = a.GetValue<bool>();
+        if (e["squelch"] is { } s) Squelch = s.GetValue<bool>();
+        if (e["squelchLevel"] is { } l) SquelchLevel = l.GetValue<double>();
+        if (e["reverse"] is { } r) Reverse = r.GetValue<bool>();
+    }
+
+    private void RxSet(string key, JsonNode value)
+    {
+        if (_applying) return;
+        Send("rx.set", new JsonObject { [key] = value });
+    }
+
+    partial void OnAfcChanged(bool value) => RxSet("afc", value);
+    partial void OnSquelchChanged(bool value) => RxSet("squelch", value);
+    partial void OnReverseChanged(bool value) => RxSet("reverse", value);
+
+    private CancellationTokenSource? _sqlDebounce;
+    partial void OnSquelchLevelChanged(double value)
+    {
+        if (_applying) return;
+        // A slider sends a stream of values: send the last one only.
+        _sqlDebounce?.Cancel();
+        var cts = _sqlDebounce = new CancellationTokenSource();
+        _ = Task.Delay(80, cts.Token).ContinueWith(_ => Ui(() => RxSet("squelchLevel", Math.Round(value, 1))),
+            TaskContinuationOptions.OnlyOnRanToCompletion);
+    }
+
+    /// <summary>Click to tune (the waterfall), the browser and the carrier box.</summary>
+    public void TuneTo(double hz)
+    {
+        hz = Math.Clamp(Math.Round(hz), 0, 4000);
+        Send("rx.set", new JsonObject { ["carrierHz"] = hz });
+    }
+
+    [RelayCommand]
+    private void CommitCarrier()
+    {
+        if (double.TryParse(CarrierText, NumberStyles.Float, CultureInfo.InvariantCulture, out var hz)) TuneTo(hz);
+        else CarrierText = CarrierHz.ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    // ---- what the modem reports ----
+    [ObservableProperty] private double _metric;
+    [ObservableProperty] private bool _squelchOpen;
+    [ObservableProperty] private double? _trackedHz;
+    [ObservableProperty] private string _trackedText = "";
+    [ObservableProperty] private string _s1 = "";
+    [ObservableProperty] private string _s2 = "";
+    [ObservableProperty] private string _statusMain = "";
+    [ObservableProperty] private string _cwWpm = "";
+    private DateTime? _s1Until, _s2Until, _mainUntil;
+
+    private void ApplyMetric(JsonObject e)
+    {
+        Metric = e["value"]?.GetValue<double>() ?? 0;
+        SquelchOpen = e["squelchOpen"]?.GetValue<bool>() ?? false;
+    }
+
+    private void ApplyFrequency(JsonObject e)
+    {
+        TrackedHz = e["audioHz"]?.GetValue<double>();
+        var rf = e["rfHz"]?.GetValue<double>();
+        TrackedText = TrackedHz is { } a
+            ? $"{a:0.0} Hz" + (rf is { } r ? $"  ·  {r / 1e6:0.000000} MHz" : "")
+            : "";
+    }
+
+    private void ApplyStatus(string? slot, JsonObject e)
+    {
+        var text = e["text"]?.GetValue<string>() ?? "";
+        double timeout = e["timeoutS"]?.GetValue<double>() ?? 0;
+        DateTime? until = timeout > 0 ? DateTime.Now.AddSeconds(timeout) : null;
+        switch (slot)
+        {
+            case "s1": S1 = text; _s1Until = until; break;
+            case "s2": S2 = text; _s2Until = until; break;
+            case "main": StatusMain = text; _mainUntil = until; break;
+        }
+        if (until != null) Notify(Notice);   // starts the clock that clears it
+    }
+
+    // ---- audio source ----
+    [ObservableProperty] private string _audioSource = "none";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(AudioRunning))] private string _audioState = "closed";
+    [ObservableProperty] private string _audioText = "No audio";
+    [ObservableProperty] private double _gainDb;
+    [ObservableProperty] private double _levelDb = -120;       // post-gain peak, what the modem gets
+    [ObservableProperty] private double _rmsDb = -120;
+    [ObservableProperty] private bool _clipping;
+    [ObservableProperty] private string _levelText = "";
+    [ObservableProperty] private string _sourceWarning = "";
+    public bool AudioRunning => AudioState == "running";
+
+    [ObservableProperty] private string _tciHost;
+    [ObservableProperty] private string _tciPort;
+    [ObservableProperty] private int _tciReceiver;
+    [ObservableProperty] private bool _wavFast;
+    [ObservableProperty] private bool _wavLoop;
+
+    private void ApplyAudio(JsonObject e)
+    {
+        AudioSource = e["source"]?.GetValue<string>() ?? "none";
+        AudioState = e["state"]?.GetValue<string>() ?? "closed";
+        var detail = e["detail"]?.GetValue<string>() ?? "";
+        if (e["gainDb"] is { } g) { _applying = true; try { GainDb = g.GetValue<double>(); } finally { _applying = false; } }
+        var what = AudioSource switch
+        {
+            "tci" => "TCI " + detail,
+            "wav" => Path.GetFileName(detail),
+            _ => "No audio",
+        };
+        AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
+        if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
+    }
+
+    private void ApplyLevel(JsonObject e)
+    {
+        LevelDb = Math.Max(-120, e["postPeakDbfs"]?.GetValue<double>() ?? -120);
+        RmsDb = Math.Max(-120, e["postRmsDbfs"]?.GetValue<double>() ?? -120);
+        Clipping = e["postClipping"]?.GetValue<bool>() ?? false;
+        LevelText = $"{LevelDb:0} dBFS";
+        double srcPeak = e["peakDbfs"]?.GetValue<double>() ?? -120;
+        bool srcClip = e["clipping"]?.GetValue<bool>() ?? false;
+        // PROTOCOL.md, audio.level: over 0 dBFS can be recovered with the gain;
+        // flattened at exactly 0 cannot, and needs the level lowered at the radio.
+        SourceWarning = !srcClip ? ""
+            : srcPeak > 0.05 ? "The source runs over full scale: lower the gain here"
+            : "The source is clipped before it reaches the engine: lower the level at the radio";
+    }
+
+    private CancellationTokenSource? _gainDebounce;
+    partial void OnGainDbChanged(double value)
+    {
+        if (_applying) return;
+        _gainDebounce?.Cancel();
+        var cts = _gainDebounce = new CancellationTokenSource();
+        _ = Task.Delay(120, cts.Token).ContinueWith(_ => Ui(() => Send("audio.set", new JsonObject { ["gainDb"] = Math.Round(value, 1) })),
+            TaskContinuationOptions.OnlyOnRanToCompletion);
+    }
+
+    [RelayCommand]
+    private void ConnectTci()
+    {
+        if (!int.TryParse(TciPort, out var port) || port is < 1 or > 65535) { Notify("TCI port: a number from 1 to 65535", error: true); return; }
+        _settings.TciHost = TciHost.Trim();
+        _settings.TciPort = port;
+        _settings.TciReceiver = TciReceiver;
+        _settings.Save();
+        Send("audio.open", new JsonObject { ["source"] = "tci", ["host"] = _settings.TciHost, ["port"] = port, ["receiver"] = TciReceiver });
+    }
+
+    public void OpenWav(string path)
+    {
+        _settings.WavFast = WavFast;
+        _settings.WavLoop = WavLoop;
+        _settings.Save();
+        Send("audio.open", new JsonObject
+        {
+            ["source"] = "wav", ["path"] = path, ["pace"] = WavFast ? "fast" : "realtime", ["loop"] = WavLoop,
+        });
+    }
+
+    [RelayCommand] private void CloseAudio() => Send("audio.close");
+
+    // ---- rig ----
+    [ObservableProperty] private bool _rigConnected;
+    [ObservableProperty] private double _rigFrequencyHz;
+    [ObservableProperty] private string _rigFrequencyText = "";
+    [ObservableProperty] private string _rigModulation = "";
+    [ObservableProperty] private string _rigText = "No radio";
+    [ObservableProperty] private bool _rigTransmitting;
+
+    private void ApplyRig(JsonObject e)
+    {
+        RigConnected = e["connected"]?.GetValue<bool>() ?? false;
+        RigFrequencyHz = e["frequencyHz"]?.GetValue<double>() ?? 0;
+        RigModulation = e["modulation"]?.GetValue<string>() ?? "";
+        RigTransmitting = e["transmitting"]?.GetValue<bool>() ?? false;
+        RigFrequencyText = RigConnected && RigFrequencyHz > 0 ? (RigFrequencyHz / 1e6).ToString("0.000000", CultureInfo.InvariantCulture) : "";
+        RigText = RigConnected ? (e["device"]?.GetValue<string>() ?? "radio") : "No radio";
+    }
+
+    /// <summary>The dial: MHz as typed (14.070 or 14070000 both work).</summary>
+    [RelayCommand]
+    private void CommitRigFrequency()
+    {
+        if (!double.TryParse(RigFrequencyText.Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
+        double hz = v < 100_000 ? v * 1e6 : v;
+        if (hz < 10_000 || hz > 25e9) { Notify("Frequency out of range", error: true); return; }
+        Send("rig.set", new JsonObject { ["frequencyHz"] = Math.Round(hz) });
+    }
+
+    // ---- the waterfall's view (the UI's own) ----
+    [ObservableProperty] private double _viewLoHz;
+    [ObservableProperty] private double _viewHiHz;
+    [ObservableProperty] private double _waterfallRangeDb;
+
+    [RelayCommand]
+    private void SetSpan(string span)
+    {
+        var p = span.Split('-');
+        ViewLoHz = double.Parse(p[0], CultureInfo.InvariantCulture);
+        ViewHiHz = double.Parse(p[1], CultureInfo.InvariantCulture);
+    }
+
+    // ---- multi-signal browser ----
+    public ObservableCollection<ChannelRow> Channels { get; } = [];
+
+    private void OnChannelText(JsonObject e)
+    {
+        int ch = e["channel"]?.GetValue<int>() ?? 0;
+        double hz = e["audioHz"]?.GetValue<double>() ?? 0;
+        var row = Channels.FirstOrDefault(r => r.Channel == ch);
+        if (row == null)
+        {
+            row = new ChannelRow { Channel = ch, AudioHz = hz };
+            int i = 0;
+            while (i < Channels.Count && Channels[i].AudioHz < hz) i++;
+            Channels.Insert(i, row);
+        }
+        row.AudioHz = hz;
+        row.Append(e["text"]?.GetValue<string>() ?? "");
+    }
+
+    private void OnChannelClear(JsonObject e)
+    {
+        int ch = e["channel"]?.GetValue<int>() ?? 0;
+        var row = Channels.FirstOrDefault(r => r.Channel == ch);
+        if (row != null) Channels.Remove(row);
+    }
+
+    // ---- signals named by SigID and RSID ----
+    public ObservableCollection<SignalTag> Tags { get; } = [];
+    [ObservableProperty] private SignalTag? _rsidPrompt;
+    private DateTime _rsidUntil;
+
+    private void OnSigid(JsonObject e)
+    {
+        var tag = new SignalTag("sigid", e["mode"]?.GetValue<string>() ?? "", e["label"]?.GetValue<string>() ?? "",
+            e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), (int)(e["confidence"]?.GetValue<double>() ?? 0), DateTime.Now);
+        AddTag(tag);
+    }
+
+    private void OnRsid(JsonObject e)
+    {
+        var mode = e["mode"]?.GetValue<string>() ?? "";
+        var tag = new SignalTag("rsid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 100, DateTime.Now);
+        AddTag(tag);
+        // The engine changes nothing on an RSID: offering the switch is ours.
+        if (e["switchRequested"]?.GetValue<bool>() == true && !(e["endOfTransmission"]?.GetValue<bool>() ?? false))
+        {
+            RsidPrompt = tag;
+            _rsidUntil = DateTime.Now.AddSeconds(30);
+            Notify(Notice);
+        }
+    }
+
+    private void AddTag(SignalTag tag)
+    {
+        // One tag per signal: a new report near the same frequency replaces the old.
+        for (int i = Tags.Count - 1; i >= 0; i--)
+            if (Math.Abs(Tags[i].AudioHz - tag.AudioHz) < 30) Tags.RemoveAt(i);
+        Tags.Insert(0, tag);
+        while (Tags.Count > 40) Tags.RemoveAt(Tags.Count - 1);
+    }
+
+    /// <summary>Tune to a named signal in its mode.</summary>
+    [RelayCommand]
+    public void GoToTag(SignalTag? tag)
+    {
+        if (tag == null) return;
+        if (Find(tag.Mode) is { } m && !string.Equals(m.Name, ModeName, StringComparison.OrdinalIgnoreCase)) SetMode(m.Name);
+        TuneTo(tag.AudioHz);
+        if (tag == RsidPrompt) RsidPrompt = null;
+    }
+
+    [RelayCommand] private void DismissRsid() => RsidPrompt = null;
+}

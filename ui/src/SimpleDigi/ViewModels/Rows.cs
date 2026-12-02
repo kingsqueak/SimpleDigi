@@ -1,0 +1,56 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace SimpleDigi.ViewModels;
+
+/// <summary>One entry of the engine's mode list (<c>mode.list</c>).</summary>
+public sealed record ModeInfo(string Name, string LongName, double BandwidthHz)
+{
+    public string Display => LongName.Length > 0 && LongName != Name ? $"{Name}  ·  {LongName}" : Name;
+    public override string ToString() => Name;
+}
+
+/// <summary>A channel of the multi-signal browser (<c>rx.channelText</c>).</summary>
+public sealed partial class ChannelRow : ObservableObject
+{
+    public int Channel { get; init; }
+    [ObservableProperty] private double _audioHz;
+    [ObservableProperty] private string _text = "";
+    [ObservableProperty] private DateTime _lastHeard = DateTime.Now;
+
+    public string HzText => $"{AudioHz:0}";
+    partial void OnAudioHzChanged(double value) => OnPropertyChanged(nameof(HzText));
+
+    /// <summary>Keep the newest characters of a line, one line only.</summary>
+    public void Append(string s)
+    {
+        var t = (Text + s.Replace('\r', ' ').Replace('\n', ' '));
+        Text = t.Length > 120 ? t[^120..] : t;
+        LastHeard = DateTime.Now;
+    }
+}
+
+/// <summary>A signal named by signal identification or an RSID, shown on the
+/// waterfall and in the Heard list. Clicking it tunes there in that mode.</summary>
+public sealed record SignalTag(string Source, string Mode, string Label, double AudioHz, double? RfHz, int Confidence, DateTime Heard)
+{
+    public string Display => Source == "rsid" ? $"RSID {Mode}" : $"{Label} {Confidence}%";
+    public string HzText => $"{AudioHz:0} Hz";
+    public string TimeText => Heard.ToString("HH:mm:ss");
+}
+
+/// <summary>An <c>rx.message</c>: FSQ, IFKP, WEFAX today; slot protocols later.</summary>
+public sealed record MessageRow(long Id, string Time, string Protocol, string Kind, string Text, double AudioHz, string Fields)
+{
+    public string HzText => $"{AudioHz:0}";
+}
+
+/// <summary>A macro button bound to its definition in ui.json.</summary>
+public sealed partial class MacroButton : ObservableObject
+{
+    public MacroDef Def { get; }
+    public MacroButton(MacroDef def) { Def = def; _label = def.Label; _text = def.Text; }
+    [ObservableProperty] private string _label;
+    [ObservableProperty] private string _text;
+    partial void OnLabelChanged(string value) => Def.Label = value;
+    partial void OnTextChanged(string value) => Def.Text = value;
+}

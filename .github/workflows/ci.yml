@@ -1,8 +1,8 @@
 name: CI
 
-# Builds the engine and runs the tests on Linux, macOS and Windows. Only the
-# committed corpus subset is available here; the full-corpus test reports
-# itself as skipped.
+# Builds the engine and the UI (ui/) and runs the tests on Linux, macOS and
+# Windows. Only the committed corpus subset is available here; the
+# full-corpus test reports itself as skipped.
 on:
   push:
   pull_request:
@@ -38,6 +38,13 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: UI build and tests (against the engine just built)
+        run: dotnet test ui/SimpleDigi.slnx
+        env:
+          SIMPLEDIGI_ENGINE: ${{ github.workspace }}/build/engine/simpledigi-engine
 
   windows:
     runs-on: windows-latest
@@ -65,3 +72,13 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      # The MSYS2-built engine needs its DLLs on PATH, which this shell does not
+      # have: build the UI and run the tests that need no engine.
+      - name: UI build and tests (no engine)
+        shell: pwsh
+        run: dotnet test ui/SimpleDigi.slnx
+        env:
+          SIMPLEDIGI_ENGINE: none

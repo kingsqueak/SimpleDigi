@@ -35,13 +35,17 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja
       - name: Build
+        id: build
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      # The UI steps run even when the engine tests failed: their result is their own.
       - uses: actions/setup-dotnet@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           dotnet-version: '10.0.x'
       - name: UI build and tests (against the engine just built)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: dotnet test ui/SimpleDigi.slnx
         env:
           SIMPLEDIGI_ENGINE: ${{ github.workspace }}/build/engine/simpledigi-engine
@@ -73,11 +77,13 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - uses: actions/setup-dotnet@v4
+        if: ${{ !cancelled() }}
         with:
           dotnet-version: '10.0.x'
       # The MSYS2-built engine needs its DLLs on PATH, which this shell does not
       # have: build the UI and run the tests that need no engine.
       - name: UI build and tests (no engine)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: dotnet test ui/SimpleDigi.slnx
         env:

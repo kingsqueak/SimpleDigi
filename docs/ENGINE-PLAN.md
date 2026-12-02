@@ -25,16 +25,17 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S3b was written)
+## Resume here (state on 2026-12-02, after S3c and its tests on a radio)
 
 A new session should read this section first.
 
 Where things stand:
 
-- `~/src/SimpleDigi` `main` is at `d5b0e02`, pushed to the private GitHub
-  repository `kingsqueak/SimpleDigi` (2026-12-02). It holds everything of
-  `review-fixes`, which can be deleted. Full `ctest` on the Mac: 27 of 27,
-  run again by the coordinator on that commit.
+- `main` is at `3997217`, pushed to the private GitHub repository
+  `kingsqueak/SimpleDigi`: everything up to and including S3a. S3b and
+  S3c are on their own branches, both pushed, neither merged (below).
+  The old branch `review-fixes` holds nothing that is not in `main` or
+  in S3c and can be deleted.
 - Session S2c is finished and merged (2026-12-02): all 20 findings of the
   design review are fixed, and so are the points of Kimi's second and
   third reviews. The protocol is version 2 and breaks version 1. Summary
@@ -74,15 +75,19 @@ Where things stand:
   timing limits (an unkey reset within about 2 s, a reconnect before the
   modem thread reaches a start) were missed by loaded runners on
   2026-12-02, three different checks, while the same commit passed all
-  27 tests on the Mac Studio. To look at before S3c changes the transmit
-  path: whether the limits or the engine are at fault.
+  27 tests on the Mac Studio. One of the three is answered: the test held
+  a start for a fixed time and now holds it until it has seen the
+  reconnect (`f1adec0`, the first commit of the S3c branch; S3b's macOS
+  run on GitHub failed on exactly that check). S3c's own safety tests
+  wait on events, not on times. The unkey limit has not been looked at.
 - **macOS CI runs on the Mac Studio for now** (user, 2026-12-02): build
   and test locally (a throwaway worktree and build folder) and count that
   as the macOS result; GitHub's Linux and Windows jobs still count. Until
   there is a CI job for public DMG packages (S3b).
 - **S3b (settings pages and packaging) is written (2026-12-02), on the
   branch `s3b-settings-packaging`** in the worktree `~/src/SimpleDigi-s3b`,
-  not committed at the time of writing. Settings: `settings.list` gives
+  committed (`818c802`) and pushed; GitHub's Linux and Windows jobs
+  passed. Settings: `settings.list` gives
   each setting a `group`, some `choices`, and lists the `pages`
   (PROTOCOL.md, "Settings pages"; an addition, still version 2); the UI's
   Settings window is built from that list alone, with a search and a
@@ -93,15 +98,35 @@ Where things stand:
   `--smoke` (the Intel one under Rosetta), the Settings window used by
   hand on a throwaway settings file. **Not checked: the Linux packages
   and the Windows installer have never been built or started.** The
-  Packages workflow has to be run on GitHub for that (it needs a push),
-  and what it finds fixed, before S3b is done.
-- **S3c (wideband IQ, section 3b) is written (2026-12-02) on the branch
-  `claude/s3c-wideband-iq-b5c317`**, on top of S3b; checked against the
-  fake TCI server only. Before merging: a receive-only look at a real
-  radio's IQ (centre, swap, a known station's side), then a transmission
-  into a dummy load measured on frequency.
-- **Next: run the Packages workflow, merge S3b, then S3c.** Open in the UI:
-  no scope display, macros are plain text, the WAV and
+  Packages workflow does that. It is started by hand only, when the user
+  says so (2026-12-02: no package builds on a push; there is more work
+  to do before any release), so S3b's packaging stays unchecked on Linux
+  and Windows until then. It does not hold up the merge.
+- **S3c (wideband IQ, section 3b) is written and tried on a radio
+  (2026-12-02), on the branch `claude/s3c-wideband-iq-b5c317`**, on top
+  of S3b, pushed. Section 3b has the detail. On the Anan through
+  SimpleHPSDR: receive right with `iq.swap` off; a transmission into a
+  dummy load keyed only after the radio reported the VFO, and a second
+  receiver (ExpertSDR3 on a coupler) measured it within 1.7 Hz of the
+  frequency meant. The text did not decode cleanly there, and the fault
+  was SimpleHPSDR's: dropouts and phase jumps in its TCI transmit audio.
+  That is fixed in SimpleHPSDR's pull request 12 (its engine:
+  `kingsqueak/station-engine` pull request 1), measured clean on the air
+  from local test builds, not yet merged or released. Vault:
+  `Projects/SimpleHPSDR/TCI transmit dropouts 2026-12-02.md`.
+- **Next, in this order:**
+  1. Merge S3b into `main`, then S3c (S3c is cut from S3b), on the
+     user's word.
+  2. With a SimpleHPSDR that has the transmit fix, send text again into
+     the dummy load and decode it on the second receiver: the one check
+     of S3c that failed, for a reason outside SimpleDigi. The user has to
+     confirm the dummy load in that session.
+  3. S4a (modernise PSK), per `ENGINE-SESSIONS.md`.
+- Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
+  apply it (its task); whether `iq_stop` at close stops IQ for other
+  clients of the same TCI server is not known; one decoder only; the
+  window is fixed at 9 kHz; no IQ from recordings.
+- Open in the UI: no scope display, macros are plain text, the WAV and
   TCI choices live in a flyout, settings that are a number standing for a
   choice show the number (only RTTY's five have names so far). The list of
   findings below is kept as the record of what S2c fixed.
@@ -111,10 +136,13 @@ Where things stand:
   `clients/sdcli.py`.
 - Sessions S0, S0b, S1a, S1b, S1c, S2a and S2b are finished. Branches
   `engine-host` and `engine-tx` are fully merged and can be deleted.
-- The worktree `~/src/SimpleDigi-engine` has `main` checked out; the first
-  checkout `~/src/SimpleDigi` is on `review-fixes`, the same commit.
-- No transmission into a real radio has been made. That needs the user to
-  confirm a dummy load in the session that does it.
+- Worktrees: `~/src/SimpleDigi-engine` has `main`, `~/src/SimpleDigi-s3b`
+  has S3b, `~/src/SimpleDigi/.claude/worktrees/s3c-wideband-iq-b5c317` has
+  S3c. The first checkout `~/src/SimpleDigi` is still on `review-fixes`
+  with old uncommitted copies of files that are in `main`.
+- Transmissions into a real radio so far: S3c's, into a dummy load
+  (2026-12-02). Every session that transmits asks the user first whether
+  the radio is on a dummy load.
 
 **Done in S2c: every finding of the design review fixed.** The user's
 instruction (2026-12-01) was to fix all of them, not a selection.
@@ -381,11 +409,15 @@ Done when: a normal PSK31 or RTTY contact can be made with it.
 
 ## 3b. Wideband IQ input and tuning by RF frequency
 
-Status: written in S3c (2026-12-02), on the branch
-`claude/s3c-wideband-iq-b5c317` (cut from `s3b-settings-packaging`), not
-merged. Checked against the fake TCI server only (tests `engine_iq`,
-`engine_tx_safety` part D, the UI's `WidebandIqWindow`); not yet against a
-real radio's IQ, and nothing has been transmitted on a real radio.
+Status: written and tried on a radio in S3c (2026-12-02), on the branch
+`claude/s3c-wideband-iq-b5c317` (cut from `s3b-settings-packaging`),
+pushed, not merged. Tests against the fake TCI server: `engine_iq`,
+`engine_tx_safety` part D, the UI's `WidebandIqWindow`. On the Anan
+through SimpleHPSDR: receive, a dummy-load transmission keyed after the
+VFO report, and the carrier measured by a second receiver within 1.7 Hz.
+Open: text sent through SimpleHPSDR decoded cleanly on the second
+receiver, which waits for SimpleHPSDR's transmit-audio fix (its pull
+request 12).
 
 The 0 to 4000 Hz audio window comes from fldigi's superhet days: a crystal
 filter of about 3 kHz, and audio offsets near 1500 Hz to keep transmit

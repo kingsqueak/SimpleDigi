@@ -66,7 +66,8 @@ Where things stand:
   against the real engine; CI runs them. Checked by hand against the fake
   TCI server only: live decodes, click to tune, a transmission and its
   echo, lock, a SigID tag click, the engine killed and restarted.
-- **Next: S3b** (settings pages and packaging). Open in the UI: no settings
+- **Next: S3b** (settings pages and packaging), then **S3c** (wideband IQ
+  input, tuning and transmitting by RF frequency: section 3b). Open in the UI: no settings
   pages yet (S3b), no scope display, macros are plain text, the WAV and
   TCI choices live in a flyout. The list of findings below is kept as the
   record of what S2c fixed.
@@ -335,6 +336,85 @@ weeks to daily use.
       Windows), with the engine binary inside the package.
 
 Done when: a normal PSK31 or RTTY contact can be made with it.
+
+## 3b. Wideband IQ input and tuning by RF frequency
+
+Status: not started (decided 2026-12-02). Session S3c, after S3b.
+
+The 0 to 4000 Hz audio window comes from fldigi's superhet days: a crystal
+filter of about 3 kHz, and audio offsets near 1500 Hz to keep transmit
+harmonics outside the transmit filter. With an SDR over TCI neither holds.
+TCI can deliver IQ in place of demodulated audio, which bypasses the
+radio's receive filter and its AGC (one strong signal no longer pumps the
+gain for every weak one). The protocol already has room for it ("Room for
+what comes later", point 3).
+
+**The window is 9 kHz wide** (decided 2026-12-02): the digital-mode
+segments these modes use are about that wide, and the user moves the
+window's centre to cover the rest. TCI's lowest IQ rate (48 kHz) is
+decimated to the 9 kHz window in the engine; nothing wider is shown or
+decoded.
+
+- [ ] TCI IQ in the engine's TCI client: `iq_samplerate`, `iq_start`,
+      `iq_stop`, the IQ stream, decimated to the 9 kHz window. The window's
+      centre is the radio's DDC centre (`dds`), kept apart from the VFO
+      (`vfo`), so the window does not move when the VFO does.
+- [ ] **I/Q orientation: a swap, off by default, remembered per server**
+      (decided 2026-12-02). Not every source follows the convention (I in
+      phase, Q lagging, so a signal above the centre appears above it); a
+      swapped stream mirrors the window. The user had to swap I/Q in
+      another app to work with SimpleHPSDR; a read-only check of its code
+      found SimpleHPSDR's TCI IQ on convention and the swaps in the apps
+      that use it (vault: `SimpleHPSDR IQ orientation 2026-12`), so off
+      matches ExpertSDR3 and SimpleHPSDR. A setting `iq.swap` (`false` by
+      default), stored per TCI server (host and port, plus the device name
+      TCI reports) and applied whenever that server is opened again. No
+      auto-detection: it would have to trust the window's centre, which is
+      a likelier fault than the orientation. The state reports the swap in
+      use. The UI offers the switch beside the source, with a hint to check
+      a known station's side of the dial.
+- [ ] The user moves the window's centre (a command, `rig.set` with
+      `centerRfHz` or the like; drag or step in the UI). Moving it is a rig
+      command and follows the same rule: never while keyed.
+- [ ] A channelizer: decoder 0 fed from its own channel, mixed down from
+      the IQ stream to the 8 kHz the modems want, named by `rfHz`. Audio
+      sources (TCI audio, WAV) stay as they are, 0 to 4000 Hz.
+- [ ] The spectrum of the 9 kHz window as `stream` 1 (signed `startHz`,
+      -4500 to +4500, `refRfHz` the centre).
+- [ ] Protocol, additively: `audio.open` `kind: "iq"` with a sample rate;
+      `rx.set` and `tx.*` taking `rfHz`; `audio` and state gaining `kind`,
+      `centerRfHz`, `spanHz` (9000); ranges following the window.
+- [ ] **Transmit on the frequency we receive on.** The stations we talk to
+      expect the answer on their own frequency, not split: the transmitted
+      signal's frequency on the air is the decoder's `rfHz` (AFC included),
+      within 1 Hz. With an SDR the engine places it by moving the VFO so
+      that the transmit tone falls at a clean audio offset inside the
+      transmit filter (`engine.txAudioHz`, default 1500), instead of
+      transmitting at whatever offset the signal has on the waterfall. The
+      DDC centre stays, so receive does not move.
+- [ ] The safety rules hold as they are: the VFO move is a rig command
+      sent before keying, never to a keyed radio; the radio is keyed only
+      after it has reported the new VFO (a `rig` event with that
+      frequency); a start whose VFO move is not confirmed within the start
+      limit is cancelled and never keys. The `tx` event names the `rfHz`
+      sent on. Refused (with a reason) when the radio cannot set its VFO
+      or the offset would fall outside its transmit filter.
+- [ ] The fake TCI server learns IQ (a WAV or a synthetic tone at a given
+      RF offset, normal or swapped) and records the VFO at key time, so a test can measure
+      that transmit RF equals receive RF.
+- [ ] UI: the waterfall shows the 9 kHz window (stream 1) with a scale in
+      MHz; clicking tunes by `rfHz`; the window's centre can be dragged or
+      typed; the dial (VFO) and the window centre are shown apart.
+
+Done when: the UI shows a 9 kHz window from a TCI IQ source, the user
+moves its centre, clicking any signal in it decodes that signal, and a transmission
+to the fake TCI server is measured on the same RF frequency, within 1 Hz,
+as the signal it answers.
+
+Decoding several of the signals in that window at once still waits for
+milestone 4: the modems share global state, so one decoder runs at a time.
+Until then the wide window shows activity and decoder 0 moves to what is
+clicked or picked from the Heard list.
 
 ## 4. Modernise the modems
 

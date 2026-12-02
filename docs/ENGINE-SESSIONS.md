@@ -23,6 +23,7 @@ Models are picked by what the work needs:
 | S2c | 2. Fix all 20 design review findings (see "Resume here" in the plan) | Fable 5.2 | S2b |
 | S3a | 3. UI shell, waterfall, text panes | Opus 5.5 | S2c |
 | S3b | 3. Settings pages and packaging | Sonnet 5.5 | S3a |
+| S3c | 3b. Wideband IQ input, tuning and transmitting by RF frequency | Fable 5.2 | S3b |
 | S4a | 4. Modernise PSK (sets the pattern) | Fable 5.2 | S1b, S2a |
 | S4b | 4. Modernise each further modem | Opus 5.5 | S4a, one session per modem |
 | - | 5. Parity features | not delegated | your decisions first |
@@ -213,6 +214,34 @@ Needs S3a.
   library once leaked into a SimpleHPSDR DMG).
 
 Done when: an installed package starts on a clean machine of each kind.
+
+## S3c. Wideband IQ input and RF tuning (Fable 5.2)
+
+Needs S3b. Read section 3b of `ENGINE-PLAN.md` and point 3 of "Room for
+what comes later" in `docs/PROTOCOL.md` first. Fable, because it changes
+the transmit path.
+
+- TCI IQ in the engine's TCI client, decimated to a 9 kHz window whose
+  centre the user moves, a channelizer that feeds decoder 0 from it by
+  `rfHz`, the window's spectrum as `stream` 1, and
+  the protocol additions of section 3b, under the compatibility rules
+  (protocol stays version 2; new fields and `capabilities` entries).
+- Transmit on the frequency we receive on: the signal goes out on the
+  decoder's `rfHz` within 1 Hz, placed by moving the VFO so the tone sits at
+  `engine.txAudioHz`. Key only after the radio has reported the new VFO;
+  never send a rig command to a keyed radio; an unconfirmed move cancels
+  the start. Extend `engine_tx_safety` and the e2e tests to cover it.
+- I/Q orientation: `iq.swap`, off by default, remembered per TCI server
+  and applied when that server is opened again; no auto-detection.
+- The fake TCI server gains IQ (normal and swapped) and records the VFO at
+  key time; tests measure transmit RF against receive RF, and that a swapped
+  stream with `iq.swap` on decodes and transmits on the right side.
+- The UI's waterfall shows the 9 kHz window with an MHz scale, tunes by
+  `rfHz`, and moves the window's centre.
+- Fake TCI server only. No real radio unless the user confirms a dummy
+  load in that session.
+
+Done when: as in section 3b of the plan.
 
 ## S4a. Modernise PSK (Fable 5.2)
 

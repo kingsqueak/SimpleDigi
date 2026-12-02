@@ -117,7 +117,7 @@ The engine sends two text frames as soon as the WebSocket opens:
 ```json
 {"event":"hello","protocol":"simpledigi","version":2,"engine":"0.1.0",
  "sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"clientId":3,"role":"control",
- "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","settings"]}
+ "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","settings"]}
 {"event":"state", ...}
 ```
 
@@ -133,7 +133,8 @@ The engine sends two text frames as soon as the WebSocket opens:
   them answers `not_implemented`. Having `tx` in the list does not mean
   transmitting is allowed: the engine starts locked (see "Transmit").
   `tx` does not cover `tx.schedule` and `tx.cancel`, which no engine has
-  yet; an engine that has them will list `tx.schedule`.
+  yet; an engine that has them will list `tx.schedule`. `audio.iq` means
+  `audio.open` takes `kind` `iq` (see "Wideband IQ input").
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
 - `role`: see "Who may connect".
@@ -236,32 +237,41 @@ A command that is refused changes nothing.
 | | `spectrum.enabled` | boolean | | |
 | | `spectrum.loHz`, `spectrum.hiHz` | number | | 0 <= lo < hi <= 4000 |
 | | `spectrum.every` | whole number | | 1 to 1000 |
+| | `wideband` | object | | fields below |
+| | `wideband.enabled` | boolean | | |
+| | `wideband.loHz`, `wideband.hiHz` | number | | -4500 <= lo < hi <= 4500 |
+| | `wideband.every` | whole number | | 1 to 1000 |
 | | `scope` | object | | `enabled`: boolean |
 | | `images` | object | | `enabled`: boolean |
 | | `events`, `decoders` | any | | `not_implemented` |
 | `audio.open` | `source` | string | yes | `tci`, `wav` |
-| | `kind` | string | | `audio` (default); `iq` is `not_implemented` |
+| | `kind` | string | | `audio` (default), `iq` (with `tci`; with `wav` it is `not_implemented`) |
 | | `host` | string | | 1 to 253 bytes |
 | | `port` | whole number | | 1 to 65535 |
 | | `receiver` | whole number | | 0 to 15 |
 | | `path` | string | for `wav` | |
 | | `pace` | string | | `realtime` (default), `fast` |
 | | `loop` | boolean | | |
-| `audio.set` | `gainDb` | number | yes | -60 to 60 |
+| `audio.set` | `gainDb` | number | one of the two | -60 to 60 |
+| | `iqSwap` | boolean | one of the two | an open IQ source |
 | `mode.set` | `mode` | string | yes | a name from `mode.list` |
 | `rx.set` | `carrierHz` | number | | 0 to 4000 |
+| | `rfHz` | number | | IQ source: inside the window; audio source: 0 to 4000 Hz from the dial |
 | | `afc`, `squelch`, `reverse` | boolean | | |
 | | `squelchLevel` | number | | 0 to 100 |
 | `settings.list` | `prefix` | string | | |
 | `settings.get` | `key` | string | yes | |
 | `settings.set` | `key` | string | yes | |
 | | `value` | the setting's type | yes | |
-| `rig.set` | `frequencyHz` | number | one of the two | 10,000 to 25,000,000,000 |
-| | `modulation` | string | one of the two | letters, digits, `-`, `_`; 16 at most |
+| `rig.set` | `frequencyHz` | number | one of the three | 10,000 to 25,000,000,000 |
+| | `modulation` | string | one of the three | letters, digits, `-`, `_`; 16 at most |
+| | `centerRfHz` | number | one of the three | 10,000 to 25,000,000,000; an open IQ source |
 | `tx.send` | `text` | string | yes | 1 to 16,000 bytes, no NUL |
 | `tx.start` | `stopWhenEmpty` | boolean | | default true |
+| | `rfHz` | number | | 10,000 to 25,000,000,000; IQ source: inside the window |
 | `tx.stop` | `afterQueue` | boolean | | default false |
 | `tx.tune` | `on` | boolean | yes | |
+| | `rfHz` | number | | as for `tx.start` |
 | `tx.set` | `levelDb` | number | yes | -60 to 0 |
 
 `ping`, `state.get`, `engine.quit`, `rx.clear`, `mode.list`, `audio.close`,
@@ -283,7 +293,7 @@ their own.
 |---|---|---|
 | `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. **Clients take the list of modes from here and do not hard-code it.** |
 | `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the current carrier. Event `mode`. |
-| `rx.set` | any of `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. |
+| `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. |
 | `rx.history` | see below | What the engine still holds of what was received. |
 | `rx.clear` | | Empties the text the engine keeps for `rx.history`. Event `rx.cleared`. |
 
@@ -319,15 +329,91 @@ event does: the time of the last text before it.
 
 | Command | Fields | Does |
 |---|---|---|
-| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered: the engine reconnects to it the next time it starts. A recording is not remembered. |
+| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0) and `kind` (`audio`, the default, or `iq`); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered with its `kind`: the engine reconnects to it the next time it starts. A recording is not remembered. `kind` `iq`: see "Wideband IQ input". |
 | `audio.close` | | Event `audio` with state `closed`. |
-| `audio.set` | `gainDb` | Gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). |
+| `audio.set` | `gainDb`, `iqSwap` (either or both) | `gainDb`: gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). `iqSwap`: see "Wideband IQ input". |
+
+### Wideband IQ input
+
+`audio.open` with `source` `tci` and `kind` `iq` takes the radio's IQ
+stream instead of its receiver's audio (TCI `iq_samplerate`, `iq_start`;
+48 kHz is asked for). The engine keeps a window of **9 kHz around the
+radio's DDC centre** (TCI `dds`), and:
+
+- **The window's centre** is in the `audio` event and state as
+  `centerRfHz` (null until the radio has reported it), with `spanHz` 9000
+  and `kind` `iq`. The centre is not the dial: the radio's VFO
+  (`rig.frequencyHz`) may sit anywhere the radio allows around it.
+  `rig.set` with `centerRfHz` moves the centre (TCI `dds`). Like every rig
+  command it is `busy` from the moment a transmission is accepted until it
+  is over, and is never sent to a keyed radio. When the centre moves, the
+  decoder keeps its frequency on the air if that is still in the window;
+  otherwise it goes to the nearest edge.
+- **The decoder is tuned by its frequency on the air:** `rx.set` with
+  `rfHz`. It hears a 4 kHz channel cut out of the window as 8 kHz audio
+  (upper sideband), so `carrierHz` and `audioHz` are still there, as
+  offsets inside that channel, and `rfHz` is in `rx` (new field) and in
+  every event that has it, whatever the dial does. A click on the
+  window's spectrum is `rfHz` = `refRfHz` + bin frequency.
+- **The window's spectrum** is binary `stream` 1, asked for with
+  `stream.set` `wideband`: 1 Hz bins, `startHz` signed from the centre
+  (-4500 for the whole window), `refRfHz` the centre, `rfDirection` +1
+  (0 while the centre is not known). A row every 1024 samples at 16 kHz
+  (15.6 a second, the rate of the audio spectrum), on the same time line
+  and the same dBFS scale: a complex sine of full-scale magnitude reads 0.
+  Stream 0 (the decoder's own channel) is still sent when asked for.
+- **`iqSwap`** (`audio.set`) exchanges I and Q, for a radio that sends its
+  stream mirrored: with it wrong, every station shows on the other side of
+  the centre, at the mirror frequency, and cannot be decoded where it
+  really is. It is off by default and is not guessed: a user checks with
+  a station whose frequency they know. It is remembered per TCI server
+  (host, port and the device name the server reports) and applied when
+  that server is opened again; switching it off forgets the server. The
+  `audio` event and state carry it as `iqSwap`. `bad_request` without an
+  open IQ source, `no_radio` before the server has said what it is.
+- Gain (`gainDb`) and the level events work as for audio.
+
+**Transmitting with an IQ source.** The radio transmits at its VFO plus
+the audio tone, so the engine moves the VFO to put the signal on the
+decoder's frequency on the air (`rfHz`, with what AFC has tracked), and
+leaves the centre where it is:
+
+1. `tx.start` or `tx.tune` (optionally with `rfHz`, a frequency in the
+   window to send on instead of the decoder's) is accepted, `state`
+   `starting`. The engine works out the VFO that puts the modem's tone at
+   the setting `engine.txAudioHz` (default 1500 Hz, 200 to 3500): the VFO
+   is `rfHz` - tone, in whole hertz, and the tone takes up the fraction,
+   so the signal is within half a hertz of `rfHz`. A mode that cannot
+   send at that tone (FSQ always sends at 1500 Hz; a carrier beyond the
+   modem's own limits is moved in) is placed for the tone it does send.
+   The `tx` event carries `rfHz` and the wanted `vfoHz`.
+2. The engine sends the VFO to the radio (never while keyed) and **keys
+   only after a `vfo` report from the radio confirms that VFO.** The TCI
+   client checks this itself before it keys.
+3. A start whose VFO is not confirmed within the 5 seconds a start may
+   wait is cancelled with `reason` `vfo` and never keys. So are the usual
+   cancels: `tx.stop`, `tx.abort`, the lock, the link going.
+4. After the transmission the decoder is back where it was; the VFO stays
+   where the transmission put it.
+
+Refused before anything is sent (the `tx` event returns to `rx` with the
+reason, the reply has the code):
+
+| Why | `reason` | Reply |
+|---|---|---|
+| The centre or the radio's VFO is not known yet | `vfo` | `no_radio` |
+| `rfHz` outside the window | `failed` | `out_of_range` |
+| The tone with the signal's width would fall outside the radio's filter (`rig.filterLoHz` to `filterHiHz`) | `tx_filter` | `out_of_range` |
+| The VFO would be further from the centre than the radio tunes without moving its DDC (TCI `if_limits`) | `vfo` | `out_of_range` |
+
+With an audio source nothing changes: the radio sends where its dial is,
+and `rfHz` on `tx.start` or `tx.tune` is `not_implemented`.
 
 ### High-rate streams
 
 | Command | Fields | Does |
 |---|---|---|
-| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}`; `images`: `{"enabled"}` | Per client. All three are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000); `every` sends one row in N (default 1). The reply repeats the settings in force. |
+| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `wideband`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}`; `images`: `{"enabled"}` | Per client. All are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000; for `wideband`, Hz from the IQ window's centre, default -4500 to 4500); `every` sends one row in N (default 1). `wideband` is the IQ window's spectrum (binary `stream` 1); rows come only while an IQ source runs. The reply repeats the settings in force. |
 
 ### Settings
 
@@ -388,10 +474,10 @@ since been replaced.
 | `tx.unlock` | | | Allows transmitting and makes this client the holder. `not_holder` if another client holds it. Event `tx`. |
 | `tx.lock` | | | Forbids transmitting. A transmission in progress is aborted. Any client may send it. Event `tx`. |
 | `tx.send` | `text` | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
-| `tx.start` | `stopWhenEmpty` | `txId` | Sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. |
+| `tx.start` | `stopWhenEmpty`, `rfHz` | `txId` | Sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. With an IQ source it goes out on the decoder's frequency on the air, or on `rfHz`: see "Wideband IQ input". |
 | `tx.stop` | `afterQueue` | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. A start that has not begun yet is cancelled. |
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
-| `tx.tune` | `on` | `txId` | A steady carrier at the audio carrier frequency, for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
+| `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
 | `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
 
 `tx.send`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
@@ -406,7 +492,7 @@ decoder. `decoder` on a `tx.*` command names the decoder whose modem makes
 the audio; the `tx` event says which it is.
 
 While the engine transmits it does not receive (the decoder is not fed),
-and `mode.set`, `rx.set` with `carrierHz` or `reverse`, `settings.set` of a
+and `mode.set`, `rx.set` with `carrierHz`, `rfHz` or `reverse`, `settings.set` of a
 `modem.` key, `audio.open` with a recording and `rig.set` answer `busy`.
 `audio.open` with a TCI source and `audio.close` are obeyed: they abort the
 transmission first.
@@ -425,7 +511,9 @@ for each one. It is in the reply and in every `tx` event from then on.
    Nothing is keyed yet.
 2. The modem thread takes the transmission up and `state` becomes **`tx`**
    or **`tune`**. Only now may the radio be keyed, and it is keyed once
-   an eighth of a second of audio is waiting.
+   an eighth of a second of audio is waiting. With an IQ source the modem
+   thread first has the radio's VFO moved and waits, still in `starting`,
+   for the radio to confirm it ("Wideband IQ input").
 3. When the transmission has been told to end (`tx.stop`, `tx.abort`, a
    lock, a limit) or has sent all its text, `state` is **`stopping`**: the
    modem's ending and the last audio are on their way.
@@ -494,7 +582,9 @@ Every transmission ends in a `tx` event with `state` `rx` and a `reason`:
 | `client_gone` | The holder's connection ended, or nothing came from the holder for 10 seconds. The engine unkeys, empties the queue and locks. |
 | `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Also: a start that the modem thread did not take up within 5 seconds. |
 | `radio` | The TCI connection was lost or closed, the audio source was closed or changed, the radio asked for no audio for 3 seconds while keyed, took nothing the engine sent for 1 second while keyed, or asked at a sample rate the transmission was not made for. |
-| `failed` | The transmission could not begin (no modem, a mode that sends only pictures). |
+| `failed` | The transmission could not begin (no modem, a mode that sends only pictures, `rfHz` outside the IQ window). |
+| `vfo` | IQ source: the radio did not confirm the VFO the transmission needs within 5 seconds, or that VFO could not be worked out (centre or VFO not known, beyond the radio's `if_limits`). Nothing was keyed. |
+| `tx_filter` | IQ source: the tone would fall outside the radio's filter. Nothing was sent to the radio. |
 | `engine_exit` | The engine is stopping. |
 
 A client that does not know a `reason` shows it as it is.
@@ -573,7 +663,7 @@ Every `rx.*` and `image.*` event also carries:
 | `state` | see State | Once after `hello`, and after every `resync`. |
 | `resync` | `reason` (`overflow`), `lost`, sometimes `repliesLost` | The engine had to leave events out. A `state` follows. See "When events are lost". |
 | `mode` | `decoder`, `mode`, `bandwidthHz`, `sampleRate`, `rev` | The decoder's mode changed. |
-| `rx` | `decoder`, `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. |
+| `rx` | `decoder`, `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. `rfHz` is the carrier's frequency on the air, when known; with an IQ source it is how the decoder is tuned. |
 | `rx.text` | `channel` (`rx`, `echo`, `secondary`), `offset`, `audioHz`, `rfHz`, `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`; unknown: as `recv`) | Decoded text. `offset` is the position of the first character of `text` in that decoder's stream for that channel, counted in characters (Unicode code points) from when the engine started; it never goes back, also not after `rx.clear`. All the text of one event was decoded from the same block of audio at the same frequency: `timeMs`, `audioHz` and `rfHz` are true for every character of it. |
 | `rx.cleared` | `decoder`, `timeMs`, `channel`, `offset` | `rx.clear` was obeyed. See the command. |
 | `rx.message` | see "Messages" | One whole message from a protocol that has messages. |
@@ -583,11 +673,11 @@ Every `rx.*` and `image.*` event also carries:
 | `rx.frequency` | `audioHz`, `bandwidthHz`, `rfHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second; also when the radio's dial moved. |
 | `rx.channelText` | `channel`, `audioHz`, `rfHz`, `text` | Text from the multi-signal scanner. |
 | `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text since it was last cleared. |
-| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `rev` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
+| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `kind` (`audio`, `iq`), `rev`; with `kind` `iq` also `centerRfHz` (null until known), `spanHz`, `iqSwap` | The audio source changed state, or (IQ) its centre or swap changed. `ended` means a file was played to its end and the decoder has been flushed. |
 | `audio.timeline` | `discontinuity`, `sample`, `sampleRate`, `timeMs`, `reason` (`source`, `gap`, `periodic`) | Ties sample numbers to time. See "Time". |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev` | Rig state as the radio reports it. |
-| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
+| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
 | `settings` | `key`, `value` | A setting changed. |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
@@ -642,7 +732,8 @@ Three kinds, and a field's name says which:
 |---|---|
 | `audioHz`, `carrierHz`, `loHz`, `hiHz`, `startHz` (audio stream) | An offset in the audio a decoder hears: 0 to 4000 Hz today. Every decoder has this, also one fed from a channel cut out of a wideband source, where it is the offset inside that channel. |
 | `rfHz`, `frequencyHz`, `refRfHz` | A frequency on the air, in Hz. |
-| `sourceHz`, `centerRfHz` (reserved, IQ sources) | A signed offset from the centre of a wideband source, and that centre's frequency on the air. |
+| `startHz` (stream 1), `loHz`/`hiHz` of `stream.set` `wideband`; `sourceHz` (reserved) | A signed offset from the centre of an IQ source's window. |
+| `centerRfHz` | The IQ window's centre on the air (the radio's DDC). |
 
 - `rfHz` is given beside `audioHz` wherever the engine knows the dial
   frequency (a connected radio that has reported it): `rfHz` =
@@ -652,8 +743,13 @@ Three kinds, and a field's name says which:
 - `rfHz` and `frequencyHz` are JSON numbers holding whole hertz below 2^53.
   In a binary header `refRfHz` is an f64 holding a whole number of hertz;
   0 means not known.
-- With a wideband IQ source (not built) a decoder will have all three:
-  `sourceHz` of its channel, `audioHz` inside the channel, `rfHz`.
+- With an IQ source `rfHz` is always there once the centre is known, and
+  is independent of the radio's dial: `rfHz` = the channel's dial +
+  `audioHz`, where the channel's dial is where the engine cut the
+  decoder's channel out of the window (always upper sideband).
+  `frequencyHz` in `rig` is still the radio's VFO. `sourceHz` (the
+  decoder's offset from the centre) is not sent yet: it is `rfHz` -
+  `centerRfHz`.
 
 ### Messages
 
@@ -859,9 +955,9 @@ Things the engine is meant to grow into. None is built. Each is written
 down here so that it can be added under the compatibility rules above,
 without a client written today breaking. The commands named in this
 section exist now and answer `not_implemented`; so do the options
-(`stream.set` `events` and `decoders`, `rx.history` `annotations`,
-`audio.open` `kind: "iq"`). An option that is not built never looks as if
-it had been obeyed.
+(`stream.set` `events` and `decoders`, `rx.history` `annotations`). An
+option that is not built never looks as if it had been obeyed. Point 3
+(wideband IQ) is built for one decoder: see "Wideband IQ input".
 
 ### 1. Many decoders at once
 
@@ -923,23 +1019,15 @@ as a WAV file for the test corpus.
 
 ### 3. Wideband IQ input
 
-TCI can deliver IQ at 48 to 192 kHz in place of 3 kHz of audio. The engine
-may then watch a whole digital segment and give each decoder its own
-down-converted channel.
+Built for one decoder (version 2, additive): see "Wideband IQ input". What
+is left for later:
 
-- The three kinds of frequency are defined now ("Frequencies"). A decoder
-  on a channel of an IQ source still has `audioHz` (inside its channel)
-  and `rfHz`, and gains `sourceHz`. `rx.set` and `decoder.create` will
-  take `rfHz` in place of `carrierHz`.
-- The `audio` event and state will gain `kind` (`audio` or `iq`),
-  `centerRfHz` and `spanHz`. `audio.open` takes `kind` now (`iq`:
-  `not_implemented`).
-- The spectrum frame does not assume 0 to 4000 Hz: `startHz`, `hzPerBin`
-  and `bins` describe the row. `startHz` is signed: for the spectrum of an
-  IQ source (`stream` 1) it is an offset from the centre and starts below
-  zero, with `refRfHz` the centre's frequency. `stream.set`'s `loHz` and
-  `hiHz` will follow the source's span and may then be negative. A row
-  holds at most 65,535 bins, so a wide span uses wider bins.
+- A window wider than 9 kHz (TCI gives 48 to 384 kHz): the decimator,
+  `spanHz` and the `wideband` slice already allow for it; a row holds at
+  most 65,535 bins, so a wide span would use wider bins.
+- A decoder per signal in the window (point 1), each with its own channel
+  and `sourceHz`; `decoder.create` takes `rfHz`.
+- `audio.open` `kind` `iq` from a recording (`not_implemented` now).
 
 ### 4. Several clients, and clients on other machines
 
@@ -1041,7 +1129,7 @@ All numbers little-endian. Every frame starts with the same 24 bytes:
 | 4 | u32 | `seq`: counts up by one for each frame of this type meant for this client (for spectrum: after `every`). A gap means frames were left out, by this client's queue or earlier in the engine. Starts at 0 for each connection and wraps at 2^32. Not the `seq` of JSON events. |
 | 8 | f64 | `timeMs`: time on the audio time line of the audio the frame shows (see "Time"). For a spectrum row, exactly the first sample of its block. |
 | 16 | u16 | `decoder`: which decoder the frame belongs to |
-| 18 | u8 | `stream`: 0 = the audio that decoder hears. Others reserved (wideband sources). A client ignores frames of a stream it does not know. |
+| 18 | u8 | `stream`: 0 = the audio that decoder hears; 1 = the IQ window of a wideband source (spectrum rows only, `decoder` 0). Others reserved. A client ignores frames of a stream it does not know. |
 | 19 | u8 | reserved, 0 |
 | 20 | u32 | `discontinuity`: the stretch of the time line `timeMs` belongs to (`audio.timeline`) |
 
@@ -1055,11 +1143,11 @@ added to a header later without breaking it.
 | 24 | u8 | `format`: 1 = one unsigned byte per bin |
 | 25 | i8 | `rfDirection`: +1, the bins' frequencies add to `refRfHz` (USB); -1, they subtract (LSB); 0, `refRfHz` is not known |
 | 26 | u16 | `bins`: number of bins in the payload |
-| 28 | f32 | `startHz`: frequency of the first bin, in the stream's own terms (audio offset for stream 0). Signed. |
+| 28 | f32 | `startHz`: frequency of the first bin, in the stream's own terms (audio offset for stream 0, offset from the window's centre for stream 1). Signed. |
 | 32 | f32 | `hzPerBin` |
 | 36 | f32 | `refDb`: level in dBFS that byte value 255 stands for |
 | 40 | f32 | `dbPerStep`: dB per byte step |
-| 44 | f64 | `refRfHz`: the frequency on the air of 0 Hz in this row (the dial frequency when the row was made, not when it was sent), a whole number of hertz; 0 = not known |
+| 44 | f64 | `refRfHz`: the frequency on the air of 0 Hz in this row (the dial frequency when the row was made, not when it was sent; for stream 1 the window's centre), a whole number of hertz; 0 = not known |
 
 Frequency on the air of bin `i` = `refRfHz` + `rfDirection` * (`startHz` +
 `i` * `hzPerBin`).
@@ -1068,7 +1156,9 @@ Level of a bin in dBFS = `refDb - (255 - value) * dbPerStep`. The engine
 sends 1 Hz bins, `refDb` 0 and `dbPerStep` 0.5, so a byte covers 0 to
 -127.5 dBFS, and a full-scale sine reads 0. A row is made every 512 samples
 at 8 kHz: 15.6 rows a second, about 62 kB a second for the full 4000 bins.
-This is the same spectrum the modems use for squelch and AFC.
+This is the same spectrum the modems use for squelch and AFC. Stream 1
+rows are described in "Wideband IQ input": 9000 bins for the whole window,
+about 140 kB a second.
 
 ### Type 2: scope (`headerLen` 32)
 
@@ -1165,9 +1255,9 @@ unless it says "new".
 - `rx.history`: counts characters, not bytes; has `fromOffset`, `kind`,
   `max`; the reply has `next` and `missed`.
 - `rx.clear` is announced (`rx.cleared`).
-- `stream.set` `decoders`, `rx.history` `annotations: true` and
-  `audio.open` `kind: "iq"` answer `not_implemented` instead of being
-  ignored.
+- `stream.set` `decoders` and `rx.history` `annotations: true` answer
+  `not_implemented` instead of being ignored (so did `audio.open`
+  `kind: "iq"` until it was built).
 - `tx.start` and `tx.tune` reply with `txId`.
 - New, reserved: `tx.schedule`, `tx.cancel`.
 
@@ -1211,3 +1301,13 @@ unless it says "new".
   `resync`.
 - The unkey promise is "about 120 ms until the command or a connection
   reset has left the engine", not "20 ms".
+
+**Added later in version 2** (new fields and words only; nothing a
+version 2 client relied on changed)
+
+- Wideband IQ input: `audio.open` `kind` `iq`, capability `audio.iq`;
+  `audio` gains `kind`, `centerRfHz`, `spanHz`, `iqSwap`; `audio.set`
+  `iqSwap` (and `gainDb` is no longer required); `rig.set` `centerRfHz`;
+  `rx.set` `rfHz` and `rx` `rfHz`; `stream.set` `wideband` and binary
+  `stream` 1; `tx.start` and `tx.tune` `rfHz`; `tx` `rfHz` and `vfoHz`;
+  `reason`s `vfo` and `tx_filter`; the setting `engine.txAudioHz`.

@@ -95,8 +95,12 @@ Where things stand:
   and the Windows installer have never been built or started.** The
   Packages workflow has to be run on GitHub for that (it needs a push),
   and what it finds fixed, before S3b is done.
-- **Next: run the Packages workflow, then S3c** (wideband IQ
-  input, tuning and transmitting by RF frequency: section 3b). Open in the UI:
+- **S3c (wideband IQ, section 3b) is written (2026-12-02) on the branch
+  `claude/s3c-wideband-iq-b5c317`**, on top of S3b; checked against the
+  fake TCI server only. Before merging: a receive-only look at a real
+  radio's IQ (centre, swap, a known station's side), then a transmission
+  into a dummy load measured on frequency.
+- **Next: run the Packages workflow, merge S3b, then S3c.** Open in the UI:
   no scope display, macros are plain text, the WAV and
   TCI choices live in a flyout, settings that are a number standing for a
   choice show the number (only RTTY's five have names so far). The list of
@@ -377,7 +381,11 @@ Done when: a normal PSK31 or RTTY contact can be made with it.
 
 ## 3b. Wideband IQ input and tuning by RF frequency
 
-Status: not started (decided 2026-12-02). Session S3c, after S3b.
+Status: written in S3c (2026-12-02), on the branch
+`claude/s3c-wideband-iq-b5c317` (cut from `s3b-settings-packaging`), not
+merged. Checked against the fake TCI server only (tests `engine_iq`,
+`engine_tx_safety` part D, the UI's `WidebandIqWindow`); not yet against a
+real radio's IQ, and nothing has been transmitted on a real radio.
 
 The 0 to 4000 Hz audio window comes from fldigi's superhet days: a crystal
 filter of about 3 kHz, and audio offsets near 1500 Hz to keep transmit
@@ -393,11 +401,11 @@ window's centre to cover the rest. TCI's lowest IQ rate (48 kHz) is
 decimated to the 9 kHz window in the engine; nothing wider is shown or
 decoded.
 
-- [ ] TCI IQ in the engine's TCI client: `iq_samplerate`, `iq_start`,
+- [x] TCI IQ in the engine's TCI client: `iq_samplerate`, `iq_start`,
       `iq_stop`, the IQ stream, decimated to the 9 kHz window. The window's
       centre is the radio's DDC centre (`dds`), kept apart from the VFO
       (`vfo`), so the window does not move when the VFO does.
-- [ ] **I/Q orientation: a swap, off by default, remembered per server**
+- [x] **I/Q orientation: a swap, off by default, remembered per server**
       (decided 2026-12-02). Not every source follows the convention (I in
       phase, Q lagging, so a signal above the centre appears above it); a
       swapped stream mirrors the window. The user had to swap I/Q in
@@ -411,18 +419,18 @@ decoded.
       a likelier fault than the orientation. The state reports the swap in
       use. The UI offers the switch beside the source, with a hint to check
       a known station's side of the dial.
-- [ ] The user moves the window's centre (a command, `rig.set` with
+- [x] The user moves the window's centre (a command, `rig.set` with
       `centerRfHz` or the like; drag or step in the UI). Moving it is a rig
       command and follows the same rule: never while keyed.
-- [ ] A channelizer: decoder 0 fed from its own channel, mixed down from
+- [x] A channelizer: decoder 0 fed from its own channel, mixed down from
       the IQ stream to the 8 kHz the modems want, named by `rfHz`. Audio
       sources (TCI audio, WAV) stay as they are, 0 to 4000 Hz.
-- [ ] The spectrum of the 9 kHz window as `stream` 1 (signed `startHz`,
+- [x] The spectrum of the 9 kHz window as `stream` 1 (signed `startHz`,
       -4500 to +4500, `refRfHz` the centre).
-- [ ] Protocol, additively: `audio.open` `kind: "iq"` with a sample rate;
+- [x] Protocol, additively: `audio.open` `kind: "iq"` with a sample rate;
       `rx.set` and `tx.*` taking `rfHz`; `audio` and state gaining `kind`,
       `centerRfHz`, `spanHz` (9000); ranges following the window.
-- [ ] **Transmit on the frequency we receive on.** The stations we talk to
+- [x] **Transmit on the frequency we receive on.** The stations we talk to
       expect the answer on their own frequency, not split: the transmitted
       signal's frequency on the air is the decoder's `rfHz` (AFC included),
       within 1 Hz. With an SDR the engine places it by moving the VFO so
@@ -430,19 +438,25 @@ decoded.
       transmit filter (`engine.txAudioHz`, default 1500), instead of
       transmitting at whatever offset the signal has on the waterfall. The
       DDC centre stays, so receive does not move.
-- [ ] The safety rules hold as they are: the VFO move is a rig command
+- [x] The safety rules hold as they are: the VFO move is a rig command
       sent before keying, never to a keyed radio; the radio is keyed only
       after it has reported the new VFO (a `rig` event with that
       frequency); a start whose VFO move is not confirmed within the start
       limit is cancelled and never keys. The `tx` event names the `rfHz`
       sent on. Refused (with a reason) when the radio cannot set its VFO
-      or the offset would fall outside its transmit filter.
-- [ ] The fake TCI server learns IQ (a WAV or a synthetic tone at a given
+      or the offset would fall outside its transmit filter. (Built: the
+      confirmation is the radio's own `vfo` report, checked by the TCI
+      thread before it keys; reasons `vfo` and `tx_filter`; the filter
+      checked is the receive filter TCI reports, which on these radios is
+      the transmit filter too.)
+- [x] The fake TCI server learns IQ (a WAV or a synthetic tone at a given
       RF offset, normal or swapped) and records the VFO at key time, so a test can measure
       that transmit RF equals receive RF.
-- [ ] UI: the waterfall shows the 9 kHz window (stream 1) with a scale in
+- [x] UI: the waterfall shows the 9 kHz window (stream 1) with a scale in
       MHz; clicking tunes by `rfHz`; the window's centre can be dragged or
       typed; the dial (VFO) and the window centre are shown apart.
+      (Built: drag the waterfall's scale, or type in Centre; Dial and
+      Centre side by side; "I/Q swap" beside the source.)
 
 Done when: the UI shows a 9 kHz window from a TCI IQ source, the user
 moves its centre, clicking any signal in it decodes that signal, and a transmission

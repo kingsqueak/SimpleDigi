@@ -352,6 +352,24 @@ event beside the state, which is what the engine is doing. A state of
 `stopping` is shown from the moment a transmission is told to end or has
 handed the modem the end of its text.
 
+**Placing a transmission on a frequency (IQ sources, S3c).** With a
+wideband IQ source the decoder is tuned by its frequency on the air, and
+the radio transmits at its VFO plus the tone. So between `starting` and
+`begin()` the modem thread (`Host::tx_place`) works out the VFO that puts
+the modem's tone at `engine.txAudioHz`, asking the modem which tone it
+really sends for a carrier (`set_freq`, `get_txfreq_woffset`: FSQ's fixed
+1500 Hz, `TxOffset`, a carrier clamped to the modem's limits), checks the
+tone against the radio's filter and the VFO against the radio's
+`if_limits`, and records the wanted VFO in `TxControl` (`want_vfo`). The
+TCI thread sends `vfo` only while nothing is keyed and the radio session
+is the one the start was asked on, and marks it confirmed when the radio
+reports that VFO (`vfo_reported`). The modem thread polls every 10 ms
+(`Host::tx_poll`); once confirmed it sets the modem's carrier to the tone
+and begins. The TCI thread keys only when `TxControl::placement_ok` agrees
+that the VFO it last heard is the one placed. A start whose VFO is not
+confirmed runs into the 5-second start limit and is cancelled with reason
+`vfo`. The receive carrier is put back when the transmission ends.
+
 **Rig commands and a keyed radio.** A frequency or mode change never
 reaches a keyed radio. `rig.set` is refused from `starting` on; a request
 already accepted carries the number of the radio connection it was made
@@ -442,7 +460,8 @@ all off by default) and count against the time limit like any audio.
 
 ## 5. Room for what comes later
 
-Five things the engine is meant to do later. None is built; this section
+Five things the engine is meant to do later. Wideband IQ input is built
+for one decoder (below); the rest is not. This section
 says where each fits, so that building it changes the host and not the
 contract in sections 1 and 2. The client's side of each is in
 `docs/PROTOCOL.md` under the same five headings.
@@ -476,47 +495,33 @@ service is handed per decoder and not as one global "what the waterfall
 shows now". Sources already stamp what they deliver (`Host::push_audio`,
 `t0_ms`) and the host counts gaps.
 
-**Wideband IQ input.** The source may be complex samples at 48 to 192 kHz
-around a centre frequency, in place of real audio. Between source and
-modem the host then puts a channeliser: it shifts and filters one signal
-out and hands the modem real audio at the modem's own rate. So:
+**Wideband IQ input.** Built in S3c (2026-12-02) for decoder 0; the
+client's side is "Wideband IQ input" in `docs/PROTOCOL.md`. The source is
+complex samples around the radio's DDC centre in place of real audio, and
+the host puts a channeliser between source and modem (`engine/iq.h`):
 
-- A modem's audio is its own channel. Frequencies a modem uses (its
-  carrier, what it asks the spectrum service, the `frequency` event) are
-  offsets within that channel. The host knows where the channel sits and
-  turns them into frequencies on the air.
-- The spectrum service handed to a modem covers that modem's channel. Its
-  span and resolution are properties the modem reads (`span_hz`,
-  `hz_per_bin`), not the constants 0 to 4000 Hz and 1 Hz that the shim's
-  `waterfall` class has. The wide spectrum of the whole input is a
-  different thing, for clients and for signal identification.
-- The radio's dial frequency, sideband, and from them the frequency on the
-  air of any offset, come from the spectrum service, as `rfcarrier()` and
-  `USB()` do today.
+- On the TCI thread, `IqDecimator` brings the radio's IQ (48 kHz, or
+  another whole multiple of 16 kHz) to 16 kHz complex, swapping I and Q
+  first when `iq.swap` is on for that server.
+- On the modem thread, `IqSpectrum` makes the spectrum of the 9 kHz window
+  (stream 1, for clients), and `IqChannel` cuts the decoder's channel out
+  of it: the 4 kHz above the channel's dial, mixed down to the 8 kHz real
+  audio every modem expects (upper sideband). The modem is handed that
+  audio as from any other source.
+- A modem's frequencies (its carrier, what it asks the spectrum service,
+  the `frequency` event) are offsets within its channel. The host knows
+  where the channel sits: `rfcarrier()` reports the channel's dial and
+  `USB()` true, so every `rfHz` the host works out is right without the
+  modem knowing the source is IQ. `rx.set rfHz` moves the channel so the
+  carrier lands on that frequency; moving the window's centre moves the
+  channel with it, so the decoder keeps its frequency on the air.
+- The spectrum service handed to a modem still covers its channel, 0 to
+  4000 Hz in 1 Hz bins (the shim's `waterfall`); the wide spectrum of the
+  whole window is a different thing, for clients and later for signal
+  identification.
 
-Today the host brings every source to real 8 kHz first
-(`engine/host.cxx`), because that is what the shim's spectrum and the
-corpus baseline assume. That 8 kHz stage is the adapter's, and is what a
-channeliser replaces.
-
-**Several clients, and clients on other machines.** A modem never sees a
-client, so nothing here changes. The host side (who receives which events,
-who may transmit) is in the protocol document.
-
-**Decoded text as structured data.** Two additions to section 2, neither
-of which changes an existing event:
-
-- Text has stable positions. The host counts the characters of each
-  decoder's text stream per channel; the count is the offset of the next
-  character and never goes back.
-- A ninth event, `annotation`: `channel`, `start` and `end` (offsets),
-  `kind` (`callsign`, `grid`, `name`, `report`, ...), `value`,
-  `confidence`. It says what a span of text already emitted is. The first
-  producer will be a text analyser in the host, the same for every mode;
-  a modem that knows more (a protocol with a callsign field) may emit
-  annotations itself, with offsets relative to the text it has emitted
-  since it started. A slot-based protocol puts the same facts in the
-  `fields` of its `message` events.
+Not built: a window wider than 9 kHz, a channel per decoder for many
+decoders, and IQ from a recording.
 
 ## 6. What changes when a modem is modernised
 

@@ -31,22 +31,20 @@ A new session should read this section first.
 
 Where things stand:
 
-- `~/src/SimpleDigi` `main` is at `97bd595`, pushed to the private GitHub
-  repository `kingsqueak/SimpleDigi`. Full `ctest` on the Mac: 27 of 27.
-  CI for `97bd595` is red on Linux and Windows: `engine_protocol_v2`
-  fails on the event sequence check (timing-dependent; passes on the
-  Mac). The S2c session was asked to fix it on `review-fixes`.
+- `~/src/SimpleDigi` `main` is at `d5b0e02`, pushed to the private GitHub
+  repository `kingsqueak/SimpleDigi` (2026-12-02). It holds everything of
+  `review-fixes`, which can be deleted. Full `ctest` on the Mac: 27 of 27,
+  run again by the coordinator on that commit.
 - Session S2c is finished and merged (2026-12-02): all 20 findings of the
-  design review are fixed, branch `review-fixes`, seven commits. The
-  protocol is version 2 and breaks version 1. Summary and the list of
-  protocol changes for a UI author:
+  design review are fixed, and so are the points of Kimi's second and
+  third reviews. The protocol is version 2 and breaks version 1. Summary
+  and the list of protocol changes for a UI author:
   `~/obsidian/Projects/TCIdigi/SimpleDigi S2c review fixes 2026-12-01.md`.
-  Kimi's review of the last commit (`97bd595`) is answered on
-  `review-fixes` in `200498d` (2026-12-02; not merged, not pushed): the
-  radio is not keyed again before it confirmed the unkey, the `txId`
-  checks, `rx.cleared.timeMs`, and the cause of the red CI (a fault in
-  the test, not in the numbering: an engine that is still starting sends
-  events just after the snapshot). Full `ctest` on the Mac: 27 of 27.
+  The third review (of `97bd595`) is answered in `200498d`: the radio is
+  not keyed again before it confirmed the unkey, the `txId` checks,
+  `rx.cleared.timeMs`, and the cause of the red CI on Linux and Windows
+  (a fault in the test `engine_protocol_v2`, not in the numbering: an
+  engine that is still starting sends events just after the snapshot).
   The review is in
   `~/obsidian/Projects/TCIdigi/SimpleDigi design review 3 (Kimi) 2026-12-02.md`.
 - **Next: S3a (UI shell), in `ui/` of the same repository.** The list of
@@ -57,8 +55,8 @@ Where things stand:
   `clients/sdcli.py`.
 - Sessions S0, S0b, S1a, S1b, S1c, S2a and S2b are finished. Branches
   `engine-host` and `engine-tx` are fully merged and can be deleted.
-- The worktree `~/src/SimpleDigi-engine` is on `engine-tx`, the same commit
-  as `main`.
+- The worktree `~/src/SimpleDigi-engine` has `main` checked out; the first
+  checkout `~/src/SimpleDigi` is on `review-fixes`, the same commit.
 - No transmission into a real radio has been made. That needs the user to
   confirm a dummy load in the session that does it.
 

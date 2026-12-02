@@ -31,8 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for Throb is done (2026-12-02)** on branch `s4b-modernise-throb`
-  (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. Throb (6 modes)
+- **S4b for Throb is done (2026-12-02) and in `main`** (`8a587b7`,
+  pushed; branch `s4b-modernise-throb` in the worktree
+  `~/src/SimpleDigi-s4b`, which can be deleted). Throb (6 modes)
   uses no global: one setting of its own in `modems/throb/throb_settings.h`
   (`rx_lowercase`); the global S/N status buffer is a member. The sweet
   spot settings and the saved carrier, which fldigi's Throb read only to
@@ -52,9 +53,8 @@ Where things stand:
   SunSDR2 DX receiving): THROB2 at 1000 Hz and THRBX2 at 2000 Hz, each
   decoded without a fault on its own decoder of one engine.
 
-- **S4b for SCAMP is done (2026-12-02) and in `main`** (`0c8dd15`, not
-  yet pushed; branch `s4b-modernise-scamp` in the worktree
-  `~/src/SimpleDigi-s4b`, which can be deleted). SCAMP (6 modes) uses no global:
+- **S4b for SCAMP is done (2026-12-02) and in `main`** (`0c8dd15`,
+  pushed; branch `s4b-modernise-scamp`, which can be deleted). SCAMP (6 modes) uses no global:
   settings in `modems/scamp/scamp_settings.h` (`ScampResync`,
   `ScampRepeat`, its only two). Its viewer `view_scamp`, a copy of RTTY's
   signal browser that fldigi never made (the pointer was always null), is

@@ -63,8 +63,10 @@ can be switched off, on loopback or on a LAN.
 **1. The token.** Every time it starts, the engine makes a new random token
 (64 hex digits, 256 bits) and writes it to a file that only the user can
 read, beside the settings file (mode 0600 on Linux and macOS; on Windows
-the file takes the permissions of the user's profile directory, which
-other users cannot read): `engine.json` gives
+the engine sets no permissions itself: the file takes those of the
+directory it is in, which for the default place, inside the user's
+profile, other users cannot read. A `--token-file` elsewhere on Windows
+is as private as its directory, no more): `engine.json` gives
 `engine.token`. `--token-file PATH` puts it elsewhere. The engine prints two
 lines on stdout when it is ready:
 
@@ -547,7 +549,7 @@ Every `rx.*` and `image.*` event also carries:
 |---|---|---|
 | `hello` | see Greeting | Once, first. |
 | `state` | see State | Once after `hello`, and after every `resync`. |
-| `resync` | `reason` (`overflow`), `lost` | The engine had to leave events out. A `state` follows. See "When events are lost". |
+| `resync` | `reason` (`overflow`), `lost`, sometimes `repliesLost` | The engine had to leave events out. A `state` follows. See "When events are lost". |
 | `mode` | `decoder`, `mode`, `bandwidthHz`, `sampleRate`, `rev` | The decoder's mode changed. |
 | `rx` | `decoder`, `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. |
 | `rx.text` | `channel` (`rx`, `echo`, `secondary`), `offset`, `audioHz`, `rfHz`, `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`; unknown: as `recv`) | Decoded text. `offset` is the position of the first character of `text` in that decoder's stream for that channel, counted in characters (Unicode code points) from when the engine started; it never goes back, also not after `rx.clear`. All the text of one event was decoded from the same block of audio at the same frequency: `timeMs`, `audioHz` and `rfHz` are true for every character of it. |
@@ -794,9 +796,10 @@ Two things can go wrong, and each has its own answer:
   exactly after the last event sent before it: nothing in it is ahead of
   the events. Only if replies alone are more than half the queue (10,000
   waiting, which no working engine reaches) do replies go too; `resync`
-  then has `repliesLost` (how many), and a client that is waiting for a
-  reply treats that command's outcome as unknown and reads it from the
-  `state`. This is the one exception to "every command gets one reply". Text offsets and
+  then has `repliesLost` (how many, over all clients: the engine does
+  not say whose), and every client that is waiting for a reply then
+  treats the outcome of each command it has not had an answer to as
+  unknown and reads it from the `state`. This is the one exception to "every command gets one reply". Text offsets and
   `messageId`s are counted where the data is made, so they stay true
   across the hole: the client sees the next `rx.text` start at a higher
   offset than it expected and can show a gap. The lost text cannot be
@@ -814,8 +817,9 @@ and a lower class always goes first:
 | 1 | Picture rows | 8 MB | The client is closed with status **4001** |
 | 2 | Spectrum and scope | 1 MB | The oldest frames are dropped (`seq` shows it) |
 
-- The limits count whole frames that wait. One frame that is partly sent
-  and the closing frame are outside them, so a little more than the sum
+- The limits count whole frames that wait. One frame that is partly sent,
+  the closing frame and the few hundred bytes of the opening handshake
+  (or of its refusal) are outside them, so a little more than the sum
   can be held for one client (the largest frame is one picture row or one
   `state`).
 - A waterfall therefore never stands between a client and a `tx` event.

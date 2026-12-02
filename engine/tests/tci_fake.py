@@ -61,7 +61,9 @@ GREETING = (
     "modulations_list:AM,SAM,DSB,LSB,USB,CW,NFM,DIGL,DIGU,WFM,DRM;"
     "vfo:0,0,14070000;modulation:0,DIGU;rx_filter_band:0,100,3000;"
     "audio_samplerate:48000;audio_stream_sample_type:float32;"
-    "audio_stream_channels:2;audio_stream_samples:2048;ready;"
+    "audio_stream_channels:2;audio_stream_samples:2048;"
+    "trx:0,false;"      # as a real server: the state of the transmitter is part of what it says first
+    "ready;"
 )
 
 
@@ -152,6 +154,7 @@ class FakeTci:
         self.reading = True             # False: act as a radio that has stopped reading its socket
         self.rcvbuf = rcvbuf            # a small receive buffer makes such a radio's socket fill up quickly
         self.send_failed = None         # the connection on which a send failed (the client reset it)
+        self.key_cmds = 0               # how many "trx true" commands arrived, obeyed or not
         self.stuck_on = False           # True: act as a radio that takes the unkey command and goes on transmitting, saying nothing
 
     # --- public ---------------------------------------------------------
@@ -322,6 +325,8 @@ class FakeTci:
             self.commands.append(name)
             if name == "trx" and len(av) >= 2:
                 on = av[1].lower() == "true"
+                if on:
+                    self.key_cmds += 1
                 if not on and self.stuck_on and self.tx_on:
                     self.log("trx off ignored (stuck)")
                     continue

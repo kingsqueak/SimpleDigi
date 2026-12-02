@@ -89,6 +89,7 @@ std::atomic<long> em_pending{0};
 enum {
 	TURN_MS = 10,           // the loop looks at the transmit flags at least this often
 	UNKEY_CONFIRM_MS = 2000,   // a radio that confirmed our key has not confirmed our unkey after this long: reset the connection
+	REKEY_MS = 300,         // a radio that never confirmed our key: this long after the unkey command before it may be keyed again
 	UNKEY_MS = 100,         // the unkey command not taken by the kernel after this long: reset the connection
 	SEND_STALL_KEYED_MS = 1000,   // keyed, and the radio has taken nothing we sent for this long: abort, unkey
 	SEND_STALL_MS = 2000,   // not keyed: the same, then the connection is dropped
@@ -289,14 +290,14 @@ struct TciClient::Session {
 	}
 
 	// Key the radio. The command goes into the queue; flush() writes it.
-	void key_on()
+	void key_on(unsigned id)
 	{
 		char b[64];
 		snprintf(b, sizeof b, "trx:%d,true,tci;", c.receiver);   // "tci": audio from this connection, not the microphone
 		em_keyed = true;   // before the send: from here on the radio may be keyed
 		if (!send_text(b)) { em_keyed = keyed || unkey_waiting; return; }   // refused
 		keyed = true;
-		keyed_id = c.host.tx.tx_id;
+		keyed_id = id;   // the transmission the caller looked at before it decided to key, not whichever runs now
 		confirmed_on = false;
 		c.host.tx.set_ptt(TxControl::PTT_KEY_SENT);
 		keyed_at = last_chrono = std::chrono::steady_clock::now();
@@ -326,6 +327,20 @@ struct TciClient::Session {
 		flush();
 	}
 
+	// The radio does not transmit for us, as far as can be known: it has
+	// confirmed our unkey (or was never keyed); or it never confirmed the
+	// key, and the unkey command went to it REKEY_MS ago. A radio that
+	// confirmed the key and has not confirmed the unkey is not "off": it is
+	// not keyed again and gets no rig command, and after UNKEY_CONFIRM_MS
+	// the loop resets the connection.
+	bool radio_off(std::chrono::steady_clock::time_point now) const
+	{
+		if (keyed || unkey_waiting) return false;
+		if (c.host.tx.ptt == TxControl::PTT_OFF) return true;
+		if (confirmed_on) return false;
+		return now - unkey_sent_at > std::chrono::milliseconds(REKEY_MS);
+	}
+
 	bool may_transmit() const
 	{
 		const TxControl &t = c.host.tx;
@@ -341,6 +356,7 @@ struct TciClient::Session {
 	{
 		TxControl &t = c.host.tx;
 		const auto now = std::chrono::steady_clock::now();
+		const unsigned id = t.tx_id;   // read before the checks: a key sent below is for this transmission and no other
 		bool want = may_transmit();
 		// 1. Unkey first. Also when the transmission that is running is not
 		// the one the radio was keyed for: one ended and the next began
@@ -377,24 +393,34 @@ struct TciClient::Session {
 		// nothing is starting or running, so whatever is here was asked for
 		// (and answered ok) before the transmission that may be about to
 		// begin: it goes out before the key command below, in the same
-		// queue, never after it, and never while keyed or while an unkey is
-		// not confirmed. Anything from an earlier connection is dropped.
+		// queue, never after it, and never while keyed. While an unkey is
+		// not confirmed (radio_off) it waits here, ahead of the next key.
+		// Anything from an earlier connection is dropped.
 		// This is the one way a vfo or modulation command passes while the
 		// state is not RX; send_text refuses all others.
 		std::deque<TciClient::Request> todo;
 		{ std::lock_guard<std::mutex> l(c.req_m); todo.swap(c.requests); }
+		const bool off = radio_off(now);
+		std::deque<TciClient::Request> held;
 		for (const TciClient::Request &r : todo) {
 			if (r.gen != gen || gen == 0) continue;
-			if (keyed || unkey_waiting) { fprintf(stderr, "simpledigi-engine: dropped a rig command: the radio is keyed\n"); continue; }
+			if (keyed) { fprintf(stderr, "simpledigi-engine: dropped a rig command: the radio is keyed\n"); continue; }
+			if (!off) { held.push_back(r); continue; }
 			std::string frame;
 			ws::encode(frame, ws::OP_TEXT, r.cmds.data(), r.cmds.size(), true);
 			enqueue(std::move(frame));
 		}
-		// 3. Key.
-		if (want && !keyed && !unkey_waiting && subscribed && t.ready) {
-			key_on();
-			// The lock may have closed between the check and the send: look again, at once.
-			if (keyed && !may_transmit()) unkey();
+		if (!held.empty()) {
+			std::lock_guard<std::mutex> l(c.req_m);
+			c.requests.insert(c.requests.begin(), held.begin(), held.end());
+		}
+		// 3. Key, once the radio is off: never while the unkey of the
+		// transmission before is not confirmed.
+		if (want && off && subscribed && t.ready) {
+			key_on(id);
+			// The lock may have closed, or this transmission ended and the next
+			// begun, between the check and the send: look again, at once.
+			if (keyed && (!may_transmit() || t.tx_id != keyed_id)) unkey();
 		}
 		flush();
 	}
@@ -427,7 +453,7 @@ struct TciClient::Session {
 		// the modem produces (the test server) is held to the modem's pace.
 		// (An abort or a closing lock ends the wait at once.)
 		t.take_audio(tx_buf.data(), frames, 250);
-		if (!may_transmit()) { unkey(); return; }
+		if (!may_transmit() || t.tx_id != keyed_id) { unkey(); return; }   // looked at again: the wait may have been long enough for the next transmission to begin
 
 		const int fmt = rx_fmt, chans = channels == 1 ? 1 : 2;
 		const int bps = fmt == 0 ? 2 : fmt == 1 ? 3 : 4;

@@ -280,7 +280,7 @@ private:
 	unsigned long resync_lost = 0, resync_replies = 0;
 	bool resync_ready = false;           // resync_track was taken together with the events being sent now
 	DecoderTrack resync_track;
-	double last_time_ms = 0;             // audio-clock time of the last decoder event sent
+	double last_text_ms = 0;             // audio-clock time of the last received text sent (channel rx)
 
 	// ---- connections -----------------------------------------------------
 	void accept_client()
@@ -620,7 +620,6 @@ private:
 		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
 		const unsigned long long rx_next = track.text_next[0];   // where the stream was before this event
 		track.apply(e);
-		if (e.time_ms > 0) last_time_ms = e.time_ms;
 		{
 			Json j = Json::object();
 			// every event from a decoder says which one, and when on the audio time line
@@ -640,6 +639,7 @@ private:
 				j["text"] = e.s;
 				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
 				if (e.a == 0) {
+					last_text_ms = e.time_ms;
 					// text was left out before this (the queue overflowed): what is kept starts again here
 					if (e.n != rx_next) { history.clear(); hist_start = e.n; }
 					history += e.s;
@@ -1014,7 +1014,7 @@ private:
 			Json ev = Json::object();
 			ev["event"] = "rx.cleared";
 			ev["decoder"] = 0;
-			ev["timeMs"] = last_time_ms;   // as every rx.* event: here, the time of the last text before the clear
+			ev["timeMs"] = last_text_ms;   // as every rx.* event: here, the time of the last text before the clear
 			ev["channel"] = "rx";
 			ev["offset"] = (double)track.text_next[0];
 			broadcast(ev);

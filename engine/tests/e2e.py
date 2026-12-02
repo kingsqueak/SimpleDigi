@@ -590,13 +590,14 @@ def test_protocol():
         c.must("mode.set", mode="BPSK63")
         c.must("rx.set", carrierHz=1500)
         c.must("audio.open", source="wav", path=uwav, pace="fast")
-        got, t_end = "", time.time() + 60
+        got, t_end, last_ms = "", time.time() + 60, None
         while time.time() < t_end:
             m = c.ws.recv(0.5)
             if m and m[0] == "text":
                 j = json.loads(m[1])
                 if j.get("event") == "rx.text" and j["channel"] == "rx":
                     got += j["text"]
+                    last_ms = j["timeMs"]
                 if j.get("event") == "audio" and j.get("state") == "ended":
                     break
         at = got.find("gr\u00fc\u00dfe")
@@ -617,6 +618,15 @@ def test_protocol():
               "rx.history from before what is held: what is held, and how many characters were missed (%s)" % early.get("missed"))
         check(c.must("rx.history", fromOffset=full["next"] + 99)["text"] == "" and c.must("rx.history", fromOffset=mid, maxChars=4)["text"] == got[-4:],
               "rx.history: an offset past the end gives nothing; with both, the last maxChars after fromOffset")
+        # Third review: rx.cleared says when the last text was, whatever else happened since
+        c.must("rx.set", carrierHz=1500)   # a reply from the modem thread, with a later time of its own
+        time.sleep(0.3)
+        c.must("rx.clear")
+        other.pump(0.3)
+        c.pump(0.1)   # its own rx.cleared
+        cleared = [j for j in other.events if j.get("event") == "rx.cleared"]
+        check(len(cleared) == 2 and last_ms is not None and cleared[1]["timeMs"] == last_ms,
+              "rx.cleared.timeMs is the time of the last received text (%s), not of a later reply (%s)" % (last_ms, cleared[-1]["timeMs"]))
         other.ws.close()
 
         # a binary frame from a client is refused
@@ -1045,6 +1055,36 @@ def test_safety():
             if first not in keyed_for or second not in keyed_for:
                 fail("each transmission should have its own key_sent: %r for %d and %d" % (keyed_for, first, second))
         log("ok: a transmission started the moment another stops: unkeyed between them, each txId has its own key (3 times)")
+
+        # Third review: a radio that confirmed the key and does not confirm
+        # the unkey is not keyed again. The next transmission waits; the
+        # connection is reset after 2 s, and that ends it.
+        k, n = fake.key_cmds, len(c.events)
+        c.must("tx.send", text="one one one")
+        first = c.must("tx.start")["txId"]
+        wait_for(c, lambda j: is_tx()(j) and j.get("ptt") == "on" and j.get("txId") == first, 10, "the radio's confirmation of the key", n)
+        fake.stuck_on = True
+        c.must("tx.stop")
+        c.must("tx.send", text="two")
+        second = None
+        t0 = time.monotonic()
+        while second is None and time.monotonic() - t0 < 10:
+            r = c.command("tx.start")
+            if r.get("ok"):
+                second = r["txId"]
+            elif r.get("error") != "busy":
+                break   # the connection was reset before the start was taken: nothing to key, which is the point
+        lost = wait_for(c, lambda j: is_tx()(j) and j.get("ptt") == "lost", 10, "ptt lost after the unconfirmed unkey", n)
+        n_lost = next(i for i, j in enumerate(c.events) if j is lost)
+        wait_ptt(fake, False, 5, "the fake radio to stop when its client is gone")
+        fake.stuck_on = False
+        if second is not None:
+            wait_for(c, lambda j: is_tx("rx")(j) and j.get("txId") == second, 10, "the end of the second transmission", n)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", n_lost)
+        wait_for(c, lambda j: is_tx()(j) and j.get("ptt") == "off", 20, "ptt off once the radio is back", n_lost)
+        time.sleep(0.5)
+        check(fake.key_cmds - k == 1 and not fake.tx_on and "did not confirm the unkey" in eng.stderr_text(),
+              "a radio that does not confirm the unkey is not keyed for the next transmission (key commands: %d, second start: %s); the connection is reset" % (fake.key_cmds - k, second))
 
         n = len(c.events)
         c.must("tx.send", text=long_text)
@@ -1762,14 +1802,18 @@ def test_v2():
         h, st = c.hello, [j for j in c.events if j.get("event") == "state"][0]
         check(re.fullmatch(r"[0-9a-f]{32}", h["sessionId"]) is not None and st["sessionId"] == h["sessionId"] and st["seq"] == h["seq"],
               "hello and state carry the sessionId (32 hex digits) and the seq of the last event")
-        n = len(c.events)
+        # Counted from the snapshot itself, not from here: an engine that is
+        # still starting sends events between the snapshot and this line
+        # (make_client reads for 0.3 s), and those have their numbers too.
+        n = next(i for i, j in enumerate(c.events) if j is st) + 1
         c.must("mode.set", mode="RTTY")
         c.must("rx.set", carrierHz=1200)
         c.must("mode.set", mode="BPSK31")
         c.pump(0.3)
         ev = [j for j in c.events[n:] if "event" in j]
-        seqs = [j["seq"] for j in ev]
-        check(seqs == list(range(st["seq"] + 1, st["seq"] + 1 + len(seqs))) and len(seqs) >= 3, "every event has seq, counting up by one from the snapshot's (%d events)" % len(seqs))
+        seqs = [j.get("seq") for j in ev]
+        check(seqs == list(range(st["seq"] + 1, st["seq"] + 1 + len(seqs))) and len(seqs) >= 3,
+              "every event has seq, counting up by one from the snapshot's (%d events after seq %s: %s)" % (len(seqs), st["seq"], " ".join("%s:%s" % (j.get("event"), j.get("seq")) for j in ev)))
         check(not any("seq" in j for j in c.events[n:] if "reply" in j), "replies carry no seq")
         modes = [j for j in ev if j["event"] == "mode"]
         rxs = [j for j in ev if j["event"] == "rx"]
@@ -1974,7 +2018,8 @@ def test_v2():
         check(lost["state"] == "rx" and 1.5 < took < 6 and "did not confirm the unkey" in eng.stderr_text(),
               "a radio that does not confirm the unkey: connection reset after 2 s, ptt lost (radio off after %.1f s)" % took)
         fake.stuck_on = False
-        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "off", 20, "ptt off once the radio is back and says so", n)
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "off", 20, "ptt off once the radio is back and says so",
+                 next(i for i, j in enumerate(c.events) if j is lost))   # from "lost" on: the transmission's first event says "off" too
         check(True, "ptt returns to off when the radio is connected again and reports that it does not transmit")
         c.must("tx.lock")
         c.ws.close()

@@ -67,8 +67,16 @@ def reference(mode, carrier, wav):
     return norm(r.stdout.decode("utf-8", "replace"))
 
 
+TOKENS = {}   # engine url -> (token file, token)
+
+
+def tok(url):
+    return TOKENS[url][1]
+
+
 class Engine:
-    def __init__(self, name, env=None):
+    def __init__(self, name, env=None, args=()):
+        self.args = list(args)
         self.config = os.path.join(A.work, "e2e-%s-settings.json" % name)
         if os.path.exists(self.config):
             os.remove(self.config)
@@ -76,13 +84,20 @@ class Engine:
         self.start()
 
     def start(self):
-        self.proc = subprocess.Popen([A.engine, "--config", self.config, "--port", "0"],
+        self.proc = subprocess.Popen([A.engine, "--config", self.config, "--port", "0"] + self.args,
                                      stdout=subprocess.PIPE, stderr=sys.stderr, env=self.env)
         line = self.proc.stdout.readline().decode()
         m = re.search(r"listening on (ws://\S+)", line)
         if not m:
             fail("the engine did not start: %r" % line)
         self.url = m.group(1)
+        # the second line names the file with the token a client needs to send commands
+        m = re.match(r"simpledigi-engine token file: (.+)$", self.proc.stdout.readline().decode().rstrip("\r\n"))
+        if not m:
+            fail("the engine did not say where its token is")
+        self.token_file = m.group(1)
+        self.token = open(self.token_file).read().strip()
+        TOKENS[self.url] = (self.token_file, self.token)
         log("engine at " + self.url)
 
     def stop(self):
@@ -110,7 +125,7 @@ class Engine:
 
 def cli(url, *args, timeout=120):
     """Run the command-line client; return what it printed on stdout."""
-    r = subprocess.run([sys.executable, A.cli, "--url", url] + list(args),
+    r = subprocess.run([sys.executable, A.cli, "--url", url, "--token-file", TOKENS[url][0]] + list(args),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     out, err = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
     if r.returncode != 0:
@@ -216,7 +231,9 @@ def test_tci():
         saved = json.load(open(eng.config))
         check(saved["engine"]["audioSource"] == "tci" and saved["engine"]["tciPort"] == port and saved["engine"]["mode"] == mode
               and saved["engine"]["carrierHz"] == carrier, "settings file holds the source, mode and carrier")
+        old_token = eng.token
         eng.start()
+        check(eng.token != old_token, "a restarted engine has a new token")
         time.sleep(2.0)
         st = json.loads(cli(eng.url, "--state")[0])
         check(st["audio"]["source"] == "tci" and st["audio"]["state"] == "running" and st["mode"]["mode"] == mode
@@ -234,7 +251,7 @@ def test_tci():
 def test_protocol():
     sd = load_client_module()
     rows = manifest()
-    eng = Engine("protocol")
+    eng = Engine("protocol", args=["--allow-origin", "http://localhost:5173"])
     try:
         # plain HTTP gets a plain answer, not a hang
         host, port = re.match(r"ws://(.+):(\d+)", eng.url).groups()
@@ -249,9 +266,61 @@ def test_protocol():
         s.close()
         check(data.startswith(b"HTTP/1.1 400"), "a plain HTTP request gets 400 and the connection closes")
 
-        c = sd.Client(eng.url, err=open(os.devnull, "w"))
+        # ---- who may connect, and who may command (finding 1 of the design review)
+        check(re.fullmatch(r"[0-9a-f]{64}", eng.token) is not None, "the token file holds 64 hex digits")
+        if os.name != "nt":
+            check(os.stat(eng.token_file).st_mode & 0o777 == 0o600, "the token file can be read by its owner only (mode 0600)")
+
+        def refused(**kw):
+            try:
+                sd.Client(eng.url, err=open(os.devnull, "w"), **kw).ws.close()
+                return None
+            except ConnectionError as e:
+                return str(e)
+        r = refused(origin="http://evil.example")
+        check(r and " 403" in r, "a web page (Origin: http://evil.example) is refused on loopback: 403")
+        r = refused(origin="http://evil.example", token=eng.token)
+        check(r and " 403" in r, "also when it presents the right token")
+        r = refused(origin="null")
+        check(r and " 403" in r, "Origin: null (a local file in a browser) is refused")
+        check(refused(origin="http://localhost:5173", token=eng.token) is None and refused(origin="HTTP://LOCALHOST:5173/") is None,
+              "an origin given with --allow-origin may connect")
+        r = refused(token="0" * 64)
+        check(r and " 401" in r, "a wrong token in the Authorization header: 401, not a quiet monitor")
+
+        mon = sd.Client(eng.url, err=open(os.devnull, "w"))        # no Origin, no token: a monitor
+        mon.pump(0.3)
+        check(mon.hello["role"] == "monitor", "without the token: hello says role monitor")
+        control = [("engine.quit", {}), ("rx.clear", {}), ("mode.set", {"mode": "RTTY"}), ("rx.set", {"carrierHz": 1200}),
+                   ("audio.open", {"source": "tci", "host": "127.0.0.1", "port": 1}), ("audio.close", {}), ("audio.set", {"gainDb": -3}),
+                   ("settings.set", {"key": "modem.rtty_shift", "value": 5}), ("settings.save", {}), ("rig.set", {"frequencyHz": 7040000}),
+                   ("tx.unlock", {}), ("tx.send", {"text": "x"}), ("tx.start", {}), ("tx.stop", {}), ("tx.tune", {"on": True}),
+                   ("tx.set", {"levelDb": -10}), ("decoder.create", {}), ("decoder.destroy", {}), ("audio.export", {})]
+        bad = [cmd for cmd, f in control if mon.command(cmd, **f).get("error") != "not_authorized"]
+        check(not bad, "a monitor gets not_authorized for all %d commands that change something%s" % (len(control), (": NOT " + " ".join(bad)) if bad else ""))
+        ok = [cmd for cmd, f in (("ping", {}), ("state.get", {}), ("mode.list", {}), ("rx.history", {}), ("stream.set", {}),
+                                 ("settings.list", {"prefix": "engine.tx"}), ("settings.get", {"key": "engine.mode"}),
+                                 ("tx.abort", {}), ("tx.lock", {})) if mon.command(cmd, **f).get("ok")]
+        check(len(ok) == 9, "a monitor may ask (ping, state.get, mode.list, rx.history, stream.set, settings.list, settings.get) and may stop a transmission (tx.abort, tx.lock)")
+        st = mon.must("state.get")["state"]
+        check(st["mode"]["mode"] == "BPSK31" and st["rx"]["carrierHz"] == 1000 and st["audio"]["source"] == "none" and st["tx"]["locked"] is True,
+              "and nothing it sent changed anything")
+        check(mon.command("auth", token="f" * 64).get("error") == "not_authorized" and mon.command("auth", token=5).get("error") == "bad_request",
+              "auth with a wrong token -> not_authorized; with a number -> bad_request")
+        r = mon.must("auth", token=eng.token)
+        check(r["role"] == "control" and mon.command("rx.set", carrierHz=1000).get("ok"), "auth with the token makes the connection a control one")
+        mon.ws.close()
+        guess = sd.Client(eng.url, err=open(os.devnull, "w"))
+        guess.pump(0.3)
+        for _ in range(3):
+            guess.command("auth", token="a" * 64)
+        m = guess.ws.recv(5)
+        check(m and m[0] == "closed", "three wrong tokens on one connection: the engine closes it")
+
+        c = sd.Client(eng.url, token=tok(eng.url), err=open(os.devnull, "w"))
         c.pump(0.3)
         h = c.hello
+        check(h["role"] == "control", "with the token in the Authorization header: role control")
         check(h and h["protocol"] == "simpledigi" and h["version"] == 1 and "rx" in h["capabilities"]
               and "tx" in h["capabilities"], "hello: protocol simpledigi, version 1, capabilities with rx and tx")
         st = c.must("state.get")["state"]
@@ -279,10 +348,10 @@ def test_protocol():
         check(isinstance(h.get("clientId"), int), "hello gives this client its id")
         check(err_of("stream.set", events=["rx.text"]) == "not_implemented", "choosing events per client -> not_implemented")
         check(err_of("settings.set", key="modem.rtty_shift", value=2.5) == "bad_request", "a fractional value for an int setting -> bad_request")
-        for cmd in ("decoder.create", "decoder.destroy", "decoder.list", "audio.buffer", "audio.export", "auth"):
+        for cmd in ("decoder.create", "decoder.destroy", "decoder.list", "audio.buffer", "audio.export"):
             if err_of(cmd) != "not_implemented":
                 fail(cmd + " should answer not_implemented")
-        log("ok: the reserved decoder.*, audio.buffer, audio.export, auth answer not_implemented")
+        log("ok: the reserved decoder.*, audio.buffer, audio.export answer not_implemented")
         c.ws._send(1, b"{not json")
         m = c.ws.recv(5)
         check(m and m[0] == "text" and json.loads(m[1]).get("error") == "bad_json", "broken JSON -> bad_json")
@@ -303,7 +372,7 @@ def test_protocol():
         c.must("settings.set", key="modem.rtty_shift", value=3)
 
         # two clients: a change made by one is an event for both
-        c2 = sd.Client(eng.url, err=open(os.devnull, "w"))
+        c2 = sd.Client(eng.url, token=tok(eng.url), err=open(os.devnull, "w"))
         c2.pump(0.3)
         c.must("mode.set", mode="RTTY")
         seen = []
@@ -433,7 +502,7 @@ def test_image():
     w, h, want = ic.read_ppm(ref)
     eng = Engine("image")
     try:
-        c = sd.Client(eng.url, err=open(os.devnull, "w"))
+        c = sd.Client(eng.url, token=tok(eng.url), err=open(os.devnull, "w"))
         c.pump(0.3)
         check("images" in c.hello["capabilities"], "hello lists images")
         c.must("mode.set", mode="MFSK16")
@@ -518,10 +587,11 @@ def start_fake(pace="realtime"):
     return fake
 
 
-def make_client(sd, url):
-    """A client that keeps every JSON message it receives in c.events."""
+def make_client(sd, url, monitor=False):
+    """A client that keeps every JSON message it receives in c.events.
+    monitor: connect without the token."""
     # utf-8: Windows' default console encoding cannot take everything a decoder prints
-    c = sd.Client(url, out=open(os.devnull, "w", encoding="utf-8", errors="replace"), err=open(os.devnull, "w", encoding="utf-8", errors="replace"))
+    c = sd.Client(url, token=None if monitor else tok(url), out=open(os.devnull, "w", encoding="utf-8", errors="replace"), err=open(os.devnull, "w", encoding="utf-8", errors="replace"))
     c.events = []
     plain = c.handle
 
@@ -638,6 +708,12 @@ def test_tx():
               and err_of(c2, "tx.tune", on=True) == "not_holder" and err_of(c2, "tx.unlock") == "not_holder",
               "another client gets not_holder for tx.send, tx.start, tx.tune and tx.unlock")
 
+        mon = make_client(sd, eng.url, monitor=True)
+        check(err_of(mon, "tx.unlock") == "not_authorized" and err_of(mon, "tx.send", text="x") == "not_authorized"
+              and err_of(mon, "tx.start") == "not_authorized" and err_of(mon, "tx.tune", on=True) == "not_authorized"
+              and err_of(mon, "rig.set", frequencyHz=7040000) == "not_authorized",
+              "a connection without the token gets not_authorized for tx.unlock, tx.send, tx.start, tx.tune and rig.set")
+
         # ---- the text queue is bounded --------------------------------------
         check(err_of(c, "tx.send", text="x" * 16001) == "out_of_range", "16001 bytes of text -> out_of_range")
         check(c.must("tx.send", text="x" * 16000)["queued"] == 16000, "16000 bytes fit")
@@ -713,6 +789,15 @@ def test_tx():
         c.must("tx.abort")
         ev = wait_tx_end(c, 5, "the end after tx.abort", n)
         check(ev["reason"] == "aborted", "tx.abort: reason aborted (and a limit of 99999 s is accepted as a setting; the engine cuts it to 1800)")
+        n = len(c.events)
+        c.must("tx.start", stopWhenEmpty=False)
+        wait_ptt(fake, True, 3, "PTT on")
+        mon.must("tx.abort")
+        dt = wait_ptt(fake, False, 2, "PTT off after a monitor's tx.abort")
+        ev = wait_tx_end(c, 5, "the end after a monitor's tx.abort", n)
+        check(ev["reason"] == "aborted" and dt < 0.5 and not [e for e in fake.ptt_log[-2:] if e[2] != "command"],
+              "a monitor (no token) may stop a transmission: tx.abort unkeys %.0f ms later" % (dt * 1000))
+        mon.ws.close()
         c.must("settings.set", key="engine.txMaxSeconds", value=300)
 
         # ---- tune, level -----------------------------------------------------
@@ -778,7 +863,7 @@ def test_tx():
         check(err_of(c, "tx.start") == "tx_locked" and len(fake.ptt_log) == ptt_before, "and tx.start is refused; the radio saw no PTT change")
 
         # ---- the command-line client -------------------------------------------
-        r = subprocess.run([sys.executable, A.cli, "--url", eng.url, "--tx", "hello"], capture_output=True, timeout=30)
+        r = subprocess.run([sys.executable, A.cli, "--url", eng.url, "--token-file", eng.token_file, "--tx", "hello"], capture_output=True, timeout=30)
         check(r.returncode != 0 and b"--unlock" in r.stderr and len(fake.ptt_log) == ptt_before, "sdcli --tx without --unlock refuses and keys nothing")
         fake.start_recording()
         out, err = cli(eng.url, "--mode", "BPSK250", "--unlock", "--tx", TX_TEXT, "--no-watch", timeout=60)
@@ -805,7 +890,7 @@ def test_watchdog():
 
         # ---- 1. the client that holds transmit is killed in the middle of sending
         n = len(obs.events)
-        p = subprocess.Popen([sys.executable, A.cli, "--url", eng.url, "--unlock", "--tx", long_text],
+        p = subprocess.Popen([sys.executable, A.cli, "--url", eng.url, "--token-file", eng.token_file, "--unlock", "--tx", long_text],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_ptt(fake, True, 15, "sdcli to key the radio")
         ev = wait_for(obs, is_tx("tx"), 5, "state tx", n)

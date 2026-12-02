@@ -163,7 +163,7 @@ int Parser::next(std::string &buf, int &opcode, std::string &payload)
 	}
 }
 
-static std::string header_value(const std::string &head, const char *name)
+std::string header_value(const std::string &head, const char *name)
 {
 	std::string lower;
 	for (char c : head) lower += (char)tolower((unsigned char)c);
@@ -179,7 +179,7 @@ static std::string header_value(const std::string &head, const char *name)
 	return v;
 }
 
-std::string server_handshake(const std::string &request)
+std::string server_handshake(const std::string &request, const std::string &subprotocol)
 {
 	if (request.compare(0, 4, "GET ") != 0) return "";
 	std::string up = header_value(request, "upgrade");
@@ -189,7 +189,8 @@ std::string server_handshake(const std::string &request)
 	if (key.size() != 24) return "";   // 16 bytes in base64
 	std::string accept = base64(sha1(key + GUID));
 	return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-	       "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+	       "Sec-WebSocket-Accept: " + accept + "\r\n" +
+	       (subprotocol.empty() ? "" : "Sec-WebSocket-Protocol: " + subprotocol + "\r\n") + "\r\n";
 }
 
 std::string client_request(const std::string &host, int port, std::string &key_out)

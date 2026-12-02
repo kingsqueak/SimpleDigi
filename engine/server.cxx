@@ -6,6 +6,7 @@
 #include "host.h"
 #include "tci.h"
 #include "settings.h"
+#include "auth.h"
 
 #include <cctype>
 #include <chrono>
@@ -24,6 +25,8 @@ struct Client {
 	bool open = false;      // WebSocket handshake done
 	bool dead = false;
 	bool closing = false;   // drop once out is sent
+	bool control = false;   // presented the token: may send every command. Otherwise a monitor.
+	int auth_fails = 0;
 	ws::Parser parser{true, 1u << 20};
 	bool spectrum = false, scope = false, images = false;
 	int lo = 0, hi = 4000, every = 1;
@@ -39,6 +42,30 @@ struct Client {
 // dies closes its socket and is noticed at once; this is for a client on
 // another machine that vanishes without a word (power, network).
 const int HOLDER_PING_S = 2, HOLDER_SILENCE_S = 10;
+
+// Every command, and whether it needs the token (docs/PROTOCOL.md, "Who may
+// connect"). A command that is not here does not exist. What a monitor may
+// send changes nothing for anyone else, with one exception on purpose:
+// stopping a transmission (tx.abort, tx.lock) is never refused.
+struct CommandInfo { const char *name; bool control; };
+const CommandInfo COMMANDS[] = {
+	{ "ping", false }, { "auth", false }, { "state.get", false }, { "mode.list", false },
+	{ "rx.history", false }, { "stream.set", false }, { "settings.list", false }, { "settings.get", false },
+	{ "tx.abort", false }, { "tx.lock", false },
+	{ "engine.quit", true }, { "rx.clear", true }, { "mode.set", true }, { "rx.set", true },
+	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true },
+	{ "settings.set", true }, { "settings.save", true }, { "rig.set", true },
+	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
+	{ "tx.tune", true }, { "tx.set", true },
+	// reserved (not_implemented)
+	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
+	{ "audio.buffer", false }, { "audio.export", true },
+};
+const CommandInfo *find_command(const std::string &name)
+{
+	for (const CommandInfo &ci : COMMANDS) if (name == ci.name) return &ci;
+	return 0;
+}
 
 const size_t MAX_CLIENTS = 32;
 const size_t SOFT_LIMIT = 1u << 20;   // more than this waiting: skip spectrum and scope frames
@@ -87,6 +114,7 @@ public:
 
 		// The line a program that starts the engine waits for.
 		printf("simpledigi-engine %s listening on ws://%s:%d\n", SIMPLEDIGI_ENGINE_VERSION, opt.bind.c_str(), port);
+		printf("simpledigi-engine token file: %s\n", opt.token_file.c_str());
 		fflush(stdout);
 
 		open_saved_source();
@@ -179,13 +207,32 @@ private:
 				if (c.in.size() > 16384) c.dead = true;
 				return;
 			}
-			std::string resp = ws::server_handshake(c.in.substr(0, end + 2));
+			const std::string head = c.in.substr(0, end + 2);
 			c.in.erase(0, end + 4);
-			if (resp.empty()) {
-				c.out += "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"
-				         "simpledigi-engine speaks WebSocket only. See docs/PROTOCOL.md.\n";
+			auto refuse = [&c](const char *status, const char *why) {
+				c.out += std::string("HTTP/1.1 ") + status + "\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n" + why + "\n";
 				c.closing = true;
+			};
+			std::string resp = ws::server_handshake(head);
+			if (resp.empty()) { refuse("400 Bad Request", "simpledigi-engine speaks WebSocket only. See docs/PROTOCOL.md."); return; }
+			// A browser sends Origin with every WebSocket request and a page
+			// cannot change it; nothing stops a page from connecting to
+			// 127.0.0.1. So a request with an Origin is refused unless that
+			// origin is on the list, on loopback as anywhere. A program that is
+			// not a browser sends none and is let in (as a monitor, without the token).
+			const std::string origin = ws::header_value(head, "origin");
+			if (!origin.empty() && !auth::origin_allowed(origin, opt.origins)) {
+				fprintf(stderr, "simpledigi-engine: refused a connection from the web page %.200s (not in engine.allowedOrigins)\n", origin.c_str());
+				refuse("403 Forbidden", "This origin is not allowed to connect to simpledigi-engine (engine.allowedOrigins).");
 				return;
+			}
+			std::string bearer = ws::header_value(head, "authorization");
+			if (!bearer.empty()) {
+				// A token that is wrong is an error, not a quiet step down to monitor.
+				std::string scheme = bearer.substr(0, 7);
+				for (char &ch : scheme) ch = (char)tolower((unsigned char)ch);
+				if (scheme != "bearer " || !auth::same(bearer.substr(7), opt.token)) { refuse("401 Unauthorized", "Wrong token."); return; }
+				c.control = true;
 			}
 			c.out += resp;
 			c.open = true;
@@ -297,6 +344,7 @@ private:
 		h["version"] = SIMPLEDIGI_PROTOCOL_VERSION;
 		h["engine"] = SIMPLEDIGI_ENGINE_VERSION;
 		h["clientId"] = c.id;
+		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
@@ -588,8 +636,27 @@ private:
 			return;
 		}
 
+		const CommandInfo *known = find_command(cmd);
+		if (known && known->control && !c.control) {
+			send_json(c, reply_fail(cmd, id, "not_authorized", "this connection is a monitor: present the token (auth) to send this command"));
+			return;
+		}
+
 		if (cmd == "ping") {
 			send_json(c, reply_ok(cmd, id));
+		} else if (cmd == "auth") {
+			if (j["token"].is_str() && auth::same(j["token"].str(), opt.token)) {
+				c.control = true;
+				Json r = reply_ok(cmd, id);
+				r["role"] = "control";
+				send_json(c, r);
+			} else {
+				send_json(c, reply_fail(cmd, id, j["token"].is_str() ? "not_authorized" : "bad_request", "wrong token"));
+				if (++c.auth_fails >= 3) {   // no guessing over one connection
+					ws::encode(c.out, ws::OP_CLOSE, "\x03\xf0", 2, false);   // 1008 policy violation
+					c.closing = true;
+				}
+			}
 		} else if (cmd == "state.get") {
 			Json r = reply_ok(cmd, id);
 			r["state"] = snapshot();
@@ -782,7 +849,7 @@ private:
 				});
 			}
 		} else if (cmd == "decoder.create" || cmd == "decoder.destroy" || cmd == "decoder.list" ||
-		           cmd == "audio.buffer" || cmd == "audio.export" || cmd == "auth") {
+		           cmd == "audio.buffer" || cmd == "audio.export") {
 			// Reserved in the protocol and not built yet: several decoders, the audio buffer.
 			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
 		} else {

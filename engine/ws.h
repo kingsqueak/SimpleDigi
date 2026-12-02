@@ -31,7 +31,11 @@ private:
 
 // Server side. request = the HTTP request up to and including the blank
 // line. Returns the 101 response, or "" when it is not a WebSocket upgrade.
-std::string server_handshake(const std::string &request);
+// subprotocol, when not empty, is sent back as Sec-WebSocket-Protocol.
+std::string server_handshake(const std::string &request, const std::string &subprotocol = "");
+// The value of one header in an HTTP request or response head (name in lower
+// case), "" when it is not there.
+std::string header_value(const std::string &head, const char *name);
 
 // Client side.
 std::string client_request(const std::string &host, int port, std::string &key_out);

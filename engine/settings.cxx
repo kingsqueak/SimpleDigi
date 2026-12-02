@@ -91,6 +91,7 @@ const std::vector<EngEntry> &engine_table()
 	static const std::vector<EngEntry> t = {
 		{ "port", "WebSocket port clients connect to (takes effect at the next start)", K_INT, &e.port, &d.port },
 		{ "bind", "loopback: this machine only; lan: all interfaces (next start)", K_STRING, &e.bind, &d.bind },
+		{ "allowedOrigins", "Web pages that may connect, as origins (http://localhost:5173), comma separated; empty: no web page may (next start)", K_STRING, &e.allowedOrigins, &d.allowedOrigins },
 		{ "mode", "Mode the engine starts in", K_STRING, &e.mode, &d.mode },
 		{ "carrierHz", "Audio carrier frequency", K_INT, &e.carrierHz, &d.carrierHz },
 		{ "afc", "Automatic frequency control", K_BOOL, &e.afc, &d.afc },

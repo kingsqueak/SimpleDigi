@@ -22,6 +22,14 @@ for the radio: freq HZ, rigmode NAME; and to transmit: unlock, lock,
 send TEXT (queue text), tx (key and send the queue; "tx hold" stays keyed
 until stop), stop, abort, tune on|off, level DB.
 
+The engine lets only a client that presents its token send commands that
+change anything; without it this client is a monitor (it can watch, and
+stop a transmission, nothing else). The engine writes a new token at every
+start to a file beside its settings file and names that file in its second
+line of output. This client looks for it in --token, --token-file, the
+environment (SIMPLEDIGI_TOKEN, SIMPLEDIGI_TOKEN_FILE) and then the engine's
+default place, in that order.
+
 TRANSMITTING KEYS A REAL RADIO if the engine is connected to one. The
 engine starts with transmit locked; this client opens the lock only when
 told to (--unlock, or "unlock" with -i), and --tx and --tune refuse to run
@@ -39,7 +47,7 @@ PROTOCOL_VERSION = 1
 class WebSocket:
     """A minimal RFC 6455 client: text and binary messages, ping, close."""
 
-    def __init__(self, url, timeout=5):
+    def __init__(self, url, timeout=5, token=None, origin=None):
         u = urlparse(url)
         if u.scheme != "ws":
             raise ValueError("only ws:// URLs are supported")
@@ -47,9 +55,14 @@ class WebSocket:
         self.sock = socket.create_connection((host, port), timeout=timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         key = base64.b64encode(os.urandom(16)).decode()
+        extra = ""
+        if token:
+            extra += "Authorization: Bearer %s\r\n" % token
+        if origin:      # only a browser sends this; here for testing the engine's check
+            extra += "Origin: %s\r\n" % origin
         self.sock.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
                            "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                           "Sec-WebSocket-Version: 13\r\n\r\n" % (u.path or "/", host, port, key)).encode())
+                           "Sec-WebSocket-Version: 13\r\n%s\r\n" % (u.path or "/", host, port, key, extra)).encode())
         self.buf = b""
         while b"\r\n\r\n" not in self.buf:
             d = self.sock.recv(4096)
@@ -59,7 +72,8 @@ class WebSocket:
         head, self.buf = self.buf.split(b"\r\n\r\n", 1)
         lines = head.decode("latin-1").split("\r\n")
         if " 101" not in lines[0]:
-            raise ConnectionError("not a WebSocket server: " + lines[0])
+            why = self.buf.decode("utf-8", "replace").strip()
+            raise ConnectionError("refused: " + lines[0] + (" (" + why + ")" if why else ""))
         want = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
         got = [l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("sec-websocket-accept:")]
         if got != [want]:
@@ -181,8 +195,8 @@ def parse_binary(data):
 
 
 class Client:
-    def __init__(self, url, show_status=False, as_json=False, out=sys.stdout, err=sys.stderr):
-        self.ws = WebSocket(url)
+    def __init__(self, url, show_status=False, as_json=False, out=sys.stdout, err=sys.stderr, token=None, origin=None):
+        self.ws = WebSocket(url, token=token, origin=origin)
         self.show_status, self.as_json, self.out, self.err = show_status, as_json, out, err
         self.next_id = 1
         self.audio_state = None
@@ -245,7 +259,7 @@ class Client:
                   j.get("freqHz", 0), j.get("snrDb", 0), j.get("text", "")), file=self.out, flush=True)
         elif self.show_status and ev:
             if ev == "hello":
-                self.note("[hello] engine %s, protocol %s, can: %s" % (j.get("engine"), j.get("version"), " ".join(j.get("capabilities", []))))
+                self.note("[hello] engine %s, protocol %s, role %s, can: %s" % (j.get("engine"), j.get("version"), j.get("role"), " ".join(j.get("capabilities", []))))
             elif ev == "audio.level" and "postRmsDbfs" in j:
                 self.note("level: source %.1f peak / %.1f rms dBFS%s, to modem %.1f / %.1f%s, gain %g dB" % (
                     j.get("peakDbfs", 0), j.get("rmsDbfs", 0), " (clipping)" if j.get("clipping") else "",
@@ -295,6 +309,33 @@ class Client:
         if not r.get("ok"):
             raise RuntimeError("%s: %s (%s)" % (cmd, r.get("message"), r.get("error")))
         return r
+
+
+def default_token_file():
+    """Where an engine started without --config writes its token (engine/settings.cxx, engine/auth.cxx)."""
+    if os.name == "nt":
+        return os.path.join(os.environ.get("APPDATA", "."), "SimpleDigi", "engine.token")
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/SimpleDigi/engine.token")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "simpledigi", "engine.token")
+
+
+def find_token(token=None, token_file=None):
+    """The token to present, or None: then the engine treats this client as a monitor."""
+    if token:
+        return token.strip()
+    explicit = token_file or None
+    if not explicit and os.environ.get("SIMPLEDIGI_TOKEN"):
+        return os.environ["SIMPLEDIGI_TOKEN"].strip()
+    path = explicit or os.environ.get("SIMPLEDIGI_TOKEN_FILE") or default_token_file()
+    try:
+        with open(path) as f:
+            return f.read().strip() or None
+    except OSError as e:
+        if explicit:
+            raise ValueError("cannot read the token file %s: %s" % (path, e))
+        return None
 
 
 def transmit(c, text=None, tune_seconds=None, hold=False):
@@ -417,6 +458,9 @@ def interactive_line(c, line):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog="See the top of this file for examples.")
     ap.add_argument("--url", default="ws://127.0.0.1:52701", help="engine address (default %(default)s)")
+    ap.add_argument("--token", help="the engine's token (better: --token-file, which keeps it off the command line)")
+    ap.add_argument("--token-file", metavar="PATH", help="file holding the engine's token (default: the engine's own place, see above)")
+    ap.add_argument("--monitor", action="store_true", help="connect without the token: watch only")
     ap.add_argument("--mode", help="set the mode (a name from --modes)")
     ap.add_argument("--carrier", type=float, help="set the audio carrier, Hz")
     ap.add_argument("--afc", help="on or off")
@@ -451,7 +495,8 @@ def main():
         sys.exit("sdcli: --tx, --tune and --tx-level key or set up the transmitter: add --unlock to say you mean it")
 
     try:
-        c = Client(a.url, show_status=a.status, as_json=a.json)
+        token = None if a.monitor else find_token(a.token, a.token_file)
+        c = Client(a.url, show_status=a.status, as_json=a.json, token=token)
     except (OSError, ConnectionError, ValueError) as e:
         sys.exit("sdcli: cannot connect to %s: %s" % (a.url, e))
     code = 0

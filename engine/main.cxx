@@ -1,20 +1,26 @@
 // simpledigi-engine -- the modem engine process. No UI: clients connect over
 // a WebSocket (docs/PROTOCOL.md).
 //
-//   simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS] [--verbose]
+//   simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS]
+//                     [--token-file FILE] [--allow-origin ORIGIN]... [--verbose]
 //
 // --port and --bind override the settings file for this run and are not saved.
-// --port 0 takes any free port; the first line on stdout says which.
+// --port 0 takes any free port; the first line on stdout says which, the
+// second where the token is: the file a client reads to be allowed to send
+// commands (engine/auth.h). A new token is made at every start.
 #include "net.h"
 #include "server.h"
 #include "host.h"
 #include "settings.h"
+#include "auth.h"
 
 #include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 static std::atomic<bool> stop_flag{false};
 static void on_signal(int) { stop_flag = true; }
@@ -31,7 +37,8 @@ static void on_crash(int sig)
 
 int main(int argc, char **argv)
 {
-	std::string config = settings::default_path(), bind;
+	std::string config = settings::default_path(), bind, token_file;
+	std::vector<std::string> origins;
 	int port = -1;
 	bool verbose = false;
 	for (int i = 1; i < argc; i++) {
@@ -39,12 +46,17 @@ int main(int argc, char **argv)
 		if (a == "--config" && i + 1 < argc) config = argv[++i];
 		else if (a == "--port" && i + 1 < argc) port = atoi(argv[++i]);
 		else if (a == "--bind" && i + 1 < argc) bind = argv[++i];
+		else if (a == "--token-file" && i + 1 < argc) token_file = argv[++i];
+		else if (a == "--allow-origin" && i + 1 < argc) origins.push_back(argv[++i]);
 		else if (a == "--verbose" || a == "-v") verbose = true;
 		else if (a == "--version") { printf("simpledigi-engine %s, protocol %d\n", SIMPLEDIGI_ENGINE_VERSION, SIMPLEDIGI_PROTOCOL_VERSION); return 0; }
 		else {
 			fprintf(a == "--help" || a == "-h" ? stdout : stderr,
-				"usage: simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS] [--verbose]\n"
-				"settings file: %s\n", settings::default_path().c_str());
+				"usage: simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS]\n"
+				"                         [--token-file FILE] [--allow-origin ORIGIN]... [--verbose]\n"
+				"settings file: %s\n"
+				"token file:    %s (made new at every start; a client needs it to send commands)\n",
+				settings::default_path().c_str(), auth::token_path(settings::default_path()).c_str());
 			return a == "--help" || a == "-h" ? 0 : 2;
 		}
 	}
@@ -69,16 +81,34 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 #endif
 
+	std::string err;
+	ServerOptions opt;
+	opt.verbose = verbose;
+	// The token: new at every start, in a file only this user can read. Without
+	// it nobody can command the engine, so without the file the engine does
+	// not start. No option switches it off (docs/PROTOCOL.md, "Who may connect").
+	if (token_file.empty()) token_file = auth::token_path(config);
+	opt.token = auth::make_token();
+	opt.token_file = token_file;
+	if (opt.token.size() != 64) {
+		fprintf(stderr, "simpledigi-engine: no random numbers from the system: cannot make a token\n");
+		return 1;
+	}
+	if (!auth::write_token_file(token_file, opt.token, err)) {
+		fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
+		return 1;
+	}
+
 	EventQueue events;
 	Host host(events, config, verbose);
-	std::string err;
 	if (!host.start(err)) {
 		fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
 		return 1;
 	}
 
-	ServerOptions opt;
-	opt.verbose = verbose;
+	opt.origins = auth::split_origins(host.startup().allowedOrigins);
+	for (const std::string &o : origins)
+		for (const std::string &one : auth::split_origins(o)) opt.origins.push_back(one);
 	opt.port = port >= 0 ? port : host.startup().port;
 	if (bind.empty()) bind = host.startup().bind;
 	opt.bind = bind == "loopback" ? "127.0.0.1" : bind == "lan" ? "0.0.0.0" : bind;

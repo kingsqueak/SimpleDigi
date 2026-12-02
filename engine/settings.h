@@ -17,6 +17,7 @@
 struct EngineSettings {
 	int         port = 52701;
 	std::string bind = "loopback";      // or "lan"
+	std::string allowedOrigins;         // web origins that may connect, comma separated; empty: none
 	std::string mode = "BPSK31";
 	int         carrierHz = 1000;
 	bool        afc = true;

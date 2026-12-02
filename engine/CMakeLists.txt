@@ -5,6 +5,7 @@ add_executable(simpledigi-engine
   host.cxx
   settings.cxx
   tci.cxx
+  auth.cxx
   ws.cxx
   net.cxx
 )

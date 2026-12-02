@@ -76,6 +76,17 @@ public:
 	// for on (tx_radio_gen); the TCI thread keys only for its own session.
 	std::atomic<unsigned> radio_gen{0};
 	std::atomic<unsigned> tx_radio_gen{0};
+	// What is known of the radio's PTT, as far as this engine's own keying
+	// goes (the TCI thread sets it): the state above says what the engine is
+	// doing, this says how far the radio has followed.
+	//   off         not keyed by us; the radio said so, or we never keyed it
+	//   key_sent    the key command is on its way; the radio has not confirmed
+	//   on          the radio says it transmits
+	//   unkey_sent  the unkey command is with the kernel; the radio has not confirmed
+	//   lost        the connection went while it was not "off": not known
+	enum Ptt { PTT_OFF, PTT_KEY_SENT, PTT_ON, PTT_UNKEY_SENT, PTT_LOST };
+	std::atomic<int> ptt{PTT_OFF};
+	std::atomic<bool> ending{false};       // the modem has been given the end of the text: what follows is its tail
 
 	// TX or TUNE: the only states in which the radio may be keyed.
 	bool keyable() const { int s = state; return s == TX || s == TUNE; }
@@ -156,6 +167,7 @@ public:
 		idle = false;
 		producing = false;
 		stop_when_empty = when_empty;
+		ending = false;
 		state = STARTING;
 		publish();
 		return true;
@@ -212,6 +224,7 @@ public:
 		state = RX;
 		producing = false;
 		ready = false;
+		ending = false;
 		stop = STOP_NONE;
 		ring.clear();
 		if (abort) text.clear();
@@ -227,13 +240,31 @@ public:
 	{
 		std::lock_guard<std::mutex> l(m);
 		if (state == STARTING) { cancel_start_locked("stopped"); publish(); }
-		else if (state != RX) stop = after_queue ? STOP_AFTER_QUEUE : STOP_NOW;
+		else if (state != RX) {
+			stop = after_queue ? STOP_AFTER_QUEUE : STOP_NOW;
+			if (!after_queue) publish();   // "stopping" from here
+		}
 	}
 	// What is starting or running: TX, TUNE, or RX for neither.
 	State kind()
 	{
 		std::lock_guard<std::mutex> l(m);
 		return state == STARTING ? want : (State)state.load();
+	}
+	void set_ptt(Ptt p)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (ptt == p) return;
+		ptt = p;
+		publish();
+	}
+	// Modem thread: the end of the text has been handed to the modem.
+	void set_ending()
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (ending || state == RX || state == STARTING) return;
+		ending = true;
+		publish();
 	}
 	void set_level(double db)
 	{
@@ -355,10 +386,18 @@ private:
 	Json json_locked()
 	{
 		static const char *const NAME[] = { "rx", "starting", "tx", "tune" };
+		static const char *const PTT[] = { "off", "key_sent", "on", "unkey_sent", "lost" };
 		Json j = Json::object();
 		j["locked"] = locked.load();
 		j["holder"] = holder != 0 ? Json(holder.load()) : Json();
-		j["state"] = NAME[state.load()];
+		// "stopping": a transmission or a tune that has been told to end, or
+		// has sent all its text, and is not over yet (the modem's tail, the
+		// last audio on its way to the radio).
+		const int st = state;
+		const bool stopping = (st == TX || st == TUNE) && (abort || stop == STOP_NOW || ending);
+		j["state"] = stopping ? "stopping" : NAME[st];
+		j["ptt"] = PTT[ptt.load()];
+		j["decoder"] = 0;               // whose modem makes the audio; one decoder for now
 		j["txId"] = tx_id != 0 ? Json((double)tx_id.load()) : Json();
 		j["queued"] = (int)text.size();
 		j["levelDb"] = level_db.load();

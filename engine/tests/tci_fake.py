@@ -152,6 +152,7 @@ class FakeTci:
         self.reading = True             # False: act as a radio that has stopped reading its socket
         self.rcvbuf = rcvbuf            # a small receive buffer makes such a radio's socket fill up quickly
         self.send_failed = None         # the connection on which a send failed (the client reset it)
+        self.stuck_on = False           # True: act as a radio that takes the unkey command and goes on transmitting, saying nothing
 
     # --- public ---------------------------------------------------------
 
@@ -321,6 +322,9 @@ class FakeTci:
             self.commands.append(name)
             if name == "trx" and len(av) >= 2:
                 on = av[1].lower() == "true"
+                if not on and self.stuck_on and self.tx_on:
+                    self.log("trx off ignored (stuck)")
+                    continue
                 with self.lock:
                     changed, self.tx_on = self.tx_on != on, on
                     if changed:

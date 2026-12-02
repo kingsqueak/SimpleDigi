@@ -1,17 +1,19 @@
 # The client protocol
 
 How a client (the Avalonia UI, `clients/sdcli.py`, a script) talks to
-`simpledigi-engine`. Protocol version **1**. Written in session S2a
-(2026-12-01); transmit and rig control added in session S2b the same day.
+`simpledigi-engine`. Protocol version **2**, WebSocket subprotocol
+`simpledigi-v2`. Version 1 was written in sessions S2a and S2b (2026-12-01);
+version 2 came out of the design review of the same day (session S2c) and
+is not compatible with it. "What changed from version 1" at the end lists
+the differences.
 
 Borrowed from what is already in use here:
 
 - From **TCI**: one WebSocket carries everything; text frames for control,
   binary frames for bulk data; the server speaks first and describes itself.
 - From the **Zeus StationEngine** contract: binary frames are little-endian
-  with a fixed 16-byte header (type, flags, sequence, time); JSON field
-  names are camelCase; the engine binds to loopback unless told otherwise;
-  changes are additive and unknown things are ignored, not errors.
+  with a fixed header (type, flags, sequence, time); JSON field names are
+  camelCase; the engine binds to loopback unless told otherwise.
 - Unlike Zeus, commands do not go over a separate HTTP API. A second
   transport would be a second thing to implement in every client, and the
   engine has no web server.
@@ -21,87 +23,251 @@ Borrowed from what is already in use here:
 - One WebSocket (RFC 6455), `ws://HOST:PORT/`. Default port **52701**.
   Default bind `127.0.0.1`; `--bind lan` (or `"bind": "lan"` in the settings
   file) listens on all interfaces.
-- No TLS, no compression, no authentication. Like TCI, it is meant for the
-  same machine or a trusted LAN. Do not expose it to the internet.
+- The request must offer the subprotocol `simpledigi-v2` (see "Versions").
+- No TLS and no compression. Commands need a token (see "Who may connect").
+  Do not expose the port to the internet.
 - **Text frames** are one JSON object each, UTF-8.
 - **Binary frames** are spectrum, scope and picture data, server to client only.
-  A client never sends a binary frame; the engine closes the connection if
-  one arrives.
-- Several clients may be connected at once. All see the same events.
-  Commands from any of them act on the one engine.
+  A client never sends a binary frame; the engine closes the connection
+  (status 1003) if one arrives.
+- Several clients may be connected at once (32 at most). All see the same
+  events. Commands from any of them act on the one engine.
 - The engine answers WebSocket pings. It sends pings only to the client
   that holds transmit, and only while transmitting (see "The lock"); a
   client must answer them, as every WebSocket library does by itself.
+
+## Versions
+
+The version is agreed in the WebSocket handshake, before anything else is
+said. The client lists the versions it can speak in the request header
+`Sec-WebSocket-Protocol` (`simpledigi-v2`; several, separated by commas, if
+it speaks several). The engine answers with the one it speaks, in the same
+header of its reply. If the client's list does not hold it, or the header
+is missing, the engine refuses the request with HTTP 400 and a line of text
+that names its version. Nobody "carries on" with a version they do not
+know.
+
+In a browser: `new WebSocket(url, ["simpledigi-v2"])`.
+
+- The version number goes up only for a change that would break a client.
+  `hello` repeats it (`version`).
+- Within a version, changes are additive: see "Rules for compatibility".
+- `capabilities` in `hello` lists what this build can do; a client checks it
+  before offering a feature.
+
+## Who may connect
+
+A transmitter hangs on this port, so there are three checks. None of them
+can be switched off, on loopback or on a LAN.
+
+**1. The token.** Every time it starts, the engine makes a new random token
+(64 hex digits, 256 bits) and writes it to a file that only the user can
+read (mode 0600), beside the settings file: `engine.json` gives
+`engine.token`. `--token-file PATH` puts it elsewhere. The engine prints two
+lines on stdout when it is ready:
+
+```
+simpledigi-engine 0.1.0 listening on ws://127.0.0.1:52701
+simpledigi-engine token file: /Users/me/Library/Application Support/SimpleDigi/engine.token
+```
+
+A program that starts the engine reads the second line; one that connects
+to a running engine reads the file from its known place. The client
+presents the token in the request header `Authorization: Bearer TOKEN`, or,
+where it cannot set headers (a browser), as the command `auth` with
+`token`. A wrong token in the header is refused with HTTP 401. Three wrong
+`auth` commands on one connection close it (status 1008).
+
+**2. Roles.** `hello` says which role the connection has:
+
+- `control`: it presented the token. It may send every command.
+- `monitor`: it did not. It receives everything, and may send only the
+  commands that ask and the two that stop a transmission: `ping`, `auth`,
+  `state.get`, `mode.list`, `rx.history`, `stream.set`, `settings.list`,
+  `settings.get`, `decoder.list`, `audio.buffer`, `tx.abort`, `tx.lock`,
+  `tx.cancel`. Anything else gets `not_authorized`.
+
+Stopping a transmitter is never refused to anyone who can reach the port.
+That is on purpose. A monitor cannot open the lock, and so cannot key.
+
+What a monitor can do is read: decoded text, the radio's frequency, the
+settings. With `--bind lan`, everyone on that network can. If that is not
+wanted, do not bind to the LAN.
+
+**3. Origins.** A browser sends an `Origin` header with every WebSocket
+request, a web page cannot change it, and nothing stops a page on the
+internet from connecting to `127.0.0.1`. So a request that carries an
+`Origin` is refused (HTTP 403) unless that origin is on the list in the
+setting `engine.allowedOrigins` (comma-separated, such as
+`http://localhost:5173`) or was given with `--allow-origin`. The list is
+empty by default. A program that is not a browser sends no `Origin` and is
+not affected. A web UI still needs the token.
+
+The token crosses the network in clear: there is no TLS. Over anything but
+loopback or a network you trust, put a TLS proxy in front.
 
 ## Greeting
 
 The engine sends two text frames as soon as the WebSocket opens:
 
 ```json
-{"event":"hello","protocol":"simpledigi","version":1,"engine":"0.1.0","clientId":3,
- "capabilities":["rx","tx","rig","spectrum","scope","images","rsid","sigid","audio.tci","audio.wav","settings"]}
+{"event":"hello","protocol":"simpledigi","version":2,"engine":"0.1.0",
+ "sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"clientId":3,"role":"control",
+ "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","settings"]}
 {"event":"state", ...}
 ```
 
-- `version` is the protocol version, an integer. It goes up only for a
-  change that would break an existing client. A client that sees a higher
-  number than it knows should say so and may carry on.
-- `capabilities` lists what this build of the engine can do. A client checks
-  it before offering a feature. `tx` means the `tx.*` commands work and
-  `rig` means `rig.set` does; an engine without them answers
-  `not_implemented`. Having `tx` in the list does not mean transmitting is
-  allowed: the engine starts locked (see "Transmit").
+- `sessionId` names this run of the engine: 32 hex digits, new at every
+  start. Every number the engine hands out (`clientId`, `txId`, `imageId`,
+  `messageId`, `seq`, text offsets, decoder numbers) is meaningful within
+  one session only. A client that reconnects and sees another `sessionId`
+  throws away what it kept.
+- `seq` is the number of the last event broadcast before this connection
+  (see "Events").
+- `capabilities` lists what this build of the engine can do. `tx` means the
+  `tx.*` commands work and `rig` means `rig.set` does; an engine without
+  them answers `not_implemented`. Having `tx` in the list does not mean
+  transmitting is allowed: the engine starts locked (see "Transmit").
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
+- `role`: see "Who may connect".
 - `state` is the full snapshot described under "State". With it a client
   can attach at any moment and show the right thing at once.
 
 ## Rules for compatibility
 
-- New fields may be added to any object. Ignore fields you do not know.
-- New events, commands and binary frame types may be added. Ignore events
-  and binary types you do not know. An unknown command gets
-  `unknown_command`.
+Within version 2:
+
+- New fields may be added to any event, reply or snapshot object. Ignore
+  fields you do not know.
+- New events and binary frame types may be added. Ignore the ones you do
+  not know. A binary header may grow: read `headerLen`.
+- New commands, and new optional fields of existing commands, may be added.
+  The engine does **not** ignore what it does not know: an unknown command
+  gets `unknown_command` and an unknown field `bad_request`. A client that
+  wants to use something newer than version 2's first engine checks
+  `capabilities` or the engine version first.
+- **Lists of words are open.** Every field whose value is one of a set of
+  words (`state`, `ptt`, `reason`, `style`, `kind`, `format`, `source`,
+  `role`, error words, ...) may gain words. Each has a fallback for a word
+  the client does not know, given where the field is described; where none
+  is given, show the word as it is and take no action on it. For error
+  words the fallback is `failed`; for a `tx` `state` it is "not `rx`"
+  (assume the radio may be keyed).
 - Fields are never renamed or given a new meaning within a version.
 - Binary type numbers are never reused.
 
 ## Commands and replies
 
-A command is `{"cmd": NAME, ...fields}`. A client may add `"id"`: a string,
-or a whole number up to 2^53 (the engine keeps numbers as 64-bit floating
-point, so a larger integer would come back rounded). The reply carries it
-back so replies can be matched to commands. `"id": null` is the same as no id.
+A command is `{"cmd": NAME, ...fields}`.
+
+`"id"` (optional) is echoed in the reply so replies can be matched to
+commands. It is a string of at most 128 bytes, or a whole number from 0 to
+2^53 (the engine keeps numbers as 64-bit floating point). Anything else is
+`bad_request`, and that reply carries no id. `"id": null` is the same as no
+id. Ids need only be different among the commands of one connection that
+are still waiting for their reply. New clients should use strings.
 
 `"decoder"` (a whole number, default 0) says which decoder a command is
-for. Every event that comes from a decoder carries it. This engine runs one
-decoder, number 0, and answers `out_of_range` to any other; see "Room for
-what comes later" for how more are added.
+for. This engine runs one decoder, number 0, and answers `out_of_range` to
+any other; see "Room for what comes later".
 
 Every command gets exactly one reply, sent only to the client that asked:
 
 ```json
-{"reply":"mode.set","id":7,"ok":true}
-{"reply":"mode.set","id":7,"ok":false,"error":"unknown_mode","message":"no mode named BPSK32"}
+{"reply":"mode.set","id":"7","ok":true}
+{"reply":"mode.set","id":"7","ok":false,"error":"unknown_mode","message":"no mode named BPSK32"}
 ```
 
-`error` is one of a fixed set of words (below); `message` is text for a
+`error` is one of a set of words (below); `message` is text for a
 person. A reply may carry more fields; they are listed with each command.
 A change made by a command is also announced to **all** clients as an event,
 so a client updates its display from events, not from replies. The event
 may arrive before or after the reply.
 
-Error words: `bad_json`, `bad_request` (a field is missing or of the wrong
-type), `unknown_command`, `unknown_mode`, `unknown_setting`, `out_of_range`,
-`not_implemented`, `tx_locked`, `not_holder`, `busy` (not while
-transmitting), `no_radio` (needs a connected radio), `not_authorized`,
-`failed` (the engine tried and could not; see `message`). A client treats an error
-word it does not know as `failed`.
+Error words: `bad_json`, `bad_request` (a field is missing, of the wrong
+type, or not a field of this command), `unknown_command`, `unknown_mode`,
+`unknown_setting`, `out_of_range`, `not_implemented`, `not_authorized`,
+`tx_locked`, `not_holder`, `busy` (not while transmitting), `no_radio`
+(needs a connected radio), `failed` (the engine tried and could not; see
+`message`). A client treats an error word it does not know as `failed`.
+
+### What the engine checks, for every command
+
+1. The frame is JSON and an object, else `bad_json`. Strings must be valid
+   Unicode: bytes that are not UTF-8 (overlong forms and encoded surrogates
+   included), a `\u` escape that is half a surrogate pair, an escape JSON
+   does not have and a raw control character are all `bad_json`. A number
+   too large for a 64-bit float is `bad_json`. A key given twice: the last
+   one counts.
+2. `id` as above, else `bad_request`.
+3. `cmd` is a string, else `bad_request`.
+4. `decoder`, if given, is a whole number (`bad_request`) and is 0
+   (`out_of_range`).
+5. The command exists (`unknown_command`) and the connection's role allows
+   it (`not_authorized`).
+6. A reserved command answers `not_implemented` here.
+7. Every field is one the command has, and has the type the table below
+   gives, else `bad_request`. A required field must be there. **A field
+   given as `null` counts as not given.** No field is ever turned into
+   `false`, zero or a default because it had the wrong type.
+8. Then the command's own checks: ranges (`out_of_range`), the lock
+   (`tx_locked`, `not_holder`), state (`busy`, `no_radio`).
+
+A command that is refused changes nothing.
+
+| Command | Field | Type | Required | Range or values |
+|---|---|---|---|---|
+| any | `id` | string or whole number | | 128 bytes; 0 to 2^53 |
+| any | `decoder` | whole number | | 0 |
+| `auth` | `token` | string | yes | |
+| `rx.history` | `kind` | string | | `text` (default), `messages` |
+| | `maxChars` | whole number | | 0 or more |
+| | `fromOffset` | whole number | | 0 or more |
+| | `max` | whole number | | 0 or more (for `messages`) |
+| | `annotations` | boolean | | `true` is `not_implemented` |
+| `stream.set` | `spectrum` | object | | fields below |
+| | `spectrum.enabled` | boolean | | |
+| | `spectrum.loHz`, `spectrum.hiHz` | number | | 0 <= lo < hi <= 4000 |
+| | `spectrum.every` | whole number | | 1 to 1000 |
+| | `scope` | object | | `enabled`: boolean |
+| | `images` | object | | `enabled`: boolean |
+| | `events`, `decoders` | any | | `not_implemented` |
+| `audio.open` | `source` | string | yes | `tci`, `wav` |
+| | `kind` | string | | `audio` (default); `iq` is `not_implemented` |
+| | `host` | string | | 1 to 253 bytes |
+| | `port` | whole number | | 1 to 65535 |
+| | `receiver` | whole number | | 0 to 15 |
+| | `path` | string | for `wav` | |
+| | `pace` | string | | `realtime` (default), `fast` |
+| | `loop` | boolean | | |
+| `audio.set` | `gainDb` | number | yes | -60 to 60 |
+| `mode.set` | `mode` | string | yes | a name from `mode.list` |
+| `rx.set` | `carrierHz` | number | | 0 to 4000 |
+| | `afc`, `squelch`, `reverse` | boolean | | |
+| | `squelchLevel` | number | | 0 to 100 |
+| `settings.list` | `prefix` | string | | |
+| `settings.get` | `key` | string | yes | |
+| `settings.set` | `key` | string | yes | |
+| | `value` | the setting's type | yes | |
+| `rig.set` | `frequencyHz` | number | one of the two | 10,000 to 25,000,000,000 |
+| | `modulation` | string | one of the two | letters, digits, `-`, `_`; 16 at most |
+| `tx.send` | `text` | string | yes | 1 to 16,000 bytes, no NUL |
+| `tx.start` | `stopWhenEmpty` | boolean | | default true |
+| `tx.stop` | `afterQueue` | boolean | | default false |
+| `tx.tune` | `on` | boolean | yes | |
+| `tx.set` | `levelDb` | number | yes | -60 to 0 |
+
+`ping`, `state.get`, `engine.quit`, `rx.clear`, `mode.list`, `audio.close`,
+`settings.save`, `tx.unlock`, `tx.lock` and `tx.abort` take no fields of
+their own.
 
 ### Engine
 
 | Command | Fields | Reply fields | Does |
 |---|---|---|---|
 | `ping` | | | Nothing. For checking the link. |
+| `auth` | `token` | `role` | Makes this connection a `control` connection. `not_authorized` for a wrong token. |
 | `state.get` | | `state` | Returns the snapshot. |
 | `engine.quit` | | | Saves settings and stops the engine. |
 
@@ -111,23 +277,47 @@ word it does not know as `failed`.
 |---|---|---|
 | `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. **Clients take the list of modes from here and do not hard-code it.** |
 | `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the current carrier. Event `mode`. |
-| `rx.set` | any of `carrierHz` (number, 0 to 4000), `afc` (bool), `squelch` (bool), `squelchLevel` (0 to 100), `reverse` (bool) | Sets the receive controls. Event `rx`. |
-| `rx.history` | `maxChars` (optional) | Reply has `text`, the most recent received text the engine kept (up to 64,000 bytes, channel `rx` only), and `offset`, the stream offset of its first character. For a client that connects after decoding began. |
-| `rx.clear` | | Empties that history. |
+| `rx.set` | any of `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. |
+| `rx.history` | see below | What the engine still holds of what was received. |
+| `rx.clear` | | Empties the text the engine keeps for `rx.history`. Event `rx.cleared`. |
+
+**`rx.history`** with `kind` `text` (the default) returns received text of
+channel `rx`. The engine keeps the latest 64,000 bytes. All counts and
+offsets are characters (Unicode code points), never bytes.
+
+- No fields: everything held.
+- `maxChars`: the latest that many characters at most.
+- `fromOffset`: from that stream offset on. With `maxChars` too: the latest
+  `maxChars` characters at or after `fromOffset`.
+- Reply: `text`; `offset`, the stream offset of its first character;
+  `next`, the offset the next received character will have (so
+  `offset` + length of `text` = `next`); and `missed`, only when
+  `fromOffset` is older than what is held: how many characters between
+  `fromOffset` and `offset` are gone.
+
+With `kind` `messages` it returns the latest `rx.message` events (the
+engine keeps 500), oldest first, each as it was sent: reply `messages` (a
+list; `max` limits it, default 100) and `last`, the latest `messageId`.
+
+**`rx.clear`** is about the shared receive text. It empties what the engine
+keeps and every client hears `rx.cleared` with the offset at which it
+happened. A client that shows that shared text clears what it shows up to
+that offset. Offsets do not start again: the next character has the offset
+`rx.cleared` named.
 
 ### Audio
 
 | Command | Fields | Does |
 |---|---|---|
-| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0); or `"wav"` with `path`, `pace` (`"realtime"` or `"fast"`, default realtime), `loop` (bool) | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered: the engine reconnects to it the next time it starts. A recording is not remembered. |
+| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered: the engine reconnects to it the next time it starts. A recording is not remembered. |
 | `audio.close` | | Event `audio` with state `closed`. |
-| `audio.set` | `gainDb` (-60 to 60) | Gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). |
+| `audio.set` | `gainDb` | Gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). |
 
 ### High-rate streams
 
 | Command | Fields | Does |
 |---|---|---|
-| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}`; `images`: `{"enabled"}`; reserved: `events`, `decoders` | Per client. Both streams are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000); `every` sends one row in N (default 1). The reply repeats the settings in force. |
+| `stream.set` | `spectrum`: `{"enabled", "loHz", "hiHz", "every"}`; `scope`: `{"enabled"}`; `images`: `{"enabled"}` | Per client. All three are off until asked for. `loHz` and `hiHz` choose the slice (default 0 to 4000); `every` sends one row in N (default 1). The reply repeats the settings in force. |
 
 ### Settings
 
@@ -140,21 +330,24 @@ word it does not know as `failed`.
 
 Keys are `modem.NAME` for the modems', where `NAME` is the fldigi variable
 name (`modem.rtty_shift`, `modem.PSKsweetspot`), and `engine.NAME` for the
-engine's own (port, bind, start-up audio source, mode, carrier). The
-`engine.` values are what the engine starts with: `mode.set`, `rx.set` and
-`audio.open` keep them up to date, and setting one with `settings.set`
-changes the file, not the running engine. The exceptions are the transmit
-limits `engine.txMaxSeconds` and `engine.txTuneMaxSeconds`, which are read
-each time a transmission starts.
+engine's own (port, bind, allowed origins, start-up audio source, mode,
+carrier). The `engine.` values are what the engine starts with: `mode.set`,
+`rx.set` and `audio.open` keep them up to date, and setting one with
+`settings.set` changes the file, not the running engine. The exceptions are
+the transmit limits `engine.txMaxSeconds` and `engine.txTuneMaxSeconds`,
+which are read each time a transmission starts.
 
 ### Rig
 
 | Command | Fields | Does |
 |---|---|---|
-| `rig.set` | either or both of `frequencyHz` (10,000 to 25,000,000,000) and `modulation` (a name the radio knows, such as `DIGU`: letters, digits, `-` and `_`, 16 at most) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`. The reply says only that the request was sent; the change arrives as a `rig` event when the radio reports it. `no_radio` without a connected TCI server, `busy` while transmitting. |
+| `rig.set` | either or both of `frequencyHz` and `modulation` (a name the radio knows, such as `DIGU`) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`. The reply says only that the request was accepted; the change arrives as a `rig` event when the radio reports it. `no_radio` without a connected TCI server, `busy` from the moment a `tx.start` or `tx.tune` is accepted until the transmission is over. |
 
 `rig.set` does not need the transmit lock opened: changing frequency does
-not key the radio.
+not key the radio. **A rig command never reaches a keyed radio.** One that
+was accepted and has not been sent when a transmission begins is dropped,
+not sent late; so is one accepted on a connection to the radio that has
+since been replaced.
 
 ### Transmit
 
@@ -162,19 +355,23 @@ not key the radio.
 |---|---|---|---|
 | `tx.unlock` | | | Allows transmitting and makes this client the holder. `not_holder` if another client holds it. Event `tx`. |
 | `tx.lock` | | | Forbids transmitting. A transmission in progress is aborted. Any client may send it. Event `tx`. |
-| `tx.send` | `text` (1 to 16,000 bytes of UTF-8) | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
-| `tx.start` | `stopWhenEmpty` (bool, default true) | | Keys the radio and sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. |
-| `tx.stop` | `afterQueue` (bool, default false) | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. Sent right behind a `tx.start` that has not begun yet, it cancels that start (which then answers `failed`). |
+| `tx.send` | `text` | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
+| `tx.start` | `stopWhenEmpty` | `txId` | Sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. |
+| `tx.stop` | `afterQueue` | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. A start that has not begun yet is cancelled. |
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
-| `tx.tune` | `on` (bool) | | A steady carrier at the audio carrier frequency, for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
-| `tx.set` | `levelDb` (-60 to 0) | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
+| `tx.tune` | `on` | `txId` | A steady carrier at the audio carrier frequency, for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
+| `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
 
 `tx.send`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
 from the holder: `tx_locked` while the engine is locked, `not_holder` from
 any other client. `tx.start` and `tx.tune` also answer `no_radio` when no
-TCI server is connected and `busy` when a transmission or tune is already
-running. `tx.start` answers `not_implemented` in a mode that sends only
+TCI server is connected and `busy` when a transmission or tune is starting
+or running. `tx.start` answers `not_implemented` in a mode that sends only
 pictures (WEFAX): there is no command for sending a picture yet.
+
+The lock and the holder belong to the engine and its one radio, not to a
+decoder. `decoder` on a `tx.*` command names the decoder whose modem makes
+the audio; the `tx` event says which it is.
 
 While the engine transmits it does not receive (the decoder is not fed),
 and `mode.set`, `rx.set` with `carrierHz` or `reverse`, `settings.set` of a
@@ -185,12 +382,62 @@ transmission first.
 Transmitted text comes back, as the modem sends it, in `rx.text` events
 with `channel` `echo`.
 
+#### A transmission, step by step
+
+Every `tx.start` or `tx.tune` that is accepted gets a number, `txId`, new
+for each one. It is in the reply and in every `tx` event from then on.
+
+1. The command arrives. In the same step the engine checks the lock, the
+   holder, the radio and that nothing else is transmitting, gives the
+   transmission its `txId` and sets `state` to **`starting`** (event `tx`).
+   Nothing is keyed yet.
+2. The modem thread takes the transmission up and `state` becomes **`tx`**
+   or **`tune`**. Only now may the radio be keyed, and it is keyed once
+   an eighth of a second of audio is waiting.
+3. When the transmission has been told to end (`tx.stop`, `tx.abort`, a
+   lock, a limit) or has sent all its text, `state` is **`stopping`**: the
+   modem's ending and the last audio are on their way.
+4. `state` is **`rx`** again, with `reason`.
+
+The reply to `tx.start` or `tx.tune` comes at step 2 (`ok`) or when the
+start is cancelled (`failed`, "cancelled before it began").
+
+**A start that has not begun is cancelled, and a cancelled start never
+keys.** Whatever happens between step 1 and step 2 ends it: `tx.stop`,
+`tx.abort`, `tx.lock`, the holder going away, the audio source being closed
+or changed, the connection to the radio being lost (also if a new one is
+up again before step 2), or five seconds passing. The `tx` event that
+returns to `rx` gives the `reason`. A transmission belongs to the radio
+connection it was asked for on, and the engine's TCI client keys only for
+that one.
+
+`ptt` in the `tx` event says how far the radio has followed. `state` is
+what the engine is doing; `ptt` is what is known of the radio:
+
+| `ptt` | Means |
+|---|---|
+| `off` | Not keyed by this engine: the radio said so, or it was never keyed. |
+| `key_sent` | The key command is on its way; the radio has not confirmed. |
+| `on` | The radio reports that it transmits. |
+| `unkey_sent` | The unkey command has been handed to the network; the radio has not confirmed. |
+| `lost` | The connection to the radio went while `ptt` was not `off`. What the radio is doing is not known. It becomes `off` when a radio is connected again and reports that it does not transmit. |
+
+So `state` `rx` with `ptt` `unkey_sent` means: the engine is done and has
+asked; the radio has not yet said it stopped. A UI shows "transmitting"
+until `ptt` is `off`, and an alarm for `lost`. A client that does not know
+a `ptt` word treats it as "may be keyed".
+
+`rig.transmitting` is the radio's own report and also covers keying the
+engine did not do (a foot switch). Events `tx` and `rig` are made by
+different threads: **a client must not read anything into the order in
+which the last `tx` and `rig` events of a transmission arrive.**
+
 #### The lock
 
 - The engine **starts locked, every time**. The lock is not in the settings
   file and no option opens it at start-up.
 - `tx.unlock` opens it for one client, the holder. Nothing is keyed by
-  unlocking.
+  unlocking. Only a `control` connection can.
 - It closes again on `tx.lock` from any client, when the holder's
   connection ends for any reason, and when the engine stops. Closing it
   aborts a transmission and empties the text queue.
@@ -204,7 +451,7 @@ with `channel` `echo`.
 
 #### What stops a transmission
 
-Every transmission ends in an `tx` event with `state` `rx` and a `reason`:
+Every transmission ends in a `tx` event with `state` `rx` and a `reason`:
 
 | `reason` | Why |
 |---|---|
@@ -213,24 +460,53 @@ Every transmission ends in an `tx` event with `state` `rx` and a `reason`:
 | `aborted` | `tx.abort`. |
 | `locked` | `tx.lock`. |
 | `client_gone` | The holder's connection ended, or nothing came from the holder for 10 seconds. The engine unkeys, empties the queue and locks. |
-| `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Both are read when a transmission starts. |
-| `radio` | The TCI connection was lost or closed, the radio asked for no audio for 3 seconds while keyed, or it asked at a sample rate the transmission was not made for. |
+| `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Also: a start that the modem thread did not take up within 5 seconds. |
+| `radio` | The TCI connection was lost or closed, the audio source was closed or changed, the radio asked for no audio for 3 seconds while keyed, took nothing the engine sent for 1 second while keyed, or asked at a sample rate the transmission was not made for. |
+| `failed` | The transmission could not begin (no modem, a mode that sends only pictures). |
 | `engine_exit` | The engine is stopping. |
+
+A client that does not know a `reason` shows it as it is.
 
 These limits are hard and no command lifts them:
 
 | What | Limit |
 |---|---|
 | Text waiting to be sent | 16,000 bytes |
+| A start waiting for the modem thread | 5 seconds |
 | One transmission | `engine.txMaxSeconds`, at most 1,800 s, counted both as audio produced and on the clock |
 | One tune | `engine.txTuneMaxSeconds`, at most 120 s |
 | Transmit audio waiting for the radio | about a quarter of a second in normal running, never more than 2 seconds |
 | Radio keyed with no audio being asked for | 3 seconds |
+| Radio keyed and taking nothing the engine sends | 1 second |
 
-The radio is unkeyed by the engine's TCI client, on its own thread, as soon
-as the lock closes, an abort is asked for, or its own clock says the
-transmission has run a few seconds past the limit; it does not wait for the
-modem. When the engine stops (also on SIGINT and SIGTERM) it unkeys before
+#### How fast the radio is unkeyed, and what is not promised
+
+The radio is unkeyed by the engine's TCI client, on its own thread. It
+looks at the lock, the abort flag and the transmit state on every turn of
+its loop, and a turn takes 10 ms at most. It does not wait for the modem.
+
+What the engine can bound is the time until the unkey command has left
+the engine, and it does:
+
+- Nothing the TCI client sends can block it. Everything goes through a
+  queue and a socket that never blocks. To unkey, the audio frames still
+  waiting are thrown away and the unkey command goes to the front.
+- If the operating system has not taken the unkey command within **100 ms**
+  (the radio's side is not reading), the engine resets the TCP connection.
+  A TCI server stops transmitting for a client that is gone.
+- So from the moment a stop is decided, the unkey command or the reset is
+  out within about **120 ms** (measured by the test `engine_tx_safety`:
+  121 ms against a radio that reads nothing).
+- If a radio that had confirmed the key does not confirm the unkey within
+  **2 seconds**, the engine resets the connection as well, and `ptt` shows
+  `lost`.
+
+What the engine cannot bound is what happens after that: the network, and
+the radio's own reaction to the command or to the lost connection.
+Version 1 of this document promised "within 20 ms". That was not true and
+is withdrawn.
+
+When the engine stops (also on SIGINT and SIGTERM) it unkeys before
 closing the connection. If the engine crashes, or code in it calls
 `exit()`, a handler sends the unkey command and closes the TCI connection
 before the process dies (best effort, within 300 ms). If the
@@ -241,84 +517,336 @@ time-out.**
 
 ## Events
 
-An event is `{"event": NAME, ...fields}`, sent to every client.
+An event is `{"event": NAME, "seq": N, ...fields}`, sent to every client.
 
-Every `rx.*` event also carries:
+`seq` counts every event the engine broadcasts, by one, across all event
+names, from 1 in each session. `hello` and `state` are sent to one client
+and are not counted; they carry the `seq` of the last event before them.
+Replies carry none. So after `state` with `seq` 41 the next event a client
+sees has `seq` 42. A WebSocket loses nothing, so a gap in `seq` on one
+connection does not happen; `seq` is for the reconnect check below, for
+putting replies fetched later (`rx.history` with `messages`) in order, and
+for finding faults.
 
-- `decoder`: which decoder it came from (always 0 for now).
-- `timeMs`: the time, on the engine's audio time line (Unix milliseconds),
-  of the audio the event is about. For live audio that is close to now;
-  for a recording it is the recording's own time line, also when played
-  fast. It is not the time the event was sent.
+Every `rx.*` and `image.*` event also carries:
+
+- `decoder`: which decoder it came from (always 0 for now). `mode` and `rx`
+  carry it too.
+- `timeMs`: the time, on the engine's audio time line (Unix milliseconds,
+  a whole number), of the audio the event is about. See "Time".
 
 | Event | Fields | When |
 |---|---|---|
 | `hello` | see Greeting | Once, first. |
-| `state` | see State | Once after `hello`. |
-| `mode` | `mode`, `bandwidthHz`, `sampleRate` | The mode changed. |
-| `rx` | `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | A receive control changed. |
-| `rx.text` | `channel` (`rx`, `echo`, `secondary`), `offset`, `audioHz`, `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded text. Characters that arrive close together are sent as one event. `offset` is the position of the first character of `text` in that decoder's stream for that channel, counted in characters (Unicode code points) from when the decoder started; it never goes back, also not after `rx.clear`. `audioHz` is where the decoder was tuned. |
-| `rx.message` | `timeMs`, `freqHz`, `snrDb`, `dtS`, `text`, `fields` | One whole decoded frame from a slot-based or packet protocol. No mode emits it yet. |
-| `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. `mode` is the mode label as the modem words it (for Olivia and Contestia it shows tones and bandwidth); no modem on this branch sends it yet. |
+| `state` | see State | Once after `hello`, and after every `resync`. |
+| `resync` | `reason` (`overflow`), `lost` | The engine had to leave events out. A `state` follows. See "When events are lost". |
+| `mode` | `decoder`, `mode`, `bandwidthHz`, `sampleRate`, `rev` | The decoder's mode changed. |
+| `rx` | `decoder`, `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. |
+| `rx.text` | `channel` (`rx`, `echo`, `secondary`), `offset`, `audioHz`, `rfHz`, `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`; unknown: as `recv`) | Decoded text. `offset` is the position of the first character of `text` in that decoder's stream for that channel, counted in characters (Unicode code points) from when the engine started; it never goes back, also not after `rx.clear`. All the text of one event was decoded from the same block of audio at the same frequency: `timeMs`, `audioHz` and `rfHz` are true for every character of it. |
+| `rx.cleared` | `decoder`, `channel`, `offset` | `rx.clear` was obeyed. See the command. |
+| `rx.message` | see "Messages" | One whole message from a protocol that has messages. |
+| `rx.slot` | see "Messages" | Every message of a time slot has been sent. |
+| `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. `mode` is the mode label as the modem words it; no modem sends it yet. |
 | `rx.metric` | `value` (0 to 100), `squelchOpen` | Signal quality, at most 5 a second. |
-| `rx.frequency` | `audioHz`, `bandwidthHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second. |
-| `rx.channelText` | `channel`, `audioHz`, `text` | Text from the multi-signal scanner. |
-| `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text (`rx.channelText`) since it was last cleared. |
-| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
+| `rx.frequency` | `audioHz`, `bandwidthHz`, `rfHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second; also when the radio's dial moved. |
+| `rx.channelText` | `channel`, `audioHz`, `rfHz`, `text` | Text from the multi-signal scanner. |
+| `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text since it was last cleared. |
+| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `rev` | The audio source changed state. `ended` means a file was played to its end and the decoder has been flushed. |
+| `audio.timeline` | `discontinuity`, `sample`, `sampleRate`, `timeMs`, `reason` (`source`, `gap`, `periodic`) | Ties sample numbers to time. See "Time". |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
-| `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting` | Rig state as the radio reports it. |
-| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `tx`, `tune`), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first) | The lock, the holder or the transmit state changed. Not sent for every change of `queued`. |
+| `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev` | Rig state as the radio reports it. |
+| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
 | `settings` | `key`, `value` | A setting changed. |
-| `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`) | A modem began receiving a picture (MFSK, THOR). Its rows follow as binary frames of type 3, for clients that asked for them. |
+| `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
 | `rx.cwSpeed` | `wpm` | CW: the receive speed the decoder measured. |
-| `rx.rsid` | `mode`, `audioHz`, `endOfTransmission`, `switchRequested` | An RSID (a mode announcement) was heard. Only while the setting `modem.rsid` is on. `switchRequested` means fldigi would now change to that mode; the engine reports and changes nothing, the client decides. |
-| `rx.sigid` | `mode`, `label`, `audioHz`, `confidence` (percent) | Signal identification named a signal in the passband. Only while `modem.sigid` is on. |
+| `rx.rsid` | `mode`, `audioHz`, `rfHz`, `endOfTransmission`, `switchRequested` | An RSID (a mode announcement) was heard. Only while the setting `modem.rsid` is on. `switchRequested` means fldigi would now change to that mode; the engine reports and changes nothing, the client decides. |
+| `rx.sigid` | `mode`, `label`, `audioHz`, `rfHz`, `confidence` (percent) | Signal identification named a signal in the passband. Only while `modem.sigid` is on. |
+
+`rfHz` is there only when the engine knows the radio's dial frequency (see
+"Frequencies").
+
+### Time
+
+Every time on the wire is a time on the engine's **audio time line**: the
+time of the audio concerned, not the time something was decoded or sent.
+For live audio that is close to now; for a recording it is the recording's
+own time line, which starts when the file is opened and runs at the
+file's speed, also when it is played fast.
+
+- The engine decodes in blocks of 512 samples at 8 kHz (64 ms). An event a
+  modem produces while it is given a block carries the time of **that
+  block's first sample**, rounded to a whole millisecond. It is stamped
+  when it is made, so a spectrum row and the text decoded from the same
+  block carry the same time.
+- A modem's own delay (its filters, its interleaver) is not taken out:
+  `timeMs` is when the engine saw the result, on the audio time line, not
+  when the first symbol was on the air. A protocol that knows the true
+  time of its message says so itself (`slot` and `dtS` in `rx.message`).
+- Text of the `echo` channel, and everything else made while the engine
+  transmits, carries the time of day: no audio is being decoded then.
+- The clock follows the time stamps of the source. Audio that is converted
+  to 8 kHz first passes through a resampler; that resampler adds no delay
+  but holds a few milliseconds back, and the clock allows for it, so a
+  time is the time of the original sample.
+- **`audio.timeline`** makes this exact for a client that counts samples
+  (a slot protocol's display, the audio buffer to come). The time line is
+  a row of unbroken stretches; `discontinuity` numbers them, going up by
+  one each time a new source starts (`reason` `source`) or audio was lost
+  (a jump of more than a quarter of a second: `gap`). Within one stretch,
+  `sample` counts the 8 kHz samples decoded. The event says: sample
+  `sample` of stretch `discontinuity` has the time `timeMs` (not rounded).
+  It is sent at the start of each stretch and every ten seconds of audio
+  (`periodic`), because the engine follows a live source's clock slowly
+  and the pairing drifts with it. Between two events a client
+  interpolates. The latest one is in the snapshot (`timeline`), and every
+  binary frame carries the `discontinuity` its time belongs to.
+
+### Frequencies
+
+Three kinds, and a field's name says which:
+
+| Name | Is |
+|---|---|
+| `audioHz`, `carrierHz`, `loHz`, `hiHz`, `startHz` (audio stream) | An offset in the audio a decoder hears: 0 to 4000 Hz today. Every decoder has this, also one fed from a channel cut out of a wideband source, where it is the offset inside that channel. |
+| `rfHz`, `frequencyHz`, `refRfHz` | A frequency on the air, in Hz. |
+| `sourceHz`, `centerRfHz` (reserved, IQ sources) | A signed offset from the centre of a wideband source, and that centre's frequency on the air. |
+
+- `rfHz` is given beside `audioHz` wherever the engine knows the dial
+  frequency (a connected radio that has reported it): `rfHz` =
+  `frequencyHz` + `audioHz` on USB, `frequencyHz` - `audioHz` on LSB. With
+  a recording, or no radio, `rfHz` is absent. **`audioHz` is always
+  there**; a client's code for it does not depend on the source.
+- `rfHz` and `frequencyHz` are JSON numbers holding whole hertz below 2^53.
+  In a binary header `refRfHz` is an f64 holding a whole number of hertz;
+  0 means not known.
+- With a wideband IQ source (not built) a decoder will have all three:
+  `sourceHz` of its channel, `audioHz` inside the channel, `rfHz`.
+
+### Messages
+
+Some protocols deliver whole messages rather than a stream of characters:
+FSQ's directed messages and heard list, a fax that was saved, and, when
+they are added, the slot protocols (FT8, JS8). Each is one `rx.message`:
+
+```json
+{"event":"rx.message","seq":812,"decoder":0,"timeMs":1764547215000,"messageId":57,
+ "protocol":"ft8","kind":"text","mode":"FT8",
+ "slot":{"id":117636481,"startMs":1764547215000,"periodMs":15000},
+ "audioHz":1234.5,"rfHz":14075234,"snrDb":-12,"dtS":0.3,
+ "text":"CQ KC2RGW FN30","fields":{"from":"KC2RGW","to":"CQ","grid":"FN30"}}
+```
+
+| Field | Type | Always there | Meaning |
+|---|---|---|---|
+| `messageId` | whole number | yes | Counts the messages of this decoder from 1 in this session. Never used twice. The stable name of the message. |
+| `protocol` | string | yes | Lower case name of the message protocol: `fsq`, `ifkp`, `wefax`, `ft8`, ... Not always the mode's name. |
+| `kind` | string | yes | What sort of message, within the protocol: `text` for a decoded message; FSQ also has `rx`, `reply`, `alert`, `file`, `fileRequest`, `imageSend`, `heard`, `heardClear`, `heardAged`; WEFAX `image` and `log`. A client ignores a `kind` it does not know. |
+| `mode` | string | yes | The decoder's mode, as in `mode.list`. |
+| `text` | string | yes | The message as text; may be empty. |
+| `fields` | object | yes | What the protocol took the message apart into. Keys are camelCase names; values are strings, numbers or booleans, never objects or lists. Today's producers give strings only. Names in use: `from`, `to`, `call`, `grid`, `report`, `time`, `snr`, `name`. May be empty. |
+| `audioHz` | number | yes | Where in the decoder's audio. |
+| `rfHz` | number | | As everywhere. |
+| `timeMs` | whole number | yes | As for every event: when it was decoded, on the audio time line. For a slot protocol the slot says when it was sent. |
+| `slot` | object | slot protocols | `startMs`: the start of the time slot (Unix ms, on the audio time line); `periodMs`: its length; `id`: `startMs` / `periodMs` rounded down, the same number for every engine that hears the slot. |
+| `dtS` | number | slot protocols | Seconds by which the signal began **later** than `slot.startMs` (negative: earlier). Within plus or minus half a period. |
+| `snrDb` | number | | Signal to noise ratio in dB, noise measured in **2500 Hz**. Typically -30 to +30. |
+| `replaces` | whole number | | The `messageId` of an earlier message of this decoder that this one corrects (a better decode of the same frame). The client removes the earlier one. |
+
+- A message is never sent twice. A better decode of something already sent
+  is a new message with `replaces`.
+- `rx.slot` says a slot is finished: `protocol`, `slot` (as above),
+  `complete` (true) and `lastMessageId`, the highest `messageId` sent so
+  far. After it, no message for that slot follows, except one with
+  `replaces`. A client that waits for "all of this slot's decodes" waits
+  for this.
+- Messages are kept (the latest 500) and can be fetched with `rx.history`
+  `kind: "messages"`; the snapshot gives the latest `messageId`
+  (`decoders[].messages.last`).
+- **A message may ask for something to be sent** (FSQ `reply`: "answer this
+  station", with `fields.to` and `fields.delayS`). The engine never
+  transmits by itself. Such a message is a request to the client that
+  holds transmit; if it agrees it sends the text with `tx.send` and
+  `tx.start` like any other, under the same lock and the same limits.
+
+No slot protocol is built yet; FSQ, IFKP and WEFAX messages are sent
+today.
+
+### Pictures
+
+`image.start` opens a picture and `image.end` closes it. Between the two,
+its rows arrive as binary frames of type 3, for clients that asked
+(`stream.set` `images`). One picture is open at a time for a decoder.
+
+| `kind` | From | `format` | `height` in `image.start` |
+|---|---|---|---|
+| `picture` | MFSK, THOR, IFKP pictures | `rgb8` | The picture's height. |
+| `hell` | Feld Hell | `gray8` | 0: open ended. A row is one received **column** of the Hell raster, so the picture is drawn turned: row number runs along the paper strip. |
+| `fax` | WEFAX | `gray8` | 0 until the fax ends; a row is one fax line. |
+
+- `height` 0 means the engine does not know how many rows will come: the
+  client takes rows until `image.end`, which carries the count.
+- An open-ended picture is cut after 60,000 rows: `image.end`, then a new
+  `image.start` with a new `imageId` whose row 0 follows on. No client is
+  asked to hold a picture without end.
+- A row is never left out for a slow client (see "A client that is slow").
+- Changing mode ends an open picture.
+- A client that connects in the middle finds the open picture in the
+  snapshot (`decoders[].image`, with the rows sent so far); it draws the
+  rows that come from then on.
 
 ### State
 
-The `state` event, and the reply to `state.get`, hold the latest of each:
+The `state` event, and the reply to `state.get` (under `state`), hold
+everything needed to draw the whole display without having seen an event:
 
 ```json
-{"event":"state",
- "mode":  {"mode":"BPSK31","bandwidthHz":31.25,"sampleRate":8000},
- "rx":    {"carrierHz":1000,"afc":true,"squelch":true,"squelchLevel":5,"reverse":false},
+{"event":"state","sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"rev":17,
  "audio": {"source":"tci","state":"running","detail":"192.168.16.1:50001","sampleRate":48000,"gainDb":0},
+ "timeline": {"discontinuity":1,"sample":1248000,"sampleRate":8000,"timeMs":1764547215000.25,"reason":"periodic"},
  "rig":   {"connected":true,"protocol":"ExpertSDR3,2.0","device":"SimpleHPSDR","frequencyHz":14070000,
            "modulation":"DIGU","sideband":"usb","filterLoHz":100,"filterHiHz":3000,"transmitting":false},
- "tx":    {"locked":true,"holder":null,"state":"rx","queued":0,"levelDb":-6}}
+ "tx":    {"locked":true,"holder":null,"state":"rx","ptt":"off","decoder":0,"txId":null,"queued":0,"levelDb":-6},
+ "decoders": [
+  {"decoder":0,
+   "mode": {"mode":"BPSK31","bandwidthHz":31.25,"sampleRate":8000},
+   "rx":   {"carrierHz":1000,"afc":true,"squelch":true,"squelchLevel":5,"reverse":false},
+   "frequency": {"audioHz":1001.3,"bandwidthHz":31.25,"rfHz":14071001},
+   "metric": {"value":41.5,"squelchOpen":true},
+   "status": {"main":{"text":"","timeoutS":0,"dim":false,"timeMs":0},
+              "s1":{"text":"s/n 12 dB","timeoutS":0,"dim":false,"timeMs":1764547214936},
+              "s2":{"text":"imd -25 dB","timeoutS":0,"dim":false,"timeMs":1764547214936},
+              "mode":{"text":"","timeoutS":0,"dim":false,"timeMs":0}},
+   "text": {"rx":{"next":1532},"echo":{"next":210},"secondary":{"next":0}},
+   "messages": {"last":0},
+   "image": null}]}
 ```
 
-Received text is not in the snapshot; ask for it with `rx.history`.
+- `seq`: the snapshot is the state after the event with that number.
+- `rev` counts the changes to `audio`, `rig`, `tx` and the decoders' `mode`
+  and `rx`; each of those events carries the `rev` it made. Two snapshots
+  with the same `rev` are equal in those parts.
+- `decoders` has one entry per decoder. `mode` and `rx` hold what the
+  events of those names hold. `frequency` and `metric` are the latest
+  `rx.frequency` and `rx.metric`, or null before the first. `status` has
+  the four status lines as last sent, with their times (a line with a
+  `timeoutS` is shown until `timeMs` + `timeoutS`). `text` gives, per
+  channel, `next`: the offset the next character will have.
+  `messages.last` is the latest `messageId`. `image` is the picture being
+  received, or null.
+- Received text itself is not in the snapshot; ask for it with
+  `rx.history`.
+
+### Reconnecting, and joining late
+
+A client that connects, for the first time or again:
+
+1. Reads `hello`. If `sessionId` is not the one it knew, the engine was
+   restarted: forget everything.
+2. Reads `state` and draws from it.
+3. Same session, and `state.seq` equals the `seq` of the last event it had
+   seen: it missed nothing.
+4. Otherwise it fills in the text it missed: `rx.history` with
+   `fromOffset` set to the offset it has reached (or without, for the
+   latest text). Messages: `rx.history` with `kind` `messages`, keeping
+   those with a `messageId` above the last it has.
+
+Events go on arriving while it does this, and the `rx.history` reply may
+hold text that also arrives, or already arrived, as `rx.text`. **Every
+piece of text has an address (`decoder`, `channel`, `offset`), and the
+client keeps text by address**: a character whose offset it already has is
+dropped, whichever way it came. With that rule the order of reply and
+events does not matter. Messages are kept by `messageId` in the same way.
+
+The engine keeps no log of past events to replay. What a client missed
+while away it gets from the snapshot (the state), `rx.history` (text and
+messages) and nothing else: metric values, scope frames and spectrum rows
+from that time are gone.
+
+### When events are lost
+
+Events are of two classes.
+
+**Reliable**: state events, text, messages, status, picture starts, rows
+and ends, replies. The engine never leaves one out without saying so.
+
+**Bulk**: spectrum rows and scope frames. A newer one makes an older one
+worthless, so under pressure the oldest are dropped. Every drop shows as a
+gap in the frame's `seq` (which counts per client and per type), wherever
+in the engine it happened.
+
+Two things can go wrong, and each has its own answer:
+
+- **The engine's own queue overflows** (it holds 20,000 events or 32 MB
+  between the decoder and the network; this means the engine is far
+  behind). The engine keeps the latest of each state event and all
+  replies, drops the decoded data in the queue, and broadcasts
+  **`resync`** (`reason` `overflow`, `lost`: how many events went),
+  followed by a fresh `state` to every client. Text offsets and
+  `messageId`s are counted where the data is made, so they stay true
+  across the hole: the client sees the next `rx.text` start at a higher
+  offset than it expected and can show a gap. The lost text cannot be
+  fetched. `rx.history` holds only text after the hole.
+- **A client that is slow**: next section.
+
+### A client that is slow
+
+What waits to be sent to a client is kept per client, in three classes,
+and a lower class always goes first:
+
+| Class | Holds | Limit | Over the limit |
+|---|---|---|---|
+| 0 | Events and replies | 4 MB | The client is closed with status **4001** |
+| 1 | Picture rows | 8 MB | The client is closed with status **4001** |
+| 2 | Spectrum and scope | 1 MB | The oldest frames are dropped (`seq` shows it) |
+
+- A waterfall therefore never stands between a client and a `tx` event.
+- A client that cannot keep up with the events themselves is not left with
+  holes it cannot see. The engine drops what waits for it and closes the
+  WebSocket with status 4001 and the reason `too slow`. The client
+  connects again and starts from the snapshot ("Reconnecting").
+- A slow client costs the others nothing.
+- A client that is being closed and does not take its last frames is
+  dropped after 2 seconds.
 
 ## Room for what comes later
 
-Five things the engine is meant to grow into. None is built. Each is
-written down here so that it can be added under the compatibility rules
-above, as new fields, events and commands, without a client written today
-breaking. The commands named in this section exist now and answer
-`not_implemented`.
+Things the engine is meant to grow into. None is built. Each is written
+down here so that it can be added under the compatibility rules above,
+without a client written today breaking. The commands named in this
+section exist now and answer `not_implemented`; so do the options
+(`stream.set` `events` and `decoders`, `rx.history` `annotations`,
+`audio.open` `kind: "iq"`). An option that is not built never looks as if
+it had been obeyed.
 
 ### 1. Many decoders at once
 
 The engine will run a decoder on every signal in the passband, of
 different modes, with signal identification choosing the mode for each.
 
-- Nothing in the protocol means "the current modem". Every `rx.*` event
-  carries `decoder`; `rx.text` and `rx.frequency` carry the frequency.
-  Commands that act on a decoder (`mode.set`, `rx.set`, `rx.history`,
-  `rx.clear`) take `decoder`, default 0.
+- Nothing in the protocol means "the current modem". Every event that
+  comes from a decoder carries `decoder` (`rx.*`, `image.*`, `mode`, `rx`),
+  every binary frame carries it in its header, and the snapshot is a list
+  of decoders. Commands that act on a decoder (`mode.set`, `rx.set`,
+  `rx.history`, `rx.clear`, `tx.start`, `tx.tune`) take `decoder`,
+  default 0.
 - Decoder 0 is the one the operator tunes by hand. It always exists, which
-  is why a simple client can ignore the field.
+  is why a simple client can leave the field out of its commands.
 - Decoders are made and removed with `decoder.create` (`mode`, `carrierHz`
   or `rfHz`, optional `fromTimeMs`; the reply has the new `decoder`
   number), `decoder.destroy` (`decoder`) and `decoder.list`. The engine
   will also make them itself; either way clients hear `decoder.created`
   (`decoder`, `mode`, `audioHz`, `rfHz`, `origin`: `client` or `sigid`) and
-  `decoder.destroyed`. Numbers are not reused within a run.
-- The `state` snapshot will gain `decoders`, a list with one entry per
-  decoder holding what `mode` and `rx` hold today. `mode` and `rx` stay and
-  describe decoder 0.
+  `decoder.destroyed`. **`decoder.created` comes before any event or binary
+  frame of that decoder, and `decoder.destroyed` after its last.** Numbers
+  are not reused within a session.
+- The radio is one, however many decoders there are. The lock, the holder
+  and the rule that one transmission runs at a time are the engine's.
+  `decoder` on `tx.start` says whose modem and carrier are used; `tx.send`
+  fills the one queue, which the transmission that is started then takes.
+- A binary frame's `stream` says what its data is a picture of: 0, the
+  audio that the frame's `decoder` hears. Numbers from 1 are for the
+  spectrum of a whole wideband source, which belongs to no decoder.
 - `rx.channelText` and `rx.channelClear` are fldigi's own multi-signal
   scanner inside one PSK or RTTY modem. They stay for as long as that code
   is used, and are replaced by real decoders with their own `rx.text`.
@@ -329,16 +857,15 @@ What stands in the way is not the protocol: today's unmodified modems
 share global variables, so the engine can run one at a time
 (`docs/INTERFACE.md`).
 
-### 2. A rolling audio buffer and a time line
+### 2. A rolling audio buffer
 
 The engine will keep the last few minutes of receive audio, so that a
 decoder can be started on audio from before the click, a time range can be
 decoded again with another mode or other settings, and a clip can be saved
 as a WAV file for the test corpus.
 
-- Time on the wire is already the audio time line, not "now": `timeMs` on
-  every `rx.*` event and on every spectrum row is the time of the audio
-  concerned.
+- Time on the wire is already the audio time line ("Time"), with
+  `audio.timeline` for sample-exact work.
 - `audio.buffer` will report what is held (`fromTimeMs`, `toTimeMs`,
   `sampleRate`). The `audio` event and state will gain the same fields.
 - `decoder.create` with `fromTimeMs` (and optionally `toTimeMs`) starts a
@@ -356,59 +883,37 @@ TCI can deliver IQ at 48 to 192 kHz in place of 3 kHz of audio. The engine
 may then watch a whole digital segment and give each decoder its own
 down-converted channel.
 
-- Frequencies come in two forms, and a field's name says which. `...Hz`
-  fields named `audioHz` or `carrierHz` are offsets in the audio of a
-  receiver; `rfHz` is the frequency on the air. Where an event or command
-  has one, it may have the other: `rx.text`, `rx.frequency`, `rx.message`
-  and `decoder.created` will gain `rfHz` when the engine knows the dial
-  frequency, and `rx.set` and `decoder.create` will take `rfHz` in place
-  of `carrierHz`. With an audio source, `rfHz` is the dial frequency plus
-  (USB) or minus (LSB) `audioHz`. With an IQ source there is no audio
-  offset and only `rfHz` is given.
+- The three kinds of frequency are defined now ("Frequencies"). A decoder
+  on a channel of an IQ source still has `audioHz` (inside its channel)
+  and `rfHz`, and gains `sourceHz`. `rx.set` and `decoder.create` will
+  take `rfHz` in place of `carrierHz`.
 - The `audio` event and state will gain `kind` (`audio` or `iq`),
-  `centerRfHz` and `spanHz`. `audio.open` will take `kind`.
+  `centerRfHz` and `spanHz`. `audio.open` takes `kind` now (`iq`:
+  `not_implemented`).
 - The spectrum frame does not assume 0 to 4000 Hz: `startHz`, `hzPerBin`
-  and `bins` describe the row, and the limits of `stream.set`'s `loHz` and
-  `hiHz` will follow the source's span. For RF, a 64-bit `refRfHz` will be
-  added to the spectrum header after `dbPerStep` (`headerLen` grows to 44):
-  the frequency on the air of offset 0. `startHz` is then an offset from
-  it, which a 32-bit float holds exactly; an RF frequency it would not.
-  A row holds at most 65,535 bins, so a wide span uses wider bins.
+  and `bins` describe the row. `startHz` is signed: for the spectrum of an
+  IQ source (`stream` 1) it is an offset from the centre and starts below
+  zero, with `refRfHz` the centre's frequency. `stream.set`'s `loHz` and
+  `hiHz` will follow the source's span and may then be negative. A row
+  holds at most 65,535 bins, so a wide span uses wider bins.
 
 ### 4. Several clients, and clients on other machines
 
-Already so: any number of clients (32 at most), all told of every change,
-the full state on connect, and spectrum and scope chosen per client.
+Built: any number of clients (32 at most), all told of every change, the
+full state on connect, spectrum and scope chosen per client, the token,
+roles and the origin check ("Who may connect"), the transmit lock and its
+holder.
 
 - **Choosing events per client.** `stream.set` will take `events`, a list
   of event names or prefixes (`["rx.text","rig"]`) and `decoders`, a list
   of decoder numbers; a client then receives only those. Without them a
-  client receives everything, as now. `hello`, `state` and replies are
-  always sent. A monitor that wants text and no spectrum already gets that
-  today by not asking for spectrum.
-- **Who may transmit** (built; see "Transmit"). The engine starts locked. `tx.unlock` unlocks it and makes the
-  client that sent it the holder. Only the holder's `tx.send`, `tx.start`,
-  `tx.stop`, `tx.tune` and `tx.set` are obeyed; any other client gets the error
-  `not_holder`. Any client may send `tx.abort` and `tx.lock`: stopping a
-  transmission must never be refused. The holder gives the right up with
-  `tx.lock`; if the holder's connection ends, the engine unkeys, empties
-  the queue and locks. The `tx` event and state carry `holder` (a
-  `clientId`, or null).
-- **Before listening on anything but loopback.** The first version has no
-  authentication and no encryption, and `--bind lan` is for a network you
-  trust entirely. Before that changes for the better, in this order:
-  1. A token. The engine is given one (settings file or environment); a
-     client presents it in the `Authorization: Bearer` header of the
-     WebSocket request, or as the first command, `auth` (`token`), for
-     clients that cannot set headers. Without it the engine sends `hello`
-     with `"authRequired": true` and answers everything else
-     `not_authorized`.
-  2. Roles: a token may be marked receive-only, so a monitor on another
-     machine can never become the transmit holder.
-  3. Refusing browser requests whose `Origin` is not on a list, as Zeus
-     does, so a web page cannot reach an engine on the same machine.
-  4. TLS (`wss://`), by a reverse proxy in front of the engine or a TLS
-     library in it. Without TLS the token crosses the network in clear.
+  client receives everything, as now. `hello`, `state`, `resync` and
+  replies are always sent. Until this is built both answer
+  `not_implemented`.
+- **More than one token**, so that a token can be given to one remote
+  client and taken away again, and a token that is receive-only by itself.
+- **TLS** (`wss://`), by a reverse proxy in front of the engine or a TLS
+  library in it.
 
 ### 5. Decoded text as structured data
 
@@ -424,42 +929,96 @@ entry from what was decoded.
   `value` (the tidied form: `KC2RGW`, `FN30`), `confidence` (0 to 1) and
   `timeMs`. An annotation arrives after the text it points at, possibly
   much later, and a later one for the same span replaces the earlier.
-- `rx.message` events from slot-based protocols carry the same facts in
-  their `fields` (`call`, `grid`, `report`), so both lead to one model in
-  the client.
-- `rx.history` returns `offset` with its text, so annotations still fit
-  text fetched later. Annotations themselves will be fetched the same way
-  (`rx.history` with `annotations: true`).
+- `rx.message` carries the same facts in its `fields`, so both lead to one
+  model in the client.
+- Annotations will be fetched like text (`rx.history` with
+  `annotations: true`; `not_implemented` today).
 
 Not covered: text from fldigi's in-modem scanner (`rx.channelText`) has no
 offsets and will get no annotations; it is replaced by real decoders.
 
+### 6. Transmitting in a time slot
+
+`tx.start` sends text as soon as it can and for as long as the text lasts.
+That is right for keyboard modes and cannot express a slot protocol: FT8
+must begin at a given second, lasts a fixed time, and a start that comes
+too late must not happen at all. Receiving such a protocol needs nothing
+new (`rx.message`, `rx.slot`); transmitting needs this. Designed, not
+built; the two commands answer `not_implemented`.
+
+**`tx.schedule`** asks for one transmission in one slot:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `decoder` | whole number | Whose modem makes the audio. |
+| `message` | string | The text of the frame, in the protocol's own form (`CQ KC2RGW FN30`). |
+| `audioHz` or `rfHz` | number | Where to transmit. |
+| `slotStartMs` | whole number | The slot's start (Unix ms): the moment the frame's audio is due on the air. |
+| `periodMs` | whole number | The slot's length; the frame is cut off at `slotStartMs` + `periodMs` whatever happens. |
+| `latestStartMs` | whole number | After this the engine does not start it any more. Default: `slotStartMs` plus what the protocol allows (FT8: 1.5 s, with the start of the frame left out). |
+| `leadMs` | whole number | How long before the audio the radio is keyed. Default from the settings. |
+| `repeat` | object | Optional: `{"everySlots": 2, "count": 10}` for the same frame in every second slot. Each one is a transmission of its own with its own `txId`. |
+
+- The reply comes at once: `ok` with `txId` and `state` `scheduled`, or an
+  error. Refused with `out_of_range` if `latestStartMs` has passed or the
+  slot is more than two periods away, `busy` if it overlaps a transmission
+  that is scheduled or running, and by everything that refuses `tx.start`
+  (`tx_locked`, `not_holder`, `no_radio`).
+- Only the holder may schedule. A scheduled transmission is the holder's:
+  it is cancelled by everything that cancels a start that has not begun
+  (`tx.lock`, `tx.abort`, the holder going, the source or the radio
+  connection changing).
+- The `tx` event gains the state `scheduled` (before `starting`), with
+  `txId` and `slotStartMs`. From there the transmission goes through
+  `starting`, `tx`, `stopping`, `rx` like any other, with these `reason`s
+  added: `late` (it could not begin by `latestStartMs`), `cancelled`
+  (`tx.cancel`).
+- **`tx.cancel`** (`txId`) cancels one scheduled transmission, or stops it
+  if it runs. Like `tx.abort` it is never refused to anyone; unlike it, it
+  touches nothing else.
+- The engine keys from its audio clock (`audio.timeline`), not from the
+  moment a command arrives; a client schedules a slot ahead.
+- **Automatic replies go the same way.** A protocol that wants an answer
+  sent (FSQ's `reply`, an FT8 sequencer) hands the request to the client
+  as `rx.message`; the client that holds transmit decides and sends it
+  with `tx.send` + `tx.start` or `tx.schedule`. No modem and no part of
+  the engine keys the radio except through the lock, the holder and this
+  one scheduler.
+
 ## Binary frames
 
-All numbers little-endian. Every frame starts with the same 16 bytes:
+All numbers little-endian. Every frame starts with the same 24 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | `type`: 1 spectrum row, 2 scope, 3 image row |
 | 1 | u8 | `flags`: 0 for now |
-| 2 | u16 | `headerLen`: bytes before the payload, counting these 16 |
-| 4 | u32 | `seq`: counts up by one for each frame of this type meant for this client (after `every`); a gap means frames were dropped because the client was reading too slowly. Starts at 0 for each connection and wraps at 2^32. |
-| 8 | f64 | `timeMs`: Unix time in milliseconds. For a spectrum row it is the time of the first audio sample in the row, from the engine's audio clock, not the time the row was sent. |
+| 2 | u16 | `headerLen`: bytes before the payload, counting these 24 |
+| 4 | u32 | `seq`: counts up by one for each frame of this type meant for this client (for spectrum: after `every`). A gap means frames were left out, by this client's queue or earlier in the engine. Starts at 0 for each connection and wraps at 2^32. Not the `seq` of JSON events. |
+| 8 | f64 | `timeMs`: time on the audio time line of the audio the frame shows (see "Time"). For a spectrum row, exactly the first sample of its block. |
+| 16 | u16 | `decoder`: which decoder the frame belongs to |
+| 18 | u8 | `stream`: 0 = the audio that decoder hears. Others reserved (wideband sources). A client ignores frames of a stream it does not know. |
+| 19 | u8 | reserved, 0 |
+| 20 | u32 | `discontinuity`: the stretch of the time line `timeMs` belongs to (`audio.timeline`) |
 
 A client reads `headerLen` and starts the payload there, so fields can be
 added to a header later without breaking it.
 
-### Type 1: spectrum row (`headerLen` 36)
+### Type 1: spectrum row (`headerLen` 52)
 
 | Offset | Type | Field |
 |---|---|---|
-| 16 | u8 | `format`: 1 = one unsigned byte per bin |
-| 17 | u8 | reserved, 0 |
-| 18 | u16 | `bins`: number of bins in the payload |
-| 20 | f32 | `startHz`: audio frequency of the first bin |
-| 24 | f32 | `hzPerBin` |
-| 28 | f32 | `refDb`: level in dBFS that byte value 255 stands for |
-| 32 | f32 | `dbPerStep`: dB per byte step |
+| 24 | u8 | `format`: 1 = one unsigned byte per bin |
+| 25 | i8 | `rfDirection`: +1, the bins' frequencies add to `refRfHz` (USB); -1, they subtract (LSB); 0, `refRfHz` is not known |
+| 26 | u16 | `bins`: number of bins in the payload |
+| 28 | f32 | `startHz`: frequency of the first bin, in the stream's own terms (audio offset for stream 0). Signed. |
+| 32 | f32 | `hzPerBin` |
+| 36 | f32 | `refDb`: level in dBFS that byte value 255 stands for |
+| 40 | f32 | `dbPerStep`: dB per byte step |
+| 44 | f64 | `refRfHz`: the frequency on the air of 0 Hz in this row (the dial frequency), a whole number of hertz; 0 = not known |
+
+Frequency on the air of bin `i` = `refRfHz` + `rfDirection` * (`startHz` +
+`i` * `hzPerBin`).
 
 Level of a bin in dBFS = `refDb - (255 - value) * dbPerStep`. The engine
 sends 1 Hz bins, `refDb` 0 and `dbPerStep` 0.5, so a byte covers 0 to
@@ -467,67 +1026,144 @@ sends 1 Hz bins, `refDb` 0 and `dbPerStep` 0.5, so a byte covers 0 to
 at 8 kHz: 15.6 rows a second, about 62 kB a second for the full 4000 bins.
 This is the same spectrum the modems use for squelch and AFC.
 
-### Type 2: scope (`headerLen` 24)
+### Type 2: scope (`headerLen` 32)
 
 | Offset | Type | Field |
 |---|---|---|
-| 16 | u8 | `kind`: 1 phase, 2 trace, 3 video, 4 xy |
-| 17 | u8 | `flags`: bit 0 = highlight (phase), autoscale (trace, video) |
-| 18 | u16 | `count`: number of values |
-| 20 | u32 | reserved, 0 |
+| 24 | u8 | `kind`: 1 phase, 2 trace, 3 video, 4 xy |
+| 25 | u8 | `flags`: bit 0 = highlight (phase), autoscale (trace, video) |
+| 26 | u16 | `count`: number of values |
+| 28 | u32 | reserved, 0 |
 
 Payload: `count` f32 values; for `xy`, `count` pairs of f32 (real,
 imaginary). For `phase`, `count` is 2: phase in radians, then quality 0 to 1.
 
-### Type 3: image row (`headerLen` 28)
+### Type 3: image row (`headerLen` 36)
 
 | Offset | Type | Field |
 |---|---|---|
-| 16 | u32 | `imageId`: as in `image.start` |
-| 20 | u16 | `row`, from 0 at the top |
-| 22 | u16 | `width`: pixels in the row |
-| 24 | u8 | `format`: 1 = RGB, 3 bytes a pixel |
-| 25 | 3 bytes | reserved, 0 |
+| 24 | u32 | `imageId`: as in `image.start` |
+| 28 | u16 | `row`, from 0 |
+| 30 | u16 | `width`: pixels in the row |
+| 32 | u8 | `format`: 1 = `rgb8`, 3 bytes a pixel; 2 = `gray8`, 1 byte a pixel |
+| 33 | 3 bytes | reserved, 0 |
 
-Payload: `width` pixels. Rows arrive as the modem decodes them, a few a
-second, and a row may be sent again (THOR and MFSK can correct the slant of
-a picture afterwards).
+Payload: `width` pixels. Rows arrive as the modem decodes them, and a row
+may be sent again (THOR and MFSK can correct the slant of a picture
+afterwards). A client ignores a row whose `format` it does not know.
 
 ## A session, start to finish
 
 ```
 client                                   engine
-  | <------------------------------------ {"event":"hello","version":1,...}
-  | <------------------------------------ {"event":"state",...}
-  | {"cmd":"mode.list","id":1} --------->
-  | <------------------------------------ {"reply":"mode.list","id":1,"ok":true,"modes":[...]}
+  | GET / ... Sec-WebSocket-Protocol: simpledigi-v2, Authorization: Bearer ... ->
+  | <------------------------------------ 101 ... Sec-WebSocket-Protocol: simpledigi-v2
+  | <------------------------------------ {"event":"hello","version":2,"sessionId":"5f0c...","role":"control",...}
+  | <------------------------------------ {"event":"state","seq":0,...}
+  | {"cmd":"mode.list","id":"1"} ------->
+  | <------------------------------------ {"reply":"mode.list","id":"1","ok":true,"modes":[...]}
   | {"cmd":"mode.set","mode":"BPSK31"} ->
   | <------------------------------------ {"reply":"mode.set","ok":true}
-  | <------------------------------------ {"event":"mode","mode":"BPSK31",...}
+  | <------------------------------------ {"event":"mode","seq":1,"decoder":0,"mode":"BPSK31",...}
   | {"cmd":"rx.set","carrierHz":1500} -->
   | <------------------------------------ {"reply":"rx.set","ok":true}
-  | <------------------------------------ {"event":"rx","carrierHz":1500,...}
+  | <------------------------------------ {"event":"rx","seq":2,"decoder":0,"carrierHz":1500,...}
   | {"cmd":"audio.open","source":"tci","host":"127.0.0.1","port":50701} ->
   | <------------------------------------ {"event":"audio","state":"connecting",...}
   | <------------------------------------ {"event":"rig","connected":true,...}
   | <------------------------------------ {"event":"audio","state":"running",...}
-  | <------------------------------------ {"event":"audio.level","peakDbfs":-9.1,...}
-  | <------------------------------------ {"event":"rx.text","channel":"rx","text":"CQ CQ de "}
+  | <------------------------------------ {"event":"audio.timeline","discontinuity":1,"sample":0,...}
+  | <------------------------------------ {"event":"rx.text","channel":"rx","offset":0,"text":"CQ CQ de ",...}
 ```
 
-Sending text (the radio keys at `tx.start`):
+Sending text:
 
 ```
   | {"cmd":"tx.unlock"} ---------------->
-  | <------------------------------------ {"event":"tx","locked":false,"holder":3,"state":"rx",...}
+  | <------------------------------------ {"event":"tx","locked":false,"holder":3,"state":"rx","ptt":"off",...}
   | {"cmd":"tx.send","text":"CQ CQ de KC2RGW k\n"} ->
   | <------------------------------------ {"reply":"tx.send","ok":true,"queued":18}
-  | {"cmd":"tx.start"} ----------------->
-  | <------------------------------------ {"event":"tx","locked":false,"holder":3,"state":"tx",...}
-  | <------------------------------------ {"event":"rig","transmitting":true,...}
+  | {"cmd":"tx.start","id":"t1"} ------->
+  | <------------------------------------ {"event":"tx","state":"starting","txId":1,"ptt":"off",...}
+  | <------------------------------------ {"event":"tx","state":"tx","txId":1,"ptt":"off",...}
+  | <------------------------------------ {"reply":"tx.start","id":"t1","ok":true,"txId":1}
+  | <------------------------------------ {"event":"tx","state":"tx","txId":1,"ptt":"key_sent",...}
+  | <------------------------------------ {"event":"tx","state":"tx","txId":1,"ptt":"on",...}
   | <------------------------------------ {"event":"rx.text","channel":"echo","text":"CQ CQ de "}
-  | <------------------------------------ {"event":"tx","state":"rx","reason":"done",...}
-  | <------------------------------------ {"event":"rig","transmitting":false,...}
+  | <------------------------------------ {"event":"tx","state":"stopping","txId":1,"ptt":"on",...}
+  | <------------------------------------ {"event":"tx","state":"rx","txId":1,"ptt":"on","reason":"done",...}
+  | <------------------------------------ {"event":"tx","state":"rx","txId":1,"ptt":"unkey_sent","reason":"done",...}
+  | <------------------------------------ {"event":"tx","state":"rx","txId":1,"ptt":"off","reason":"done",...}
   | {"cmd":"tx.lock"} ------------------>
   | <------------------------------------ {"event":"tx","locked":true,"holder":null,"state":"rx",...}
 ```
+
+## What changed from version 1
+
+For someone who wrote a client against version 1. Every item is a break
+unless it says "new".
+
+**Connecting**
+
+- The WebSocket request must offer the subprotocol `simpledigi-v2`.
+- Commands that change anything need the token (`Authorization: Bearer`,
+  or `auth`). Without it the connection is a `monitor`.
+- A request with an `Origin` header is refused unless the origin is on the
+  list.
+- `hello` has `sessionId`, `seq`, `role`; `version` is 2.
+
+**Commands**
+
+- A field the command does not have, or of the wrong type, is
+  `bad_request`. Before, both were ignored or read as `false`.
+- `id` must be a string or a whole number from 0 to 2^53.
+- JSON with strings that are not valid Unicode is `bad_json`.
+- `rx.history`: counts characters, not bytes; has `fromOffset`, `kind`,
+  `max`; the reply has `next` and `missed`.
+- `rx.clear` is announced (`rx.cleared`).
+- `stream.set` `decoders`, `rx.history` `annotations: true` and
+  `audio.open` `kind: "iq"` answer `not_implemented` instead of being
+  ignored.
+- `tx.start` and `tx.tune` reply with `txId`.
+- New, reserved: `tx.schedule`, `tx.cancel`.
+
+**Events**
+
+- Every broadcast event has `seq`.
+- New: `resync`, `rx.cleared`, `rx.slot`, `audio.timeline`.
+- `mode` and `rx` carry `decoder`; state events carry `rev`.
+- `tx`: `state` has `starting` and `stopping`; new fields `txId`, `ptt`,
+  `decoder`; more `reason`s.
+- `rx.text`, `rx.frequency`, `rx.channelText`, `rx.rsid`, `rx.sigid` carry
+  `rfHz` when the dial frequency is known.
+- `timeMs` is the start of the block the event was decoded from. Before,
+  it was the time the batch of events was handed over, up to several
+  seconds later when a file was played fast.
+- `rx.message` is defined and in use (FSQ, IFKP, WEFAX). `freqHz` is now
+  `audioHz`; new `messageId`, `protocol`, `kind`, `mode`, `slot`,
+  `replaces`.
+- `image.start` has `kind` and may have `height` 0 and `format` `gray8`.
+  Hell and WEFAX pictures arrive (they did not).
+
+**The snapshot**
+
+- `mode` and `rx` moved from the top into `decoders[0]`, which also has
+  `frequency`, `metric`, `status`, `text`, `messages`, `image`.
+- New at the top: `sessionId`, `seq`, `rev`, `timeline`.
+
+**Binary frames**
+
+- The common header is 24 bytes, not 16: `decoder`, `stream`,
+  `discontinuity` added. Type headers moved accordingly: spectrum 52
+  bytes (with `rfDirection` and `refRfHz`), scope 32, image row 36.
+- Scope frames carry audio time, not the time they were sent.
+- Image rows have `format` 2 (`gray8`).
+
+**Behaviour**
+
+- A client that reads too slowly is closed with status 4001 instead of
+  being dropped without a word at 8 MB, and loses spectrum first.
+- Events are no longer left out silently when the engine falls behind:
+  `resync`.
+- The unkey promise is "about 120 ms until the command or a connection
+  reset has left the engine", not "20 ms".

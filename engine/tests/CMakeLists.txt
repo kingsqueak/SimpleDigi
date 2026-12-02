@@ -27,7 +27,9 @@ add_test(NAME engine_tci COMMAND ${e2e} tci)
 add_test(NAME engine_image COMMAND ${e2e} image)
 # Design review 5 and 6: an overflowing event queue, a client that does not read.
 add_test(NAME engine_flow COMMAND ${e2e} flow)
-set_tests_properties(engine_protocol engine_wav engine_tci engine_image engine_flow PROPERTIES TIMEOUT 300)
+# Design review 7, 8, 10, 11, 12, 18, 19: protocol version 2.
+add_test(NAME engine_protocol_v2 COMMAND ${e2e} v2)
+set_tests_properties(engine_protocol engine_wav engine_tci engine_image engine_flow engine_protocol_v2 PROPERTIES TIMEOUT 300)
 
 # Transmit (docs/PROTOCOL.md "Transmit", docs/INTERFACE.md section 4).
 add_test(NAME engine_tx COMMAND ${e2e} tx)

@@ -258,8 +258,8 @@ def test_tci():
         check(eng.token != old_token, "a restarted engine has a new token")
         time.sleep(2.0)
         st = json.loads(cli(eng.url, "--state")[0])
-        check(st["audio"]["source"] == "tci" and st["audio"]["state"] == "running" and st["mode"]["mode"] == mode
-              and st["rx"]["carrierHz"] == carrier, "after a restart the engine is back on TCI in the saved mode")
+        check(st["audio"]["source"] == "tci" and st["audio"]["state"] == "running" and st["decoders"][0]["mode"]["mode"] == mode
+              and st["decoders"][0]["rx"]["carrierHz"] == carrier, "after a restart the engine is back on TCI in the saved mode")
     finally:
         eng.stop()
         fake.terminate()
@@ -325,7 +325,7 @@ def test_protocol():
                                  ("tx.abort", {}), ("tx.lock", {})) if mon.command(cmd, **f).get("ok")]
         check(len(ok) == 9, "a monitor may ask (ping, state.get, mode.list, rx.history, stream.set, settings.list, settings.get) and may stop a transmission (tx.abort, tx.lock)")
         st = mon.must("state.get")["state"]
-        check(st["mode"]["mode"] == "BPSK31" and st["rx"]["carrierHz"] == 1000 and st["audio"]["source"] == "none" and st["tx"]["locked"] is True,
+        check(st["decoders"][0]["mode"]["mode"] == "BPSK31" and st["decoders"][0]["rx"]["carrierHz"] == 1000 and st["audio"]["source"] == "none" and st["tx"]["locked"] is True,
               "and nothing it sent changed anything")
         check(mon.command("auth", token="f" * 64).get("error") == "not_authorized" and mon.command("auth", token=5).get("error") == "bad_request",
               "auth with a wrong token -> not_authorized; with a number -> bad_request")
@@ -343,12 +343,16 @@ def test_protocol():
         c.pump(0.3)
         h = c.hello
         check(h["role"] == "control", "with the token in the Authorization header: role control")
-        check(h and h["protocol"] == "simpledigi" and h["version"] == 1 and "rx" in h["capabilities"]
-              and "tx" in h["capabilities"], "hello: protocol simpledigi, version 1, capabilities with rx and tx")
+        check(h and h["protocol"] == "simpledigi" and h["version"] == 2 and "rx" in h["capabilities"]
+              and "tx" in h["capabilities"], "hello: protocol simpledigi, version 2, capabilities with rx and tx")
         st = c.must("state.get")["state"]
-        check(all(k in st for k in ("mode", "rx", "audio", "rig", "tx"))
-              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "txId": None, "queued": 0, "levelDb": -6},
-              "state has mode, rx, audio, rig, tx; transmit is locked")
+        check(all(k in st for k in ("sessionId", "seq", "rev", "audio", "timeline", "rig", "tx", "decoders")) and "mode" not in st
+              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "ptt": "off", "decoder": 0, "txId": None, "queued": 0, "levelDb": -6},
+              "state has sessionId, seq, rev, audio, timeline, rig, tx, decoders; transmit is locked")
+        d0 = st["decoders"][0]
+        check(len(st["decoders"]) == 1 and d0["decoder"] == 0 and all(k in d0 for k in ("mode", "rx", "frequency", "metric", "status", "text", "messages", "image"))
+              and set(d0["text"]) == {"rx", "echo", "secondary"} and set(d0["status"]) == {"main", "s1", "s2", "mode"} and d0["image"] is None,
+              "state.decoders[0] has the decoder's mode, rx, frequency, metric, status slots, text marks, messages and picture")
         modes = [m["name"] for m in c.must("mode.list")["modes"]]
         ml = c.must("mode.list")["modes"]
         check("BPSK31" in modes and "RTTY" in modes and "OLIVIA-8/500" in modes and "CW" in modes and len(modes) >= 60,
@@ -684,7 +688,7 @@ def test_image():
                 ended = j.get("event") == "audio" and j.get("state") == "ended"
         check(len(heard) == 1 and heard[0]["mode"] == "MFSK16" and abs(heard[0]["audioHz"] - 1500) <= 3 and heard[0]["switchRequested"],
               "rx.rsid: MFSK16 heard at 1500 Hz while decoding BPSK31; the engine reports, it does not switch")
-        check(c.must("state.get")["state"]["mode"]["mode"] == "BPSK31", "the mode is still BPSK31")
+        check(c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31", "the mode is still BPSK31")
         c.must("settings.set", key="modem.rsid", value=False)
 
         # ---- Hell and WEFAX (finding 13 of the design review): open-ended grey
@@ -1602,7 +1606,7 @@ def test_flow():
         check(h["offset"] + len(h["text"]) == nxt, "overflow: rx.history ends where the stream is (%d), and holds no text from before a hole" % nxt)
         c.must("mode.set", mode="RTTY")
         st = c.must("state.get")["state"]
-        check(st["mode"]["mode"] == "RTTY" and st["audio"]["state"] == "ended" and st["tx"]["state"] == "rx",
+        check(st["decoders"][0]["mode"]["mode"] == "RTTY" and st["audio"]["state"] == "ended" and st["tx"]["state"] == "rx",
               "overflow: the state afterwards is right (mode, audio, tx)")
         check("overflowed" in eng.stderr_text(), "overflow: the engine says so on stderr")
         c.ws.close()
@@ -1678,6 +1682,255 @@ def test_flow():
         eng.stop()
 
 
+def test_v2():
+    """Design review 7, 8, 10, 11, 12, 18, 19: the version handshake, the
+    session and its numbers, time, frequencies, messages, the radio's PTT."""
+    sd = load_client_module()
+    rows = manifest()
+    ended = lambda j: j.get("event") == "audio" and j.get("state") == "ended"
+    quiet = dict(out=open(os.devnull, "w", encoding="utf-8"), err=open(os.devnull, "w", encoding="utf-8"))
+    eng = Engine("v2", env={"SIMPLEDIGI_TEST_LIMITS": "stall=0"})
+    try:
+        # ---- 7: the version is agreed in the handshake -------------------------
+        def offer(protos):
+            try:
+                w = sd.WebSocket(eng.url, token=tok(eng.url), subprotocols=protos)
+                got = w.subprotocol
+                w.close()
+                return got
+            except ConnectionError as e:
+                return str(e)
+        none, old, both = offer(()), offer(("simpledigi-v1",)), offer(("simpledigi-v9", "simpledigi-v2"))
+        check("400" in none and "simpledigi-v2" in none, "a request that offers no subprotocol is refused (400), and told which one the engine speaks")
+        check("400" in old, "a client that speaks only simpledigi-v1 is refused, not left to carry on")
+        check(both == "simpledigi-v2", "a client that offers several gets simpledigi-v2")
+
+        # ---- 11: session, seq, rev ----------------------------------------------
+        c = make_client(sd, eng.url)
+        h, st = c.hello, [j for j in c.events if j.get("event") == "state"][0]
+        check(re.fullmatch(r"[0-9a-f]{32}", h["sessionId"]) is not None and st["sessionId"] == h["sessionId"] and st["seq"] == h["seq"],
+              "hello and state carry the sessionId (32 hex digits) and the seq of the last event")
+        n = len(c.events)
+        c.must("mode.set", mode="RTTY")
+        c.must("rx.set", carrierHz=1200)
+        c.must("mode.set", mode="BPSK31")
+        c.pump(0.3)
+        ev = [j for j in c.events[n:] if "event" in j]
+        seqs = [j["seq"] for j in ev]
+        check(seqs == list(range(st["seq"] + 1, st["seq"] + 1 + len(seqs))) and len(seqs) >= 3, "every event has seq, counting up by one from the snapshot's (%d events)" % len(seqs))
+        check(not any("seq" in j for j in c.events[n:] if "reply" in j), "replies carry no seq")
+        modes = [j for j in ev if j["event"] == "mode"]
+        rxs = [j for j in ev if j["event"] == "rx"]
+        check(len(modes) == 2 and all(j["decoder"] == 0 for j in modes + rxs) and rxs, "mode and rx events say which decoder (10)")
+        revs = [j["rev"] for j in ev if "rev" in j]
+        snap = c.must("state.get")["state"]
+        check(revs == sorted(set(revs)) and snap["rev"] == revs[-1] and snap["seq"] == seqs[-1] and snap["rev"] > st["rev"],
+              "state events carry rev; the snapshot has the latest rev and seq")
+        check(snap["decoders"][0]["mode"]["mode"] == "BPSK31" and snap["decoders"][0]["rx"]["carrierHz"] == 1200, "the snapshot's decoder has the mode and carrier just set")
+
+        # ---- 8: time. A recording played fast, spectrum and scope on -----------
+        mode = "BPSK31"
+        wav, carrier = os.path.join(A.corpus, rows[mode]["file"]), rows[mode]["carrier_hz"]
+        c.must("rx.set", carrierHz=carrier)
+        c.must("stream.set", spectrum={"enabled": True}, scope={"enabled": True})
+        wall0 = time.time() * 1000
+        c.must("audio.open", source="wav", path=wav, pace="fast")
+        frames, scopes, texts, lines, js = [], [], [], [], []
+        t_end = time.time() + 60
+        while time.time() < t_end:
+            m = c.ws.recv(0.5)
+            if not m:
+                continue
+            if m[0] == "binary":
+                b = sd.parse_binary(m[1])
+                (frames if b["type"] == 1 else scopes).append(b)
+            elif m[0] == "text":
+                j = json.loads(m[1])
+                js.append(j)
+                if j.get("event") == "rx.text" and j["channel"] == "rx":
+                    texts.append(j)
+                if j.get("event") == "audio.timeline":
+                    lines.append(j)
+                if ended(j):
+                    break
+        wall = time.time() * 1000 - wall0
+        row_at = {round(f["timeMs"]) for f in frames}
+        check(len(texts) > 5 and all(t["timeMs"] in row_at for t in texts),
+              "every rx.text carries exactly the time of a block of audio: the one it was decoded from (%d events)" % len(texts))
+        span = texts[-1]["timeMs"] - texts[0]["timeMs"]
+        check(span > 10000 and wall < span, "played fast (%.1f s), the text's times still span the recording (%.1f s)" % (wall / 1000, span / 1000))
+        # one event's text is from one block: no event may hold text that a later block made
+        per_block = {}
+        for t in texts:
+            per_block.setdefault(t["timeMs"], []).append(t)
+        check(all(len(v) == 1 or len({x["audioHz"] for x in v}) > 1 or len({x["style"] for x in v}) > 1 for v in per_block.values()),
+              "text of one block at one frequency is one event; text of different blocks is never joined")
+        check(len(scopes) > 20 and all(round(s["timeMs"]) in row_at for s in scopes) and scopes[-1]["timeMs"] - scopes[0]["timeMs"] > 10000,
+              "scope frames carry the audio time of their block, not the time they were sent (%d frames)" % len(scopes))
+        stat = [j for j in js if j.get("event") in ("rx.status", "rx.metric", "rx.frequency") and frames[0]["timeMs"] <= j["timeMs"] <= frames[-1]["timeMs"]]
+        check(stat and all(j["timeMs"] in row_at for j in stat), "status, metric and frequency events carry a block's time too")
+        # the time line
+        check(lines and lines[0]["reason"] == "source" and lines[0]["sample"] == 0 and lines[0]["sampleRate"] == 8000
+              and abs(lines[0]["timeMs"] - frames[0]["timeMs"]) < 0.001,
+              "audio.timeline at the start of a source: sample 0 is the time of the first block")
+        per = [l for l in lines if l["reason"] == "periodic"]
+        check(len(per) >= 2 and all(abs(l["timeMs"] - (lines[0]["timeMs"] + l["sample"] / 8.0)) < 0.01 and l["discontinuity"] == lines[0]["discontinuity"] for l in per),
+              "audio.timeline every ten seconds of audio ties a sample number to its time (%d of them)" % len(per))
+        # 10: binary headers
+        f = frames[len(frames) // 2]
+        check(f["headerLen"] == 52 and f["decoder"] == 0 and f["stream"] == 0 and f["discontinuity"] == lines[0]["discontinuity"]
+              and f["refRfHz"] == 0 and f["rfDirection"] == 0 and scopes[0]["headerLen"] == 32 and scopes[0]["decoder"] == 0
+              and scopes[0]["discontinuity"] == f["discontinuity"],
+              "binary headers carry decoder, stream and discontinuity; a recording has no RF reference")
+        check(not any("rfHz" in t for t in texts), "no rfHz without a radio; audioHz is always there (12)")
+        # 11: the snapshot after decoding
+        snap = c.must("state.get")["state"]
+        d0 = snap["decoders"][0]
+        end = texts[-1]["offset"] + len(texts[-1]["text"])
+        check(d0["text"]["rx"]["next"] == end and abs(d0["frequency"]["audioHz"] - carrier) < 5 and d0["metric"] is not None
+              and any(v["text"] for v in d0["status"].values()) and snap["timeline"]["discontinuity"] == lines[0]["discontinuity"],
+              "the snapshot has the text mark (%d), the tracked frequency, the metric, the status lines and the time line" % end)
+        # joining late: a second client fills in from its own offset
+        late = make_client(sd, eng.url, monitor=True)
+        lst = [j for j in late.events if j.get("event") == "state"][0]
+        have = "".join(t["text"] for t in texts)
+        part = late.must("rx.history", fromOffset=lst["decoders"][0]["text"]["rx"]["next"] - 10)
+        check(lst["sessionId"] == h["sessionId"] and lst["decoders"][0]["text"]["rx"]["next"] == end and part["text"] == have[-10:] and part["next"] == end,
+              "a client that joins late learns where the text is from the snapshot and fetches from an offset")
+        late.ws.close()
+        c.must("stream.set", spectrum={"enabled": False}, scope={"enabled": False})
+
+        # ---- 8: a 48 kHz recording: the resampler's held-back audio is allowed for
+        import wave
+        w = wave.open(wav)
+        raw8 = array.array("h", w.readframes(w.getnframes()))
+        w.close()
+        wav48 = os.path.join(A.work, "e2e-v2-48k.wav")
+        up = array.array("h", (v for v in raw8 for _ in range(6)))
+        w = wave.open(wav48, "wb")
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+        w.writeframes(up.tobytes())
+        w.close()
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=wav48, pace="fast")
+        wait_for(c, ended, 60, "the end of the 48 kHz recording", n)
+        lines = [j for j in c.events[n:] if j.get("event") == "audio.timeline"]
+        per = [l for l in lines if l["reason"] == "periodic"]
+        worst = max(abs(l["timeMs"] - (lines[0]["timeMs"] + l["sample"] / 8.0)) for l in per)
+        check(len(per) >= 2 and worst < 0.5 and lines[0]["discontinuity"] > snap["timeline"]["discontinuity"],
+              "through the 48 kHz resampler the clock stays on the source's time (off by %.3f ms at most; a new source is a new discontinuity)" % worst)
+
+        # ---- 18: messages ------------------------------------------------------------
+        n = len(c.events)
+        c.must("ping")
+        c.ws.send_json({"cmd": "ping", "id": "test-messages"})
+        slot = wait_for(c, lambda j: j.get("event") == "rx.slot", 10, "the end of the slot", n)
+        ms = [j for j in c.events[n:] if j.get("event") == "rx.message"]
+        a, b = ms[0], ms[1]
+        check(len(ms) == 2 and b["messageId"] == a["messageId"] + 1 and a["protocol"] == "slottest" and a["kind"] == "text" and a["mode"] == "BPSK31"
+              and a["decoder"] == 0 and isinstance(a["timeMs"], int) and a["text"] == "CQ SD1TEST FN42"
+              and a["fields"] == {"from": "SD1TEST", "to": "CQ", "grid": "FN42"},
+              "rx.message: messageId, protocol, kind, mode, text and fields")
+        sl = a["slot"]
+        check(sl["periodMs"] == 15000 and sl["startMs"] % 15000 == 0 and sl["id"] == sl["startMs"] // 15000 and a["audioHz"] == 1234.5
+              and a["snrDb"] == -12 and a["dtS"] == 0.3 and "replaces" not in a and "rfHz" not in a,
+              "rx.message: the slot (id, startMs, periodMs), audioHz, snrDb, dtS")
+        check(b["replaces"] == a["messageId"] and b["fields"]["grid"] == "FN43", "a corrected message is a new one that names the one it replaces")
+        check(slot["complete"] is True and slot["lastMessageId"] == b["messageId"] and slot["slot"] == sl and slot["protocol"] == "slottest"
+              and slot["seq"] > b["seq"], "rx.slot says the slot is complete, after its messages")
+        hist = c.must("rx.history", kind="messages")
+        check(hist["messages"] == ms and hist["last"] == b["messageId"] and c.must("rx.history", kind="messages", max=1)["messages"] == [b]
+              and c.must("state.get")["state"]["decoders"][0]["messages"]["last"] == b["messageId"]
+              and err_of(c, "rx.history", kind="pictures") == "bad_request",
+              "messages can be fetched afterwards (rx.history kind messages), and the snapshot has the latest messageId")
+        c.ws.close()
+
+        # ---- 11: another run is another session -----------------------------------
+        eng.stop()
+        eng.start()
+        c = make_client(sd, eng.url)
+        check(c.hello["sessionId"] != h["sessionId"] and c.hello["seq"] < 20, "after a restart the sessionId is another one and seq starts again")
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # ---- with a radio: RF frequencies (12) and the radio's PTT (19) ---------------
+    fake = start_fake()
+    eng = Engine("v2radio", keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1500)
+        c.must("stream.set", spectrum={"enabled": True, "every": 8})
+        n = len(c.events)
+        open_radio(c, fake)   # the fake radio is on 14070000 Hz DIGU
+        fr = wait_for(c, lambda j: j.get("event") == "rx.frequency" and j.get("rfHz") == 14070000 + j["audioHz"], 10, "rx.frequency with rfHz on USB", n)
+        check(abs(fr["audioHz"] - 1500) < 20, "USB: rfHz is the dial frequency plus audioHz (%s)" % fr["rfHz"])
+
+        def spectrum_ref(want_dir):
+            t_end = time.time() + 10
+            while time.time() < t_end:
+                m = c.ws.recv(0.5)
+                if m and m[0] == "binary":
+                    b = sd.parse_binary(m[1])
+                    if b["type"] == 1 and b["rfDirection"] == want_dir:
+                        return b
+                elif m:
+                    c.handle(*m)
+            fail("no spectrum row with rfDirection %d" % want_dir)
+        b = spectrum_ref(1)
+        check(b["refRfHz"] == 14070000, "the spectrum row says where it is on the air: refRfHz 14070000, direction +1")
+        n = len(c.events)
+        c.must("rig.set", frequencyHz=7040000, modulation="DIGL")
+        fr = wait_for(c, lambda j: j.get("event") == "rx.frequency" and j.get("rfHz") == 7040000 - j["audioHz"], 10, "rx.frequency with rfHz on LSB", n)
+        b = spectrum_ref(-1)
+        check(b["refRfHz"] == 7040000, "LSB: rfHz is the dial frequency minus audioHz (%s), and the spectrum row's direction is -1" % fr["rfHz"])
+        check(c.must("state.get")["state"]["decoders"][0]["frequency"]["rfHz"] == fr["rfHz"], "the snapshot's frequency has rfHz too")
+        c.must("stream.set", spectrum={"enabled": False})
+
+        # 19: one transmission, and what the tx events say of it
+        c.must("tx.unlock")
+        c.must("tx.send", text="de sd1test k")
+        n = len(c.events)
+        r = c.must("tx.start")
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("state") == "rx" and j.get("ptt") == "off" and j.get("txId") == r["txId"], 40, "the end of the transmission and the radio's word", n)
+        tx = [j for j in c.events[n:] if j.get("event") == "tx"]
+        def in_order(seq, want):
+            it = iter(seq)
+            return all(any(x == w for x in it) for w in want)
+        check(in_order([j["state"] for j in tx], ["starting", "tx", "stopping", "rx"]), "tx states in order: starting, tx, stopping, rx (%s)" % " ".join(dict.fromkeys(j["state"] for j in tx)))
+        check(in_order([j["ptt"] for j in tx], ["off", "key_sent", "on", "unkey_sent", "off"]) and all(j["decoder"] == 0 and j["txId"] == r["txId"] for j in tx),
+              "ptt in order: off, key_sent, on, unkey_sent, off; every tx event has txId and decoder")
+        first_on = next(i for i, j in enumerate(tx) if j["ptt"] in ("key_sent", "on"))
+        check(all(j["state"] in ("tx", "tune", "stopping", "rx") for j in tx[first_on:]) and tx[first_on]["state"] == "tx",
+              "the radio is keyed in state tx, never in starting")
+        done = next(j for j in tx if j["state"] == "rx")
+        check(done["reason"] == "done" and done["ptt"] != "off" and tx[-1]["ptt"] == "off",
+              "state rx comes first (ptt still %s): the radio's confirmation is a later event" % done["ptt"])
+
+        # a radio that confirmed the key and then does not unkey: the engine drops the connection
+        c.must("tx.send", text="de sd1test k")
+        n = len(c.events)
+        r = c.must("tx.start", stopWhenEmpty=False)
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "on", 15, "the radio's confirmation of the key", n)
+        fake.stuck_on = True
+        t0 = time.monotonic()
+        c.must("tx.abort")
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "unkey_sent", 5, "unkey_sent", n)
+        lost = wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "lost", 10, "ptt lost", n)
+        took = wait_ptt(fake, False, 10, "the fake radio to stop when its client is gone") + (time.monotonic() - t0)
+        check(lost["state"] == "rx" and 1.5 < took < 6 and "did not confirm the unkey" in eng.stderr_text(),
+              "a radio that does not confirm the unkey: connection reset after 2 s, ptt lost (radio off after %.1f s)" % took)
+        fake.stuck_on = False
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "off", 20, "ptt off once the radio is back and says so", n)
+        check(True, "ptt returns to off when the radio is connected again and reports that it does not transmit")
+        c.must("tx.lock")
+        c.ws.close()
+    finally:
+        eng.stop()
+        fake.stop()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -1686,9 +1939,9 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "tx", "watchdog", "safety", "txmodes"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes"])
     A = ap.parse_args()
-    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow,
+    {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes}[A.test]()
     log("PASS")
 

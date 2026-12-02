@@ -19,12 +19,24 @@ python3 clients/sdcli.py --tci 192.168.16.1:50001 --mode BPSK31 --carrier 1500 -
 ```
 
 ```
-simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS] [--verbose]
+simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS]
+                  [--token-file FILE] [--allow-origin ORIGIN] [--verbose]
 ```
 
 `--port 0` takes any free port; the first line on stdout says which
 (`simpledigi-engine 0.1.0 listening on ws://127.0.0.1:52701`), which is what
-a program that starts the engine should read. `--port` and `--bind` apply to
+a program that starts the engine should read. The second line names the
+token file (`simpledigi-engine token file: PATH`).
+
+**The token.** Every start makes a new random token and writes it to a
+file only you can read, beside the settings file (`engine.token`). A
+client must present it to send any command that changes something;
+without it a connection can watch, and can stop a transmission, and
+nothing else. `sdcli.py` finds the file by itself on the same machine
+(`--token-file` or `--token` otherwise; `--monitor` connects without).
+A web page is refused unless its origin is allowed (`--allow-origin`, or
+the setting `engine.allowedOrigins`). `docs/PROTOCOL.md`, "Who may
+connect". `--port` and `--bind` apply to
 that run only. Ctrl-C, SIGTERM or the `engine.quit` command stop it; it
 saves its settings on the way out.
 
@@ -92,7 +104,8 @@ that the TCI thread unkeys without it.
 | `events.h` | the typed events and the queue between threads |
 | `ws.cxx`, `net.cxx` | WebSocket framing, sockets for three systems |
 | `json.h` | a small JSON value |
-| `tests/e2e.py` | end-to-end tests: `engine_protocol`, `engine_wav`, `engine_tci`, `engine_image`, `engine_tx`, `engine_tx_watchdog`, `engine_tx_modes_1` to `_4` in `ctest` |
+| `auth.cxx` | the token, the token file, the origin list |
+| `tests/e2e.py` | end-to-end tests: `engine_protocol`, `engine_protocol_v2`, `engine_wav`, `engine_tci`, `engine_image`, `engine_flow`, `engine_tx`, `engine_tx_watchdog`, `engine_tx_safety`, `engine_tx_modes_1` to `_4` in `ctest` |
 | `tests/tci_fake.py` | fake TCI server, from TCIdigi `scripts/sigid/`, extended for the transmit tests (PTT log, unkey when the client goes, audio as fast as it is supplied). Listens on 127.0.0.1 only. |
 
 ## Threads

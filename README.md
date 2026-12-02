@@ -118,10 +118,13 @@ ctest --test-dir build --output-on-failure
 | `registry` | every registered mode builds and reports its registered bandwidth (`modem_decode --check-registry`) |
 | `image_mfsk`, `image_thor` (and `_grey`) | send a test card and receive it through the image-row hooks (`image_check.py`) |
 | `rsid_loop`, `rsid_loop_0db` | send twelve modes' RSIDs and check the detector names each (`rsid_check.py`) |
-| `engine_protocol` | the engine's greeting, commands, errors, settings file, spectrum frames, two clients |
+| `engine_protocol` | the engine's greeting, the token, roles and origins, commands, the validation of every field, errors, settings file, spectrum frames, `rx.history`, two clients |
+| `engine_protocol_v2` | the version handshake, session id, event numbers, event times against the audio clock, the time line, RF frequencies, messages, the radio's PTT state |
+| `engine_flow` | the engine's event queue overflowing (clients are told to resynchronise), a client that does not read (it loses spectrum only), a client too slow for the events (closed with 4001) |
+| `engine_tx_safety` | a start that waits cannot key after the source or the radio connection changed; rig commands never reach a keyed radio; the unkey when the radio does not read |
 | `engine_wav` | twelve recordings of eleven modes through the engine one after another; the text the command-line client prints must equal `modem_decode`'s |
 | `engine_tci` | a recording played in real time by a fake TCI server (`engine/tests/tci_fake.py`) into the engine; text, rig state, level reports, restart from the settings file; about 30 s |
-| `engine_image` | a picture received through the engine equals what `modem_decode` receives; an RSID is reported |
+| `engine_image` | a picture, a Hell raster and a fax received through the engine equal what `modem_decode` receives; an RSID is reported |
 | `engine_tx` | transmit against the fake TCI server: the lock and the holder rule, every `tx.*` command, `rig.set`, tune, the time limits, one transmission received back over TCI, `sdcli --tx`; about 30 s |
 | `engine_tx_watchdog` | PTT drops when the client that holds transmit is killed mid-send or falls silent, when the radio stops taking audio, when the TCI link breaks, on SIGTERM, on a crash, and when the modem thread hangs; about a minute |
 | `engine_tx_modes_1` to `_4` | every mode transmits a text through the fake TCI server; the audio the server received is decoded by a second engine (Hell: by `modem_decode -ocr`) and must hold the text |

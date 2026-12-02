@@ -66,7 +66,17 @@ struct HookSink {
 	// picture request. kind names it ("fsq.reply", "heard", ...); fields are
 	// key/value pairs (nfields pairs: fields[2i] key, fields[2i+1] value).
 	// The modem never transmits by itself: a reply is a request to the host.
+	//
+	// A field whose key starts with "_" is not a field of the protocol but
+	// something about the message itself, for the host to put where it
+	// belongs (docs/PROTOCOL.md, rx.message): "_audioHz" where in the audio
+	// it was, "_snrDb" its S/N in 2500 Hz, "_slotStartMs" and "_periodMs" the
+	// time slot it was sent in (Unix ms, ms), "_dtS" how much later than the
+	// slot's start it began, "_replaces" the messageId it corrects.
 	virtual void message(const char *kind, const char *text, const char *const *fields, int nfields) {}
+	// A slot protocol has handed over every message of the slot that started
+	// at slot_start_ms (Unix ms) and lasts period_ms.
+	virtual void message_slot(const char *protocol, double slot_start_ms, double period_ms) {}
 	// Transmit text. The rule every sink must keep: the text, then
 	// GET_TX_CHAR_ETX (-3) ONCE, then GET_TX_CHAR_NODATA (-1) for ever. A sink
 	// that goes on answering ETX makes NAVTEX build a string without end.

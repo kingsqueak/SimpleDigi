@@ -88,6 +88,7 @@ std::atomic<long> em_pending{0};
 // How long things may take on the way to the radio (docs/INTERFACE.md section 4).
 enum {
 	TURN_MS = 10,           // the loop looks at the transmit flags at least this often
+	UNKEY_CONFIRM_MS = 2000,   // a radio that confirmed our key has not confirmed our unkey after this long: reset the connection
 	UNKEY_MS = 100,         // the unkey command not taken by the kernel after this long: reset the connection
 	SEND_STALL_KEYED_MS = 1000,   // keyed, and the radio has taken nothing we sent for this long: abort, unkey
 	SEND_STALL_MS = 2000,   // not keyed: the same, then the connection is dropped
@@ -192,6 +193,8 @@ struct TciClient::Session {
 	size_t out_off = 0;        // bytes of out.front() the kernel has taken
 	std::chrono::steady_clock::time_point progress = std::chrono::steady_clock::now();   // when the queue was last empty or moved
 	bool unkey_waiting = false;   // an unkey command is in the queue and not yet with the kernel
+	bool confirmed_on = false;    // the radio has said it transmits since we last keyed it
+	std::chrono::steady_clock::time_point unkey_sent_at;
 	std::chrono::steady_clock::time_point unkey_due;
 
 	explicit Session(TciClient &cl) : c(cl) {}
@@ -220,7 +223,11 @@ struct TciClient::Session {
 			progress = std::chrono::steady_clock::now();
 			if (out_off < f.bytes.size()) { em_pending = (long)(f.bytes.size() - out_off); continue; }
 			em_pending = 0;
-			if (f.unkey) { unkey_waiting = false; em_keyed = false; }   // the kernel has it: nothing left for the crash handler to do
+			if (f.unkey) {   // the kernel has it: nothing left for the crash handler to do
+				unkey_waiting = false; em_keyed = false;
+				if (c.host.tx.ptt != TxControl::PTT_OFF) c.host.tx.set_ptt(TxControl::PTT_UNKEY_SENT);
+				unkey_sent_at = std::chrono::steady_clock::now();
+			}
 			out.pop_front();
 			out_off = 0;
 		}
@@ -288,6 +295,8 @@ struct TciClient::Session {
 		em_keyed = true;   // before the send: from here on the radio may be keyed
 		if (!send_text(b)) { em_keyed = keyed || unkey_waiting; return; }   // refused
 		keyed = true;
+		confirmed_on = false;
+		c.host.tx.set_ptt(TxControl::PTT_KEY_SENT);
 		keyed_at = last_chrono = std::chrono::steady_clock::now();
 		flush();
 	}
@@ -472,7 +481,7 @@ struct TciClient::Session {
 		j["filterHiHz"] = filt_hi;
 		j["transmitting"] = connected && trx;
 		c.events.push(Event::state("rig", j));
-		unsigned long long f = freq;
+		unsigned long long f = connected ? freq : 0;   // no radio: the dial frequency is not known
 		bool usb = !is_lsb(modulation);
 		Host *h = &c.host;
 		h->post([h, f, usb] { h->set_rig(f, usb); });
@@ -519,6 +528,15 @@ struct TciClient::Session {
 				std::string b = lower(av[1]);
 				bool on = b == "true" || b == "1";
 				if (on != trx) { trx = on; dirty = true; }
+				// The radio's word on our keying. A "false" while our key is
+				// still on its way is an older report, and is not taken for one.
+				TxControl &t = c.host.tx;
+				const int p = t.ptt;
+				if (on && p == TxControl::PTT_KEY_SENT) { confirmed_on = true; t.set_ptt(TxControl::PTT_ON); }
+				else if (!on && (p == TxControl::PTT_ON || p == TxControl::PTT_UNKEY_SENT || p == TxControl::PTT_LOST)) {
+					confirmed_on = false;
+					t.set_ptt(TxControl::PTT_OFF);
+				}
 			} else if (name == "audio_stream_channels" && !av.empty()) {
 				int ch = atoi(av.back().c_str());
 				if (ch == 1 || ch == 2) channels = ch;
@@ -708,6 +726,15 @@ void TciClient::run()
 					reset = true;
 					break;
 				}
+				if (ss.confirmed_on && host.tx.ptt == TxControl::PTT_UNKEY_SENT &&
+				    std::chrono::steady_clock::now() - ss.unkey_sent_at > std::chrono::milliseconds(UNKEY_CONFIRM_MS)) {
+					// It told us it was transmitting, it has been sent the unkey
+					// command, and it does not say it stopped. The one thing left
+					// that a TCI server acts on: the client going away.
+					fprintf(stderr, "simpledigi-engine: PTT watchdog: the radio did not confirm the unkey in %d ms: connection reset\n", (int)UNKEY_CONFIRM_MS);
+					reset = true;
+					break;
+				}
 				bool readable = false, writable = false;
 				net::wait_io(ss.s, !ss.out.empty(), TURN_MS, readable, writable);   // TURN_MS: how long an unkey may wait for this thread
 				if (!readable) continue;
@@ -741,6 +768,7 @@ void TciClient::run()
 		// A transmission cannot go on without the radio. (If the link broke, the
 		// server stops transmitting for a client that is gone.)
 		host.tx.radio_lost();
+		if (host.tx.ptt != TxControl::PTT_OFF) host.tx.set_ptt(TxControl::PTT_LOST);   // it never said it stopped: not known
 		{ std::lock_guard<std::mutex> l(req_m); requests.clear(); }   // nothing asked of this connection goes to the next
 		net::close(ss.s);
 		ss.push_rig(false);

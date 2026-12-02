@@ -79,9 +79,13 @@ What the host promises a modem:
 
 ## 2. Events
 
-Every event has a type and the fields below. The host adds two more to
-each: the number of the decoder it came from, and the audio-clock time of
-the block being decoded when it was emitted. Events are plain data: they are
+Every event has a type and the fields below. The host adds to each, **at
+the moment the modem emits it**: the number of the decoder it came from,
+the audio-clock time of the first sample of the block the modem was being
+handed, and the number of the stretch of the time line that time belongs
+to (section 3, "Time"). Until the design review of 2026-12-01 the time was
+put on when a batch of events was handed over, which could be many blocks
+later; that was wrong and is fixed (`Host::Impl::add`). Events are plain data: they are
 copied into a queue on the modem thread and taken out on the network thread
 (`engine/events.h`). A modem never waits for a client and cannot tell
 whether any is connected.
@@ -89,17 +93,21 @@ whether any is connected.
 | Event | Fields | Meaning |
 |---|---|---|
 | `text` | `channel` (`rx`, `echo`, `secondary`), `text` (UTF-8), `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`) | Decoded characters as they arrive, one or a few at a time. The host numbers the characters of each channel (section 5, "Decoded text as structured data"). `echo` is transmitted text coming back as it is sent. `secondary` is a second text stream some modes carry (DominoEX, THOR). |
-| `message` | `timeMs` (UTC start of the frame or slot, Unix ms), `freqHz` (audio frequency), `snrDb`, `dtS` (time offset from the slot edge, seconds), `text`, `fields` (protocol's own key and value pairs, such as `call`, `grid`, `crcOk`) | One whole decoded frame. For protocols that decode a time slot at once (FT8, FT4, JS8, WSPR) and for packet-like ones (a NAVTEX bulletin, an AX.25 frame). A slot with 30 decodes is 30 `message` events. |
+| `message` | `kind` (`protocol.kind`, or just `kind` for the running mode's own protocol), `text`, `fields` (the protocol's own key and value pairs, such as `from`, `grid`), and, for what is about the message itself and not part of it, the reserved fields `_audioHz`, `_snrDb` (in 2500 Hz), `_slotStartMs`, `_periodMs`, `_dtS` (seconds later than the slot's start), `_replaces` (the id of the message this one corrects) | One whole message. For protocols that decode a time slot at once (FT8, FT4, JS8, WSPR), for packet-like ones, and for what FSQ, IFKP and WEFAX have to say beside their text. A slot with 30 decodes is 30 `message` events and then one `message-slot` (`protocol`, slot start, period): "that was all of this slot". The host gives each message its number (`messageId`). What a client receives is `rx.message` and `rx.slot` in `docs/PROTOCOL.md`, "Messages". |
 | `status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line. `s1` and `s2` are the two small fields fldigi shows left of the waterfall (S/N, IMD, baud). `timeoutS` greater than 0 means the text should be cleared or dimmed after that many seconds. |
 | `metric` | `value` (0 to 100), `squelchOpen` | Signal quality as the modem measures it: what the squelch compares with its level. |
 | `frequency` | `audioHz`, `bandwidthHz` | The modem moved its carrier (AFC, signal search) or changed its width. The host sets the carrier; this reports where the modem then tracked to. |
 | `scope` | `kind` (`phase`, `trace`, `video`, `xy`), samples | Data for an oscilloscope or phase display. `phase` is one phase and one quality value; `trace` and `video` are a row of real values; `xy` is a row of complex values. High rate: only produced while a client asks for it. |
-| `image-row` | `imageId`, `row`, `width`, `format` (`gray8`, `rgb8`), pixels; plus `image-start` (`imageId`, `width`, `kind`) and `image-end` | A received picture, one row at a time (MFSK, THOR, IFKP, Hell, WEFAX). No modem in the engine emits it yet: it arrives with Group B (S1b). |
+| `image-row` | `imageId`, `row`, `width`, `format` (`gray8`, `rgb8`), pixels; plus `image-start` (`imageId`, `width`, `height`, `kind`: `picture`, `hell`, `fax`) and `image-end` | A received picture, one row at a time (MFSK, THOR, IFKP, Hell, WEFAX). `height` 0 at the start means open ended (Hell, WEFAX): rows come until `image-end`. One picture is open at a time; the host drops a row that belongs to no open picture, ends an open picture when the mode changes, and cuts an open-ended one every 60,000 rows. |
 | `channel-text` | `channel` (index), `audioHz`, `text`; and `channel-clear` (`channel`) | The multi-signal scanner (fldigi's "PSK browser"): text decoded on a signal other than the one tuned. |
 
-`message` is in the interface from the first day even though no modem here
-emits it yet. A slot-based protocol added later is a new module that emits
-`message` and nothing in the host or the protocol changes.
+`message` is produced today by FSQ, IFKP and WEFAX. A slot-based protocol
+added later is a new module that emits `message` and `message-slot`; for
+**receiving** it nothing in the host or the protocol changes. For
+**transmitting** in a slot something does: the character-pull transmit of
+section 4 has no start time and no fixed length. That is designed as
+`tx.schedule` (`docs/PROTOCOL.md`, "Transmitting in a time slot") and not
+built.
 
 A modem may also write a log line (level, text). Log lines go to the
 engine's own log and are not events.
@@ -155,11 +163,41 @@ Group C (Hell, FSQ, IFKP, WEFAX; `compat/shim_c.cxx`, details in
 | `image_row_grey(row, width, grey)` | the same | converts to RGB, calls `image_row` | `image-row`, format `gray8` |
 | `message(kind, text, fields, n)` | FSQ (`fsq.rx`, `fsq.reply`, `fsq.alert`, `fsq.file`, `fsq.fileRequest`, `fsq.imageSend`), FSQ and IFKP (`heard`, `heardAged`, `heardClear`), WEFAX (`wefax.image`, `wefax.log`) | nothing | `message` with `fields` |
 
-`engine/host.cxx` does not override `message` yet, so the engine drops those
-events; Hell and fax rows reach clients as ordinary pictures (height 0).
-`fsq.reply` is a request: the modem never transmits by itself, and the host
-decides, behind its transmit lock, whether to send the answer FSQ's
-protocol asks for.
+All three reach clients: Hell and fax rows as pictures of `kind` `hell`
+and `fax`, grey, with height 0 at the start (they did not before the
+review: the host refused a picture of height 0, and WEFAX was handed
+blocks longer than it accepts, so it decoded nothing at all in the
+engine); `message` as `rx.message`. The test `engine_image` plays a Hell
+and a WEFAX recording through the host and the WebSocket and compares the
+rows with `modem_decode`'s.
+
+`fsq.reply` is a request: the modem never transmits by itself. The engine
+hands it to the clients as an `rx.message` of kind `reply`; the client that
+holds transmit decides and sends the answer like any other text, behind
+the lock.
+
+**Blocks.** The host hands a modem at most 512 samples a call, also after
+converting to the modem's own rate (11,025 Hz for WEFAX): that is what
+fldigi's receive loop does and what the modems were written for.
+
+**Time.** The host keeps the audio clock (`Host::Impl::clock_ms`): the time
+of the first sample of the next block, taken from the source's time
+stamps. It follows a live source slowly (2 % of the difference per chunk)
+and jumps when more than a quarter of a second is missing; a jump, and
+every new source, starts a new stretch of the time line (`disc`). The
+converter from the source's rate to 8 kHz adds no delay (measured: a burst
+at 1.000 s comes out at 1.000 s) but holds back about 5.6 ms of audio, and
+the clock allows for what is held. Event `audio.timeline` ties sample
+numbers to times for clients. While transmitting, nothing is decoded and
+events carry the time of day.
+
+**The decoder's record.** `DecoderTrack` (`engine/events.h`) is what a
+client that connects in the middle needs to know of a decoder: where its
+text streams are, the tracked frequency, the metric, the status lines, the
+open picture, the last message number. It is filled from the events
+themselves, twice: by the host as it hands events over (always right) and
+by the server from the events it has sent (what clients have seen). The
+snapshot uses the server's; after an overflow the server takes the host's.
 
 **Hooks that do not reach the engine yet** (the shim has them; they do
 nothing or only count):
@@ -205,11 +243,26 @@ are on.
 **Bounds.** The engine runs unattended, so nothing in it may grow without
 limit: received text kept for late clients (64,000 bytes); audio waiting
 for the decoder (5 s of a live source, then the oldest is dropped; a file
-waits); events waiting for the network thread (20,000, then spectrum,
-scope and picture rows are dropped; 200,000, then everything); data waiting
-for one client (1 MB, then bulk frames are skipped; 8 MB, then the client
-is dropped); 32 clients. The shim collects no text, RSIDs, SigID marks or
+waits); events waiting for the network thread (20,000 or 32 MB of reliable events,
+then the queue is compacted and clients are told to resynchronise; 256
+spectrum and scope frames, then the oldest go and are counted); data
+waiting for one client (4 MB of events or 8 MB of picture rows, then the
+client is closed with status 4001; 1 MB of spectrum and scope, then the
+oldest go); a picture (60,000 rows); messages kept for late clients (500);
+32 clients.is dropped); 32 clients. The shim collects no text, RSIDs, SigID marks or
 pictures while an engine is listening. Transmit has its own (section 4).
+
+**Two classes of event** (`engine/events.h`). Reliable: everything a
+client cannot do without (state, text, messages, status, pictures,
+replies). Bulk: spectrum rows and scope frames, where a newer one makes an
+older one worthless. Bulk is dropped oldest first, and every drop is
+counted and shows in the frame numbers a client sees. Reliable events are
+never dropped without a word: if their queue overflows, the latest of each
+state event and the replies are kept, the rest is counted as lost, and the
+server broadcasts `resync` and a fresh snapshot. Offsets and message
+numbers are counted in the host, where the data is made, so they are right
+on both sides of the hole. Per client the server keeps three queues
+(control, picture rows, bulk) and always sends the lower class first.
 
 **Limits of the adapter**, all because of the globals:
 
@@ -220,8 +273,10 @@ pictures while an engine is listening. Transmit has its own (section 4).
   reads it, which for some settings is only at restart. The host restarts
   the modem after a settings change to be sure.
 - `message` has no producer of the slot-based kind yet.
-- The audio clock is kept by the host (`engine/host.cxx`, `clock_ms`) and
-  stamps the spectrum rows, but no unmodified modem can be handed it.
+- The audio clock is kept by the host and stamps every event, but no
+  unmodified modem can be handed it: an event's time is the block the
+  modem was given when it spoke, not the moment its signal was on the air
+  (a modem's own filters and interleaver delay it by its own amount).
 - While an engine is listening, the shim does not collect text in its own
   buffers (`poc::rx_text`), which would grow for as long as it ran.
 
@@ -246,7 +301,10 @@ client sees is in `docs/PROTOCOL.md` under "Transmit".
 ```
 
 **Who does what.** The network thread checks the lock and the holder and
-turns commands into requests in `TxControl`. The modem thread runs the
+turns commands into requests in `TxControl`. For `tx.start` and `tx.tune`
+that is one step under the mutex (`request_start`): everything is checked,
+the transmission gets its number (`txId`) and the state becomes `starting`
+before any work is handed on. The modem thread runs the
 transmission: between two blocks of receive audio it looks for a request,
 and while transmitting each turn of its loop is one `tx_process()` call, so
 commands are still handled between calls. The TCI thread is the only one
@@ -255,8 +313,16 @@ each of the radio's requests for audio from the ring.
 
 **One transmission.**
 
-1. `tx.start`: the host checks lock, radio and state, sets the state to
-   `tx`, calls `tx_init()` and starts calling `tx_process()`.
+1. `tx.start`: the network thread's `request_start` sets the state to
+   `starting` and posts the work with its `txId`. The modem thread takes it
+   up with `TxControl::begin(txId)`, which carries it out only if it is
+   still that transmission and still `starting`: then the state is `tx`,
+   and the host calls `tx_init()` and starts calling `tx_process()`.
+   Anything in between cancels it (`tx.stop`, `tx.abort`, a lock, the
+   holder going, the source closed or changed, the radio connection lost
+   or replaced, five seconds passing), and a cancelled number is never
+   carried out. A transmission also belongs to the radio connection it was
+   asked for on (`radio_gen`): the TCI thread keys only for its own.
 2. The TCI thread sees the state and, once an eighth of a second of audio
    is waiting in the ring (or all the modem has), sends `trx:R,true,tci;`
    (transmit, with audio from this connection and not the microphone).
@@ -278,9 +344,35 @@ each of the radio's requests for audio from the ring.
 
 Tune is the same with a sine wave from the host in place of the modem.
 
+**What the radio says.** `TxControl::ptt` is the TCI thread's record of
+how far the radio has followed: `off`, `key_sent`, `on` (the radio reports
+it transmits), `unkey_sent` (the command is with the kernel), `lost` (the
+connection went before the radio said it had stopped). It is in every `tx`
+event beside the state, which is what the engine is doing. A state of
+`stopping` is shown from the moment a transmission is told to end or has
+handed the modem the end of its text.
+
+**Rig commands and a keyed radio.** A frequency or mode change never
+reaches a keyed radio. `rig.set` is refused from `starting` on; a request
+already accepted carries the number of the radio connection it was made
+on and is dropped by the TCI thread if that connection has gone, if a
+transmission is starting or running, or if the radio is keyed; and
+`send_text` itself refuses `vfo` and `modulation` unless the state is
+`rx` and nothing is keyed.
+
 **Stopping at once.** `TxControl::abort` is an atomic flag any thread may
-set. The TCI thread unkeys on its next turn (at most 20 ms later, and
-between any two messages from the radio) and sends no further audio block. `tx_audio()` stops waiting and throws samples away, so the
+set. The TCI thread looks at it on every turn of its loop (10 ms at most,
+and between any two messages from the radio) and then sends no further
+audio block. Nothing it sends can block it: every frame goes into a queue
+and the socket never blocks. To unkey, audio frames not yet begun are
+thrown away and the unkey command goes to the front. If the kernel has
+not taken the command within 100 ms the connection is reset (a TCI server
+stops transmitting for a client that is gone); so the command or the
+reset is out about 120 ms after the decision. If a radio that confirmed
+the key does not confirm the unkey within 2 s, the connection is reset as
+well. What the radio then does, and how long the network takes, the
+engine cannot bound. (This document used to say "at most 20 ms". That
+ignored a radio that does not read, and was not true.) `tx_audio()` stops waiting and throws samples away, so the
 modem thread is free within one `tx_process()` call. Nothing waits for
 anything else.
 
@@ -362,8 +454,9 @@ blocks and the audio clock says when each block is from. Whether that is
 now, or four minutes ago and arriving faster than real time, the modem
 cannot tell and must not care. Three rules follow, and they hold already:
 a modem never reads the wall clock; it takes time only from the audio
-clock; and every event is stamped by the host with the audio time of the
-block being decoded (`Event::time_ms`). The spectrum service for a decoder
+clock; and every event is stamped by the host, when it is emitted, with
+the audio time of the block being decoded (`Event::time_ms`) and the
+stretch of the time line it is on (`Event::disc`). The spectrum service for a decoder
 running in the past must be the spectrum of that past audio, so the
 service is handed per decoder and not as one global "what the waterfall
 shows now". Sources already stamp what they deliver (`Host::push_audio`,

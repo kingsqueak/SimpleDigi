@@ -73,7 +73,14 @@ public:
 	bool set_tx_level(double db, Err &err);
 	Json mode_json();
 	Json rx_json();
-	void emit(Event &&e) { batch.push_back(std::move(e)); }
+	void emit(Event &&e);   // stamped with the audio clock as it is now
+
+	// ---- any thread ------------------------------------------------------------
+	// What the decoder's events have said so far (events.h): for a snapshot
+	// after events were left out.
+	DecoderTrack track_copy();
+	// Test only: two messages of a made-up slot protocol and the end of their slot.
+	void test_messages();
 
 private:
 	struct Chunk { unsigned source; int rate; bool end; double t0; std::vector<float> s; };
@@ -103,6 +110,9 @@ private:
 	size_t queued = 0;              // samples waiting in chunks
 	bool quit = false;
 	std::atomic<unsigned> source_now{0};
+
+	std::mutex track_m;
+	DecoderTrack track;
 
 	std::mutex status_m;
 	std::string st_source = "none", st_state = "closed", st_detail;

@@ -96,6 +96,17 @@ struct Host::Impl : simpledigi::HookSink {
 	// the decoder happens to run. gaps counts jumps (dropped or missing audio).
 	double clock_ms = 0;
 	long gaps = 0;
+	// The time line is cut where a new source starts and where audio was
+	// lost: disc counts the pieces, disc_samples the 8 kHz samples decoded in
+	// this one. Event "audio.timeline" ties a sample number to a time.
+	unsigned disc = 0;
+	long long disc_samples = 0;
+	// What the input resampler was given and what it gave back since it was
+	// last reset: the difference is audio it holds back (it adds no delay,
+	// it just needs to see ahead), and the clock allows for it.
+	long long src_in = 0, src_out = 0;
+	double rig_hz = 0;                  // the radio's dial frequency, 0: not known
+	unsigned long long messages = 0;    // rx.message events made: the last messageId
 
 	// level meter, on the source's own samples
 	double lv_peak = 0, lv_sumsq = 0;
@@ -113,6 +124,31 @@ struct Host::Impl : simpledigi::HookSink {
 
 	explicit Impl(Host &host) : h(host) {}
 
+	// ---- every event goes through here ------------------------------------
+	// Stamped where it is made: with the start of the block being decoded
+	// (clock_ms moves on only after the modem has had the block), not with
+	// the moment the batch is handed over. While transmitting no audio is
+	// decoded and the clock stands still: then it is the time of day.
+	double stamp() const { return floor((tx_active || clock_ms <= 0 ? now_ms() : clock_ms) + 0.5); }
+	void add(Event &&e)
+	{
+		if (e.time_ms == 0) e.time_ms = stamp();
+		e.disc = disc;
+		h.batch.push_back(std::move(e));
+	}
+	// The RF frequency of an audio frequency, 0 when the dial is not known.
+	double rf_of(double audio_hz) const { return rig_hz > 0 ? rig_hz + (usb ? audio_hz : -audio_hz) : 0; }
+	void timeline(const char *reason)
+	{
+		Json j = Json::object();
+		j["discontinuity"] = (double)disc;
+		j["sample"] = (double)disc_samples;
+		j["sampleRate"] = (int)BASE_RATE;
+		j["timeMs"] = clock_ms;         // of that sample; not rounded
+		j["reason"] = reason;
+		add(Event::state("audio.timeline", j));
+	}
+
 	// ---- HookSink: called by the shim, on the modem thread ---------------
 	void text(int channel, unsigned int c, int style) override
 	{
@@ -120,14 +156,21 @@ struct Host::Impl : simpledigi::HookSink {
 		std::string out;
 		utf[channel].feed(out, (unsigned char)c);
 		if (out.empty()) return;
+		// Text is joined to the event before only if it belongs to the same
+		// block of audio and the same frequency: an event's time and frequency
+		// are true for all of its text.
+		const double t = stamp();
 		if (!h.batch.empty()) {
 			Event &last = h.batch.back();
-			if (last.type == Event::TEXT && last.a == channel && last.b == style) { last.s += out; count_text(channel, out); return; }
+			if (last.type == Event::TEXT && last.a == channel && last.b == style && last.time_ms == t && last.x == freq && last.disc == disc) {
+				last.s += out; count_text(channel, out); return;
+			}
 		}
 		Event e(Event::TEXT);
 		e.a = channel; e.b = style; e.s = out;
+		e.x = freq; e.rf = rf_of(freq);
 		e.n = text_next[channel];
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 		count_text(channel, out);
 	}
 	// The offsets of the text streams are counted here, where the text is
@@ -147,7 +190,7 @@ struct Host::Impl : simpledigi::HookSink {
 		Event e(Event::STATUS);
 		e.a = slot; e.x = timeout_s; e.flag = dim;
 		for (const char *p = msg; *p; p++) Utf8::latin1(e.s, (unsigned char)*p);
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void metric(double m) override { cur_metric = m; }
 	void frequency(double hz) override { freq = hz; }
@@ -158,7 +201,7 @@ struct Host::Impl : simpledigi::HookSink {
 		Event e(Event::SCOPE);
 		e.a = 1; e.flag = highlight;
 		e.f = { (float)ph, (float)quality };
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void scope(int kind, const double *data, int len, bool autoscale) override
 	{
@@ -166,7 +209,7 @@ struct Host::Impl : simpledigi::HookSink {
 		Event e(Event::SCOPE);
 		e.a = kind; e.flag = autoscale;
 		e.f.assign(data, data + len);
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void scope_xy(const std::complex<double> *data, int len) override
 	{
@@ -175,7 +218,7 @@ struct Host::Impl : simpledigi::HookSink {
 		e.a = 4;
 		e.f.reserve((size_t)len * 2);
 		for (int i = 0; i < len; i++) { e.f.push_back((float)data[i].real()); e.f.push_back((float)data[i].imag()); }
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void channel_char(int channel, int f, char c) override
 	{
@@ -184,16 +227,16 @@ struct Host::Impl : simpledigi::HookSink {
 		scan_text[(size_t)channel] = true;
 		if (!h.batch.empty()) {
 			Event &last = h.batch.back();
-			if (last.type == Event::CHANNEL_TEXT && last.a == channel) {
+			if (last.type == Event::CHANNEL_TEXT && last.a == channel && last.time_ms == stamp() && (f <= 0 || last.x == f)) {
 				Utf8::latin1(last.s, (unsigned char)c);
-				if (f > 0) last.x = f;
 				return;
 			}
 		}
 		Event e(Event::CHANNEL_TEXT);
 		e.a = channel; e.x = f;
+		if (f > 0) e.rf = rf_of(f);
 		Utf8::latin1(e.s, (unsigned char)c);
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	// fldigi's scanner clears every idle channel on every pass (about 30 calls
 	// a second on live audio). Only a channel that has shown text is news.
@@ -203,7 +246,7 @@ struct Host::Impl : simpledigi::HookSink {
 		scan_text[(size_t)channel] = false;
 		Event e(Event::CHANNEL_CLEAR);
 		e.a = channel;
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void log(int level, const char *func, const char *msg) override
 	{
@@ -241,7 +284,7 @@ struct Host::Impl : simpledigi::HookSink {
 		img_base = base;
 		Event e(Event::IMAGE_START);
 		e.a = ++image_id; e.b = width; e.x = height; e.y = kind; e.flag = grey;
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void close_image(long rows, int height)
 	{
@@ -249,7 +292,7 @@ struct Host::Impl : simpledigi::HookSink {
 		img_open = false;
 		Event e(Event::IMAGE_END);
 		e.a = image_id; e.b = (int)rows; e.x = height;
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void put_row(long row, int width, const unsigned char *px, bool grey)
 	{
@@ -268,7 +311,7 @@ struct Host::Impl : simpledigi::HookSink {
 		e.a = image_id; e.b = (int)row; e.flag = grey;
 		e.bytes.assign(px, px + (size_t)width * (grey ? 1 : 3));
 		if (row + 1 > img_rows) img_rows = row + 1;
-		h.batch.push_back(std::move(e));
+		add(std::move(e));
 	}
 	void image_row(int row, int width, const unsigned char *rgb) override { put_row(row, width, rgb, false); }
 	void image_row_grey(int row, int width, const unsigned char *grey) override { put_row(row, width, grey, true); }
@@ -282,7 +325,7 @@ struct Host::Impl : simpledigi::HookSink {
 	{
 		Json j = Json::object();
 		j["wpm"] = round(wpm * 10) / 10;
-		h.batch.push_back(Event::state("rx.cwSpeed", j));
+		add(Event::state("rx.cwSpeed", j));
 	}
 	void rsid(int mode, int freq, bool eot, bool switch_requested) override
 	{
@@ -300,7 +343,8 @@ struct Host::Impl : simpledigi::HookSink {
 		j["audioHz"] = freq;
 		j["endOfTransmission"] = eot;
 		j["switchRequested"] = switch_requested;   // fldigi would change mode here; the engine only reports
-		h.batch.push_back(Event::state("rx.rsid", j));
+		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
+		add(Event::state("rx.rsid", j));
 	}
 	void sigid(int mode, const char *label, double freq, int confidence) override
 	{
@@ -310,7 +354,75 @@ struct Host::Impl : simpledigi::HookSink {
 		j["label"] = label ? label : "";
 		j["audioHz"] = freq;
 		j["confidence"] = confidence;
-		h.batch.push_back(Event::state("rx.sigid", j));
+		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
+		add(Event::state("rx.sigid", j));
+	}
+
+	// A message of a modem's own protocol (hooksink.h) becomes rx.message.
+	// kind "fsq.reply" is protocol fsq, kind reply; a kind without a dot
+	// belongs to the protocol of the mode that is running.
+	static Json slot_json(double start_ms, double period_ms)
+	{
+		Json sl = Json::object();
+		sl["id"] = floor(start_ms / period_ms);   // the same number for everyone who hears this slot
+		sl["startMs"] = start_ms;
+		sl["periodMs"] = period_ms;
+		return sl;
+	}
+	static std::string lower(std::string v) { for (char &c : v) c = (char)tolower((unsigned char)c); return v; }
+	std::string own_protocol() const
+	{
+		std::string p;
+		for (const char *c = cur ? cur->name : ""; *c && (isalpha((unsigned char)*c)); c++) p += (char)tolower((unsigned char)*c);
+		return p.empty() ? "unknown" : p;   // FSQ -> fsq, IFKP -> ifkp, WEFAX576 -> wefax
+	}
+	void message(const char *kind, const char *text, const char *const *fields, int nfields) override
+	{
+		if (!kind || nfields < 0 || nfields > 64) return;
+		const std::string k = kind;
+		const size_t dot = k.find('.');
+		Json j = Json::object();
+		j["protocol"] = dot == std::string::npos ? own_protocol() : lower(k.substr(0, dot));
+		j["kind"] = dot == std::string::npos ? k : k.substr(dot + 1);
+		j["mode"] = cur ? cur->name : "";
+		double audio = freq, slot_start = -1, period = 0;
+		Json f = Json::object();
+		for (int i = 0; i < nfields; i++) {
+			const char *key = fields[2 * i], *val = fields[2 * i + 1];
+			if (!key || !val) continue;
+			if (key[0] != '_') {
+				std::string v;
+				for (const char *p = val; *p; p++) Utf8::latin1(v, (unsigned char)*p);
+				f[key] = v;
+			}
+			else if (!strcmp(key, "_audioHz")) audio = atof(val);
+			else if (!strcmp(key, "_snrDb")) j["snrDb"] = atof(val);
+			else if (!strcmp(key, "_dtS")) j["dtS"] = atof(val);
+			else if (!strcmp(key, "_slotStartMs")) slot_start = atof(val);
+			else if (!strcmp(key, "_periodMs")) period = atof(val);
+			else if (!strcmp(key, "_replaces")) j["replaces"] = atof(val);
+		}
+		j["audioHz"] = audio;
+		if (rf_of(audio) > 0) j["rfHz"] = rf_of(audio);
+		if (slot_start >= 0 && period > 0) j["slot"] = slot_json(slot_start, period);
+		std::string t;
+		for (const char *p = text ? text : ""; *p; p++) Utf8::latin1(t, (unsigned char)*p);
+		j["text"] = t;
+		j["fields"] = f;
+		Event e(Event::MESSAGE);
+		e.n = ++messages;
+		e.json = j;
+		add(std::move(e));
+	}
+	void message_slot(const char *protocol, double slot_start_ms, double period_ms) override
+	{
+		if (!protocol || !(period_ms > 0) || slot_start_ms < 0) return;
+		Json j = Json::object();
+		j["protocol"] = lower(protocol);
+		j["slot"] = slot_json(slot_start_ms, period_ms);
+		j["complete"] = true;
+		j["lastMessageId"] = (double)messages;
+		add(Event::state("rx.slot", j));
 	}
 
 	// ---- transmit (docs/INTERFACE.md section 4) ---------------------------
@@ -337,10 +449,10 @@ struct Host::Impl : simpledigi::HookSink {
 			if (++after_end > 100000) t.abort_with("timeout");
 			return GET_TX_CHAR_NODATA;
 		}
-		if (t.abort || t.stop == TxControl::STOP_NOW) { tx_ended = true; return GET_TX_CHAR_ETX; }
+		if (t.abort || t.stop == TxControl::STOP_NOW) { tx_ended = true; t.set_ending(); return GET_TX_CHAR_ETX; }
 		int c = t.next_char();
 		if (c >= 0) return c;
-		if (t.stop_when_empty || t.stop == TxControl::STOP_AFTER_QUEUE) { tx_ended = true; return GET_TX_CHAR_ETX; }
+		if (t.stop_when_empty || t.stop == TxControl::STOP_AFTER_QUEUE) { tx_ended = true; t.set_ending(); return GET_TX_CHAR_ETX; }
 		return GET_TX_CHAR_NODATA;   // the modem idles until text arrives or tx.stop
 	}
 
@@ -427,6 +539,30 @@ void Host::stop()
 	cv.notify_all();
 	room.notify_all();
 	thread.join();
+}
+
+void Host::emit(Event &&e) { d->add(std::move(e)); }
+
+DecoderTrack Host::track_copy()
+{
+	std::lock_guard<std::mutex> l(track_m);
+	return track;
+}
+
+void Host::test_messages()
+{
+	const double period = 15000, start = floor(now_ms() / period) * period;
+	char st[32], pd[32];
+	snprintf(st, sizeof st, "%.0f", start);
+	snprintf(pd, sizeof pd, "%.0f", period);
+	const char *a[] = { "_slotStartMs", st, "_periodMs", pd, "_audioHz", "1234.5", "_snrDb", "-12", "_dtS", "0.3", "from", "SD1TEST", "to", "CQ", "grid", "FN42" };
+	d->message("slottest.text", "CQ SD1TEST FN42", a, 8);
+	char rep[32];
+	snprintf(rep, sizeof rep, "%llu", d->messages);
+	const char *b[] = { "_slotStartMs", st, "_periodMs", pd, "_audioHz", "1234.5", "_snrDb", "-11", "_dtS", "0.3", "_replaces", rep, "from", "SD1TEST", "to", "CQ", "grid", "FN43" };
+	d->message("slottest.text", "CQ SD1TEST FN43", b, 9);
+	d->message_slot("slottest", start, period);
+	push_batch();
 }
 
 void Host::post(std::function<void()> fn)
@@ -670,13 +806,25 @@ void Host::process(Chunk &c)
 		d->lv_peak = d->lv_sumsq = 0;
 		d->lv_n = d->lv_clipped = d->lv_over = d->lv_post_clipped = 0;
 		d->clock_ms = c.t0;
+		d->src_in = d->src_out = 0;
+		d->disc++;
+		d->disc_samples = 0;
+		d->timeline("source");
 	} else if (!c.end) {
 		// Where the clock says this chunk should start, against where its
 		// time stamp says it does. Follow small differences slowly (the
 		// source's clock and ours drift); jump on a big one (audio was lost).
+		// The resampler holds some audio back (a few ms): the next sample to
+		// come out of it is that much older than this chunk's first.
+		double held_ms = d->in_src && d->in_rate == c.rate ? d->src_in * 1000.0 / c.rate - d->src_out * 1000.0 / BASE_RATE : 0;
 		double expected = d->clock_ms + d->acc.size() * 1000.0 / BASE_RATE;
-		double diff = c.t0 - expected;
-		if (fabs(diff) > 250) { d->clock_ms += diff; d->gaps++; }
+		double diff = c.t0 - held_ms - expected;
+		if (fabs(diff) > 250) {
+			d->clock_ms += diff; d->gaps++;
+			d->disc++;
+			d->disc_samples = 0;
+			d->timeline("gap");
+		}
 		else d->clock_ms += diff * 0.02;
 	}
 	if (c.end) {
@@ -716,6 +864,7 @@ void Host::process(Chunk &c)
 			int err = 0;
 			d->in_src = src_new(SRC_SINC_MEDIUM_QUALITY, 1, &err);
 			d->in_rate = c.rate;
+			d->src_in = d->src_out = 0;
 		}
 		if (!d->in_src) return;
 		if (g != 1.0) for (float &v : c.s) v = (float)(v * g);
@@ -726,6 +875,8 @@ void Host::process(Chunk &c)
 		sd.data_out = out.data(); sd.output_frames = (long)out.size();
 		sd.src_ratio = (double)BASE_RATE / c.rate;
 		if (src_process(d->in_src, &sd) != 0) return;
+		d->src_in += sd.input_frames_used;
+		d->src_out += sd.output_frames_gen;
 		for (long i = 0; i < sd.output_frames_gen; i++) d->acc.push_back(out[(size_t)i]);
 	}
 	size_t at = 0;
@@ -733,16 +884,15 @@ void Host::process(Chunk &c)
 	d->acc.erase(d->acc.begin(), d->acc.begin() + (long)at);
 }
 
-// Hands the collected events to the queue. An event that has no time yet
-// gets the audio clock: the time of the audio being decoded, not of the
-// moment the decoder ran (docs/INTERFACE.md, "Audio clock").
+// Hands the collected events to the queue. They were stamped when they were
+// made (Impl::add); the host's own record of the decoder (events.h) is
+// brought up to date here.
 void Host::push_batch()
 {
-	for (Event &e : batch) {
-		if (e.time_ms == 0) e.time_ms = d->clock_ms > 0 ? d->clock_ms : now_ms();
-		// JSON events carry whole milliseconds; a spectrum row keeps its exact time (binary f64).
-		if (e.type != Event::SPECTRUM) e.time_ms = floor(e.time_ms + 0.5);
-		if (e.type == Event::TEXT) e.x = d->freq;
+	if (batch.empty()) return;
+	{
+		std::lock_guard<std::mutex> l(track_m);
+		for (const Event &e : batch) track.apply(e);
 	}
 	events.push_all(batch);
 }
@@ -794,7 +944,7 @@ void Host::block(double *buf, int n)
 	wf->sig_data(buf, n);
 	d->blocks++;
 	const double block_ms = d->clock_ms;
-	d->clock_ms += n * 1000.0 / BASE_RATE;
+	if (d->blocks % 156 == 0) d->timeline("periodic");   // every ten seconds of audio: where the clock is (it follows the source's)
 
 	if (spectrum_wanted && n == BLOCK) {
 		// The shim's spectrum is |FFT|^2 of the Blackman-windowed block scaled
@@ -802,6 +952,7 @@ void Host::block(double *buf, int n)
 		// a full-scale sine is 0 dBFS.
 		Event e(Event::SPECTRUM);
 		e.time_ms = block_ms;
+		e.disc = d->disc;
 		e.bytes.resize(IMAGE_WIDTH);
 		for (int i = 0; i < IMAGE_WIDTH; i++) {
 			double p = wf->Pwr(i);
@@ -811,6 +962,10 @@ void Host::block(double *buf, int n)
 		batch.push_back(std::move(e));
 	}
 	if (d->blocks % 3 == 0) report_tracking(false);   // about five times a second
+	// Only now does the clock move on: everything this block gave rise to
+	// carries the time of its first sample.
+	d->clock_ms += n * 1000.0 / BASE_RATE;
+	d->disc_samples += n;
 	if (batch.size() > 64) push_batch();
 }
 
@@ -821,7 +976,7 @@ void Host::report_tracking(bool force)
 		Event e(Event::METRIC);
 		e.x = d->sent_metric = mt;
 		e.flag = !progStatus.sqlonoff || d->cur_metric >= progStatus.sldrSquelchValue;
-		batch.push_back(std::move(e));
+		d->add(std::move(e));
 	}
 	if (active_modem) d->bw = active_modem->get_bandwidth();
 	double f = round(d->freq * 10) / 10;   // AFC moves it by thousandths of a hertz all the time
@@ -829,7 +984,8 @@ void Host::report_tracking(bool force)
 		Event e(Event::FREQUENCY);
 		e.x = d->sent_freq = f;
 		e.y = d->sent_bw = d->bw;
-		batch.push_back(std::move(e));
+		e.rf = d->rf_of(f);
+		d->add(std::move(e));
 	}
 }
 
@@ -954,11 +1110,14 @@ bool Host::set_gain(double db, Err &err)
 void Host::set_rig(unsigned long long rf_hz, bool usb)
 {
 	wf->rfcarrier(rf_hz);
+	const bool moved = (double)rf_hz != d->rig_hz || usb != d->usb;
+	d->rig_hz = (double)rf_hz;
 	if (usb != d->usb) {
 		d->usb = usb;
 		wf->USB(usb);
 		if (active_modem) active_modem->set_reverse(settings::engine.reverse);
 	}
+	if (moved) report_tracking(true);   // the same audio frequency is another RF frequency now
 }
 
 bool Host::set_setting(const std::string &key, const Json &value, Err &err)

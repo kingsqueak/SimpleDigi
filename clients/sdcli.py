@@ -41,13 +41,14 @@ import argparse, base64, hashlib, json, os, queue, socket, struct, sys, threadin
 from urllib.parse import urlparse
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+SUBPROTOCOL = "simpledigi-v%d" % PROTOCOL_VERSION   # agreed in the WebSocket handshake
 
 
 class WebSocket:
     """A minimal RFC 6455 client: text and binary messages, ping, close."""
 
-    def __init__(self, url, timeout=5, token=None, origin=None):
+    def __init__(self, url, timeout=5, token=None, origin=None, subprotocols=(SUBPROTOCOL,)):
         u = urlparse(url)
         if u.scheme != "ws":
             raise ValueError("only ws:// URLs are supported")
@@ -56,6 +57,8 @@ class WebSocket:
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         key = base64.b64encode(os.urandom(16)).decode()
         extra = ""
+        if subprotocols:   # the versions of the protocol this client can speak
+            extra += "Sec-WebSocket-Protocol: %s\r\n" % ", ".join(subprotocols)
         if token:
             extra += "Authorization: Bearer %s\r\n" % token
         if origin:      # only a browser sends this; here for testing the engine's check
@@ -78,6 +81,10 @@ class WebSocket:
         got = [l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("sec-websocket-accept:")]
         if got != [want]:
             raise ConnectionError("bad Sec-WebSocket-Accept from the server")
+        chosen = [l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("sec-websocket-protocol:")]
+        self.subprotocol = chosen[0] if chosen else None
+        if subprotocols and self.subprotocol not in subprotocols:
+            raise ConnectionError("the server did not agree to a protocol version this client speaks (%r)" % self.subprotocol)
         self.frag_op, self.frag = None, b""
         self.close_code = None      # the status of the CLOSE frame the engine sent, if it sent one
         self.lock = threading.Lock()
@@ -181,18 +188,19 @@ class WebSocket:
 
 def parse_binary(data):
     """Decode a binary frame's headers (docs/PROTOCOL.md). Returns a dict, payload under "data"."""
-    if len(data) < 16:
+    if len(data) < 24:
         return None
-    typ, flags, hlen, seq, t = struct.unpack_from("<BBHId", data, 0)
-    out = {"type": typ, "flags": flags, "seq": seq, "timeMs": t, "data": data[hlen:]}
-    if typ == 1 and hlen >= 36:
-        fmt, _, bins, start, per, ref, step = struct.unpack_from("<BBHffff", data, 16)
-        out.update(format=fmt, bins=bins, startHz=start, hzPerBin=per, refDb=ref, dbPerStep=step)
-    elif typ == 3 and hlen >= 28:
-        image, row, width, fmt = struct.unpack_from("<IHHB", data, 16)
+    typ, flags, hlen, seq, t, decoder, stream, _, disc = struct.unpack_from("<BBHIdHBBI", data, 0)
+    out = {"type": typ, "flags": flags, "headerLen": hlen, "seq": seq, "timeMs": t, "decoder": decoder, "stream": stream,
+           "discontinuity": disc, "data": data[hlen:]}
+    if typ == 1 and hlen >= 52:
+        fmt, direction, bins, start, per, ref, step, rf = struct.unpack_from("<BbHffffd", data, 24)
+        out.update(format=fmt, rfDirection=direction, bins=bins, startHz=start, hzPerBin=per, refDb=ref, dbPerStep=step, refRfHz=rf)
+    elif typ == 3 and hlen >= 36:
+        image, row, width, fmt = struct.unpack_from("<IHHB", data, 24)
         out.update(imageId=image, row=row, width=width, format=fmt)
-    elif typ == 2 and hlen >= 24:
-        kind, f2, count, _ = struct.unpack_from("<BBHI", data, 16)
+    elif typ == 2 and hlen >= 32:
+        kind, f2, count, _ = struct.unpack_from("<BBHI", data, 24)
         out.update(kind=kind, scopeFlags=f2, count=count)
     return out
 
@@ -202,6 +210,8 @@ class Client:
         self.ws = WebSocket(url, token=token, origin=origin)
         self.show_status, self.as_json, self.out, self.err = show_status, as_json, out, err
         self.next_id = 1
+        self.session = None     # the engine's sessionId: another one after the engine was restarted
+        self.seq = None         # number of the last event seen
         self.audio_state = None
         self.hello = None
         self.spectrum_rows = 0
@@ -235,11 +245,19 @@ class Client:
         if self.as_json:
             print(payload, file=self.out, flush=True)
         ev = j.get("event")
+        if ev and "seq" in j and ev not in ("hello", "state"):
+            if self.seq is not None and j["seq"] != self.seq + 1:
+                self.note("note: events %s to %s did not arrive" % (self.seq + 1, j["seq"] - 1))
+            self.seq = j["seq"]
+        if ev == "resync":
+            self.note("note: the engine left out %s events (its queue overflowed); the state follows" % j.get("lost"))
         if ev == "hello":
             self.hello = j
+            self.session = j.get("sessionId")
             if j.get("version", 0) > PROTOCOL_VERSION:
                 self.note("note: the engine speaks protocol %s, this client knows %d" % (j.get("version"), PROTOCOL_VERSION))
         elif ev == "state":
+            self.seq = j.get("seq", self.seq)
             self.audio_state = j.get("audio", {}).get("state")
             self.tx = j.get("tx", {})
         elif ev == "tx":
@@ -259,7 +277,7 @@ class Client:
                 self.note("[%s] %s" % (j.get("channel"), j.get("text", "")))
         elif ev == "rx.message":
             print("%s %6.1f Hz %+5.1f dB  %s" % (time.strftime("%H:%M:%S", time.gmtime(j.get("timeMs", 0) / 1000)),
-                  j.get("freqHz", 0), j.get("snrDb", 0), j.get("text", "")), file=self.out, flush=True)
+                  j.get("audioHz", 0), j.get("snrDb") or 0, j.get("text", "")), file=self.out, flush=True)
         elif self.show_status and ev:
             if ev == "hello":
                 self.note("[hello] engine %s, protocol %s, role %s, can: %s" % (j.get("engine"), j.get("version"), j.get("role"), " ".join(j.get("capabilities", []))))

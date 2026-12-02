@@ -15,7 +15,7 @@ struct Event {
 	enum Type {
 		// from a modem
 		TEXT,            // a = channel (0 rx, 1 echo, 2 secondary), b = style, s = text, x = audio Hz, n = offset of its first character
-		MESSAGE,         // json = {timeMs, freqHz, snrDb, dtS, text, fields}
+		MESSAGE,         // n = messageId, json = the fields of rx.message (docs/PROTOCOL.md)
 		STATUS,          // a = slot (0 main, 1 s1, 2 s2, 3 mode), s = text, x = timeout s, flag = dim
 		METRIC,          // x = value, flag = squelch open
 		FREQUENCY,       // x = audio Hz, y = bandwidth Hz
@@ -37,7 +37,9 @@ struct Event {
 	bool flag = false;
 	double time_ms = 0;         // audio-clock time of what the event is about; set by the host if left 0
 	int decoder = 0;            // which decoder it came from; one decoder (0) for now
-	unsigned long long n = 0;   // TEXT: the stream offset, counted where the text is made
+	unsigned long long n = 0;   // TEXT: the stream offset, counted where the text is made. MESSAGE: its messageId.
+	double rf = 0;              // the RF frequency of x (an audio frequency) when the dial is known, else 0
+	unsigned disc = 0;          // which stretch of the audio time line it was stamped on (audio.timeline)
 	std::string s;
 	std::vector<float> f;
 	std::vector<uint8_t> bytes;
@@ -46,6 +48,92 @@ struct Event {
 	explicit Event(Type t) : type(t) {}
 	static Event state(const char *name, const Json &fields) { Event e(STATE); e.s = name; e.json = fields; return e; }
 	static Event reply(int client, const Json &j) { Event e(REPLY); e.a = client; e.json = j; return e; }
+};
+
+// What a client that connects in the middle needs to know about a decoder,
+// kept from the events themselves: where its text streams are, its tracked
+// frequency and metric, what its status slots say, the picture it is in the
+// middle of. Two copies exist: the host keeps one as it makes the events
+// (always right), the server one from the events it has sent (what clients
+// have seen). After the queue between them overflowed, the server takes the
+// host's.
+struct DecoderTrack {
+	unsigned long long text_next[3] = { 0, 0, 0 };
+	unsigned long long message_last = 0;
+	bool have_freq = false, have_metric = false;
+	double audio_hz = 0, bw = 0, rf_hz = 0, metric = 0;
+	bool squelch_open = false;
+	struct Slot { std::string text; double timeout_s = 0, time_ms = 0; bool dim = false; } slot[4];
+	bool image = false, image_grey = false;
+	int image_id = 0, image_w = 0, image_kind = 0;
+	double image_h = 0;
+	long image_rows = 0;
+
+	void apply(const Event &e)
+	{
+		switch (e.type) {
+		case Event::TEXT:
+			if (e.a >= 0 && e.a < 3) {
+				unsigned long long at = e.n;
+				for (unsigned char b : e.s) if ((b & 0xC0) != 0x80) at++;
+				text_next[e.a] = at;
+			}
+			break;
+		case Event::MESSAGE: message_last = e.n; break;
+		case Event::STATUS:
+			if (e.a >= 0 && e.a < 4) { slot[e.a].text = e.s; slot[e.a].timeout_s = e.x; slot[e.a].dim = e.flag; slot[e.a].time_ms = e.time_ms; }
+			break;
+		case Event::METRIC: have_metric = true; metric = e.x; squelch_open = e.flag; break;
+		case Event::FREQUENCY: have_freq = true; audio_hz = e.x; bw = e.y; rf_hz = e.rf; break;
+		case Event::IMAGE_START:
+			image = true; image_id = e.a; image_w = e.b; image_h = e.x; image_kind = (int)e.y; image_grey = e.flag; image_rows = 0;
+			break;
+		case Event::IMAGE_ROW: if (image && e.a == image_id && e.b + 1 > image_rows) image_rows = e.b + 1; break;
+		case Event::IMAGE_END: if (e.a == image_id) image = false; break;
+		case Event::STATE:
+			if (e.s == "mode") for (Slot &sl : slot) sl = Slot();   // another modem: its status lines start empty
+			break;
+		default: break;
+		}
+	}
+	static const char *kind_name(int k) { return k == 1 ? "hell" : k == 2 ? "fax" : "picture"; }
+	Json json() const
+	{
+		static const char *const CHANNEL[] = { "rx", "echo", "secondary" };
+		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
+		Json j = Json::object();
+		if (have_freq) {
+			Json f = Json::object();
+			f["audioHz"] = audio_hz; f["bandwidthHz"] = bw;
+			if (rf_hz > 0) f["rfHz"] = rf_hz;
+			j["frequency"] = f;
+		} else j["frequency"] = Json();
+		if (have_metric) {
+			Json m = Json::object();
+			m["value"] = metric; m["squelchOpen"] = squelch_open;
+			j["metric"] = m;
+		} else j["metric"] = Json();
+		Json st = Json::object();
+		for (int i = 0; i < 4; i++) {
+			Json one = Json::object();
+			one["text"] = slot[i].text; one["timeoutS"] = slot[i].timeout_s; one["dim"] = slot[i].dim; one["timeMs"] = slot[i].time_ms;
+			st[SLOT[i]] = one;
+		}
+		j["status"] = st;
+		Json tx = Json::object();
+		for (int i = 0; i < 3; i++) { Json one = Json::object(); one["next"] = (double)text_next[i]; tx[CHANNEL[i]] = one; }
+		j["text"] = tx;
+		Json ms = Json::object();
+		ms["last"] = (double)message_last;
+		j["messages"] = ms;
+		if (image) {
+			Json im = Json::object();
+			im["imageId"] = image_id; im["width"] = image_w; im["height"] = image_h;
+			im["format"] = image_grey ? "gray8" : "rgb8"; im["kind"] = kind_name(image_kind); im["rows"] = (double)image_rows;
+			j["image"] = im;
+		} else j["image"] = Json();
+		return j;
+	}
 };
 
 // Two queues in one. What a client cannot do without (state, text, messages,

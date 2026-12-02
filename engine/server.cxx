@@ -144,6 +144,7 @@ const size_t MAX_CLIENTS = 32;
 // too slow (close code 4001) and dropped; it reconnects and gets a new
 // snapshot. Spectrum and scope over the limit: the oldest frames go.
 size_t OUT_LIMIT[3] = { 4u << 20, 8u << 20, 1u << 20 };   // (a test makes them smaller: main.cxx)
+bool TEST_MESSAGES = false;           // test only: {"cmd":"ping","id":"test-messages"} makes the host emit two rx.message and an rx.slot
 int TEST_STALL_MS = 0;                // test only: the network thread sleeps this long on {"cmd":"ping","id":"stall"}
 const int CLOSE_WAIT_MS = 2000;       // a closing client that does not take its last frames is dropped after this
 const size_t EVENTS_A_TURN = 2000;    // events handled before the loop looks at sockets and watchdogs again
@@ -153,13 +154,22 @@ void put32(std::string &o, uint32_t v) { for (int i = 0; i < 4; i++) o += (char)
 void putf32(std::string &o, float v) { uint32_t u; memcpy(&u, &v, 4); put32(o, u); }
 void putf64(std::string &o, double v) { uint64_t u; memcpy(&u, &v, 8); for (int i = 0; i < 8; i++) o += (char)((u >> (i * 8)) & 0xFF); }
 
-void binary_header(std::string &o, int type, int header_len, uint32_t seq, double time_ms)
+// The header every binary frame starts with (docs/PROTOCOL.md, "Binary
+// frames"): 24 bytes, then the type's own. stream: 0 = the audio the decoder
+// hears; other numbers are for wideband sources.
+enum { COMMON_HEADER = 24, SUBPROTOCOL_VERSION = 2 };
+const char *const SUBPROTOCOL = "simpledigi-v2";
+void binary_header(std::string &o, int type, int header_len, uint32_t seq, const Event &e)
 {
 	o += (char)type;
 	o += (char)0;
 	put16(o, (uint16_t)header_len);
 	put32(o, seq);
-	putf64(o, time_ms);
+	putf64(o, e.time_ms);
+	put16(o, (uint16_t)e.decoder);
+	o += (char)0;                 // stream
+	o += (char)0;
+	put32(o, e.disc);
 }
 
 class Server {
@@ -253,10 +263,17 @@ private:
 	std::list<Client> clients;
 	int next_id = 1;
 	bool quit = false;
-	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx
+	std::map<std::string, Json> cache;   // latest mode, rx, audio, rig, tx, audio.timeline
+	// One run of the engine is one session: its id is new at every start, so
+	// a client that reconnects can tell an engine that was restarted (ids,
+	// offsets and numbers start again) from the one it knew.
+	std::string session = auth::make_id();
+	unsigned long long seq = 0;          // number of the last event broadcast
+	unsigned long long rev = 0;          // counts changes of the state in the snapshot
+	DecoderTrack track;                  // the decoder, as the events sent so far describe it
+	std::deque<Json> messages;           // the latest rx.message events, for rx.history
 	std::string history;                 // recent received text (channel rx)
 	unsigned long long hist_start = 0;   // stream offset of its first character
-	unsigned long long text_next[3] = { 0, 0, 0 };   // per text channel: the offset the next character will have
 	EventQueue::Taken taken;             // events taken from the queue, handled EVENTS_A_TURN at a time
 	size_t taken_at = 0, bulk_at = 0;
 	bool resync_due = false;
@@ -303,8 +320,21 @@ private:
 				raw(c, std::string("HTTP/1.1 ") + status + "\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n" + why + "\n");
 				start_close(c);
 			};
-			std::string resp = ws::server_handshake(head);
+			std::string resp = ws::server_handshake(head, SUBPROTOCOL);
 			if (resp.empty()) { refuse("400 Bad Request", "simpledigi-engine speaks WebSocket only. See docs/PROTOCOL.md."); return; }
+			// The version of the protocol is agreed here, before anything is
+			// said: the client lists what it can speak (Sec-WebSocket-Protocol)
+			// and gets this engine's, or is refused. No client is left talking
+			// to an engine whose commands mean something else.
+			{
+				bool speaks = false;
+				for (const std::string &one : auth::split_origins(ws::header_value(head, "sec-websocket-protocol")))
+					speaks = speaks || one == SUBPROTOCOL;
+				if (!speaks) {
+					refuse("400 Bad Request", "This engine speaks the WebSocket subprotocol simpledigi-v2 only (Sec-WebSocket-Protocol). See docs/PROTOCOL.md, \"Versions\".");
+					return;
+				}
+			}
 			// A browser sends Origin with every WebSocket request and a page
 			// cannot change it; nothing stops a page from connecting to
 			// 127.0.0.1. So a request with an Origin is refused unless that
@@ -472,21 +502,41 @@ private:
 		ws::encode(f, ws::OP_TEXT, s.data(), s.size(), false);
 		enqueue(c, 0, std::move(f));
 	}
-	void broadcast(const Json &j)
+	// To every client, numbered: seq goes up by one with each event sent this way.
+	void broadcast(Json &j)
 	{
+		j["seq"] = (double)++seq;
 		std::string s = j.dump(), frame;
 		ws::encode(frame, ws::OP_TEXT, s.data(), s.size(), false);
 		for (Client &c : clients) if (c.open && !c.closing) enqueue(c, 0, std::string(frame));
 		if (opt.verbose) fprintf(stderr, "event %s\n", s.c_str());
 	}
 
+	// The state as of event seq: what a client needs to draw everything
+	// without having seen an event before.
 	Json snapshot()
 	{
-		Json j = Json::object();
-		for (const char *k : { "mode", "rx", "audio", "rig", "tx" }) {
+		auto cached = [this](const char *k) {
 			auto it = cache.find(k);
-			j[k] = it != cache.end() ? it->second : Json::object();
-		}
+			return it != cache.end() ? it->second : Json::object();
+		};
+		Json j = Json::object();
+		j["sessionId"] = session;
+		j["seq"] = (double)seq;
+		j["rev"] = (double)rev;
+		j["audio"] = cached("audio");
+		j["timeline"] = cache.count("audio.timeline") ? cache["audio.timeline"] : Json();
+		j["rig"] = cached("rig");
+		j["tx"] = cached("tx");
+		Json dec = Json::object();
+		dec["decoder"] = 0;
+		dec["mode"] = cached("mode");
+		dec["rx"] = cached("rx");
+		const Json t = track.json();
+		for (const auto &kv : t.items()) dec[kv.first] = kv.second;
+		Json all = Json::array();
+		all.push(dec);
+		j["decoders"] = all;
 		return j;
 	}
 
@@ -497,10 +547,12 @@ private:
 		h["protocol"] = "simpledigi";
 		h["version"] = SIMPLEDIGI_PROTOCOL_VERSION;
 		h["engine"] = SIMPLEDIGI_ENGINE_VERSION;
+		h["sessionId"] = session;
+		h["seq"] = (double)seq;
 		h["clientId"] = c.id;
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "settings" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -540,6 +592,7 @@ private:
 			// The queue from the modem thread overflowed and decoded data was
 			// left out (events.h). Nobody is left to guess: every client is
 			// told, and gets the state as it is now.
+			track = host.track_copy();
 			Json j = Json::object();
 			j["event"] = "resync";
 			j["reason"] = "overflow";
@@ -557,6 +610,8 @@ private:
 		static const char *const CHANNEL[] = { "rx", "echo", "secondary" };
 		static const char *const STYLE[] = { "recv", "xmit", "ctrl", "skip", "altr" };
 		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
+		const unsigned long long rx_next = track.text_next[0];   // where the stream was before this event
+		track.apply(e);
 		{
 			Json j = Json::object();
 			// every event from a decoder says which one, and when on the audio time line
@@ -570,15 +625,14 @@ private:
 				int ch = e.a < 0 || e.a > 2 ? 0 : e.a;
 				from_decoder("rx.text");
 				j["channel"] = CHANNEL[ch];
-				unsigned long long chars = 0;
-				for (unsigned char b : e.s) if ((b & 0xC0) != 0x80) chars++;   // characters, not bytes
 				j["offset"] = (double)e.n;   // position of the first character in this stream, counted by the host
 				j["audioHz"] = e.x;
+				if (e.rf > 0) j["rfHz"] = e.rf;
 				j["text"] = e.s;
 				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
 				if (e.a == 0) {
 					// text was left out before this (the queue overflowed): what is kept starts again here
-					if (e.n != text_next[0]) { history.clear(); hist_start = e.n; }
+					if (e.n != rx_next) { history.clear(); hist_start = e.n; }
 					history += e.s;
 					if (history.size() > 64000) {
 						size_t cut = history.size() - 64000;
@@ -587,14 +641,17 @@ private:
 						history.erase(0, cut);
 					}
 				}
-				text_next[ch] = e.n + chars;
+				
 				broadcast(j);
 				break;
 			}
 			case Event::MESSAGE:
 				from_decoder("rx.message");
+				j["messageId"] = (double)e.n;
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
 				broadcast(j);
+				messages.push_back(j);
+				if (messages.size() > 500) messages.pop_front();
 				break;
 			case Event::STATUS:
 				from_decoder("rx.status");
@@ -614,12 +671,14 @@ private:
 				from_decoder("rx.frequency");
 				j["audioHz"] = e.x;
 				j["bandwidthHz"] = e.y;
+				if (e.rf > 0) j["rfHz"] = e.rf;
 				broadcast(j);
 				break;
 			case Event::CHANNEL_TEXT:
 				from_decoder("rx.channelText");
 				j["channel"] = e.a;
 				j["audioHz"] = e.x;
+				if (e.rf > 0) j["rfHz"] = e.rf;
 				j["text"] = e.s;
 				broadcast(j);
 				break;
@@ -634,7 +693,7 @@ private:
 				j["width"] = e.b;
 				j["height"] = e.x;   // 0: not known yet, rows keep coming until image.end
 				j["format"] = e.flag ? "gray8" : "rgb8";
-				j["kind"] = e.y == 1 ? "hell" : e.y == 2 ? "fax" : "picture";
+				j["kind"] = DecoderTrack::kind_name((int)e.y);
 				broadcast(j);
 				break;
 			case Event::IMAGE_END:
@@ -649,7 +708,7 @@ private:
 					if (!c.open || c.closing || !c.images) continue;
 					uint32_t seq = c.seq_image++;
 					std::string f;
-					binary_header(f, 3, 28, seq, e.time_ms);
+					binary_header(f, 3, COMMON_HEADER + 12, seq, e);
 					put32(f, (uint32_t)e.a);                       // imageId
 					put16(f, (uint16_t)e.b);                       // row
 					put16(f, (uint16_t)(e.bytes.size() / (e.flag ? 1 : 3)));   // width
@@ -662,10 +721,14 @@ private:
 				}
 				break;
 			case Event::STATE:
-				if (e.s.compare(0, 3, "rx.") == 0) from_decoder(e.s.c_str());   // from the decoder: rx.cwSpeed, rx.rsid, rx.sigid
+				if (e.s.compare(0, 3, "rx.") == 0) from_decoder(e.s.c_str());   // from the decoder: rx.cwSpeed, rx.rsid, rx.sigid, rx.slot
 				j["event"] = e.s;
+				if (e.s == "mode" || e.s == "rx") j["decoder"] = e.decoder;       // the decoder's mode, the decoder's receive settings
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
-				if (e.s == "mode" || e.s == "rx" || e.s == "audio" || e.s == "rig" || e.s == "tx") cache[e.s] = e.json;
+				if (e.s == "mode" || e.s == "rx" || e.s == "audio" || e.s == "rig" || e.s == "tx") {
+					cache[e.s] = e.json;
+					j["rev"] = (double)++rev;   // the snapshot is another one from here on
+				} else if (e.s == "audio.timeline") cache[e.s] = e.json;
 				broadcast(j);
 				break;
 			case Event::REPLY:
@@ -691,14 +754,17 @@ private:
 			if (hi > (int)e.bytes.size()) hi = (int)e.bytes.size();
 			if (lo >= hi) continue;
 			std::string f;
-			binary_header(f, 1, 36, seq, e.time_ms);
+			const Json &rig = cache["rig"];
+			const bool dial = rig["connected"].boolean() && rig["frequencyHz"].num() > 0;
+			binary_header(f, 1, COMMON_HEADER + 28, seq, e);
 			f += (char)1;                // format: one byte per bin
-			f += (char)0;
+			f += (char)(!dial ? 0 : rig["sideband"].str() == "lsb" ? -1 : 1);   // rfDirection: rf = refRfHz + direction * bin frequency
 			put16(f, (uint16_t)(hi - lo));
-			putf32(f, (float)lo);        // startHz
+			putf32(f, (float)lo);        // startHz (signed: below zero around the centre of an IQ source)
 			putf32(f, 1.0f);             // hzPerBin
 			putf32(f, 0.0f);             // refDb
 			putf32(f, 0.5f);             // dbPerStep
+			putf64(f, dial ? rig["frequencyHz"].num() : 0.0);   // refRfHz: the RF frequency of 0 Hz in this spectrum; 0: not known
 			f.append((const char *)e.bytes.data() + lo, (size_t)(hi - lo));
 			std::string w;
 			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
@@ -714,12 +780,11 @@ private:
 		put16(body, (uint16_t)(e.a == 4 ? e.f.size() / 2 : e.f.size()));
 		put32(body, 0);
 		for (float v : e.f) putf32(body, v);
-		const double t = now_ms();
 		for (Client &c : clients) {
 			if (!c.open || c.closing || !c.scope) continue;
 			uint32_t seq = c.seq_scope++;
 			std::string f, w;
-			binary_header(f, 2, 24, seq, t);
+			binary_header(f, 2, COMMON_HEADER + 8, seq, e);   // the time of the audio it shows, as every other frame
 			f += body;
 			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
 			enqueue(c, 2, std::move(w));
@@ -865,6 +930,7 @@ private:
 
 		if (cmd == "ping") {
 			if (TEST_STALL_MS && id.is_str() && id.str() == "stall") std::this_thread::sleep_for(std::chrono::milliseconds(TEST_STALL_MS));
+			if (TEST_MESSAGES && id.is_str() && id.str() == "test-messages") host.post([h] { h->test_messages(); });
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "auth") {
 			if (j["token"].is_str() && auth::same(j["token"].str(), opt.token)) {
@@ -891,11 +957,26 @@ private:
 			if (j["annotations"].boolean(false)) {
 				send_json(c, reply_fail(cmd, id, "not_implemented", "annotations are not in this engine yet")); return;
 			}
+			const std::string what = j["kind"].str("text");
+			if (what == "messages") {
+				// The latest rx.message events as they were sent (seq and
+				// messageId included), oldest first.
+				double max = j["max"].num(100);
+				if (max < 0) { send_json(c, reply_fail(cmd, id, "out_of_range", "max is not negative")); return; }
+				Json r = reply_ok(cmd, id), list = Json::array();
+				size_t from = messages.size() > (size_t)max ? messages.size() - (size_t)max : 0;
+				for (size_t i = from; i < messages.size(); i++) list.push(messages[i]);
+				r["messages"] = list;
+				r["last"] = (double)track.message_last;
+				send_json(c, r);
+				return;
+			}
+			if (what != "text") { send_json(c, reply_fail(cmd, id, "bad_request", "kind is text or messages")); return; }
 			const Json &mc = j["maxChars"], &fo = j["fromOffset"];
 			if ((mc.is_num() && mc.num() < 0) || (fo.is_num() && fo.num() < 0)) {
 				send_json(c, reply_fail(cmd, id, "out_of_range", "maxChars and fromOffset are not negative")); return;
 			}
-			const unsigned long long next = text_next[0];
+			const unsigned long long next = track.text_next[0];
 			unsigned long long from = hist_start;
 			Json r = reply_ok(cmd, id);
 			if (fo.is_num()) {
@@ -919,13 +1000,13 @@ private:
 			// and says so: a client that shows the shared receive text clears
 			// what it shows. Offsets do not start again.
 			history.clear();
-			hist_start = text_next[0];
+			hist_start = track.text_next[0];
 			send_json(c, reply_ok(cmd, id));
 			Json ev = Json::object();
 			ev["event"] = "rx.cleared";
 			ev["decoder"] = 0;
 			ev["channel"] = "rx";
-			ev["offset"] = (double)text_next[0];
+			ev["offset"] = (double)track.text_next[0];
 			broadcast(ev);
 		} else if (cmd == "stream.set") {
 			if (!j["events"].is_null() || !j["decoders"].is_null()) {   // per-client choice of events and of decoders: reserved
@@ -1120,6 +1201,7 @@ void server_test_limits(size_t control, size_t rows, size_t bulk, int stall_ms)
 {
 	OUT_LIMIT[0] = control; OUT_LIMIT[1] = rows; OUT_LIMIT[2] = bulk;
 	TEST_STALL_MS = stall_ms;
+	TEST_MESSAGES = true;
 }
 
 int run_server(Host &host, EventQueue &events, const ServerOptions &opt, std::atomic<bool> &stop)

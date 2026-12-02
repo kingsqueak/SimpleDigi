@@ -217,6 +217,12 @@ struct TciClient::Session {
 	bool broken = false;       // a send failed: the connection is to be dropped
 	int rx_fmt = 3;            // sample format of the receive stream; TX audio goes back in it
 	std::chrono::steady_clock::time_point keyed_at, last_chrono;
+	// Transmit audio, per transmission (logged at the unkey): requests,
+	// requests left unanswered because the queue was full, the longest time
+	// between two requests, the block size and rate asked for.
+	unsigned chronos = 0, chronos_skipped = 0, chrono_frames = 0, chrono_rate = 0;
+	double chrono_gap_max_ms = 0;
+	unsigned long long holes_at_key = 0;
 	std::vector<float> tx_buf;
 	unsigned gen = 0;          // number of this radio session (TxControl::radio_ready), 0 until it is ready
 	// What waits to be written to the radio. Only flush() writes.
@@ -337,6 +343,9 @@ struct TciClient::Session {
 		confirmed_on = false;
 		c.host.tx.set_ptt(TxControl::PTT_KEY_SENT);
 		keyed_at = last_chrono = std::chrono::steady_clock::now();
+		chronos = chronos_skipped = chrono_frames = chrono_rate = 0;
+		chrono_gap_max_ms = 0;
+		holes_at_key = c.host.tx.holes.load();
 		flush();
 	}
 
@@ -346,6 +355,9 @@ struct TciClient::Session {
 	// unkey stays armed until the kernel has the command (flush()).
 	void unkey()
 	{
+		if (keyed && chronos > 0)
+			fprintf(stderr, "simpledigi-engine: transmit audio: %u requests of %u frames at %u Hz, %u left unanswered (queue full), longest gap between requests %.0f ms, %llu samples of zeros while the modem was behind\n",
+			        chronos, chrono_frames, chrono_rate, chronos_skipped, chrono_gap_max_ms, c.host.tx.holes.load() - holes_at_key);
 		for (size_t i = out_off > 0 ? 1 : 0; i < out.size();) {
 			if (out[i].audio) out.erase(out.begin() + (long)i); else i++;
 		}
@@ -488,7 +500,14 @@ struct TciClient::Session {
 	{
 		if (!keyed) return;
 		TxControl &t = c.host.tx;
-		last_chrono = std::chrono::steady_clock::now();
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (chronos > 0) chrono_gap_max_ms = std::max(chrono_gap_max_ms, std::chrono::duration<double, std::milli>(now - last_chrono).count());
+			chronos++;
+			chrono_frames = length / (ch == 1 ? 1u : 2u);
+			chrono_rate = rate;
+			last_chrono = now;
+		}
 		if (!may_transmit() || t.tx_id != keyed_id) { unkey(); return; }   // not one more block after a lock or an abort, or for another transmission
 		if (rate >= 8000 && rate <= 384000) t.radio_rate = (int)rate;
 		if ((int)rate != t.tx_rate) {   // the audio was made for another rate: it would go out at the wrong pitch
@@ -501,7 +520,7 @@ struct TciClient::Session {
 		// queue stays short, and service() aborts when nothing has moved for a second.
 		size_t waiting = 0;
 		for (const Frame &f : out) waiting += f.audio ? 1 : 0;
-		if (waiting >= MAX_AUDIO_WAITING) return;
+		if (waiting >= MAX_AUDIO_WAITING) { chronos_skipped++; return; }
 		size_t frames = length / (ch == 1 ? 1u : 2u);   // length counts samples over all channels
 		if (frames < 64) frames = 2048;
 		if (frames > 65536) frames = 65536;

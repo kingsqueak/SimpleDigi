@@ -55,6 +55,7 @@ public:
 	std::atomic<int>  stop{STOP_NONE};     // end cleanly
 	std::atomic<bool> stop_when_empty{true};
 	std::atomic<bool> producing{false};    // the modem is still making audio (the TCI thread may wait a moment for it)
+	std::atomic<unsigned long long> holes{0};   // samples sent as zeros because the modem was behind (a diagnostic)
 	std::atomic<bool> idle{false};         // ... but has nothing to send just now (CW waiting for text): do not wait for it
 	// Audio is waiting (an eighth of a second, or all there is): the radio may
 	// be keyed. Keying first and filling afterwards leaves a hole in the first
@@ -428,6 +429,7 @@ public:
 		if (ring.size() < n && producing && !idle && !abort && wait_ms > 0)
 			filled.wait_for(l, std::chrono::milliseconds(wait_ms), [&] { return ring.size() >= n || !producing || idle || abort; });
 		size_t have = abort ? 0 : (ring.size() < n ? ring.size() : n);
+		if (have < n && producing && !idle && !abort) holes += n - have;   // the modem fell behind: zeros in the middle of a transmission
 		for (size_t i = 0; i < have; i++) { out[i] = ring.front(); ring.pop_front(); }
 		for (size_t i = have; i < n; i++) out[i] = 0.f;
 		taken += n;

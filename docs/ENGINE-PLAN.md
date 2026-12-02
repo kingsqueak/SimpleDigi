@@ -47,8 +47,8 @@ Where things stand:
   engine that is still starting sends events just after the snapshot).
   The review is in
   `~/obsidian/Projects/TCIdigi/SimpleDigi design review 3 (Kimi) 2026-12-02.md`.
-- **S3a (UI shell) is done (2026-12-02), in `ui/`, not yet committed** at
-  the time of writing: see `ui/README.md`. A .NET 10 / Avalonia 12 client
+- **S3a (UI shell) is done (2026-12-02) and merged into `main`** (branch
+  `ui-shell`, which can be deleted): see `ui/README.md`. A .NET 10 / Avalonia 12 client
   of protocol version 2: it connects with the token (or as a monitor),
   starts the engine as a child when none answers and stops it on close,
   reconnects and restarts a dead engine, and rebuilds from the snapshot and
@@ -66,6 +66,16 @@ Where things stand:
   against the real engine; CI runs them. Checked by hand against the fake
   TCI server only: live decodes, click to tune, a transmission and its
   echo, lock, a SigID tag click, the engine killed and restarted.
+  Added after: SigID and Follow switches (decoder 0 moves by itself to
+  each new signal SigID names, holding back while transmit is unlocked,
+  while the current signal prints, and for 10 s after any move), an RF
+  scale in MHz along the waterfall's bottom edge (USB and LSB).
+- `engine_tx_safety` is flaky on GitHub's macOS and Windows runners: its
+  timing limits (an unkey reset within about 2 s, a reconnect before the
+  modem thread reaches a start) were missed by loaded runners on
+  2026-12-02, three different checks, while the same commit passed all
+  27 tests on the Mac Studio. To look at before S3c changes the transmit
+  path: whether the limits or the engine are at fault.
 - **Next: S3b** (settings pages and packaging), then **S3c** (wideband IQ
   input, tuning and transmitting by RF frequency: section 3b). Open in the UI: no settings
   pages yet (S3b), no scope display, macros are plain text, the WAV and

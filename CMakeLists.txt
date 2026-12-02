@@ -151,7 +151,6 @@ add_library(simpledigi_modems OBJECT
   dsp/misc.cxx
   dsp/viterbi.cxx
   compat/fldigi/compat/regex.c
-  compat/fldigi/coordinate.cxx
   compat/fldigi/locator.cxx
   compat/fldigi/re.cxx
   compat/fldigi/strutil.cxx

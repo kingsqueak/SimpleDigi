@@ -191,6 +191,10 @@ public:
 	// How long the shape is, and whether there is one, is the host's setting.
 	virtual void soft_start(int symbol_len) {}
 	virtual void soft_stop(int symbol_len) {}
+	// The transmission was aborted: what is written now is thrown away. For a
+	// modem that makes a long transmission in one tx_process() call (NAVTEX),
+	// so that it can stop part way.
+	virtual bool aborted() const { return false; }
 };
 
 // ---- 6. Audio clock ---------------------------------------------------------

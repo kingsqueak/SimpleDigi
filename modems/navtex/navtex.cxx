@@ -180,6 +180,7 @@
 #include <ctype.h>
 #include <memory.h>
 #include <assert.h>
+#include <stdarg.h>
 
 #include <list>
 #include <vector>
@@ -193,275 +194,15 @@
 #include <stdexcept>
 
 #include "config.h"
-#include "configuration.h"
-#include "fl_digi.h"
-#include "trx.h"
-#include "debug.h"
-#include "gettext.h"
 #include "navtex.h"
-#include "logbook.h"
-#include "coordinate.h"
 #include "misc.h"
-#include "status.h"
-#include "strutil.h"
-#include "kmlserver.h"
-#include "record_loader.h"
 #include "fftfilt.h"
 
-#include "strutil.h"
-
-#include "FL/fl_ask.H"
-
-pthread_mutex_t  navtex_filter_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-/// This models a line of the file defining Navtex stations.
-class NavtexRecord
-{
-	std::string       m_country ;
-	std::string       m_country_code ;
-	double            m_frequency ;
-	char              m_origin ;
-	std::string       m_callsign ;
-	std::string       m_name ;
-	CoordinateT::Pair m_coordinates ;
-
-	std::string       m_locator ;
-
-	/// Reads a CSV file.
-	static const char m_delim = ';';
-public:
-	NavtexRecord()
-	: m_frequency(0.0)
-	, m_origin('?')
-	, m_name( _("Unknown station") ) {}
-
-	char origin(void) const { return m_origin; };
-	const CoordinateT::Pair & coordinates() const { return m_coordinates; }
-	double frequency(void) const { return m_frequency; };
-	const std::string & country() const { return m_country; }
-	const std::string & name() const { return m_name; }
-	const std::string & callsign() const { return m_callsign; }
-
-	/// Example: Azores;AZR;490.0;J;CTH;Horta;38 32 N;28 38 W;II;PP
-	friend std::istream & operator>>( std::istream &  istrm, NavtexRecord & rec )
-	{
-		std::string input_str ;
-		if( ! std::getline( istrm, input_str ) ) return istrm ;
-		std::stringstream str_strm( input_str );
-
-		if( read_until_delim( m_delim, str_strm, rec.m_country                 )
-		&&  read_until_delim( m_delim, str_strm  /* Country code */            )
-		&&  read_until_delim( m_delim, str_strm, rec.m_frequency               )
-		&&  read_until_delim( m_delim, str_strm, rec.m_origin                  )
-		&&  read_until_delim( m_delim, str_strm, rec.m_callsign                )
-		&&  read_until_delim( m_delim, str_strm, rec.m_name                    )
-		&&  read_until_delim( m_delim, str_strm, rec.m_coordinates.latitude()  )
-		&&  read_until_delim( m_delim, str_strm, rec.m_coordinates.longitude() )
-		&&  read_until_delim( m_delim, str_strm  /* Zone */                    )
-		&&  read_until_delim( m_delim, str_strm  /* Language */                )
-
-		&& ( rec.m_coordinates.latitude().is_lon() == false  )
-		&& ( rec.m_coordinates.longitude().is_lon() == true  )
-		)
-		{
-			return istrm ;
-		}
-
-		istrm.setstate(std::ios::eofbit);
-		return istrm ;
-	}
-};
-
-/// Navtex catalog of stations is used when logging to ADIF file: It gives the station name, callsign etc...
-class NavtexCatalog : public RecordLoader< NavtexCatalog >
-{
-	// TODO: Consider a multimap<char, NavtexRecord>
-	typedef std::deque< NavtexRecord > CatalogType ;
-	CatalogType m_catalog ;
-
-	/// Frequency more or less 1 %: 485-494 kHz, 512-523 kHz etc...
-	static bool freq_close( double freqA, double freqB )
-	{
-		static const double freq_ratio = 1.01 ;
-		return ( freqA < freqB * freq_ratio ) || ( freqA * freq_ratio > freqB );
-	}
-
-	/// Tells if this is a reasonable Navtex frequency.
-	static bool freq_acceptable( double freq )
-	{
-		return  freq_close( freq, 490.0 )
-		||  freq_close( freq, 518.0 )
-		||  freq_close( freq, 4209.5 );
-	}
-
-	void Clear() {
-		m_catalog.clear();
-	}
-
-	bool ReadRecord( std::istream & istrm ) {
-		NavtexRecord tmp ;
-		istrm >> tmp ;
-		if( istrm || istrm.eof() ) {
-			m_catalog.push_back( tmp );
-			return true ;
-		}
-		return false ;
-	}
-
-	/// Minimal edit distance (Levenshtein) between the pattern and any token of the string.
-	static double DistToStationName( const std::string & msg, const std::string & pattern ) {
-		std::stringstream strm( msg );
-		/// Any big number is OK, if bigger than any string length.
-		double currDist = 1.7976931348623157e+308; // DBL_MAX ;
-		typedef std::istream_iterator<std::string> StrmIterStr ;
-		for( StrmIterStr itStrm( strm ); itStrm != StrmIterStr(); ++itStrm ) {
-			const std::string tmp = *itStrm ;
-			currDist = std::min( currDist, (double)levenshtein( tmp, pattern ) );
-		}
-		return currDist ;
-	}
-
-public:
-	std::string base_filename() const
-	{
-		return "NAVTEX_Stations.csv";
-	}
-
-	const char * Description() const
-	{
-		return _("Navtex stations");
-	}
-
-	/// Usual frequencies are 490, 518 or 4209 kiloHertz.
-	const NavtexRecord * FindStation(
-		long long freq_ll,
-		char origin,
-		const std::string & maidenhead,
-		const std::string & msg)
-	{
-		if( maidenhead.empty() ) return NULL;
-
-		if( m_catalog.empty() ) {
-			int nbRecs = LoadAndRegister();
-
-			static bool error_signaled = false ;
-
-			if( nbRecs <= 0 ) {
-				LOG_WARN("Error reading Navtex stations file");
-				if(error_signaled == false) {
-					fl_alert("Cannot read Navtex file %s", storage_filename().first.c_str() );
-					error_signaled = true ;
-					return NULL;
-				}
-			}
-			error_signaled = false ;
-		}
-
-		const CoordinateT::Pair coo( maidenhead );
-
-		/// Possible Navtex stations stored by closer first.
-		typedef std::multimap< double, CatalogType::const_iterator > SolutionType ;
-
-		SolutionType solDistKm;
-
-		double freq = freq_ll / 1000.0 ; // As kiloHertz in the data file.
-
-		bool okFreq = freq_acceptable( freq );
-
-		//LOG_INFO("Operator Maidenhead=%s lon=%lf lat=%lf okFreq=%d Origin=%c",
-		//  maidenhead.c_str(), coo.longitude().angle(), coo.latitude().angle(), okFreq, origin );
-
-		for( CatalogType::const_iterator it = m_catalog.begin(), en = m_catalog.end(); it != en ; ++it )
-		{
-			/// The origin letters must be identical.
-			if( origin != it->origin() ) continue ;
-
-			/// The two frequencies must be close more or less 10%.
-			bool freqClose = freq_close( freq, it->frequency() );
-			if( okFreq && ! freqClose ) continue ;
-
-			/// Solutions are stored smallest distance first.
-			double dist = coo.distance( it->coordinates() );
-			solDistKm.insert( SolutionType::value_type( dist, it ) );
-		}
-
-		/// No station found.
-		if( solDistKm.empty() ) return NULL;
-
-		/// Only one station, no ambiguity.
-		SolutionType::iterator begSolKm = solDistKm.begin();
-		if( solDistKm.size() == 1 ) return & ( *begSolKm->second );
-
-		SolutionType solStrDist ;
-		// Maybe some station names appear but not others. This can be for example "Maltaradio", "Cullercoat", "Limnos" etc...
-		for( SolutionType::iterator itSolKm = begSolKm, endSolKm = solDistKm.end(); itSolKm != endSolKm; ++itSolKm ) {
-			std::stringstream strm ;
-			strm << itSolKm->second->coordinates();
-			// LOG_INFO("Name=%s Dist=%lf %s", itSolKm->second->name().c_str(), itSolKm->first, strm.str().c_str() );
-			// The message is in uppercase anyway, so no need to convert.
-			double str_dist = DistToStationName( msg, ucasestr( itSolKm->second->name() ) );
-
-			solStrDist.insert( SolutionType::value_type( str_dist, itSolKm->second ) );
-		}
-
-		// There are at least two elements, so we can do this.
-		SolutionType::iterator begSolStr = solStrDist.begin();
-		SolutionType::iterator nxtSolStr = begSolStr;
-		++nxtSolStr ;
-
-		// The first message only contains a string very similar to a radio station.
-		if( (begSolStr->first < 2) && ( nxtSolStr->first > 2 ) ) {
-			//LOG_INFO("Levenshtein beg=%lf beg_name=%s next=%lf next_name=%s",
-			//  begSolStr->first, begSolStr->second->name().c_str(),
-			//  nxtSolStr->first, nxtSolStr->second->name().c_str() );
-			return & (*begSolStr->second) ;
-		}
-
-		// There are at least two elements, and more than one station name, or none of them,
-		// is contained in the message.
-
-		// Just returns the closest element.
-		return & ( *begSolKm->second );
-
-		// Now we could search for a coordinate in the message, and we will keep the station which is the closest
-		// to this coordinate. We wish to do that anyway in order to map things in KML.
-		// Possible formats are -(This is experimental):
-		// 67-04.0N 032-25.7E
-		// 47-29'30N 003-16'00W
-		// 6930.1N 01729.9E
-		// 48-21'45N 004-31'45W
-		// 58-37N 003-32W
-		// 314408N 341742E
-		// 42-42N 005-10E
-		// 54-02.3N 004-45.8E
-		// 55-20.76N 014-45.27E
-		// 55-31.1 N 012-44.7 E
-		// 5330.4N 01051.5W
-		// 43 45.0 N - 015 44.8 E
-		// 34-33.7N 012-28.7E
-		// 51 10.55 N - 001 51.02 E
-		// 51.21.67N 002.13.29E
-		// 73 NORTH 14 EAST
-		// 58-01.20N 005-27.08W
-		// 50.56N 007.00,5W
-		// 5630,1N- 00501,6E
-		// LAT. 41.06N - LONG 012.57E
-		// 42 40 01 N - 018 05 10 E
-		// 40 25 31N - 18 15 30E
-		// 40-32.2N 000-33.5E
-		// 58-01.2 NORTH 005-27.1 WEST
-		// 39-07,7N 026-39,2E
-		//
-		// ESTIMATED LIMIT OF ALL KNOWN ICE:
-		// 4649N 5411W TO 4530N 5400W TO
-		// 4400N 4900W TO 4545N 4530W TO
-		// 4715N 4530W TO 5000N 4715W TO
-		// 5530N 5115W TO 5700N 5545W.
-		//
-
-
-	}
-}; // NavtexCatalog
+// SimpleDigi: fldigi's NavtexCatalog (a list of NAVTEX stations, read from a
+// file, to name the station of a message in the logbook and in a KML file)
+// is gone with that logging: see navtex_settings.h. So is the mutex that kept
+// fldigi's waterfall from changing the filters while they ran: a host calls a
+// modem from one thread (docs/INTERFACE.md).
 
 static const unsigned char code_to_ltrs[128] = {
 	//0 1   2   3   4   5   6   7   8   9   a   b   c   d   e   f
@@ -510,28 +251,34 @@ static const int char_bell = 0x07;
 
 class CCIR476 {
 
+	// SimpleDigi: the modem's ITA2 setting, read at each use. fldigi built
+	// the figures table for sending once, from the setting as it was then;
+	// both tables are built here and the setting chooses.
+	const bool & m_ita2 ;
 	unsigned char m_ltrs_to_code[128];
-	unsigned char m_figs_to_code[128];
+	unsigned char m_figs_to_code_ita2[128];
+	unsigned char m_figs_to_code_ustty[128];
 	bool m_valid_codes[128];
 public:
-	CCIR476() {
+	explicit CCIR476( const bool & ita2 ) : m_ita2( ita2 ) {
 		memset( m_ltrs_to_code, 0, 128 );
-		memset( m_figs_to_code, 0, 128 );
+		memset( m_figs_to_code_ita2, 0, 128 );
+		memset( m_figs_to_code_ustty, 0, 128 );
 		for( size_t i = 0; i < 128; ++i ) m_valid_codes[i] = false ;
 		for (int code = 0; code < 128; code++) {
 			// Valid codes have four bits set only. This leaves three bits for error detection.
 			// TODO: If a code is invalid, we could take the closest value in terms of bits.
 			if (check_bits(code)) {
 				m_valid_codes[code] = true;
-				unsigned char figv;
-				if (progdefaults.ITA2)
-					figv = ITA2_code_to_figs[code];
-				else
-					figv = USTTY_code_to_figs[code];
-				unsigned char ltrv = code_to_ltrs[code];
+				unsigned char figv = ITA2_code_to_figs[code];
 				if ( figv != '_') {
-					m_figs_to_code[figv] = code;
+					m_figs_to_code_ita2[figv] = code;
 				}
+				figv = USTTY_code_to_figs[code];
+				if ( figv != '_') {
+					m_figs_to_code_ustty[figv] = code;
+				}
+				unsigned char ltrv = code_to_ltrs[code];
 				if ( ltrv != '_') {
 					m_ltrs_to_code[ltrv] = code;
 				}
@@ -540,6 +287,11 @@ public:
 	}
 
 	void char_to_code(std::string & str, int ch, bool & ex_shift) const {
+		// SimpleDigi: only the 128 characters the tables have. fldigi indexed
+		// them with whatever came (the ETX that ends the text was -3, a byte
+		// above 127 negative), reading memory outside the tables.
+		if (ch < 0 || ch > 127) return;
+		const unsigned char * m_figs_to_code = m_ita2 ? m_figs_to_code_ita2 : m_figs_to_code_ustty;
 		ch = toupper(ch);
 		// avoid unnecessary shifts
 		if (ex_shift && m_figs_to_code[ch] != '\0') {
@@ -563,7 +315,7 @@ public:
 	int code_to_char(int code, bool shift) const {
 		const unsigned char * target;
 
-		if (progdefaults.ITA2)
+		if (m_ita2)
 			target = (shift) ? ITA2_code_to_figs : code_to_ltrs;
 				else
 			target = (shift) ? USTTY_code_to_figs : code_to_ltrs;
@@ -616,7 +368,7 @@ public:
 };
 
 /// This is temporary, to manipulate a multi-line string.
-static const char * new_line = "\n";
+static const char * const new_line = "\n";
 
 // Coordinates samples:
 // 52-08.5N 003-18.0E
@@ -635,28 +387,29 @@ class ccir_message : public std::string {
 	char m_subject ;
 	int  m_number ;
 public:
+	// SimpleDigi: fldigi put this in the logbook record; nothing reads it now.
 	const char * msg_type(void) const
 	{
 		switch(m_subject) {
-			case 'A' : return _("Navigational warning");
-			case 'B' : return _("Meteorological warning");
-			case 'C' : return _("Ice report");
-			case 'D' : return _("Search & rescue information, pirate warnings");
-			case 'E' : return _("Meteorological forecast");
-			case 'F' : return _("Pilot service message");
-			case 'G' : return _("AIS message");
-			case 'H' : return _("LORAN message");
-			case 'I' : return _("Not used");
-			case 'J' : return _("SATNAV messages");
-			case 'K' : return _("Other electronic navaid messages");
-			case 'L' : return _("Navigational warnings");
-			case 'T' : return _("Test transmissions (UK only)");
-			case 'V' : return _("Notice to fishermen (U.S. only)");
-			case 'W' : return _("Environmental (U.S. only)");
-			case 'X' : return _("Special services - allocation by IMO NAVTEX Panel");
-			case 'Y' : return _("Special services - allocation by IMO NAVTEX Panel");
-			case 'Z' : return _("No message on hand");
-			default  : return _("Invalid navtex subject");
+			case 'A' : return "Navigational warning";
+			case 'B' : return "Meteorological warning";
+			case 'C' : return "Ice report";
+			case 'D' : return "Search & rescue information, pirate warnings";
+			case 'E' : return "Meteorological forecast";
+			case 'F' : return "Pilot service message";
+			case 'G' : return "AIS message";
+			case 'H' : return "LORAN message";
+			case 'I' : return "Not used";
+			case 'J' : return "SATNAV messages";
+			case 'K' : return "Other electronic navaid messages";
+			case 'L' : return "Navigational warnings";
+			case 'T' : return "Test transmissions (UK only)";
+			case 'V' : return "Notice to fishermen (U.S. only)";
+			case 'W' : return "Environmental (U.S. only)";
+			case 'X' : return "Special services - allocation by IMO NAVTEX Panel";
+			case 'Y' : return "Special services - allocation by IMO NAVTEX Panel";
+			case 'Z' : return "No message on hand";
+			default  : return "Invalid navtex subject";
 		}
 	}
 private:
@@ -763,98 +516,16 @@ public:
 		bool end_seen = comp == stop_valid;
 		if( end_seen ) {
 			erase( qlen - slen, slen );
-			LOG_INFO("\n%s", c_str());
+			// SimpleDigi: logged by the caller, which has the modem.
 		}
 		return end_seen ;
 	}
 
+	// SimpleDigi: fldigi also logged the message here, in the logbook and in
+	// a KML file, when the settings asked for it (navtex_settings.h).
 	void display( const std::string & alt_string ) {
 		std::string::operator=( alt_string );
 		cleanup();
-
-		unsigned long long currFreq = wf->rfcarrier();
-
-		if( ! progdefaults.NVTX_AdifLog && ! progdefaults.NVTX_KmlLog ) {
-			return ;
-		}
-
-		const NavtexRecord * ptrNavRec = NavtexCatalog::InstCatalog().FindStation(currFreq, m_origin, progdefaults.myLocator, *this );
-		if( ptrNavRec != NULL ) {
-#ifdef __WIN32__
-// this subterfuge is necessary due to a bug in mingw gcc macro parser
-			char dummy[100];
-			snprintf(dummy, sizeof(dummy), "Locator=%s Origin=%c freq=%llu name=%s lon=%lf lat=%lf",
-				progdefaults.myLocator.c_str(),
-				m_origin,
-				currFreq,
-				ptrNavRec->name().c_str(),
-				ptrNavRec->coordinates().longitude().angle(),
-				ptrNavRec->coordinates().latitude().angle() );
-			LOG_INFO("%s", dummy);
-#else
-			LOG_INFO("Locator=%s Origin=%c freq=%llu name=%s lon=%lf lat=%lf",
-				progdefaults.myLocator.c_str(),
-				m_origin,
-				currFreq,
-				ptrNavRec->name().c_str(),
-				ptrNavRec->coordinates().longitude().angle(),
-				ptrNavRec->coordinates().latitude().angle() );
-#endif
-		} else {
-			LOG_INFO("Locator=%s Origin=%c freq=%d Navtex station not found",
-				progdefaults.myLocator.c_str(),
-				m_origin,
-				static_cast<int>(currFreq) );
-		}
-
-		if( progdefaults.NVTX_AdifLog ) {
-			/// For updating the logbook with received messages.
-			QsoHelper qso(MODE_NAVTEX);
-
-			if( ptrNavRec ) {
-				qso.Push(QTH, ptrNavRec->country() );
-				qso.Push(CALL, ptrNavRec->callsign() );
-				qso.Push(COUNTRY, ptrNavRec->country() );
-				qso.Push(GRIDSQUARE, ptrNavRec->coordinates().locator() );
-				qso.Push(NAME, ptrNavRec->name() );
-				/// If the header is clean, the message type is removed from the string.
-				// In this context, this field cannot be used.
-				qso.Push(XCHG1, msg_type() );
-				qso.Push(SRX, strformat( "%d", m_number ) );
-			} else {
-				qso.Push(NAME, std::string("Station_") + m_origin );
-			}
-
-			// Sequence of Chars and line-breaks, ASCII CR (code 13) + ASCII LF (code 10)
-			qso.Push(NOTES, strreplace( *this, new_line, ADIF_EOL ) );
-		}
-
-		// Adds a placemark to the navtex KML file.
-		if( progdefaults.NVTX_KmlLog ) {
-			if( ptrNavRec ) {
-				KmlServer::CustomDataT custData ;
-				custData.Push( "Callsign", ptrNavRec->callsign() );
-				custData.Push( "Country", ptrNavRec->country() );
-				custData.Push( "Locator", ptrNavRec->coordinates().locator() );
-				custData.Push( "Message number", m_number );
-				custData.Push( "Frequency", currFreq );
-
-				custData.Push( "Mode", mode_info[MODE_NAVTEX].adif_name );
-				custData.Push( "Message", *this );
-
-				KmlServer::GetInstance()->Broadcast(
-					"Navtex",
-					0,
-					ptrNavRec->coordinates(),
-					0,
-					ptrNavRec->name(),
-					"navtex_station",
-					substr( 0, 20 ) + "...",
-					custData );
-			}
-
-			// TODO: Parse the message to extract coordinates.
-		}
 	} // display
 }; // ccir_message
 
@@ -890,7 +561,6 @@ class navtex_implementation {
 
 	navtex                        * m_ptr_navtex ;
 
-	pthread_mutex_t                 m_mutex_tx ;
 	typedef std::list<std::string>  TxMsgQueueT ;
 	TxMsgQueueT                     m_tx_msg_queue ;
 
@@ -936,12 +606,44 @@ class navtex_implementation {
 	bool m_wfsb;
 	bool m_reverse;
 
+	// SimpleDigi: function statics in fldigi, shared by every NAVTEX modem
+	// in the program; members here, initialised as the statics were.
+	int    m_last_char = 0;                         // process_char
+	double m_sigpwr = 0.0, m_noisepwr = 0.0;        // compute_metric
+	size_t m_cnt_upd = 0;                           // process_afc
+	int    m_cnt_read_data = 0;                     // process_afc
+	double m_mark_env = 0, m_space_env = 0;         // process_fft_output
+	double m_mark_noise = 0, m_space_noise = 0;     // process_fft_output
+	double m_tx_phase = 0;                          // send_sine
+
+	// ---- the context, through the modem (fldigi: global functions) -------
+	void put_rx_char( int c ) { m_ptr_navtex->put_rx_char( c ); }
+	void put_echo_char( int c ) { m_ptr_navtex->put_echo_char( c ); }
+	void put_status( const char * msg ) const { m_ptr_navtex->put_status( msg ); }
+	void put_Status2( const char * msg ) { m_ptr_navtex->put_Status2( msg ); }
+	int  get_tx_char() { return m_ptr_navtex->get_tx_char(); }
+	simpledigi::Spectrum * spectrum() const { return m_ptr_navtex->ctx.spectrum; }
+	// fldigi's LOG_INFO and the rest. LOG_DEBUG lines are comments: fldigi's
+	// log level left them out, and AFC would log one every few blocks.
+	void logf( int level, const char * func, const char * fmt, ... ) const
+#if defined(__GNUC__)
+		__attribute__((format(printf, 4, 5)))
+#endif
+	{
+		char msg[512];
+		va_list ap;
+		va_start( ap, fmt );
+		vsnprintf( msg, sizeof msg, fmt, ap );
+		va_end( ap );
+		m_ptr_navtex->log( level, func, msg );
+	}
+
 	navtex_implementation( const navtex_implementation & );
 	navtex_implementation();
 	navtex_implementation & operator=( const navtex_implementation & );
 public:
-	navtex_implementation(int the_sample_rate, bool only_sitor_b, navtex * ptr_navtex ) {
-		pthread_mutex_init( &m_mutex_tx, NULL );
+	navtex_implementation(int the_sample_rate, bool only_sitor_b, navtex * ptr_navtex )
+	: m_ccir476( ptr_navtex->cfg.ITA2 ) {
 		m_ptr_navtex = ptr_navtex ;
 		m_only_sitor_b = only_sitor_b ;
 		m_message_counter = 1 ;
@@ -977,11 +679,20 @@ public:
 		m_mark_lowpass = 0;
 		m_space_lowpass = 0;
 
+		// SimpleDigi: read before anything set them in fldigi (on a heap
+		// that was still zeros), or never set at all.
+		m_tx_counter = 0;
+		m_averaged_mark_state = 0;
+		m_pulse_edge_event = false;
+		m_wfrev = m_wfsb = m_reverse = false;
+		snrmsg[0] = 0;
+
 		set_filter_values();
 		configure_filters();
 	}
 	~navtex_implementation() {
-		pthread_mutex_destroy( &m_mutex_tx );
+		delete m_mark_lowpass;
+		delete m_space_lowpass;
 	}
 private:
 
@@ -993,9 +704,6 @@ private:
 	}
 
 	void configure_filters() {
-// do not allow filters to be changed during signal processing!
-		guard_lock filter_guard(&navtex_filter_mutex);
-
 		const int filtlen = 512;
 		if (m_mark_lowpass) delete m_mark_lowpass;
 		m_mark_lowpass = new fftfilt(m_baud_rate/m_sample_rate, filtlen);
@@ -1037,7 +745,7 @@ private:
 		}
 		bool timeOut = m_time_sec - m_message_time > 600 ;
 		if ( ! timeOut ) return ;
-		LOG_INFO("Timeout: time_sec=%lf, message_time=%lf", m_time_sec, m_message_time );
+		logf(simpledigi::EventSink::LOG_INFO, __func__, "Timeout: time_sec=%lf, message_time=%lf", m_time_sec, m_message_time );
 
 		// TODO: Headerless messages could be dropped if shorter than X chars.
 		flush_message(":<TIMEOUT>");
@@ -1073,6 +781,8 @@ private:
 
 		} else { // valid message state
 			if ( m_curr_msg.detect_end() ) {
+				// SimpleDigi: fldigi logged this inside detect_end().
+				logf(simpledigi::EventSink::LOG_INFO, "detect_end", "\n%s", m_curr_msg.c_str());
 				flush_message("");
 			}
 		}
@@ -1241,7 +951,7 @@ private:
 		int success = 0;
 
 		if (m_ccir476.check_bits(code)) {
-			LOG_DEBUG("valid code : %x (%c)", code, m_ccir476.code_to_char(code, m_shift));
+			// debug: LOG_DEBUG("valid code : %x (%c)", code, m_ccir476.code_to_char(code, m_shift));
 			success = 1;
 			goto decode;
 		}
@@ -1262,7 +972,7 @@ private:
 				// Skip decoding to avoid switching phase.
 				if (rep == code_rep)
 					return 0;
-				LOG_DEBUG("FEC replacement: %x -> %x (%c)", code, rep, m_ccir476.code_to_char(rep, m_shift));
+				// debug: LOG_DEBUG("FEC replacement: %x -> %x (%c)", code, rep, m_ccir476.code_to_char(rep, m_shift));
 				code = rep;
 				goto decode;
 			}
@@ -1277,7 +987,7 @@ private:
 
 			calc = m_ccir476.bytes_to_code(avg);
 			if (CCIR476::check_bits(calc)) {
-				LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
+				// debug: LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
 				code = calc;
 				success = -1;
 				goto decode;
@@ -1287,7 +997,7 @@ private:
 			flip_smallest_bit(&m_bit_values[m_bit_cursor]);
 			calc = m_ccir476.bytes_to_code(&m_bit_values[m_bit_cursor]);
 			if (CCIR476::check_bits(calc)) {
-				LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
+				// debug: LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
 				code = calc;
 				success = -1;
 				goto decode;
@@ -1297,7 +1007,7 @@ private:
 			flip_smallest_bit(&m_bit_values[reppos]);
 			calc = m_ccir476.bytes_to_code(&m_bit_values[reppos]);
 			if (CCIR476::check_bits(calc)) {
-				LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
+				// debug: LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
 				code = calc;
 				success = -1;
 				goto decode;
@@ -1308,13 +1018,13 @@ private:
 			flip_smallest_bit(avg);
 			calc = m_ccir476.bytes_to_code(avg);
 			if (CCIR476::check_bits(calc)) {
-				LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
+				// debug: LOG_DEBUG("FEC calculation: %x & %x -> %x (%c)", code, rep, calc, m_ccir476.code_to_char(calc, m_shift));
 				code = calc;
 				success = -1;
 				goto decode;
 			}
 
-			LOG_DEBUG("decode fail %x, %x", code, rep);
+			// debug: LOG_DEBUG("decode fail %x, %x", code, rep);
 			return -2;
 		}
 
@@ -1324,14 +1034,14 @@ private:
 	}
 
 	bool process_char(int chr) {
-		static int last_char = 0;
+		int & last_char = m_last_char;
 		switch (chr) {
 			case code_rep:
 				// This code should run in alpha phase, but
 				// it just received two rep characters. Fix
 				// the rep/alpha phase, so FEC works again.
 				if (last_char == code_rep) {
-					LOG_DEBUG("fixing rep/alpha sync");
+					// debug: LOG_DEBUG("fixing rep/alpha sync");
 					m_alpha_phase = false;
 				}
 				break;
@@ -1350,7 +1060,7 @@ private:
 			default:
 				chr = m_ccir476.code_to_char(chr, m_shift);
 				if (chr < 0) {
-					LOG_INFO(_("Missed this code: %x"), abs(chr));
+					logf(simpledigi::EventSink::LOG_INFO, __func__, "Missed this code: %x", abs(chr));
 				} else {
 					filter_print(chr);
 					process_messages(chr);
@@ -1373,13 +1083,15 @@ private:
 
 	void compute_metric(void)
 	{
-		static double sigpwr = 0.0 ;
-		static double noisepwr = 0.0;
+		// SimpleDigi: a host with no spectrum gives no S/N.
+		if( ! spectrum() ) return ;
+		double & sigpwr = m_sigpwr ;
+		double & noisepwr = m_noisepwr ;
 		double delta = m_baud_rate/8.0;
-		double np = wf->powerDensity(m_center_frequency_f, delta) * 3000 / delta;
+		double np = spectrum()->power_density(m_center_frequency_f, delta) * 3000 / delta;
 		double sp =
-			wf->powerDensity(m_mark_f, delta) +
-				wf->powerDensity(m_space_f, delta) + 1e-10;
+			spectrum()->power_density(m_mark_f, delta) +
+				spectrum()->power_density(m_space_f, delta) + 1e-10;
 		double snr;
 
 		sigpwr = decayavg ( sigpwr, sp, sp > sigpwr ? 2 : 8);
@@ -1388,14 +1100,16 @@ private:
 
 		snprintf(snrmsg, sizeof(snrmsg), "s/n %3.0f dB", snr);
 		put_Status2(snrmsg);
-		m_metric = CLAMP((3000 / delta) * (sigpwr/noisepwr), 0.0, 100.0);
+		m_metric = std::min( std::max( (3000 / delta) * (sigpwr/noisepwr), 0.0 ), 100.0 );   // fldigi's CLAMP
 		m_ptr_navtex->display_metric(m_metric);
 
 	}
 
 	void process_afc() {
-		if( progStatus.afconoff == false ) return ;
-		static size_t cnt_upd = 0 ;
+		if( m_ptr_navtex->rx().afc == false ) return ;
+		// SimpleDigi: AFC finds the signal in the spectrum; with none, no AFC.
+		if( ! spectrum() ) return ;
+		size_t & cnt_upd = m_cnt_upd ;
 		static const size_t delay_upd = 50 ;
 		++cnt_upd ;
 
@@ -1403,13 +1117,17 @@ private:
 		if( ( cnt_upd % delay_upd ) != 0 ) {
 			return ;
 		}
-		static int cnt_read_data = 0 ;
+		int & cnt_read_data = m_cnt_read_data ;
 		/// This centers the carrier where the activity is the strongest.
 		static const int bw[][2] = {
 			{ -deviation_f - 10, -deviation_f + 5 },
 			{  deviation_f - 5,  deviation_f + 10 } };
 // find mid frequency of power spectra in mark/space frequency interval
-		double max_carrier = wf->powerDensityMaximum( 2, bw );
+		// SimpleDigi: around the carrier the host last set. fldigi searched
+		// around its waterfall's carrier, which followed AFC as well; the
+		// waterfall of SimpleDigi's hosts did not, so AFC has always searched
+		// around where the operator tuned, and still does.
+		double max_carrier = spectrum()->peak( (double)lround( m_ptr_navtex->m_tuned_hz ), 2, bw );
 
 		/// Do not change the frequency too quickly if an image is received.
 		double next_carr = 0.0 ;
@@ -1426,8 +1144,8 @@ private:
 			} else {
 				lingering_state = m_state ;
 				/// Maybe this is the phasing signal, so we recenter.
-				double pwr_left = wf->powerDensity ( max_carrier - deviation_f, 30 );
-				double pwr_right = wf->powerDensity( max_carrier + deviation_f, 30 );
+				double pwr_left = spectrum()->power_density( max_carrier - deviation_f, 30 );
+				double pwr_right = spectrum()->power_density( max_carrier + deviation_f, 30 );
 				static const double ratio_left_right = 5.0 ;
 				if( pwr_left > ratio_left_right * pwr_right ) {
 					max_carrier -= deviation_f ;
@@ -1452,15 +1170,15 @@ private:
 				else next_carr = max_carrier ;
 				break;
 			default:
-				LOG_ERROR("Should not happen: lingering_state=%d", (int)lingering_state );
+				logf(simpledigi::EventSink::LOG_ERROR, __func__, "Should not happen: lingering_state=%d", (int)lingering_state );
 				break ;
 		}
 
-		LOG_DEBUG("m_center_frequency_f=%f max_carrier=%f next_carr=%f cnt_read_data=%d",
-			(double)m_center_frequency_f, max_carrier, next_carr, cnt_read_data );
+		// debug: LOG_DEBUG("m_center_frequency_f=%f max_carrier=%f next_carr=%f cnt_read_data=%d",
+		//	(double)m_center_frequency_f, max_carrier, next_carr, cnt_read_data );
 		double delta = fabs( m_center_frequency_f - next_carr );
 		if( delta > 1.0 ) { // Hertz.
-			m_ptr_navtex->set_freq(next_carr);
+			m_ptr_navtex->afc_set_freq(next_carr);
 		}
 	}
 
@@ -1501,7 +1219,7 @@ private:
 			m_next_early_event += slope;
 			m_next_prompt_event += slope;
 			m_next_late_event += slope;
-			LOG_DEBUG("adjusting by %1.2f, early %1.1f, prompt %1.1f, late %1.1f", slope, m_average_early_signal, m_average_prompt_signal, m_average_late_signal);
+			// debug: LOG_DEBUG("adjusting by %1.2f, early %1.1f, prompt %1.1f, late %1.1f", slope, m_average_early_signal, m_average_prompt_signal, m_average_late_signal);
 		}
 	}
 
@@ -1526,8 +1244,11 @@ public:
 
 		process_afc();
 		process_timeout();
-// prevent user waterfall interaction from changing filters!
-		guard_lock g( &navtex_filter_mutex );
+
+		// SimpleDigi: the operator's reverse on the sideband received, once a
+		// block (fldigi read the waterfall's Reverse() and USB() each sample).
+		m_ptr_navtex->set_reverse( m_ptr_navtex->rx().reverse );
+		m_reverse = m_ptr_navtex->get_reverse();
 
 		for( int i =0; i < nb_samples; ++i ) {
 			int n_out;
@@ -1543,9 +1264,6 @@ public:
 			zspace = mixer(m_space_phase, m_space_f, z);
 			n_out = m_space_lowpass->run(zspace, &zp_space);
 
-			m_wfrev = wf->Reverse();
-			m_wfsb = wf->USB();
-			m_reverse = m_wfrev ^ !m_wfsb;
 			if (m_reverse) {
 				cmplx *temp = zp_mark;
 				zp_mark = zp_space;
@@ -1589,8 +1307,8 @@ private:
 
 	void process_fft_output(cmplx *zp_mark, cmplx *zp_space, int samples) {
 		// envelope & noise levels for mark & space, respectively
-		static double mark_env = 0, space_env = 0;
-		static double mark_noise = 0, space_noise = 0;
+		double & mark_env = m_mark_env, & space_env = m_space_env;
+		double & mark_noise = m_mark_noise, & space_noise = m_space_noise;
 
 		for (int i = 0; i < samples; i++) {
 			double mark_abs = abs(zp_mark[i]);
@@ -1677,52 +1395,32 @@ private:
 	}
 
 private:
-	/// Each received message is pushed in this queue, so it can be read by XML/RPC.
-	syncobj m_sync_rx ;
-	std::queue< std::string > m_received_messages ;
-
 	void display_message( ccir_message & ccir_msg, const std::string & alt_string ) {
-		if( ccir_msg.size() >= (size_t)progdefaults.NVTX_MinSizLoggedMsg )
+		if( ccir_msg.size() >= (size_t)m_ptr_navtex->cfg.NVTX_MinSizLoggedMsg )
 		{
 			try
 			{
 				ccir_msg.display(alt_string);
 				put_received_message( alt_string );
 			} catch( const std::exception & exc ) {
-				LOG_WARN("Caught %s", exc.what() );
+				logf(simpledigi::EventSink::LOG_WARN, __func__, "Caught %s", exc.what() );
 			}
 		}
 		else
 		{
-			LOG_INFO("Do not log short message:%s", ccir_msg.c_str() );
+			logf(simpledigi::EventSink::LOG_INFO, __func__, "Do not log short message:%s", ccir_msg.c_str() );
 		}
 	}
 
-	/// Called by the engine each time a message is saved.
+	/// Called each time a message is complete. SimpleDigi: it goes to the log.
+	/// fldigi also queued it for XML-RPC (get_received_message()), and nothing
+	/// here reads such a queue.
 	void put_received_message( const std::string &message )
 	{
-		guard_lock g( m_sync_rx.mtxp() );
-		LOG_INFO("%s", message.c_str() );
-		m_received_messages.push( message );
-		m_sync_rx.signal();
+		logf(simpledigi::EventSink::LOG_INFO, __func__, "%s", message.c_str() );
 	}
 
 public:
-	/// Returns a received message, by chronological order.
-	std::string get_received_message( double max_seconds )
-	{
-		guard_lock g( m_sync_rx.mtxp() );
-
-		LOG_DEBUG("Delay=%f", max_seconds );
-		if( m_received_messages.empty() )
-		{
-			if( ! m_sync_rx.wait(max_seconds) ) return "Timeout";
-		}
-		std::string message = m_received_messages.front();
-		m_received_messages.pop();
-		return message ;
-	}
-
 	// http://www.arachnoid.com/JNX/index.html
 	// "NAUTICAL" becomes:
 	// rep alpha rep alpha N alpha A alpha U N T A I U C T A I L C blank A blank L
@@ -1763,7 +1461,7 @@ public:
 	/// True when Abort, a mode change or anything else ended the transmission.
 	bool tx_aborted() const
 	{
-		return trx_state != STATE_TX;
+		return m_ptr_navtex->tx_aborted();
 	}
 
 	void tx_flush()
@@ -1787,7 +1485,7 @@ public:
 // REMI : Note change to send_sine
 	void send_sine( double seconds, double freq )
 	{
-		static double phase = 0;
+		double & phase = m_tx_phase;
 		int nb_samples = seconds * m_ptr_navtex->get_samplerate();
 		double max_level = 0.9;//0.99 ; // Between -1.0 and 1.0
 		double ratio = 2.0 * M_PI * (double)freq / (double)m_ptr_navtex->get_samplerate() ;
@@ -1864,21 +1562,18 @@ public:
 
 	void append_message_to_send( const std::string & msg )
 	{
-		guard_lock g( &m_mutex_tx );
 		m_tx_msg_queue.push_back( msg );
 	}
 
 	void transmit_message_async( const std::string & msg )
 	{
-		LOG_INFO("%s", msg.c_str() );
+		logf(simpledigi::EventSink::LOG_INFO, __func__, "%s", msg.c_str() );
 
 		append_message_to_send( msg );
 
 		bool is_first = true ;
 		for(;;)
 		{
-			guard_lock g( &m_mutex_tx );
-
 			if( tx_aborted() ) {
 				m_tx_msg_queue.clear();
 				break ;
@@ -1901,7 +1596,9 @@ public:
 		for(;;)
 		{
 			int c = get_tx_char();
-			if( c == GET_TX_CHAR_NODATA ) {
+			// SimpleDigi: ETX ends the text too. fldigi read on to NODATA and
+			// put the ETX (-3) in the message, to be echoed and encoded.
+			if( c == simpledigi::TxText::NODATA || c == simpledigi::TxText::ETX ) {
 				break ;
 			}
 			msg.push_back( c );
@@ -1950,13 +1647,14 @@ int main(int n, const char ** v )
 }
 #endif // NAVTEX_COMMAND_LINE
 
-navtex::navtex (trx_mode md)
+navtex::navtex (trx_mode md, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(md, context)
 {
-	modem::cap |= CAP_AFC | CAP_REV;
-	navtex::mode = md;
-	modem::samplerate = 11025;
-	modem::bandwidth = 2 * deviation_f ;
-	modem::reverse = false ;
+	settings_changed();		// reads cfg: before anything uses a setting
+	cap |= CAP_AFC | CAP_REV;
+	samplerate = 11025;
+	bandwidth = 2 * deviation_f ;
+	reverse = false ;
 	bool only_sitor_b = false ;
 	switch( md )
 	{
@@ -1964,9 +1662,9 @@ navtex::navtex (trx_mode md)
 				   break;
 		case MODE_SITORB : only_sitor_b = true ;
 				   break;
-		default          : LOG_ERROR("Unknown mode");
+		default          : log(simpledigi::EventSink::LOG_ERROR, __func__, "Unknown mode");
 	}
-	m_impl = new navtex_implementation( modem::samplerate, only_sitor_b, this );
+	m_impl = new navtex_implementation( samplerate, only_sitor_b, this );
 }
 
 navtex::~navtex()
@@ -1976,9 +1674,18 @@ navtex::~navtex()
 		delete m_impl ;
 	}
 }
+
+void navtex::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
+{
+	decls = navtex_setting_decls;
+	n = NAVTEX_SETTING_COUNT;
+	obj = &cfg;
+}
+
+// SimpleDigi: fldigi put the mode's name in the status bar here; the host
+// knows the mode.
 void navtex::rx_init()
 {
-	put_MODEstatus(modem::mode);
 }
 
 void navtex::restart()
@@ -1991,15 +1698,15 @@ int  navtex::rx_process(const double *buf, int len)
 	return 0;
 }
 
+// SimpleDigi: fldigi sent the video ID here; it is the host's (host/txout.h).
 void navtex::tx_init()
 {
-	videoText(); // In trx/modem.cxx
 }
 
+// The whole transmission, in one call: the text waiting, phasing, the
+// message, the trailer.
 int  navtex::tx_process()
 {
-	modem::tx_process();
-
 	m_impl->process_tx();
 
 	return -1;
@@ -2007,20 +1714,12 @@ int  navtex::tx_process()
 
 void navtex::set_freq( double freq )
 {
-	modem::set_freq( freq );
+	m_tuned_hz = freq;
+	afc_set_freq( freq );
+}
+
+void navtex::afc_set_freq( double freq )
+{
+	ModemBase::set_freq( freq );
 	m_impl->set_carrier( freq );
 }
-
-/// This returns the next received message.
-std::string navtex::get_message(int max_seconds)
-{
-	return m_impl->get_received_message(max_seconds);
-}
-
-std::string navtex::send_message(const std::string &msg)
-{
-	m_impl->append_message_to_send(msg);
-	start_tx(); // If this is not done.
-	return "";
-}
-

@@ -27,17 +27,27 @@ class navtex_implementation ;
 
 #include <string>
 
-#include "modem.h"
+#include "globals.h"
+#include "modem_base.h"
+#include "navtex_settings.h"
 
-class navtex : public modem {
+class navtex : public simpledigi::ModemBase {
+	// The decoder and encoder; it reaches the context through this class.
+	friend class navtex_implementation ;
 	navtex_implementation * m_impl ;
+
+	NavtexSettings cfg;
+	// The carrier the host set with set_freq() (AFC moves the modem from it,
+	// and searches around it).
+	double m_tuned_hz = 1000;
+	void afc_set_freq( double );
 
 	/// Non-copiable object.
 	navtex();
 	navtex(const navtex *);
 	navtex & operator=(const navtex *);
 public:
-	navtex (trx_mode md);
+	navtex (trx_mode md, const simpledigi::ModemContext &context);
 	virtual ~navtex();
 	void rx_init();
 	void tx_init();
@@ -46,8 +56,12 @@ public:
 	int  tx_process();
 	void set_freq( double );
 
-	std::string get_message(int max_seconds);
-	std::string send_message(const std::string & msg);
+	// fldigi's get_message() and send_message() (for XML-RPC: a queue of the
+	// messages received, and a message to send that started a transmission
+	// by itself) are gone: the host has the text, and transmits.
+protected:
+	void own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+	/// True when Abort (or anything else) ended the transmission.
+	bool tx_aborted() const { return ctx.tx_audio && ctx.tx_audio->aborted(); }
 };
 #endif
-

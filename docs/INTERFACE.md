@@ -16,7 +16,7 @@ Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/context.h` (the six things, as `ModemContext`),
 `modems/base/modem_api.h` (what a host calls) and
 `modems/base/modem_base.h` (the base class of a modernised modem). PSK,
-RTTY, SCAMP, Throb, DominoEX and MT63 (S4b) are written against it; the other
+RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX (S4b) are written against it; the other
 modems still go through the adapter. Section 6 and `docs/MODERNISING.md`
 say how a modem moves from one to the other.
 
@@ -49,7 +49,7 @@ WebSocket (`docs/PROTOCOL.md`). A modem never sees a client.
 | **Spectrum service** | Power per frequency bin of the audio this modem is decoding: `power(hz)`, `power_density(centre, bandwidth)`, `peak(bands)`, with its span and bin width as properties to read. Today that is 0 to 4000 Hz in 1 Hz bins, updated every 512 samples at 8 kHz (15.6 times a second); a modem must not assume those numbers. Also the audio carrier the host has set, the sideband (USB or LSB) and the radio's dial frequency in Hz (0 if unknown). | `wf->Pwr`, `powerDensity`, `powerDensityMaximum`, `Carrier`, `USB`, `Reverse`, `rfcarrier` |
 | **Event sink** | Where every result goes. One call per event; the call returns at once and never blocks. Section 2. | `put_rx_char`, `put_status`, `set_phase`, `viewaddchr`, ... |
 | **Transmit text source** | `next()` returns the next character to send, "nothing yet" or "end of transmission". The modem pulls; it never sees where text comes from. After "end of transmission" the answer is "nothing yet" for ever. | `get_tx_char` |
-| **Transmit audio sink** | `write(samples, n)` at the modem's sample rate. May block until the radio wants more: that is what paces a transmission. It always returns: when a transmission is aborted the sink throws the samples away and returns at once, so the modem runs to its end quickly and nothing more reaches the radio. | `TXscard->Write` |
+| **Transmit audio sink** | `write(samples, n)` at the modem's sample rate. May block until the radio wants more: that is what paces a transmission. It always returns: when a transmission is aborted the sink throws the samples away and returns at once, so the modem runs to its end quickly and nothing more reaches the radio. `aborted()` says so, for a modem that makes a whole transmission in one call (NAVTEX) and can stop part way. | `TXscard->Write` |
 | **Audio clock** | The time (UTC, milliseconds) of the first sample of the block being handed over, and a count of gaps (audio lost between source and modem). Taken from the source's time stamps, not from when the decoder runs. A slot-based protocol needs it to find the slot edges and to fill in `timeMs` and `dtS`. A recording gets a time line that starts when it is opened, also when played faster than real time. | nothing: fldigi's modems do not ask what time it is |
 
 A modem is one **decoder**: one signal, one mode, one place in the
@@ -214,7 +214,8 @@ nothing or only count):
   as audio tones. (RTTY's keying of a rig's FSK input left the modem in
   S4b, and with it fldigi's SYNOP weather decoder, whose only outputs
   were a log and a KML file.)
-- Records for a log: `QsoHelper` (NAVTEX bulletins),
+- Records for a log: `QsoHelper` (NAVTEX bulletins; gone with S4b, and
+  with them the NAVTEX settings `NVTX_AdifLog`, `NVTX_KmlLog`, `myLocator`),
   `note_qrg` (the frequency before an RSID switch).
 - PSKmail and KISS: `pskmail_notify_s2n`, `pskmail_notify_rsid`,
   `bcast_rsid_kiss_frame`.
@@ -485,7 +486,7 @@ different modes, chosen by signal identification. The interface allows it
 as it stands: a modem gets everything through its context and emits
 through its sink, and the host adds the decoder number (`Event::decoder`
 in `engine/events.h`). Built since S4a for the modernised modems (PSK,
-and RTTY, SCAMP, Throb, DominoEX and MT63 since S4b):
+and RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX since S4b):
 a client makes decoders with `decoder.create`, all on decoder 0's audio
 (section 6). Still to come: signal identification as a module on this
 interface, which reads the spectrum service and emits `message` events

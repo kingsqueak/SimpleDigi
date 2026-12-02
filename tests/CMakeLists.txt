@@ -88,7 +88,8 @@ set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)
 # settings), so a global used anywhere in them is a link error; then it runs
 # two PSK modems on one stream of audio, two RTTY modems with different
 # settings on another, two SCAMP modems on a third, two Throb modems on a
-# fourth, two DominoEX modems on a fifth and two MT63 modems on a sixth.
+# fourth, two DominoEX modems on a fifth, two MT63 modems on a sixth and a
+# NAVTEX and a SITOR-B modem on a seventh.
 # modern_guard reads the sources for an include or a name that is not
 # allowed, and says where it is.
 # A modem that is modernised adds its directory and its sources here.
@@ -98,7 +99,8 @@ set(MODERNISED_DIRS
   ${PROJECT_SOURCE_DIR}/modems/scamp
   ${PROJECT_SOURCE_DIR}/modems/throb
   ${PROJECT_SOURCE_DIR}/modems/dominoex
-  ${PROJECT_SOURCE_DIR}/modems/mt63)
+  ${PROJECT_SOURCE_DIR}/modems/mt63
+  ${PROJECT_SOURCE_DIR}/modems/navtex)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
@@ -116,6 +118,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/mt63/mt63.cxx
   ${PROJECT_SOURCE_DIR}/modems/mt63/mt63base.cxx
   ${PROJECT_SOURCE_DIR}/modems/mt63/dsp.cxx
+  ${PROJECT_SOURCE_DIR}/modems/navtex/navtex.cxx
   ${PROJECT_SOURCE_DIR}/dsp/fftfilt.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/interleave.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx

@@ -234,7 +234,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | throb | 6 | yes (S4b, 2026-12-02) |
 | dominoex | 9 | yes (S4b, 2026-12-02) |
 | mt63 | 6 | yes (S4b, 2026-12-02) |
-| contestia, cw, feld, fsq, ifkp, mfsk, navtex, olivia, thor, wefax | 79 | no |
+| navtex | 2 | yes (S4b, 2026-12-02) |
+| contestia, cw, feld, fsq, ifkp, mfsk, olivia, thor, wefax | 77 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -389,3 +390,36 @@ mode: it listens beside decoder 0 and is the host's.
 - A long interleaver needs silence after the audio: the engine feeds every
   decoder the longest `flush_s` of the modes running, so a second MT63
   decoder needs nothing of its own.
+
+## Things NAVTEX taught
+
+- Check what a search is centred on in the hosts, not in fldigi. NAVTEX's
+  AFC looks for the strongest signal around the waterfall's carrier. In
+  fldigi that carrier followed AFC; in `modem_decode` and the engine it
+  is where the operator tuned, and AFC moves only the modem. Centred on
+  the modem's own carrier, 49 of 69 reference files changed (S/N lines,
+  final frequencies, one lost `ZCZC`). Centred on the carrier the host set
+  with `set_freq()`, none did. AFC's own moves go through a separate
+  member (`afc_set_freq`), so they do not move the centre.
+- A modem that makes a whole transmission in one `tx_process()` call
+  cannot see an abort through the host's loop. NAVTEX asked fldigi's
+  `trx_state`; it asks `TxAudio::aborted()` now, which the engine's
+  `TxOutput` answers from the abort. `modern_alone` checks that it stops.
+- Reading text until NODATA takes in the ETX too. NAVTEX put it (-3) in the
+  message, echoed it, and indexed its character tables with it, reading
+  memory before them: nothing in a fresh process, a byte of the S/N value
+  after receiving. Stop at ETX, and check the range of a character used
+  as an index.
+- `LOG_DEBUG` never reached the shim at fldigi's log level, and NAVTEX's
+  AFC has one every few blocks. Made `log()` calls they would change the
+  hook counts and fill the engine's log; they are comments. The other
+  levels keep their text and their function name, so the reference
+  compares log lines too (one is logged by the caller now and names
+  `detect_end` itself).
+- A helper class that does the work (NAVTEX's `navtex_implementation`)
+  reaches the context through its modem: a `friend` declaration, and
+  members of the same names as fldigi's functions that forward to the
+  modem, so the call sites stay as they were.
+- Settings a modem reads at construction and at each use (`ITA2`, for the
+  receive and the send tables) read the struct member at each use; both
+  send tables are built, and the setting chooses.

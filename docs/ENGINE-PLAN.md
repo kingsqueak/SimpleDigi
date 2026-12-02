@@ -25,11 +25,51 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S4b MT63)
+## Resume here (state on 2026-12-02, after S4b NAVTEX)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for NAVTEX is done (2026-12-02)** (branch `s4b-modernise-navtex`
+  in the worktree `~/src/SimpleDigi-s4b`; not yet in `main`). NAVTEX and
+  SITOR-B use no global: settings in `modems/navtex/navtex_settings.h`
+  (`ITA2`, which RTTY reads too, and `NVTX_MinSizLoggedMsg`); ten
+  function statics are members; the filter mutex is gone. Taken out, as
+  dead in SimpleDigi: the logging of each message to the logbook and to a
+  KML file with the station list behind it (all stand-ins that dropped
+  what they got; `NVTX_AdifLog`, `NVTX_KmlLog` and `myLocator` leave the
+  Settings window), fldigi's XML-RPC `get_message`/`send_message` and the
+  queue of received messages nothing read; with them the shim's
+  `QsoHelper` and the stand-ins `kmlserver.h`, `record_loader.h` and
+  `coordinate`. A complete message still goes to the log; a `message`
+  event for it (INTERFACE.md's plan) is its own change. AFC searches
+  around the carrier the host set, as both hosts' waterfalls always made it
+  do (`docs/MODERNISING.md`, "Things NAVTEX taught"). Two faults fixed in
+  passing, which no reference file shows: the text's ETX was put in the
+  message and used as a table index (reading memory before the tables;
+  after receiving, a stray code could have been sent), and an abort did
+  not stop a NAVTEX transmission part way (it is made in one
+  `tx_process()` call; `TxAudio::aborted()` is new for it). Checked
+  against a reference made before the change (69 files: both modes, sent
+  with each setting NAVTEX reads and with `TxOffset`; decoded on
+  frequency, 10, 30 and 80 Hz off with AFC, 5 Hz off without, with lead and
+  tail, ITA2 and US TTY crossed; a message cut off and flushed by the
+  600 s timeout; the corpus clips of five channels on and 5 Hz off; a
+  NAVTEX + SITOR-B recording): every transmission bit for bit the same,
+  every decode, status, S/N and log line the same, also with the heap
+  scribbled. Only the mode label from the modem is missing, and with the
+  logging settings on two log lines and the logbook record. Tests:
+  `modern_alone` runs a NAVTEX and a SITOR-B (ITA2) modem and a NAVTEX with
+  no spectrum, checks the echo and an abort part way; `engine_decoders`
+  runs NAVTEX on decoder 0 and SITOR-B on decoder 1, each equal to
+  `modem_decode` alone. On the Mac Studio: `ctest` 33 of 33 (with `corpus_full` and
+  `sigid_full`), `dotnet test` 39 of 39, `--check-registry` 160 modes,
+  0 mismatched. On air (14.067 MHz DIGU, the Anan into the dummy load at
+  -12 dB, the SunSDR2 DX receiving): NAVTEX at 1000 Hz and SITOR-B at
+  2200 Hz, each copied exactly on its own decoder of one engine (NAVTEX
+  with its ZCZC header and NNNN). Not run: GitHub's Linux and
+  Windows jobs.
 
 - **S4b for MT63 is done (2026-12-02) and in `main`** (`7be1e28`,
   pushed; branch `s4b-modernise-mt63` in the worktree
@@ -204,8 +244,10 @@ Where things stand:
   or tested on Linux and Windows**; start CI by hand when that result is
   wanted.
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
-  SCAMP, Throb, DominoEX and MT63 done (above), the others to come;
-  NAVTEX, the last small modem of group A, is the next easiest.
+  SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
+  finished. Next is group B: Olivia and Contestia (which share the
+  Jalocha MFSK code, 2 and 1 hooks) look easiest, then MFSK and THOR
+  (pictures), CW last (93 settings).
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -704,8 +746,8 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-RTTY, SCAMP, Throb, DominoEX and MT63 are done (S4b, 2026-12-02); 10 modem
-families (79 modes) are left, one session each (S4b).
+RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02);
+9 modem families (77 modes) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -728,8 +770,9 @@ work is finished when that table says "yes" in every row.
       others of modernised modes. `decoder.create`, `decoder.destroy`,
       `decoder.list`.)
 
-Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX and
-MT63 are done; NAVTEX, the last small modem of group A, is the next easiest.
+Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
+and NAVTEX are done, which finishes group A; group B is next (Olivia and
+Contestia look easiest).
 
 What S4a built, and where:
 

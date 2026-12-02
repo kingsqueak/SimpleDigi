@@ -197,7 +197,7 @@ namespace poc {
 		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx",
 	// 22-25, 29, 30: RTTY's keying of a rig's FSK input, which left with S4b
 	"-", "-", "-", "-",
-	"start_deadman", "stop_deadman", "nano_send_char", "-", "-", "QsoHelper", "Cserial::OpenPort", "Cserial::ClosePort",
+	"start_deadman", "stop_deadman", "nano_send_char", "-", "-", "-", "Cserial::OpenPort", "Cserial::ClosePort",
 	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
 	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item",
 	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "activate_thor_image_item",
@@ -282,11 +282,8 @@ void center_rxfilt_at_track() { HOOK(14); }
 void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char c) { HOOK(18); SINK->text(2, (unsigned char)c, 0); }   // DominoEX secondary channel text
-void start_tx() { HOOK(21); }   // NAVTEX: its transmit queue asks the UI to switch to transmit
-// logbook records (NAVTEX bulletins): dropped
-QsoHelper::QsoHelper(int) : qso_rec(0) { HOOK(31); }
-QsoHelper::~QsoHelper() {}
-void QsoHelper::Push(ADIF_FIELD_POS, const std::string &) {}
+void start_tx() { HOOK(21); }   // asks the UI to switch to transmit (THOR, MFSK, IFKP, WEFAX pictures)
+// 31: QsoHelper, NAVTEX's logbook records, which left with S4b
 // CW keying outputs (nanoIO, serial port)
 // Serial port keying (DTR/RTS): left out. fldigi's
 // serial.cxx opens real devices; the engine has no hardware outputs yet.

@@ -1,7 +1,7 @@
-// Stand-in for fldigi's logbook.h. NAVTEX and SYNOP (in RTTY) can log a
-// received message as a logbook (QSO) record through QsoHelper, declared in
-// field_def.h (the real one). The engine has no logbook: the shim defines
-// QsoHelper so that it takes the fields and drops them.
+// Stand-in for fldigi's logbook.h. The engine has no logbook. field_def.h
+// (the real one) gives the ADIF field names WEFAX's record uses; its
+// QsoHelper, through which NAVTEX and SYNOP logged, has no definition here
+// since both left (S4b).
 #ifndef FL_LOGBOOK_H
 #define FL_LOGBOOK_H
 #include "field_def.h"

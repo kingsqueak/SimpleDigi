@@ -14,6 +14,8 @@
 // and a THRBX2 signal, one decoder printing in lower case. Then a DOMX16
 // signal with secondary text and a DOMEX8 signal sent with FEC. Then an
 // MT63-500S and an MT63-1KL signal, one decoder with long integration.
+// Then a NAVTEX and a SITOR-B signal, the SITOR-B pair with ITA2 figures, and
+// a NAVTEX transmission aborted part way.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -26,15 +28,17 @@
 #include "throb.h"
 #include "dominoex.h"
 #include "mt63.h"
+#include "navtex.h"
 
 namespace {
 
 struct Sink : simpledigi::EventSink {
-	std::string rx, sec;
+	std::string rx, sec, echo;
 	void text(int channel, unsigned int c, int) override
 	{
 		if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.';
 		if (channel == TEXT_SECONDARY && c) sec += (c >= 32 && c < 127) ? (char)c : '.';
+		if (channel == TEXT_ECHO) echo += c < 256 ? (char)c : '?';
 	}
 
 };
@@ -89,13 +93,15 @@ struct Audio : simpledigi::TxAudio {
 };
 
 template <class M>
-std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, const Settings *settings = 0, int idle = 0)
+std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, const Settings *settings = 0, int idle = 0,
+	Audio *audio_to = 0, std::string *echo = 0)
 {
 	NoSpectrum spectrum;
 	simpledigi::RxControls rxc;
 	Sink sink;
 	Text src;
-	Audio audio;
+	Audio own_audio;
+	Audio &audio = audio_to ? *audio_to : own_audio;
 	src.s = text;
 	src.idle = idle;
 	simpledigi::ModemContext c;
@@ -106,6 +112,7 @@ std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, 
 	m.set_freq(hz);
 	m.tx_init();
 	for (long k = 0; k < 2000000 && m.tx_process() >= 0; k++) ;
+	if (echo) *echo = sink.echo;
 	return audio.out;
 }
 
@@ -348,6 +355,69 @@ bool two_mt63()
 	return ok;
 }
 
+// A NAVTEX and a SITOR-B modem, one stream of audio at 11025 Hz. The
+// SITOR-B pair uses ITA2 figures, which have '=' and '+' (US TTY's have
+// neither); a third decoder, NAVTEX, has no spectrum service. NAVTEX sends a
+// whole transmission in one tx_process() call: an abort part way must end it.
+struct AbortingAudio : Audio {
+	size_t limit = 0;
+	bool aborted() const override { return out.size() >= limit; }
+};
+bool two_navtex()
+{
+	const std::string text1 = "CQ DE FIRST ALPHA 12345";
+	const std::string text2 = "SECOND ZULU 6+7=13";
+	Settings ita2;
+	ita2.bools = { { "ITA2", true } };
+	std::string echo1;
+	std::vector<double> a = transmit<navtex>(MODE_NAVTEX, 800, text1, 0, 0, 0, &echo1),
+		b = transmit<navtex>(MODE_SITORB, 2000, text2, &ita2);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a NAVTEX modem transmitted nothing\n"); return false; }
+	bool ok = true;
+	// The text is echoed as sent; fldigi echoed the ETX that ended it as well.
+	if (echo1 != text1) { fprintf(stderr, "NAVTEX echoed [%s], not the text\n", echo1.c_str()); ok = false; }
+	AbortingAudio aborting;
+	aborting.limit = 11025;   // one second
+	transmit<navtex>(MODE_NAVTEX, 800, text1, 0, 0, &aborting);
+	if (aborting.out.size() > aborting.limit + 1024) {
+		fprintf(stderr, "NAVTEX went on after an abort: %zu samples, the whole is %zu\n", aborting.out.size(), a.size());
+		ok = false;
+	}
+	std::vector<double> mix((std::max(a.size(), b.size()) + 11025 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c2.settings = &ita2;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	navtex m1(MODE_NAVTEX, c1), m2(MODE_SITORB, c2), m3(MODE_NAVTEX, c3);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("NAVTEX decoder 1 at 800 Hz: [%s]\n", sink1.rx.c_str());
+	printf("SITOR-B decoder 2 at 2000 Hz (ITA2): [%s]\n", sink2.rx.c_str());
+	printf("NAVTEX decoder 3, no spectrum, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find("ZULU 6+7=1") != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("ALPHA") == std::string::npos)) {
+		fprintf(stderr, "the NAVTEX decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -402,6 +472,7 @@ int main()
 	if (!two_throb()) ok = false;
 	if (!two_dominoex()) ok = false;
 	if (!two_mt63()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX and two MT63 modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_navtex()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63 and two NAVTEX modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

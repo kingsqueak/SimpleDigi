@@ -15,7 +15,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | MT63 | 0 (+1 stub-header call) (0 since S4b) | `Fl::awake`. Modernised in S4b: none |
 | DominoEX | 3 (+1 header) (0 since S4b) | `put_sec_char`, `set_scope`, `set_video`; `tcidigi_version.h`. Modernised in S4b: none (the version header stays, for the default secondary text) |
 | Throb | 0 (0 since S4b) | Modernised in S4b: none |
-| NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
+| NAVTEX / SITOR-B | 5 (+4 stub headers) (0 since S4b) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum`. Modernised in S4b: none, and the stub headers are gone |
 | SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
 | RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
 | MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
@@ -776,6 +776,19 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.afconoff`, `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.rx_lowercase`
 
 ## NAVTEX and SITOR-B
+
+**Since S4b (2026-12-02) NAVTEX uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), like PSK, RTTY, SCAMP, Throb, DominoEX and
+MT63, and `modern_alone` links it with `ModemBase` and the DSP library
+alone. Its settings are `NavtexSettings` (`modems/navtex/navtex_settings.h`:
+`ITA2`, `NVTX_MinSizLoggedMsg`). The logging to the logbook and a KML file,
+with the station list behind it, is gone (all three were stand-ins that
+dropped what they got), and with it `QsoHelper`, `record_loader.h`,
+`kmlserver.h` and `coordinate`; so are `start_tx` (fldigi's XML-RPC
+`send_message`), the queue of received messages for XML-RPC, and the filter
+mutex. AFC's peak search is `Spectrum::peak()` around the carrier the host
+set. The "Transmit text" rule below still holds, and NAVTEX now also stops
+at the ETX. The rest of this section is what NAVTEX needed before.
 
 New functions/globals: `start_tx` (the modem's transmit queue asks the UI to
 switch to transmit), `QsoHelper` (a logbook record: constructor, `Push`, destructor),

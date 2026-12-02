@@ -873,8 +873,9 @@ def test_decoders():
     two PSK signals in one recording, each decoded by its own decoder exactly
     as modem_decode decodes it alone; then two RTTY signals the same way,
     two SCAMP signals of two SCAMP modes, a Throb and a ThrobX signal,
-    two DominoEX signals of modes that run at different sample rates, and
-    two MT63 signals of a short and a long interleave."""
+    two DominoEX signals of modes that run at different sample rates,
+    two MT63 signals of a short and a long interleave, and a NAVTEX and a
+    SITOR-B signal (11025 Hz)."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -1180,6 +1181,37 @@ def test_decoders():
             log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, mwant1, got2, mwant2))
             fail("the two MT63 decoders did not decode as modem_decode does")
         log("ok: two MT63 decoders at once (MT63-500S at 1000 Hz, MT63-1KL at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # NAVTEX (S4b): NAVTEX at 1000 Hz on decoder 0, SITOR-B at 2000 Hz on
+    # decoder 1, both at 11025 Hz and with AFC on; each as modem_decode
+    # decodes it alone.
+    n1, n2, nboth = (os.path.join(work, n) for n in ("navtex_1.wav", "navtex_2.wav", "navtex_both.wav"))
+    ntext1 = "CQ DE SD1TEST NAVTEX 12345 K"
+    ntext2 = "DE SD2TEST SITOR B 67890 SK"
+    for mode, hz, path, text in (("NAVTEX", 1000, n1, ntext1), ("SITORB", 2000, n2, ntext2)):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(nboth, [n1, n2])
+    nwant1, nwant2 = reference("NAVTEX", 1000, nboth), reference("SITORB", 2000, nboth)
+    check(ntext1 in nwant1 and ntext2[:-2] in nwant2, "modem_decode decodes each of the NAVTEX and SITOR-B signals in the mixed recording")
+    eng = Engine("decoders-navtex")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="NAVTEX")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="SITORB", carrierHz=2000).get("decoder") == 1, "a SITOR-B decoder beside a NAVTEX decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=nboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the NAVTEX recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != nwant1 or got2 != nwant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, nwant1, got2, nwant2))
+            fail("the NAVTEX and SITOR-B decoders did not decode as modem_decode does")
+        log("ok: NAVTEX and SITOR-B decoders at once (NAVTEX at 1000 Hz, SITOR-B at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
         c.ws.close()
     finally:
         eng.stop()

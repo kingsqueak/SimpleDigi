@@ -563,3 +563,25 @@ New protocols go in as registry modules using `message` events.
    first?
 4. Windows: is it a release target from the start, or after macOS and
    Linux work?
+
+---
+
+## Reminder: SimpleHPSDR needs a release (noted 2026-12-02)
+
+For the user to do. It is not SimpleDigi work, but step 2 of "Next" in the
+resume section waits on it: the fix for the dropouts and phase jumps in
+SimpleHPSDR's TCI and voice transmit audio is written and measured on the
+air, and it runs here only from a local test build (the app still says
+0.18.1). It is not merged and not released.
+
+1. Merge `kingsqueak/station-engine` pull request 1 into `simplehpsdr`.
+2. Tag the merged engine commit `v2.0.68-simplehpsdr.60` (the build
+   scripts refuse an engine commit without a release tag).
+3. Move the app's submodule pointer to the merged commit (pull request 12
+   of `kingsqueak/SimpleHPSDR` pins the branch commit `93469c0`), then
+   merge pull request 12.
+4. Version 0.18.2 with a What's New entry, the Packages run, the tag, the
+   GitHub release, and the DMG installed here.
+
+Detail: vault, `Projects/SimpleHPSDR/SimpleHPSDR.md` (the 2026-12-02 entry)
+and `Projects/SimpleHPSDR/TCI transmit dropouts 2026-12-02.md`.

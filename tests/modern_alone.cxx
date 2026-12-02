@@ -9,7 +9,8 @@
 // BPSK63 signal at 1800 Hz are made by two modems, added together, and
 // decoded by two more, both fed the same audio. Then the same for RTTY, with
 // settings that differ: 45 baud and 170 Hz shift at 1000 Hz, 75 baud and
-// 850 Hz shift at 2200 Hz, each modem reading its own settings.
+// 850 Hz shift at 2200 Hz, each modem reading its own settings. Then two
+// SCAMPFSK signals, one sent with resync and repeated frames.
 #include <config.h>
 #include <cstdio>
 #include <string>
@@ -17,6 +18,7 @@
 #include <cstring>
 #include "psk.h"
 #include "rtty.h"
+#include "scamp.h"
 
 namespace {
 
@@ -131,6 +133,51 @@ bool two_rtty()
 	return ok;
 }
 
+// Two SCAMPFSK modems, one stream of audio. SCAMP's settings are for
+// transmit only (resync and repeated frames), so the two transmitters differ
+// and the decoders do not; a third decoder has no spectrum service.
+bool two_scamp()
+{
+	const std::string text1 = "CQ CQ DE FIRST SIGNAL ALPHA 12345";
+	const std::string text2 = "SECOND SIGNAL ZULU 67890";
+	Settings slow;   // two resync frames before each character, each frame twice
+	slow.ints = { { "ScampResync", 2 }, { "ScampRepeat", 2 } };
+	std::vector<double> a = transmit<scamp>(MODE_SCAMPFSK, 1000, text1), b = transmit<scamp>(MODE_SCAMPFSK, 2000, text2, &slow);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a SCAMP modem transmitted nothing\n"); return false; }
+	std::vector<double> plain = transmit<scamp>(MODE_SCAMPFSK, 2000, text2);
+	if (b.size() <= plain.size()) { fprintf(stderr, "ScampResync and ScampRepeat did not lengthen the transmission\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	scamp m1(MODE_SCAMPFSK, c1), m2(MODE_SCAMPFSK, c2), m3(MODE_SCAMPFSK, c3);
+	m1.init(); m1.set_freq(1000); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(1000); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("SCAMPFSK decoder 1 at 1000 Hz: [%s]\n", sink1.rx.c_str());
+	printf("SCAMPFSK decoder 2 at 2000 Hz (resync 2, repeat 2): [%s]\n", sink2.rx.c_str());
+	printf("SCAMPFSK decoder 3, no spectrum, at 1000 Hz: [%s]\n", sink3.rx.c_str());
+	bool ok = sink1.rx.find(text1) != std::string::npos && sink2.rx.find(text2) != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("ALPHA") == std::string::npos;
+	if (!ok) fprintf(stderr, "the SCAMP decoders did not each decode their own signal\n");
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -181,6 +228,7 @@ int main()
 		if (m3.get_reverse()) { fprintf(stderr, "reverse stayed on without a spectrum service\n"); ok = false; }
 	}
 	if (!two_rtty()) ok = false;
-	puts(ok ? "PASS: two PSK modems and two RTTY modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_scamp()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY and two SCAMP modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

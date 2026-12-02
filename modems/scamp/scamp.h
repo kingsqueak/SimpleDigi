@@ -28,15 +28,13 @@
 #include <iostream>
 
 #include "complex.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "globals.h"
 #include "filters.h"
 #include "fftfilt.h"
-#include "digiscope.h"
-#include "view_scamp.h"
-#include "serial.h"
 
 #include "scamp_protocol.h"
+#include "scamp_settings.h"
 
 #define	SCAMP_SampleRate	8000
 
@@ -48,7 +46,7 @@
 #define SCAMP_CIRCBUFFER_MAX 1536
 #define SCAMP_SAMPLE_COUNT_CHECK_RATE 500
 
-class scamp : public modem {
+class scamp : public simpledigi::ModemBase {
 public:
 
 private:
@@ -80,46 +78,30 @@ private:
     double carrier_phase;
     int circbuffer_head_tail;
 
-	double *pipe;
-	double *dsppipe;
-	int pipeptr;
-
 	double sigpwr;
 	double noisepwr;
 
-	void Clear_syncscope();
-	void Update_syncscope();
+	ScampSettings cfg;
+	void own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
 
-	double IF_freq;
-
-	view_scamp *scampviewer;
+	char msg1[20];		// once a file static of scamp.cxx
 
 	void Metric();
 
-	double scamp_now();
-	int scamp_sleep (double);
     void send_frame(uint32_t frame);
 
 public:
-	scamp(trx_mode mode);
-	~scamp();
-	void init();
-	void rx_init();
-	void tx_init();
-	void restart();
+	scamp(trx_mode mode, const simpledigi::ModemContext &context);
+	void init() override;
+	void rx_init() override;
+	void tx_init() override;
+	void restart() override;
 	void reset_filters();
-	int rx_process(const double *buf, int len);
-	int tx_process();
-	void flush_stream();
+	int rx_process(const double *buf, int len) override;
+	int tx_process() override;
 
-	void clear_viewer() { scampviewer->clear(); }
-	void clear_ch(int n) { scampviewer->clearch(n); }
-//	int  viewer_get_freq(int n) { return scampviewer->get_freq(n); }
-
-	void searchDown();
-	void searchUp();
+	void searchDown() override;
+	void searchUp() override;
 };
-
-int scampparity(unsigned int, int);
 
 #endif

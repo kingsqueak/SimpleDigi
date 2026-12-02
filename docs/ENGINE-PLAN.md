@@ -25,15 +25,44 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S4b RTTY)
+## Resume here (state on 2026-12-02, after S4b SCAMP)
 
 A new session should read this section first.
 
 Where things stand:
 
-- **S4b for RTTY is done (2026-12-02) on the branch
-  `s4b-modernise-rtty`** (worktree `~/src/SimpleDigi-s4b`), not yet
-  merged. RTTY uses no global: settings in `modems/rtty/rtty_settings.h`,
+- **S4b for SCAMP is done (2026-12-02) on the branch
+  `s4b-modernise-scamp`** (worktree `~/src/SimpleDigi-s4b`, cut from
+  `main` `4a99528`), not yet merged. SCAMP (6 modes) uses no global:
+  settings in `modems/scamp/scamp_settings.h` (`ScampResync`,
+  `ScampRepeat`, its only two). Its viewer `view_scamp`, a copy of RTTY's
+  signal browser that fldigi never made (the pointer was always null), is
+  deleted, and with it SCAMP's reading of 13 RTTY settings and its need for
+  RTTY to be built; so are two sleep functions nothing called. Checked
+  against a reference made before the change (212 files: all six modes,
+  each sent with each SCAMP setting and with RTTY's changed, decoded on and
+  off frequency, with and without squelch and AFC; the corpus clips of
+  five channels; a recording with two signals): every transmission bit for
+  bit the same, every decode character for character, and the same with
+  the heap scribbled. Only hook counts differ (no mode label or scope mode
+  from the modem, one starting frequency report fewer), as for PSK and
+  RTTY. A change a user can see: `RTTY_BW` is read by nothing now and
+  leaves the Settings window, and `UOSrx` moves from "All modes" to RTTY's
+  page. One fault fixed in passing, which no reference file shows:
+  `searchDown()` found a signal and did not move to it. Tests:
+  `modern_alone` runs two SCAMPFSK modems (one sent with resync and
+  repeated frames) and one with no spectrum; `engine_decoders` runs
+  SCAMPFSK on decoder 0 and SCFSKSLW on decoder 1, each equal to
+  `modem_decode` alone. On the Mac Studio: `ctest` 33 of 33 (with
+  `corpus_full` and `sigid_full`), `dotnet test` 39 of 39,
+  `--check-registry` 160 modes, 0 mismatched. Not done: on air, and
+  GitHub's Linux and Windows jobs.
+  **Known and not changed: SCAMPOOK and SCFSKFST decode nothing**, not even
+  their own transmission (the corpus baseline has 0 for both since it was
+  made). A fix is its own change.
+
+- **S4b for RTTY is done (2026-12-02) and in `main`** (`4a99528`,
+  pushed; branch `s4b-modernise-rtty`, which can be deleted). RTTY uses no global: settings in `modems/rtty/rtty_settings.h`,
   its scanner `view_rtty` a plain class on the modem's context, eleven
   globals and function statics made members. Checked against a reference
   made before the change (273 files: every baud rate, shift, bit length
@@ -59,9 +88,7 @@ Where things stand:
   2200 Hz, at -12 dB; one engine on the SunSDR2 DX (TCI 40001), with
   RTTY decoder 0 at 1000 and decoder 1 at 2200, read each on its own
   decoder, one character wrong in each, from the dummy load's leak at
-  about -20 dB S/N. `docs/MODERNISING.md` has "Things RTTY taught". Next in S4b: another
-  modem; SCAMP is the obvious one, since it borrows RTTY's tables and
-  settings.
+  about -20 dB S/N. `docs/MODERNISING.md` has "Things RTTY taught".
 
 - **S4a (modernise PSK) is done (2026-12-02) and in `main`** (branch
   `s4a-modernise-psk`, which can be deleted; built and tested on the Mac
@@ -91,8 +118,9 @@ Where things stand:
   runs the S4a push started were cancelled, so **S4a has not been built
   or tested on Linux and Windows**; start CI by hand when that result is
   wanted.
-- **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY done
-  (above), the others to come.
+- **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY and
+  SCAMP done (above), the others to come; the small modems of group A
+  (Throb, DominoEX, MT63, NAVTEX) are the next easiest.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -591,8 +619,8 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-RTTY is done (S4b, 2026-12-02); 14 modem families (106 modes) are left,
-one session each (S4b).
+RTTY and SCAMP are done (S4b, 2026-12-02); 13 modem families (100 modes)
+are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -615,8 +643,9 @@ work is finished when that table says "yes" in every row.
       others of modernised modes. `decoder.create`, `decoder.destroy`,
       `decoder.list`.)
 
-Each step is checked by the corpus. PSK and RTTY are done; SCAMP, which
-borrows RTTY's tables and settings, is a good next one.
+Each step is checked by the corpus. PSK, RTTY and SCAMP are done; the
+small modems of group A (Throb, DominoEX, MT63, NAVTEX) are the next
+easiest.
 
 What S4a built, and where:
 

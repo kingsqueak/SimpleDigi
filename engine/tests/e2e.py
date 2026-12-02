@@ -862,7 +862,8 @@ def text_of(c, decoder, since=0):
 def test_decoders():
     """Several decoders in one engine (docs/PROTOCOL.md, "Decoders"):
     two PSK signals in one recording, each decoded by its own decoder exactly
-    as modem_decode decodes it alone; then two RTTY signals the same way."""
+    as modem_decode decodes it alone; then two RTTY signals the same way, and
+    two SCAMP signals of two SCAMP modes."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -921,7 +922,7 @@ def test_decoders():
         check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
               "decoder.list (a monitor may ask) has both")
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
-        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is False,
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is False,
               "mode.list says which modes can run beside decoder 0")
 
         # both decode the same recording at once, each as modem_decode does alone
@@ -1045,6 +1046,36 @@ def test_decoders():
             log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, rwant1, got2, rwant2))
             fail("the two RTTY decoders did not decode as modem_decode does")
         log("ok: two RTTY decoders at once (1000 Hz, 2200 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # SCAMP (S4b): SCAMPFSK at 1000 Hz on decoder 0, SCFSKSLW at 2000 Hz on
+    # decoder 1, each as modem_decode decodes it alone.
+    s1, s2, sboth = (os.path.join(work, n) for n in ("scamp1.wav", "scamp2.wav", "scamp_both.wav"))
+    stext1 = "CQ CQ DE SD1TEST FIRST SCAMP 12345 K"
+    stext2 = "DE SD2TEST SLOW 67890 SK"
+    for mode, hz, path, text in (("SCAMPFSK", 1000, s1, stext1), ("SCFSKSLW", 2000, s2, stext2)):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(sboth, [s1, s2])
+    swant1, swant2 = reference("SCAMPFSK", 1000, sboth), reference("SCFSKSLW", 2000, sboth)
+    check(stext1 in swant1 and stext2 in swant2, "modem_decode decodes each of the two SCAMP signals in the mixed recording")
+    eng = Engine("decoders-scamp")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="SCAMPFSK")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="SCFSKSLW", carrierHz=2000).get("decoder") == 1, "a SCAMP decoder of another SCAMP mode beside decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=sboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the SCAMP recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != swant1 or got2 != swant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, swant1, got2, swant2))
+            fail("the two SCAMP decoders did not decode as modem_decode does")
+        log("ok: two SCAMP decoders at once (SCAMPFSK at 1000 Hz, SCFSKSLW at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
         c.ws.close()
     finally:
         eng.stop()

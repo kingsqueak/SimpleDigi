@@ -16,7 +16,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | DominoEX | 3 (+1 header) | `put_sec_char`, `set_scope`, `set_video`; `tcidigi_version.h` |
 | Throb | 0 | |
 | NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
-| SCAMP | 0 (+2) | `redraw_marker`, `Viewer.h` contents; needs RTTY built |
+| SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
 | RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
 | MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
 | Olivia | 2 | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)` |
@@ -784,6 +784,16 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.afconoff`, `progdefaults.ITA2`, `progdefaults.NVTX_AdifLog`, `progdefaults.NVTX_KmlLog`, `progdefaults.NVTX_MinSizLoggedMsg`, `progdefaults.myLocator`
 
 ## SCAMP
+
+**Since S4b (2026-12-02) SCAMP uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), like PSK and RTTY, and `modern_alone` links
+it with `ModemBase` and the DSP library alone. Its viewer, `view_scamp`
+(a copy of RTTY's signal browser), is gone: fldigi's SCAMP never made one
+(the pointer was always null), and it was the only reason SCAMP read RTTY's
+settings and needed RTTY built. So were the unused `scamp_now()` and
+`scamp_sleep()` (a busy-wait over `nano_sleep`). It reads two settings of
+its own, `ScampResync` and `ScampRepeat`. The rest of this section is what
+SCAMP needed before.
 
 No new function or global, but three dependencies worth knowing:
 (1) `view_scamp.cxx` (SCAMP's multi-channel viewer, like `viewpsk` for PSK) uses

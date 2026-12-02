@@ -230,7 +230,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 |---|---|---|
 | psk | 53 | yes (S4a, 2026-12-02) |
 | rtty | 1 | yes (S4b, 2026-12-02) |
-| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, scamp, thor, throb, wefax | 106 | no |
+| scamp | 6 | yes (S4b, 2026-12-02) |
+| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, thor, throb, wefax | 100 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -284,3 +285,25 @@ mode: it listens beside decoder 0 and is the host's.
   squelch open (metric 100).
 - `tools/settings_groups.py` counts `progdefaults.NAME` in comments too: a
   comment about a setting that is no longer read must not spell it that way.
+
+## Things SCAMP taught
+
+- Find out what runs before converting it. SCAMP carried `view_scamp`, a
+  copy of RTTY's signal browser, whose pointer fldigi set to null and never
+  to anything else. It held 13 of the 18 settings SCAMP read and its only
+  link to RTTY (`rtty::numshifts`). It was deleted, not converted; so were
+  two sleep functions nothing called. `grep` for where a helper is made
+  (`new view_...`), not only where it is used.
+- Settings that only transmit need a test that transmits. SCAMP's two
+  (`ScampResync`, `ScampRepeat`) change the frames sent, not the decode, so
+  its reference sends each mode with each, and `modern_alone` checks that
+  the transmitter given them sends a longer signal than one without.
+- Keep what does not work as it is. SCAMPOOK and SCFSKFST decode nothing,
+  not even their own transmission (the corpus baseline has 0 for both).
+  The reference holds that too; a fix is a change of its own, made after,
+  with its own reference. The reference must say what decodes, not only
+  that the output repeats: look at it before trusting the diff.
+- A fault fixed in passing that the reference cannot see is named in the
+  commit. `searchDown()` found a signal and stayed where it was (fldigi
+  never set the frequency to what it found); `modem_decode` does not
+  search, so no reference file shows the fix.

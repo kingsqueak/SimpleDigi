@@ -25,23 +25,12 @@
 #include <config.h>
 #include <iostream>
 #include <fstream>
-#include <sys/time.h>	// gettimeofday: rtty.h brought it in before (through fsk.h)
 
-#include "view_scamp.h"
-#include "fl_digi.h"
-#include "digiscope.h"
+// scamp is modernised (docs/MODERNISING.md): no header that declares one of
+// fldigi's globals (modem.h, fl_digi.h, configuration.h, status.h,
+// waterfall.h, trx.h, main.h, ...) may be included here, so that a global
+// still in use does not compile.
 #include "misc.h"
-#include "waterfall.h"
-#include "confdialog.h"
-#include "configuration.h"
-#include "status.h"
-#include "digiscope.h"
-#include "trx.h"
-#include "debug.h"
-#include "main.h"
-#include "modem.h"
-
-#include "threads.h"
 
 #include "scamp.h"
 
@@ -53,7 +42,12 @@
 // Baudot support
 //=====================================================================
 
-static char msg1[20];
+void scamp::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
+{
+	decls = scamp_setting_decls;
+	n = SCAMP_SETTING_COUNT;
+	obj = &cfg;
+}
 
 void scamp::tx_init()
 {
@@ -66,29 +60,20 @@ void scamp::rx_init()
 
 void scamp::init()
 {
-	bool wfrev = wf->Reverse();
-	bool wfsb = wf->USB();
-	// Probably not necessary because similar to modem::set_reverse
-	reverse = wfrev ^ !wfsb;
+	// the operator's reverse, on the sideband received (fldigi: the
+	// waterfall's Reverse() and USB()), and stopflag = false. SCAMP's
+	// receive and transmit do not look at reverse.
+	ModemBase::init();
 
-    if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
+	// fldigi chose where to start here (the carrier saved in progStatus,
+	// else the waterfall's): a host always sets the carrier with set_freq()
+	// right after init().
 
 	rx_init();
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
     snprintf(msg1, sizeof(msg1), "SCAMP");
 	put_Status1(msg1);
-    set_scope_mode(Digiscope::BLANK);
-}
-
-scamp::~scamp()
-{
-	if (scampviewer) delete scampviewer;
+	// fldigi: set_scope_mode(Digiscope::BLANK). Drawing only.
 }
 
 void scamp::reset_filters()
@@ -178,23 +163,29 @@ void scamp::restart()
 	scamp_protocol.init(protocol);
 	
 	set_bandwidth(mode_bandwidth);
-	
-	wf->redraw_marker();
+	// fldigi: wf->redraw_marker(), the waterfall's carrier marker.
 
 	reset_filters();
 
     snprintf(msg1, sizeof(msg1), "SCAMP");
 	put_Status1(msg1);
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
 
-	if (scampviewer) scampviewer->restart();
+	// fldigi restarted its signal browser here (view_scamp, a copy of
+	// RTTY's). It never made one: the pointer was always null. It is gone.
 }
 
-scamp::scamp(trx_mode tty_mode)
+scamp::scamp(trx_mode tty_mode, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(tty_mode, context)
 {
-	scampviewer = 0;
-	
-	mode = tty_mode;
+	settings_changed();		// reads cfg: before anything uses a setting
+
+	// fldigi's modems were made once, on a heap that was still zeros:
+	// what a decode began with.
+	transmit_phase = 0;
+	sigpwr = 0;
+	noisepwr = 0;
+	msg1[0] = 0;
 
 	samplerate = SCAMP_SampleRate;
 
@@ -204,16 +195,18 @@ scamp::scamp(trx_mode tty_mode)
 
 void scamp::searchDown()
 {
+	if (!ctx.spectrum) return;
 	double srchfreq = frequency - shift -100;
 	double minfreq = shift * 2 + 100;
 	double spwrlo, spwrhi, spwrct;
 	while (srchfreq > minfreq) {
-		spwrlo = wf->powerDensity(srchfreq - shift/2, 2*channel_bandwidth) + 1e-10;
-		spwrhi = wf->powerDensity(srchfreq + shift/2, 2*channel_bandwidth) + 1e-10;
-		spwrct = wf->powerDensity(srchfreq, 2*channel_bandwidth) + 1e-10;
+		spwrlo = ctx.spectrum->power_density(srchfreq - shift/2, 2*channel_bandwidth) + 1e-10;
+		spwrhi = ctx.spectrum->power_density(srchfreq + shift/2, 2*channel_bandwidth) + 1e-10;
+		spwrct = ctx.spectrum->power_density(srchfreq, 2*channel_bandwidth) + 1e-10;
 		if (((scamp_fsk_mode) && ((spwrlo / spwrct > 10.0) && (spwrhi / spwrct > 10.0)))
 		    || ((!scamp_fsk_mode) && ((spwrct / spwrlo > 10.0) && (spwrct / spwrhi > 10.0))))
 		{
+			frequency = srchfreq;	// fldigi left this out, and stayed where it was
 			set_freq(frequency);
 			sigsearch = SIGSEARCH;
 			break;
@@ -224,13 +217,14 @@ void scamp::searchDown()
 
 void scamp::searchUp()
 {
+	if (!ctx.spectrum) return;
 	double srchfreq = frequency + shift +100;
-	double maxfreq = IMAGE_WIDTH - shift * 2 - 100;
+	double maxfreq = ctx.spectrum->span_hz() - shift * 2 - 100;
 	double spwrlo, spwrhi, spwrct;
 	while (srchfreq < maxfreq) {
-		spwrlo = wf->powerDensity(srchfreq - shift/2, 2*channel_bandwidth) + 1e-10;
-		spwrhi = wf->powerDensity(srchfreq + shift/2, 2*channel_bandwidth) + 1e-10;
-		spwrct = wf->powerDensity(srchfreq, 2*channel_bandwidth) + 1e-10;
+		spwrlo = ctx.spectrum->power_density(srchfreq - shift/2, 2*channel_bandwidth) + 1e-10;
+		spwrhi = ctx.spectrum->power_density(srchfreq + shift/2, 2*channel_bandwidth) + 1e-10;
+		spwrct = ctx.spectrum->power_density(srchfreq, 2*channel_bandwidth) + 1e-10;
 		if (((scamp_fsk_mode) && ((spwrlo / spwrct > 10.0) && (spwrhi / spwrct > 10.0)))
 		    || ((!scamp_fsk_mode) && ((spwrct / spwrlo > 10.0) && (spwrct / spwrhi > 10.0))))
 		{
@@ -256,14 +250,17 @@ int mnum = 0;
 std::fstream ook_signal("ook_signal.csv", std::ios::out );
 #endif
 
-char lsnrmsg[80];
 void scamp::Metric()
 {
+	// A host with no spectrum: no S/N to measure (SCAMP's decoder has no
+	// squelch; the metric is for the display only).
+	if (!ctx.spectrum) { metric = 100; return; }
+	char lsnrmsg[80];
 	double delta = channel_bandwidth/8.0;
-	double np = wf->powerDensity(frequency, delta) * 3000 / delta + 1e-8;
+	double np = ctx.spectrum->power_density(frequency, delta) * 3000 / delta + 1e-8;
 	double sp =
-		wf->powerDensity(frequency - shift/2, delta) +
-		wf->powerDensity(frequency + shift/2, delta) + 1e-8;
+		ctx.spectrum->power_density(frequency - shift/2, delta) +
+		ctx.spectrum->power_density(frequency + shift/2, delta) + 1e-8;
 	double snr = 0;
 
 	if (np < 1e-6) np = sp * 100;
@@ -353,13 +350,8 @@ int scamp::rx_process(const double *buf, int len)
 			carrier_phase -= TWOPI;
 	}
 
-	if ( !progdefaults.report_when_visible ||
-		 dlgViewer->visible() || progStatus.show_channels )
-		if (!bHistory && scampviewer) scampviewer->rx_process(buf, len);
-
-	{
-		reverse = wf->Reverse() ^ !wf->USB();
-	}
+	// fldigi: the signal browser ran here (never made, see restart()), and
+	// reverse was taken from the waterfall again, for nothing that reads it.
 
 	Metric();
 	return 0;
@@ -397,47 +389,8 @@ void scamp::send_frame(uint32_t frame)
   }
 }
 
-double scamp::scamp_now()
-{
-	static struct timeval t1;
-	gettimeofday(&t1, NULL);
-	return t1.tv_sec + t1.tv_usec / 1e6;
-}
-
-// sub millisecond accurate sleep function
-// sleep_time in seconds
-int scamp::scamp_sleep (double sleep_time)
-{
-	struct timespec tv;
-	double start_at = scamp_now();
-	double end_at = start_at + sleep_time;
-
-	double delay = sleep_time - 0.005;
-
-	tv.tv_sec = (time_t) delay;
-	tv.tv_nsec = (long) ((delay - tv.tv_sec) * 1000000000L);
-	int rval = 0;
-
-#ifdef __WIN32__
-	timeBeginPeriod(1);
-#endif
-//	while (1) {
-		rval = nano_sleep (&tv, &tv);
-		if (errno == EINTR) {
-//			continue
-std::cout << "EINTR error in scamp_sleep" << std::endl;
-		}
-//		break;
-//	}
-	rval = 0;
-	while (scamp_now() < end_at) rval++;
-//std::cout << "scamp_sleep( " << sleep_time << ") : " << rval << std::endl;
-#ifdef __WIN32__
-	timeEndPeriod(1);
-#endif
-
-	return 0;
-}
+// fldigi had scamp_now() and scamp_sleep() here, a busy-wait sleep that
+// nothing called. Gone: a modem does not sleep.
 
 #define TX_PROCESS_FRAMES 100
 
@@ -446,17 +399,18 @@ int scamp::tx_process()
 	int ret = 0;
 	uint32_t frame_array[TX_PROCESS_FRAMES];
 	uint8_t frames = 0;
-	modem::tx_process();
+	// fldigi: modem::tx_process() here, which sent a macro's video text and
+	// played an audio file. Both are the host's.
 
-	scamp_protocol.set_resync_repeat_frames(progdefaults.ScampResync,progdefaults.ScampRepeat);
+	scamp_protocol.set_resync_repeat_frames(cfg.ScampResync,cfg.ScampRepeat);
 
 	int c = get_tx_char();
 	
-	if (c == GET_TX_CHAR_ETX || stopflag) {
+	if (c == simpledigi::TxText::ETX || stopflag) {
 		stopflag = false;
 		frames = scamp_protocol.send_char(-1, TX_PROCESS_FRAMES, frame_array);
 		ret = -1;
-	} else if (c == GET_TX_CHAR_NODATA) {
+	} else if (c == simpledigi::TxText::NODATA) {
 		frames = scamp_protocol.send_char(-2, TX_PROCESS_FRAMES, frame_array);
 	} else {
 		frames = scamp_protocol.send_char(c, TX_PROCESS_FRAMES, frame_array);

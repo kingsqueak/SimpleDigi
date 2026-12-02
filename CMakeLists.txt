@@ -135,7 +135,6 @@ add_library(simpledigi_modems OBJECT
   modems/scamp/register.cxx
   modems/scamp/scamp.cxx
   modems/scamp/scamp_protocol.cxx
-  modems/scamp/view_scamp.cxx
   modems/throb/register.cxx
   modems/thor/register.cxx
   modems/thor/thor.cxx
@@ -216,7 +215,7 @@ if(WIN32)
   target_compile_definitions(simpledigi_modems PUBLIC __WOE32__ _WINDOWS)
   target_compile_options(simpledigi_modems PUBLIC -mthreads)
   target_link_options(simpledigi_modems PUBLIC -mthreads)
-  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in scamp, cw
+  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in cw
 endif()
 
 add_executable(modem_decode tools/modem_decode.cxx tools/hell_ocr.cxx)

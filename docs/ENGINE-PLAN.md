@@ -1,0 +1,360 @@
+# SimpleDigi engine plan
+
+Written 2026-12-01, after the proof of concept in `engine-poc/`.
+
+Goal: a standalone modem engine with no GUI toolkit in it, and a separate
+UI that talks to it over a socket. Modems are modules, so a new protocol is
+one new module and not a change to the core.
+
+This replaces `MILESTONES.md` (FLTK removal inside the Qt application) as
+the forward plan. The Qt TCIdigi stays the released program, with fixes
+only, until the new UI can replace it.
+
+Decisions already made:
+
+- fldigi upstream is no longer tracked. The modem code is ours to change.
+- The modem DSP code is kept, not rewritten. It is the part that has been
+  proven on air.
+- Engine in C++, in a new repository. UI in .NET and Avalonia, in a `ui/`
+  directory of the same repository (decided 2026-12-01).
+- The new program is named SimpleDigi (decided 2026-12-01). Repository
+  `~/src/SimpleDigi`, engine binary `simpledigi-engine`.
+
+Status values: not started, in progress, done.
+Estimates are working time for one developer, and are rough.
+
+---
+
+## Resume here (state on 2026-12-02)
+
+A new session should read this section first.
+
+Where things stand:
+
+- `~/src/SimpleDigi` `main` is at `97bd595`, pushed to the private GitHub
+  repository `kingsqueak/SimpleDigi`. Full `ctest` on the Mac: 27 of 27.
+  CI for `97bd595` is red on Linux and Windows: `engine_protocol_v2`
+  fails on the event sequence check (timing-dependent; passes on the
+  Mac). The S2c session was asked to fix it on `review-fixes`.
+- Session S2c is finished and merged (2026-12-02): all 20 findings of the
+  design review are fixed, branch `review-fixes`, seven commits. The
+  protocol is version 2 and breaks version 1. Summary and the list of
+  protocol changes for a UI author:
+  `~/obsidian/Projects/TCIdigi/SimpleDigi S2c review fixes 2026-12-01.md`.
+  Kimi's review of the last commit (`97bd595`) was started in the S2c
+  session; whatever it finds lands on `review-fixes` and needs merging.
+- **Next: S3a (UI shell), in `ui/` of the same repository.** The list of
+  findings below is kept as the record of what S2c fixed.
+- In `main`: all modems of groups A, B and C, the mode registry, RSID and
+  SigID, the engine host (receive and transmit), the WebSocket protocol,
+  the transmit lock and watchdog, and the command-line client
+  `clients/sdcli.py`.
+- Sessions S0, S0b, S1a, S1b, S1c, S2a and S2b are finished. Branches
+  `engine-host` and `engine-tx` are fully merged and can be deleted.
+- The worktree `~/src/SimpleDigi-engine` is on `engine-tx`, the same commit
+  as `main`.
+- No transmission into a real radio has been made. That needs the user to
+  confirm a dummy load in the session that does it.
+
+**Done in S2c: every finding of the design review fixed.** The user's
+instruction (2026-12-01) was to fix all of them, not a selection.
+
+The review is in the vault:
+`~/obsidian/Projects/TCIdigi/SimpleDigi design review (Kimi) 2026-12-01.md`
+(20 findings, with file and line for each, against `1ebec3c`). It covers
+`docs/INTERFACE.md`, `docs/PROTOCOL.md` and the code in `engine/`.
+Findings 1, 4, 5 and 13 were confirmed against the code; 2 and 3 are real
+but narrow races; the others are design points not yet checked line by
+line, so check each against the code before changing it.
+
+Order to fix them in:
+
+- [x] **Transmit safety, before any real-radio test.**
+  - [x] 1. The WebSocket accepts any connection: no `Origin` check, no
+        token. A web page can connect on loopback, unlock and key the
+        radio; `--bind lan` exposes the same to the network. Reject
+        origins not on an allow list, and require a token for control
+        commands, with a receive-only role without it.
+  - [x] 2. A `tx.start` waiting behind a busy modem thread can survive a
+        source close and reconnect, and key the new radio session. Add a
+        `starting` state and transmission id taken under the `TxControl`
+        mutex; source changes and radio loss cancel it.
+  - [x] 3. A `rig.set` accepted just before a transmission begins can
+        reach the radio while keyed. Recheck in the TCI thread before
+        sending, and clear queued requests when the connection is lost.
+  - [x] 4. "Unkey within 20 ms" is not true: a stalled audio send can
+        delay it about 2 seconds. Make the unkey path independent of the
+        audio send, or document the real bound.
+- [x] **Bugs.**
+  - [x] 13. Hell and WEFAX pictures never reach a client: the modems
+        start an image with height 0, the host rejects height below 1,
+        and `kind` and grey rows are lost on the way. Add an engine-level
+        test, since the modem-level tests do not go through the host.
+  - [x] 5. Events are dropped silently when the event queue is full.
+        Never drop control or result events without a gap marker that
+        forces clients to resynchronise.
+  - [x] 14. Reserved options (`stream.set` `decoders`, `rx.history`
+        `annotations`, `audio.open` `kind:"iq"`) succeed while doing
+        nothing. Answer `not_implemented`.
+  - [x] 15. `rx.history` `maxChars` counts bytes, not characters.
+  - [x] 16. Command ids are not validated as the document says.
+  - [x] 17. `rx.clear` is not announced to other clients.
+  - [x] 20. Wrong field types are taken as `false`; the JSON parser
+        accepts unpaired surrogates.
+- [x] **Protocol design, before the UI (S3a) is written against it.**
+      These change the protocol, so raise its version and update both
+      documents, `sdcli.py` and the tests together.
+  - [x] 6. Control events queue behind spectrum frames for a slow client.
+        Separate queues, control first.
+  - [x] 7. No version negotiation: the client never says what it speaks.
+  - [x] 8. Events are stamped when a batch is flushed, not when the audio
+        was decoded; scope frames use wall-clock time. Stamp at emission,
+        and define a sample-count timeline for slot protocols.
+  - [x] 10. `mode` and `rx` events and scope frames carry no decoder id.
+  - [x] 11. No session id, event sequence or state revision, so a client
+        cannot detect an engine restart or resume without duplicates. The
+        state snapshot omits live decoder state.
+  - [x] 12. The wideband frequency model contradicts itself between the
+        two documents. Define source offset, decoder `audioHz` and
+        absolute `rfHz`.
+  - [x] 18. `rx.message` has no defined ranges, message id, slot id or
+        slot-complete marker.
+  - [x] 19. `tx.state` mixes "the host finished" with "the radio
+        confirmed unkey"; add a transmission id and explicit phases.
+  - [x] 9. Transmit is a character stream with no way to send a frame in
+        a given time slot. Design the scheduled request now, so the
+        protocol has room for it; building it can wait for the first slot
+        protocol.
+
+How to run it: this is design work that can key a transmitter, so it is a
+Fable 5.2 session (call it S2c), in `~/src/SimpleDigi` on a new branch.
+All tests against the fake TCI server only. When it is done, have the
+changed documents reviewed again (Grok or Kimi) before S3a starts.
+
+Done in S2c (2026-12-01): all 20 are fixed on the branch `review-fixes`
+of `~/src/SimpleDigi` (seven commits, `f0f1a39` to `97bd595`, not merged
+and not pushed: the coordinator session checks and merges). Kimi's second
+review is in the vault (`SimpleDigi design review 2 (Kimi) 2026-12-01.md`,
+with what was done about each point); the last commit is the answer to it. The protocol
+is now version 2 (`simpledigi-v2`); `docs/PROTOCOL.md` ends with the list
+"What changed from version 1", which is what the UI session (S3a) reads
+first. Finding 9 is design only: `tx.schedule` and `tx.cancel` are
+described and answer `not_implemented`. `ctest` is 27 of 27.
+
+Other things still open:
+
+- WEFAX transmit is refused by the engine: there is no command to send a
+  picture yet.
+- Milestone 2 leftovers: settings import from `fldigi_def.xml`, sound
+  card audio.
+- The SimpleHPSDR TCI audio level: its master AF level also sets the TCI
+  audio; -28 dB stops the clipping seen on 2026-12-01.
+- (Answered 2026-12-01: the UI goes in a `ui/` directory of the engine
+  repository, `~/src/SimpleDigi`. One repository for everything.)
+- Then S3a (UI shell), S3b, S4a (modernise PSK), S4b, per
+  `ENGINE-SESSIONS.md`.
+- Open questions 2 to 4 at the end of this document.
+- Standing request from the user: propose new functions and layouts for
+  the UI, not fldigi parity by default.
+
+---
+
+## Shape of the system
+
+```
+ radio  <--TCI-->  +---------------- engine process ----------------+
+                   | audio in/out   rig control   spectrum service  |
+                   |        \            |             /            |
+                   |         modem host (one or more modems)        |
+                   |                     |                          |
+                   |        event queue / command handler           |
+                   +--------------- WebSocket server ---------------+
+                                         |
+                              Avalonia UI, CLI, scripts
+```
+
+- **Engine process** (`simpledigi-engine`). Owns audio, rig
+  control, the receive and transmit loops, settings and the modems. Runs
+  with no UI attached.
+- **Protocol.** One WebSocket. Commands and events are JSON text frames;
+  spectrum rows and scope data are binary frames. This is the same split
+  TCI and StationEngine use.
+- **UI.** A client. It holds no modem state: it can be closed and reopened
+  while the engine keeps decoding.
+
+### The modem interface
+
+What the proof of concept showed the PSK modem actually needs:
+
+| Today (global) | In the engine |
+|---|---|
+| `progdefaults`, `progStatus` | a settings object handed to the modem |
+| `wf->powerDensity()`, `wf->Pwr()` | a spectrum service handed to the modem |
+| `put_rx_char`, `put_Status1`, `set_phase`, ... | events on a sink handed to the modem |
+| `get_tx_char` | a transmit text source |
+| `TXscard->Write` | a transmit audio sink |
+| `active_modem`, `trx_state` | owned by the modem host |
+
+Events are typed, and text is only one type:
+
+- `text` (a character or a run of characters, with a style)
+- `message` (a whole decoded frame with time, frequency and S/N: for
+  protocols that decode a time slot at once, such as FT8 or JS8)
+- `status`, `metric`, `frequency`, `scope`, `image-row`, `channel-text`
+  (the multi-signal scanner)
+
+Getting `message` into the interface from the first day is what lets
+slot-based protocols be added later without bending the core.
+
+---
+
+## 0. Repository, build and regression harness
+
+Status: in progress (only the TCIdigi baseline, session S0b, is open).
+Estimate: 1 week.
+
+- [x] New repository, GPL-3.0-or-later, CMake, C++17.
+- [x] Bring in `engine-poc/` as the starting point, and the modem,
+      filter and FFT sources it compiles, as real files (no symlinks).
+- [x] `check.py` becomes the regression test: every mode in
+      `~/src/sigid-corpus` (156 recordings, four noise levels), score
+      stored as a baseline file, test fails if a score drops.
+      (S0: covers the four PSK modes built so far; each new modem adds
+      its own.)
+- [x] CI on GitHub Actions for Linux, macOS and Windows from the first
+      commit. Windows is the unknown: fldigi's code assumes MinGW there.
+      (Green on all three 2026-12-01, private repo kingsqueak/SimpleDigi.)
+- [ ] Record the same corpus through the Qt TCIdigi once, so the baseline
+      is "what TCIdigi decodes today" and not "what the engine decodes".
+
+Done when: PSK builds and passes on all three systems in CI.
+
+## 1. Every modem headless, unmodified where possible
+
+Status: done 2026-12-01 (groups A, B and C; packet left out). Estimate: 3-5 weeks.
+
+Same method as the proof of concept: stub headers and a shim, modem source
+left alone, each modem checked against the corpus as it comes in. Order is
+by how tied each one is to the UI (measured 2026-12-01: FLTK includes,
+queued UI calls, distinct UI hooks):
+
+| Group | Modems | Notes |
+|---|---|---|
+| A, no FLTK | PSK (done), MT63, DominoEX, Throb, Navtex, SCAMP, RTTY, packet | RTTY reads 42 settings |
+| B, light | MFSK, Olivia, Contestia, THOR, CW, RSID | image send and receive in MFSK and THOR; CW reads 93 settings |
+| C, heavy | Hell (17 files), FSQ, IFKP, WEFAX (17 FLTK includes) | these draw pictures or own dialogs |
+| Later or dropped | SSB, WWV, FMT, DTMF, fft-monitor | decide per item |
+
+- [x] Group A in, corpus green (packet left out: not built in TCIdigi).
+- [x] Group B in, corpus green. Image data leaves as `image-row` events.
+- [x] Group C in. WEFAX may need its picture code split from its DSP.
+      (S1c: Hell, FSQ, IFKP and WEFAX all in; WEFAX's DSP reached its UI
+      only through one static class, replaced by a headless one. Hell is
+      scored by reading its raster back with its font; FSQ and IFKP
+      protocols are message events and never transmit by themselves.)
+- [x] The mode table (`mode_info`) becomes a registry that modems add
+      themselves to.
+- [x] RSID and SigID run in the engine.
+
+Done when: every mode in the corpus decodes at or above its baseline.
+
+## 2. Engine host
+
+Status: in progress (receive side done in S2a and merged into `main` at
+`3e80dd7`, 2026-12-01; live receive from the radio through the
+command-line client confirmed the same day; transmit done in S2b the same
+day and merged into `main` at `1ebec3c`, tested
+against the fake TCI server only: the transmission into a dummy load has
+not been made).
+Estimate: 3-4 weeks.
+
+- [x] Receive loop: audio blocks to modem and spectrum service.
+- [x] TCI client for audio and rig control, from `src/rigcontrol/tci.cxx`.
+      (S2a: receive audio and rig state in. S2b: setting the radio's
+      frequency and mode, PTT and transmit audio.)
+- [x] Transmit path: text queue, PTT, transmit audio, tune. (S2b. Every
+      mode transmits through the fake TCI server and is decoded from what
+      it received, except WEFAX: pictures only, and there is no command
+      for sending a picture yet.)
+- [x] Transmit safety: the engine starts with transmit locked. A client
+      has to unlock it. Tests run against the fake TCI server only.
+      (S2b: lock and holder; PTT watchdog for a holder that is killed or
+      falls silent, a time limit, a radio that stops taking audio, a
+      stopped or crashed engine; hard limits on text, time and buffers.)
+- [x] Event queue in place of `REQ()`: modems never call into a client.
+- [x] WebSocket server, protocol version in the greeting.
+- [ ] Settings: one file, read and written by the engine. Import from
+      `~/.tcidigi/fldigi_def.xml` for the settings that still exist.
+      (S2a: the file is done; the import is not.)
+- [x] A command-line client for testing: watch decodes, change mode and
+      frequency, send text. (`clients/sdcli.py`; send text since S2b:
+      `--unlock --tx TEXT`.)
+- [ ] Sound card audio (PortAudio) after TCI works.
+
+Done when: the engine decodes live from the radio and sends a test
+transmission into a dummy load, driven from the command line.
+
+## 3. Avalonia UI
+
+Status: not started. Estimate: 4-6 weeks to daily use.
+
+- [ ] Shell, connection to the engine, engine started as a child process.
+- [ ] Waterfall from spectrum frames, click to tune.
+- [ ] Receive and transmit text panes, macros.
+- [ ] Mode and frequency controls, AFC, squelch, RSID.
+- [ ] Multi-signal browser.
+- [ ] Settings pages, generated from the engine's settings list where
+      possible so a new modem brings its own settings.
+- [ ] Packaging: reuse the SimpleHPSDR pipeline (DMG, deb, RPM, Arch,
+      Windows), with the engine binary inside the package.
+
+Done when: a normal PSK31 or RTTY contact can be made with it.
+
+## 4. Modernise the modems
+
+Status: not started. Open-ended, one modem at a time.
+
+- [ ] Replace global settings with a per-modem settings object.
+- [ ] Remove `active_modem`, `wf` and `trx_state` from modem code.
+- [ ] Split the `modem` base class: DSP interface on one side; CW ID,
+      video ID and audio output in the host.
+- [ ] More than one modem at once (two decoders, or one per receiver).
+      This only becomes possible after the globals are gone.
+
+Each step is checked by the corpus. Start with PSK and RTTY.
+
+## 5. Parity and new protocols
+
+Status: not started.
+
+Features of today's TCIdigi that are not modems. Each needs a decision:
+carry over, rewrite in the UI, or drop.
+
+- Logbook, ADIF, QRZ and eQSL upload, callsign lookup
+- PSK Reporter and spotting, DX cluster
+- NBEMS: the XML-RPC and ARQ sockets that flmsg, flamp and flarq use
+- KISS and packet I/O
+- Macros (the language is large; a subset may be enough)
+- Hamlib and serial CAT, for radios without TCI
+
+New protocols go in as registry modules using `message` events.
+
+---
+
+## Risks
+
+- **Windows.** Untested. Found out in milestone 0, not at the end.
+- **The heavy modems.** Group C may take longer than all of A and B.
+- **Parity is the long tail.** The modems are about 56,000 lines; the
+  features in milestone 5 are most of the rest of the program.
+- **Two programs for a while.** Fixes to the Qt TCIdigi and work on the
+  engine will compete for time.
+
+## Open questions
+
+1. (Answered: SimpleDigi.)
+2. Engine repository on GitHub, SourceForge, or both as now?
+3. Which milestone 5 features matter for your own operating, so they come
+   first?
+4. Windows: is it a release target from the start, or after macOS and
+   Linux work?

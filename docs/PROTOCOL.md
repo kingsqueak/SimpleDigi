@@ -62,7 +62,9 @@ can be switched off, on loopback or on a LAN.
 
 **1. The token.** Every time it starts, the engine makes a new random token
 (64 hex digits, 256 bits) and writes it to a file that only the user can
-read (mode 0600), beside the settings file: `engine.json` gives
+read, beside the settings file (mode 0600 on Linux and macOS; on Windows
+the file takes the permissions of the user's profile directory, which
+other users cannot read): `engine.json` gives
 `engine.token`. `--token-file PATH` puts it elsewhere. The engine prints two
 lines on stdout when it is ready:
 
@@ -128,6 +130,8 @@ The engine sends two text frames as soon as the WebSocket opens:
   `tx.*` commands work and `rig` means `rig.set` does; an engine without
   them answers `not_implemented`. Having `tx` in the list does not mean
   transmitting is allowed: the engine starts locked (see "Transmit").
+  `tx` does not cover `tx.schedule` and `tx.cancel`, which no engine has
+  yet; an engine that has them will list `tx.schedule`.
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
 - `role`: see "Who may connect".
@@ -303,7 +307,11 @@ list; `max` limits it, default 100) and `last`, the latest `messageId`.
 keeps and every client hears `rx.cleared` with the offset at which it
 happened. A client that shows that shared text clears what it shows up to
 that offset. Offsets do not start again: the next character has the offset
-`rx.cleared` named.
+`rx.cleared` named. "Before the clear" means what the engine had sent to
+clients when the command arrived: text the decoder had made but the engine
+had not yet sent comes after `rx.cleared`, with an offset at or above the
+one it names, and is kept. `rx.cleared` carries `timeMs` as every `rx.*`
+event does: the time of the last text before it.
 
 ### Audio
 
@@ -543,7 +551,7 @@ Every `rx.*` and `image.*` event also carries:
 | `mode` | `decoder`, `mode`, `bandwidthHz`, `sampleRate`, `rev` | The decoder's mode changed. |
 | `rx` | `decoder`, `carrierHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. |
 | `rx.text` | `channel` (`rx`, `echo`, `secondary`), `offset`, `audioHz`, `rfHz`, `text`, `style` (`recv`, `xmit`, `ctrl`, `skip`, `altr`; unknown: as `recv`) | Decoded text. `offset` is the position of the first character of `text` in that decoder's stream for that channel, counted in characters (Unicode code points) from when the engine started; it never goes back, also not after `rx.clear`. All the text of one event was decoded from the same block of audio at the same frequency: `timeMs`, `audioHz` and `rfHz` are true for every character of it. |
-| `rx.cleared` | `decoder`, `channel`, `offset` | `rx.clear` was obeyed. See the command. |
+| `rx.cleared` | `decoder`, `timeMs`, `channel`, `offset` | `rx.clear` was obeyed. See the command. |
 | `rx.message` | see "Messages" | One whole message from a protocol that has messages. |
 | `rx.slot` | see "Messages" | Every message of a time slot has been sent. |
 | `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. `mode` is the mode label as the modem words it; no modem sends it yet. |
@@ -777,12 +785,18 @@ in the engine it happened.
 
 Two things can go wrong, and each has its own answer:
 
-- **The engine's own queue overflows** (it holds 20,000 events or 32 MB
-  between the decoder and the network; this means the engine is far
-  behind). The engine keeps the latest of each state event and all
+- **The engine's own queue overflows** (it holds 20,000 events or about
+  32 MB between the decoder and the network; this means the engine is far
+  behind). The engine keeps the latest of each state event and the
   replies, drops the decoded data in the queue, and broadcasts
   **`resync`** (`reason` `overflow`, `lost`: how many events went),
-  followed by a fresh `state` to every client. Text offsets and
+  followed by a fresh `state` to every client. That `state` is the state
+  exactly after the last event sent before it: nothing in it is ahead of
+  the events. Only if replies alone are more than half the queue (10,000
+  waiting, which no working engine reaches) do replies go too; `resync`
+  then has `repliesLost` (how many), and a client that is waiting for a
+  reply treats that command's outcome as unknown and reads it from the
+  `state`. This is the one exception to "every command gets one reply". Text offsets and
   `messageId`s are counted where the data is made, so they stay true
   across the hole: the client sees the next `rx.text` start at a higher
   offset than it expected and can show a gap. The lost text cannot be
@@ -800,6 +814,10 @@ and a lower class always goes first:
 | 1 | Picture rows | 8 MB | The client is closed with status **4001** |
 | 2 | Spectrum and scope | 1 MB | The oldest frames are dropped (`seq` shows it) |
 
+- The limits count whole frames that wait. One frame that is partly sent
+  and the closing frame are outside them, so a little more than the sum
+  can be held for one client (the largest frame is one picture row or one
+  `state`).
 - A waterfall therefore never stands between a client and a `tx` event.
 - A client that cannot keep up with the events themselves is not left with
   holes it cannot see. The engine drops what waits for it and closes the
@@ -1015,7 +1033,7 @@ added to a header later without breaking it.
 | 32 | f32 | `hzPerBin` |
 | 36 | f32 | `refDb`: level in dBFS that byte value 255 stands for |
 | 40 | f32 | `dbPerStep`: dB per byte step |
-| 44 | f64 | `refRfHz`: the frequency on the air of 0 Hz in this row (the dial frequency), a whole number of hertz; 0 = not known |
+| 44 | f64 | `refRfHz`: the frequency on the air of 0 Hz in this row (the dial frequency when the row was made, not when it was sent), a whole number of hertz; 0 = not known |
 
 Frequency on the air of bin `i` = `refRfHz` + `rfDirection` * (`startHz` +
 `i` * `hzPerBin`).

@@ -355,10 +355,13 @@ handed the modem the end of its text.
 **Rig commands and a keyed radio.** A frequency or mode change never
 reaches a keyed radio. `rig.set` is refused from `starting` on; a request
 already accepted carries the number of the radio connection it was made
-on and is dropped by the TCI thread if that connection has gone, if a
-transmission is starting or running, or if the radio is keyed; and
-`send_text` itself refuses `vfo` and `modulation` unless the state is
-`rx` and nothing is keyed.
+on and is dropped by the TCI thread if that connection has gone or if the
+radio is keyed or an unkey is not yet confirmed. A request that was
+accepted just before a `tx.start` is sent to the radio ahead of the key
+command, in the same queue, so the radio is tuned first and keyed second
+(the client was told `ok`, and the radio is not keyed yet). Everywhere
+else `send_text` refuses `vfo` and `modulation` unless the state is `rx`
+and nothing is keyed.
 
 **Stopping at once.** `TxControl::abort` is an atomic flag any thread may
 set. The TCI thread looks at it on every turn of its loop (10 ms at most,

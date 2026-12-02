@@ -78,7 +78,9 @@ public:
 	// ---- any thread ------------------------------------------------------------
 	// What the decoder's events have said so far (events.h): for a snapshot
 	// after events were left out.
-	DecoderTrack track_copy();
+	// The record and everything in the queue, taken in one step: the record
+	// is the decoder exactly as it is after the last event taken.
+	DecoderTrack take_with_track(EventQueue::Taken &out);
 	// Test only: two messages of a made-up slot protocol and the end of their slot.
 	void test_messages();
 

@@ -217,7 +217,7 @@ public:
 				if (c.pending()) FD_SET(c.s, &wr);
 				if (c.s > top) top = c.s;
 			}
-			timeval tv = { 0, more_events() ? 0 : 250000 };
+			timeval tv = { 0, more_events() || resync_due ? 0 : 250000 };
 			int n = select((int)top + 1, &rd, &wr, 0, &tv);
 			if (n > 0) {
 				if (FD_ISSET(wake_rd, &rd)) { char b[256]; while (recv(wake_rd, b, sizeof b, 0) > 0) {} }
@@ -277,7 +277,10 @@ private:
 	EventQueue::Taken taken;             // events taken from the queue, handled EVENTS_A_TURN at a time
 	size_t taken_at = 0, bulk_at = 0;
 	bool resync_due = false;
-	unsigned long resync_lost = 0;
+	unsigned long resync_lost = 0, resync_replies = 0;
+	bool resync_ready = false;           // resync_track was taken together with the events being sent now
+	DecoderTrack resync_track;
+	double last_time_ms = 0;             // audio-clock time of the last decoder event sent
 
 	// ---- connections -----------------------------------------------------
 	void accept_client()
@@ -574,9 +577,13 @@ private:
 	void drain_events()
 	{
 		if (!more_events()) {
-			events.take(taken);
+			// After an overflow the next take brings the host's record of the
+			// decoder with it, from the same moment: the snapshot sent after
+			// these events is then exactly the state after the last of them.
+			if (resync_due) { resync_track = host.take_with_track(taken); resync_ready = true; }
+			else events.take(taken);
 			taken_at = bulk_at = 0;
-			if (taken.lost) { resync_due = true; resync_lost += taken.lost; }
+			if (taken.lost) { resync_due = true; resync_ready = false; resync_lost += taken.lost; resync_replies += taken.lost_replies; }
 			// spectrum and scope left out upstream count as frames each client missed
 			for (unsigned long k = 0; k < taken.dropped_spectrum; k++)
 				for (Client &c : clients) if (c.open && c.spectrum && c.rows++ % c.every == 0) c.seq_spectrum++;
@@ -588,20 +595,21 @@ private:
 			const Event &e = taken.bulk[bulk_at];
 			if (e.type == Event::SPECTRUM) send_spectrum(e); else send_scope(e);
 		}
-		if (!more_events() && resync_due) {
+		if (!more_events() && resync_due && resync_ready) {
 			// The queue from the modem thread overflowed and decoded data was
 			// left out (events.h). Nobody is left to guess: every client is
-			// told, and gets the state as it is now.
-			track = host.track_copy();
+			// told, and gets the state as it is after the last event sent.
+			track = resync_track;
 			Json j = Json::object();
 			j["event"] = "resync";
 			j["reason"] = "overflow";
 			j["lost"] = (double)resync_lost;
+			if (resync_replies) j["repliesLost"] = (double)resync_replies;
 			broadcast(j);
 			for (Client &c : clients) if (c.open && !c.closing) send_state(c);
 			fprintf(stderr, "simpledigi-engine: the event queue overflowed, %lu events left out: clients told to resynchronise\n", resync_lost);
-			resync_due = false;
-			resync_lost = 0;
+			resync_due = resync_ready = false;
+			resync_lost = resync_replies = 0;
 		}
 	}
 
@@ -612,6 +620,7 @@ private:
 		static const char *const SLOT[] = { "main", "s1", "s2", "mode" };
 		const unsigned long long rx_next = track.text_next[0];   // where the stream was before this event
 		track.apply(e);
+		if (e.time_ms > 0) last_time_ms = e.time_ms;
 		{
 			Json j = Json::object();
 			// every event from a decoder says which one, and when on the audio time line
@@ -754,17 +763,16 @@ private:
 			if (hi > (int)e.bytes.size()) hi = (int)e.bytes.size();
 			if (lo >= hi) continue;
 			std::string f;
-			const Json &rig = cache["rig"];
-			const bool dial = rig["connected"].boolean() && rig["frequencyHz"].num() > 0;
+			const bool dial = e.rf > 0 && e.a != 0;   // stamped by the host with the row, not looked up now
 			binary_header(f, 1, COMMON_HEADER + 28, seq, e);
 			f += (char)1;                // format: one byte per bin
-			f += (char)(!dial ? 0 : rig["sideband"].str() == "lsb" ? -1 : 1);   // rfDirection: rf = refRfHz + direction * bin frequency
+			f += (char)(!dial ? 0 : e.a < 0 ? -1 : 1);   // rfDirection: rf = refRfHz + direction * bin frequency
 			put16(f, (uint16_t)(hi - lo));
 			putf32(f, (float)lo);        // startHz (signed: below zero around the centre of an IQ source)
 			putf32(f, 1.0f);             // hzPerBin
 			putf32(f, 0.0f);             // refDb
 			putf32(f, 0.5f);             // dbPerStep
-			putf64(f, dial ? rig["frequencyHz"].num() : 0.0);   // refRfHz: the RF frequency of 0 Hz in this spectrum; 0: not known
+			putf64(f, dial ? e.rf : 0.0);   // refRfHz: the RF frequency of 0 Hz in this spectrum; 0: not known
 			f.append((const char *)e.bytes.data() + lo, (size_t)(hi - lo));
 			std::string w;
 			ws::encode(w, ws::OP_BINARY, f.data(), f.size(), false);
@@ -896,7 +904,8 @@ private:
 		const std::string cmd = j["cmd"].str("").substr(0, 64);
 		if (!id_ok) { send_json(c, reply_fail(cmd, id, "bad_request", "id must be a string (128 bytes at most) or a whole number from 0 to 2^53")); return; }
 		if (!j["cmd"].is_str()) { send_json(c, reply_fail("", id, "bad_request", "no cmd")); return; }
-		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, text.c_str());
+		// auth carries the token: its name is logged, not its text
+		if (opt.verbose) fprintf(stderr, "command from %d: %s\n", c.id, cmd == "auth" ? "{\"cmd\":\"auth\", ...}" : text.c_str());
 		const int cid = c.id;
 		Host *h = &host;
 		// One decoder for now. The field is in the protocol so that more
@@ -1005,6 +1014,7 @@ private:
 			Json ev = Json::object();
 			ev["event"] = "rx.cleared";
 			ev["decoder"] = 0;
+			ev["timeMs"] = last_time_ms;   // as every rx.* event: here, the time of the last text before the clear
 			ev["channel"] = "rx";
 			ev["offset"] = (double)track.text_next[0];
 			broadcast(ev);

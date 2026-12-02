@@ -298,6 +298,16 @@ private:
 		if (*p == '-' || (*p >= '0' && *p <= '9')) {
 			std::string num;
 			while (p < end && (strchr("+-.eE", *p) || (*p >= '0' && *p <= '9'))) num += *p++;
+			{	// JSON's own grammar, which is narrower than strtod's: -?(0|[1-9]d*)(.d+)?([eE][+-]?d+)?
+				const char *q = num.c_str();
+				auto digits = [&q]() { const char *a = q; while (*q >= '0' && *q <= '9') q++; return q > a; };
+				if (*q == '-') q++;
+				bool ok = true;
+				if (*q == '0') q++; else ok = digits();
+				if (ok && *q == '.') { q++; ok = digits(); }
+				if (ok && (*q == 'e' || *q == 'E')) { q++; if (*q == '+' || *q == '-') q++; ok = digits(); }
+				if (!ok || *q) { err = "bad number"; return false; }
+			}
 			char *stop = 0;
 			double v = strtod(num.c_str(), &stop);
 			if (!stop || *stop || !std::isfinite(v)) { err = "bad number"; return false; }

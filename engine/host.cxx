@@ -59,7 +59,15 @@ struct Utf8 {
 	}
 	void feed(std::string &out, unsigned char c)
 	{
-		if (need > 0 && (c & 0xC0) == 0x80) {
+		// The second byte decides whether the sequence is one UTF-8 allows:
+		// not a longer form of a shorter one, not half of a surrogate pair,
+		// not past U+10FFFF.
+		bool fits = need > 0 && (c & 0xC0) == 0x80;
+		if (fits && pending.size() == 1) {
+			const unsigned char lead = (unsigned char)pending[0];
+			if ((lead == 0xE0 && c < 0xA0) || (lead == 0xED && c > 0x9F) || (lead == 0xF0 && c < 0x90) || (lead == 0xF4 && c > 0x8F)) fits = false;
+		}
+		if (fits) {
 			pending += (char)c;
 			if (--need == 0) { out += pending; pending.clear(); }
 			return;
@@ -543,9 +551,11 @@ void Host::stop()
 
 void Host::emit(Event &&e) { d->add(std::move(e)); }
 
-DecoderTrack Host::track_copy()
+
+DecoderTrack Host::take_with_track(EventQueue::Taken &out)
 {
-	std::lock_guard<std::mutex> l(track_m);
+	std::lock_guard<std::mutex> l(track_m);   // push_batch holds it across both of its steps
+	events.take(out);
 	return track;
 }
 
@@ -890,10 +900,10 @@ void Host::process(Chunk &c)
 void Host::push_batch()
 {
 	if (batch.empty()) return;
-	{
-		std::lock_guard<std::mutex> l(track_m);
-		for (const Event &e : batch) track.apply(e);
-	}
+	// One step for both, so that take_with_track never sees the record
+	// ahead of the queue.
+	std::lock_guard<std::mutex> l(track_m);
+	for (const Event &e : batch) track.apply(e);
 	events.push_all(batch);
 }
 
@@ -953,6 +963,8 @@ void Host::block(double *buf, int n)
 		Event e(Event::SPECTRUM);
 		e.time_ms = block_ms;
 		e.disc = d->disc;
+		e.rf = d->rig_hz;               // the dial as it was when this row was made
+		e.a = d->rig_hz > 0 ? (d->usb ? 1 : -1) : 0;
 		e.bytes.resize(IMAGE_WIDTH);
 		for (int i = 0; i < IMAGE_WIDTH; i++) {
 			double p = wf->Pwr(i);

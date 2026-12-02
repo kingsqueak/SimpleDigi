@@ -551,6 +551,13 @@ def test_protocol():
             if raw(text).get("error") != "bad_json":
                 fail(what + " should be bad_json")
         log("ok: lone surrogates, bytes that are not UTF-8, overlong forms, unknown escapes, raw control characters -> bad_json")
+        # numbers as JSON writes them, not as strtod reads them (second review)
+        for text in (b'{"cmd":"ping","id":01}', b'{"cmd":"ping","id":1.}', b'{"cmd":"ping","id":.5}', b'{"cmd":"ping","id":+1}',
+                     b'{"cmd":"ping","id":1e}', b'{"cmd":"ping","id":-}', b'{"cmd":"ping","id":1.5.2}'):
+            if raw(text).get("error") != "bad_json":
+                fail("%r should be bad_json" % text)
+        check(raw(b'{"cmd":"ping","id":120}').get("id") == 120 and raw(b'{"cmd":"ping","id":1.2e2}').get("id") == 120 and raw(b'{"cmd":"ping","id":0}').get("id") == 0,
+              "numbers: 01, 1., .5, +1, 1e are bad_json; 120, 1.2e2 and 0 are taken")
         check(raw(b'{"cmd":"ping","id":"\\ud83d\\ude00 \xc3\xa9"}').get("id") == "\U0001F600 \u00e9", "a surrogate pair and UTF-8 are taken, and echoed as UTF-8")
         # 14: an option that is in the protocol and not built does not look as if it worked
         check(err_of("stream.set", decoders=[0]) == "not_implemented", "stream.set decoders -> not_implemented")
@@ -577,6 +584,7 @@ def test_protocol():
         cleared = [j for j in other.events if j.get("event") == "rx.cleared"]
         base = c.must("rx.history")
         check(len(cleared) == 1 and cleared[0]["decoder"] == 0 and cleared[0]["channel"] == "rx" and cleared[0]["offset"] == base["next"]
+              and isinstance(cleared[0].get("timeMs"), (int, float))
               and base["text"] == "" and base["offset"] == base["next"],
               "rx.clear is announced to the other clients (rx.cleared with the offset, %d) and offsets do not start again" % base["next"])
         c.must("mode.set", mode="BPSK63")
@@ -1008,6 +1016,35 @@ def test_safety():
         wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", len(c.events))
         time.sleep(0.5)
         check(not fake.tx_on, "after reconnecting the engine does not key again")
+
+        # Second review: a transmission asked for the moment another ends
+        # gets its own key. The radio is unkeyed between the two.
+        for attempt in range(3):
+            k, n = len(fake.ptt_log), len(c.events)
+            c.must("tx.send", text="one one one")
+            first = c.must("tx.start")["txId"]
+            wait_ptt(fake, True, 5, "PTT on")
+            c.must("tx.stop")
+            c.must("tx.send", text="two")
+            second = None
+            t0 = time.monotonic()
+            while second is None and time.monotonic() - t0 < 10:
+                r = c.command("tx.start")
+                if r.get("ok"):
+                    second = r["txId"]
+                elif r.get("error") != "busy":
+                    fail("tx.start right after a stop: %r" % r)
+            if second is None:
+                fail("tx.start stayed busy for 10 s after tx.stop")
+            wait_for(c, lambda j: is_tx("rx")(j) and j.get("txId") == second and j.get("ptt") == "off", 30, "the second transmission to end and unkey", n)
+            wait_ptt(fake, False, 5, "PTT off")
+            seq = [e[1] for e in fake.ptt_log[k:]]
+            if seq != [True, False, True, False]:
+                fail("two transmissions one after the other: the radio saw %r, wanted on, off, on, off" % seq)
+            keyed_for = [j["txId"] for j in c.events[n:] if j.get("event") == "tx" and j.get("ptt") == "key_sent"]
+            if first not in keyed_for or second not in keyed_for:
+                fail("each transmission should have its own key_sent: %r for %d and %d" % (keyed_for, first, second))
+        log("ok: a transmission started the moment another stops: unkeyed between them, each txId has its own key (3 times)")
 
         n = len(c.events)
         c.must("tx.send", text=long_text)
@@ -1590,6 +1627,21 @@ def test_flow():
         check(len(at) >= 1 and all(ev[i].get("lost", 0) >= 1 and ev[i].get("reason") == "overflow" for i in at),
               "overflow: the client is told (resync, %s events left out)" % "+".join(str(ev[i].get("lost")) for i in at))
         check(all(i + 1 < len(ev) and ev[i + 1].get("event") == "state" for i in at), "overflow: a new snapshot follows each resync")
+        # The snapshot is the state after the last event before it, not later
+        # (second review): the text stream in it ends where the text sent so
+        # far ends or beyond a hole, and the next text starts at or after it.
+        for i in at:
+            snap = ev[i + 1]
+            nx = snap["decoders"][0]["text"]["rx"]["next"]
+            before = [j for j in ev[:i] if j.get("event") == "rx.text" and j.get("channel") == "rx"]
+            after = [j for j in ev[i + 2:] if j.get("event") == "rx.text" and j.get("channel") == "rx"]
+            if before and nx < before[-1]["offset"] + len(before[-1]["text"]):
+                fail("the snapshot after resync is behind the text already sent: next %d" % nx)
+            if after and after[0]["offset"] < nx:
+                fail("the snapshot after resync is ahead of the events: next %d, then text at %d" % (nx, after[0]["offset"]))
+            if snap["seq"] != ev[i]["seq"]:
+                fail("the snapshot after resync has seq %r, the resync event %r" % (snap["seq"], ev[i]["seq"]))
+        log("ok: overflow: each snapshot is the state exactly after the events sent before it (text offsets, seq)")
         check(any(j.get("id") == "stall" and j.get("ok") for j in ev), "overflow: a reply is not among what is left out")
         texts = [j for j in ev if j.get("event") == "rx.text" and j.get("channel") == "rx"]
         nxt, holes = None, 0

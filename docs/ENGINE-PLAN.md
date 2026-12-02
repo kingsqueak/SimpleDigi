@@ -31,8 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for NAVTEX is done (2026-12-02)** (branch `s4b-modernise-navtex`
-  in the worktree `~/src/SimpleDigi-s4b`; not yet in `main`). NAVTEX and
+- **S4b for NAVTEX is done (2026-12-02) and in `main`** (`1e414fd`,
+  pushed; branch `s4b-modernise-navtex` in the worktree
+  `~/src/SimpleDigi-s4b`, which can be deleted). NAVTEX and
   SITOR-B use no global: settings in `modems/navtex/navtex_settings.h`
   (`ITA2`, which RTTY reads too, and `NVTX_MinSizLoggedMsg`); ten
   function statics are members; the filter mutex is gone. Taken out, as

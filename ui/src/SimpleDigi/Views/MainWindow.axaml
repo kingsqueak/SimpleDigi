@@ -89,12 +89,11 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-          <!-- Recent modes: one row; a chip that does not fit whole wraps to a
-               second row, which is clipped, so it drops out instead of being cut. -->
+          <!-- Recent modes: only the chips that fit whole are shown. -->
           <ItemsControl Grid.Column="1" ItemsSource="{Binding RecentModes}" VerticalAlignment="Center"
-                        Margin="8,0,0,0" Height="26" ClipToBounds="True">
+                        Margin="8,0,0,0" ClipToBounds="True">
             <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" ItemHeight="26" /></ItemsPanelTemplate>
+              <ItemsPanelTemplate><c:FitPanel Spacing="0" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="x:String">

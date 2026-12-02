@@ -197,6 +197,8 @@ public sealed class WaterfallView : Control
             ctx.DrawText(ft, new Point(Math.Clamp(x - ft.Width / 2, 0, w - ft.Width), 2));
         }
 
+        DrawRfScale(ctx, w, h, step);
+
         // The carrier and the modem's width.
         double cx = HzToX(CarrierHz);
         double bw = Math.Max(2, BandwidthHz / Math.Max(1, span) * w);
@@ -252,6 +254,34 @@ public sealed class WaterfallView : Control
             double lx = hp.X + 8 + ft.Width > w ? hp.X - ft.Width - 8 : hp.X + 8;
             ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)), null, new Rect(lx - 3, ScaleH + 3, ft.Width + 6, ft.Height + 2));
             ctx.DrawText(ft, new Point(lx, ScaleH + 4));
+        }
+    }
+
+    /// <summary>The frequency on the air along the bottom edge, at the same
+    /// spacing as the audio scale on top, when the radio has told us its
+    /// dial. On LSB the numbers fall from left to right.</summary>
+    private void DrawRfScale(DrawingContext ctx, double w, double h, double step)
+    {
+        if (_last is not { } row || row.RfHz(0) is not { } refRf || h < ScaleH + TraceH + 2 * ScaleH) return;
+        int dir = row.RfDirection;
+        double a = refRf + dir * LoHz, b = refRf + dir * HiHz;
+        double rfLo = Math.Min(a, b), rfHi = Math.Max(a, b);
+        double y0 = h - ScaleH;
+        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(220, 24, 28, 36)), new Rect(0, y0, w, ScaleH));
+        var tick = new Pen(new SolidColorBrush(Color.FromArgb(160, 200, 210, 230)), 1);
+        // Enough decimals in MHz to tell the ticks apart: 500 Hz steps need four.
+        string fmt = step >= 1000 ? "0.000" : step >= 100 ? "0.0000" : "0.00000";
+        double lastRight = double.NegativeInfinity, lastLeft = double.PositiveInfinity;
+        for (double f = Math.Ceiling(rfLo / step) * step; f <= rfHi; f += step)
+        {
+            double x = Math.Round(HzToX((f - refRf) * dir)) + 0.5;
+            ctx.DrawLine(tick, new Point(x, y0), new Point(x, y0 + 5));
+            var ft = Text((f / 1e6).ToString(fmt, CultureInfo.InvariantCulture), 10, Brushes.LightGray);
+            double lx = Math.Clamp(x - ft.Width / 2, 0, w - ft.Width);
+            // Labels may come in either order (LSB): skip one that would overlap.
+            if (lx < lastRight + 6 && lx + ft.Width > lastLeft - 6) continue;
+            ctx.DrawText(ft, new Point(lx, y0 + 5));
+            lastLeft = Math.Min(lastLeft, lx); lastRight = Math.Max(lastRight, lx + ft.Width);
         }
     }
 

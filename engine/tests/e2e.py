@@ -442,6 +442,12 @@ def test_protocol():
                     scan_shown.discard(j["channel"])
                 ended = j.get("event") == "audio" and j.get("state") == "ended"
         check(ended, "audio event 'ended' after the recording")
+        while True:   # events go before spectrum rows: the last rows can come after "ended"
+            m = c.ws.recv(0.5)
+            if not m:
+                break
+            if m[0] == "binary":
+                frames.append(sd.parse_binary(m[1]))
         check(scan_bad == 0, "every rx.channelClear (%d) follows text on that scanner channel since its last clear" % scan_clears)
         n_rows = int(rows[mode]["seconds"] * 8000 / 512)
         check(abs(len(frames) - n_rows) <= 2, "one spectrum row per 512 samples (%d rows)" % len(frames))
@@ -1806,6 +1812,7 @@ def test_v2():
         # still starting sends events between the snapshot and this line
         # (make_client reads for 0.3 s), and those have their numbers too.
         n = next(i for i, j in enumerate(c.events) if j is st) + 1
+        n_cmd = len(c.events)   # what follows is the answer to these three commands
         c.must("mode.set", mode="RTTY")
         c.must("rx.set", carrierHz=1200)
         c.must("mode.set", mode="BPSK31")
@@ -1815,9 +1822,10 @@ def test_v2():
         check(seqs == list(range(st["seq"] + 1, st["seq"] + 1 + len(seqs))) and len(seqs) >= 3,
               "every event has seq, counting up by one from the snapshot's (%d events after seq %s: %s)" % (len(seqs), st["seq"], " ".join("%s:%s" % (j.get("event"), j.get("seq")) for j in ev)))
         check(not any("seq" in j for j in c.events[n:] if "reply" in j), "replies carry no seq")
-        modes = [j for j in ev if j["event"] == "mode"]
-        rxs = [j for j in ev if j["event"] == "rx"]
-        check(len(modes) == 2 and all(j["decoder"] == 0 for j in modes + rxs) and rxs, "mode and rx events say which decoder (10)")
+        modes = [j for j in c.events[n_cmd:] if j.get("event") == "mode"]
+        rxs = [j for j in c.events[n_cmd:] if j.get("event") == "rx"]
+        check([j["mode"] for j in modes][-2:] == ["RTTY", "BPSK31"] and all(j["decoder"] == 0 for j in modes + rxs) and rxs,
+              "mode and rx events say which decoder (10): %d mode events for two mode.set, %d rx" % (len(modes), len(rxs)))
         revs = [j["rev"] for j in ev if "rev" in j]
         snap = c.must("state.get")["state"]
         check(revs == sorted(set(revs)) and snap["rev"] == revs[-1] and snap["seq"] == seqs[-1] and snap["rev"] > st["rev"],
@@ -1850,9 +1858,24 @@ def test_v2():
                 if ended(j):
                     break
         wall = time.time() * 1000 - wall0
+        # Events go before spectrum rows (class 0 before class 2), so the
+        # last rows can still be on their way when "ended" is here.
+        while True:
+            m = c.ws.recv(0.5)
+            if not m:
+                break
+            if m[0] == "binary":
+                b = sd.parse_binary(m[1])
+                (frames if b["type"] == 1 else scopes).append(b)
+            elif m[0] == "text":
+                js.append(json.loads(m[1]))
         row_at = {round(f["timeMs"]) for f in frames}
+        # The end of a recording is seldom a whole row (512 samples): what is
+        # decoded from the rest has the time of that last, short block, one
+        # row's length after the last row. It has scope frames and no row.
+        row_at.add(max(row_at) + round(frames[1]["timeMs"] - frames[0]["timeMs"]))
         check(len(texts) > 5 and all(t["timeMs"] in row_at for t in texts),
-              "every rx.text carries exactly the time of a block of audio: the one it was decoded from (%d events)" % len(texts))
+              "every rx.text carries exactly the time of a block of audio: the one it was decoded from (%d events): not on a row: %s)" % (len(texts), [t["timeMs"] for t in texts if t["timeMs"] not in row_at][:6]))
         span = texts[-1]["timeMs"] - texts[0]["timeMs"]
         check(span > 10000 and wall < span, "played fast (%.1f s), the text's times still span the recording (%.1f s)" % (wall / 1000, span / 1000))
         # one event's text is from one block: no event may hold text that a later block made
@@ -1862,7 +1885,7 @@ def test_v2():
         check(all(len(v) == 1 or len({x["audioHz"] for x in v}) > 1 or len({x["style"] for x in v}) > 1 for v in per_block.values()),
               "text of one block at one frequency is one event; text of different blocks is never joined")
         check(len(scopes) > 20 and all(round(s["timeMs"]) in row_at for s in scopes) and scopes[-1]["timeMs"] - scopes[0]["timeMs"] > 10000,
-              "scope frames carry the audio time of their block, not the time they were sent (%d frames)" % len(scopes))
+              "scope frames carry the audio time of their block, not the time they were sent (%d frames; not on a row: %s; rows to %s; span %s)" % (len(scopes), [round(x["timeMs"]) for x in scopes if round(x["timeMs"]) not in row_at][:5], max(row_at), scopes[-1]["timeMs"] - scopes[0]["timeMs"]))
         stat = [j for j in js if j.get("event") in ("rx.status", "rx.metric", "rx.frequency") and frames[0]["timeMs"] <= j["timeMs"] <= frames[-1]["timeMs"]]
         check(stat and all(j["timeMs"] in row_at for j in stat), "status, metric and frequency events carry a block's time too")
         # the time line

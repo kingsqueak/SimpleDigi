@@ -41,7 +41,11 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
-    private void SetMode(string name) => Send("mode.set", new JsonObject { ["mode"] = name });
+    private void SetMode(string name)
+    {
+        OperatorMoved();
+        Send("mode.set", new JsonObject { ["mode"] = name });
+    }
 
     private void ApplyMode(JsonObject e)
     {
@@ -106,6 +110,7 @@ public sealed partial class MainViewModel
     /// <summary>Click to tune (the waterfall), the browser and the carrier box.</summary>
     public void TuneTo(double hz)
     {
+        OperatorMoved();
         hz = Math.Clamp(Math.Round(hz), 0, 4000);
         Send("rx.set", new JsonObject { ["carrierHz"] = hz });
     }
@@ -132,6 +137,7 @@ public sealed partial class MainViewModel
     {
         Metric = e["value"]?.GetValue<double>() ?? 0;
         SquelchOpen = e["squelchOpen"]?.GetValue<bool>() ?? false;
+        NoteSquelch();
     }
 
     private void ApplyFrequency(JsonObject e)
@@ -317,6 +323,7 @@ public sealed partial class MainViewModel
         var tag = new SignalTag("sigid", e["mode"]?.GetValue<string>() ?? "", e["label"]?.GetValue<string>() ?? "",
             e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), (int)(e["confidence"]?.GetValue<double>() ?? 0), DateTime.Now);
         AddTag(tag);
+        TryFollow();
     }
 
     private void OnRsid(JsonObject e)

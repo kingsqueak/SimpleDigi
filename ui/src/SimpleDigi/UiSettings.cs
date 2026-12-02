@@ -30,6 +30,8 @@ public sealed class UiSettings
     public int TciReceiver { get; set; }
     public bool WavFast { get; set; }
     public bool WavLoop { get; set; }
+    /// <summary>Decoder 0 follows the signals SigID names.</summary>
+    public bool FollowSigid { get; set; }
 
     public double ViewLoHz { get; set; } = 0;
     public double ViewHiHz { get; set; } = 3000;

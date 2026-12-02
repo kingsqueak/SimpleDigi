@@ -44,6 +44,7 @@ public sealed partial class MainViewModel : ObservableObject
         _tciReceiver = settings.TciReceiver;
         _wavFast = settings.WavFast;
         _wavLoop = settings.WavLoop;
+        _follow = settings.FollowSigid;
     }
 
     public UiSettings Settings => _settings;
@@ -73,7 +74,13 @@ public sealed partial class MainViewModel : ObservableObject
         _ => "",
     };
 
-    public void Start() => _ = Task.Run(() => ConnectLoop(_quit.Token));
+    public void Start()
+    {
+        // One clock for time-outs, ageing and Follow.
+        _statusTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => Tick());
+        _statusTimer.Start();
+        _ = Task.Run(() => ConnectLoop(_quit.Token));
+    }
 
     private Uri EngineUri => new($"ws://{_settings.EngineHost}:{_settings.EnginePort}/");
 
@@ -224,6 +231,7 @@ public sealed partial class MainViewModel : ObservableObject
         for (int i = Channels.Count - 1; i >= 0; i--)
             if ((now - Channels[i].LastHeard).TotalMinutes > 5) Channels.RemoveAt(i);
         if (RsidPrompt != null && now > _rsidUntil) RsidPrompt = null;
+        TryFollow();
     }
 
     /// <summary>The window is closing. Stop an engine this UI started, unless
@@ -292,7 +300,7 @@ public sealed partial class MainViewModel : ObservableObject
                 case "tx": ApplyTx(e); break;
                 case "image.start": ImageStarted?.Invoke(e); HasPicture = true; break;
                 case "image.end": ImageEnded?.Invoke(e); break;
-                case "settings": break;
+                case "settings": OnSettingEvent(e); break;
             }
         }
         finally { _applying = false; }
@@ -372,6 +380,7 @@ public sealed partial class MainViewModel : ObservableObject
                     Ui(() => SetModes(list));
                 }
             }
+            await ReadSigid(c);
             long next = _text.Next(0, "rx");
             var hist = await c.SendAsync("rx.history", next >= 0
                 ? new JsonObject { ["fromOffset"] = next }

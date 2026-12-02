@@ -232,7 +232,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | rtty | 1 | yes (S4b, 2026-12-02) |
 | scamp | 6 | yes (S4b, 2026-12-02) |
 | throb | 6 | yes (S4b, 2026-12-02) |
-| contestia, cw, dominoex, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, thor, wefax | 94 | no |
+| dominoex | 9 | yes (S4b, 2026-12-02) |
+| contestia, cw, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, thor, wefax | 85 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -331,3 +332,33 @@ mode: it listens beside decoder 0 and is the host's.
 - The idle symbol is a NUL character from `put_rx_char`. The engine's
   sink and `modem_decode` drop it; a test's own sink sees it, so compare
   with `find`, not `==`.
+
+## Things DominoEX taught
+
+- Look at what the decode tool can see before trusting the reference.
+  `modem_decode` counts secondary-channel characters but does not print them,
+  and its transmit text ends with ETX straight after the text, so DominoEX's
+  secondary text was never sent at all. The reference (S4b, 482 files) was
+  made with a test-only patch to `compat/shim.cxx`, applied to the old and
+  the new binary alike and never committed: `SD_SECTRACE=1` prints each
+  secondary character, `SD_IDLE_FIRST=N` answers "nothing waiting" N times
+  before the text. Build the patched binaries in a scratch worktree, so the
+  patch cannot reach the branch. `modern_alone` checks the secondary text
+  too now.
+- A setting the host and the modem both read is declared by the modem as
+  well. DominoEX ends its soft stop by sending a tone for as long as
+  `SoftStart` says, so it declares `SoftStart`; the host still shapes the
+  ramp with the same setting. The page does not change: a setting read in
+  more than one place stays on "All modes".
+- A status line fldigi sent with a fixed time and "clear"
+  (`put_Status1(msg, 15, STATUS_CLEAR)`) goes to `ctx.events->status`
+  directly. `put_Status1(msg, true)` would take `StatusTimeout` and
+  `StatusDim` instead, which is not what the modem did.
+- A table a function built the first time it was needed (`mupsksec2pri`, a
+  file static filled in `init()`) is a member: two modems made on two
+  threads would otherwise fill one map at once.
+- Five DominoEX modes run at 11025 Hz. The engine resamples per decoder, so
+  a second decoder at another rate than decoder 0 works; `engine_decoders`
+  runs DOMX16 (8 kHz) on decoder 0 and DOMX22 (11025 Hz) on decoder 1. The
+  test's `reference()` reads `modem_decode`'s bytes as the engine does
+  (UTF-8, else Latin-1); a noise character above 127 did not compare before.

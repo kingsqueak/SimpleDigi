@@ -11,7 +11,8 @@
 // settings that differ: 45 baud and 170 Hz shift at 1000 Hz, 75 baud and
 // 850 Hz shift at 2200 Hz, each modem reading its own settings. Then two
 // SCAMPFSK signals, one sent with resync and repeated frames. Then a THROB2
-// and a THRBX2 signal, one decoder printing in lower case.
+// and a THRBX2 signal, one decoder printing in lower case. Then a DOMX16
+// signal with secondary text and a DOMEX8 signal sent with FEC.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -22,12 +23,17 @@
 #include "rtty.h"
 #include "scamp.h"
 #include "throb.h"
+#include "dominoex.h"
 
 namespace {
 
 struct Sink : simpledigi::EventSink {
-	std::string rx;
-	void text(int channel, unsigned int c, int) override { if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.'; }
+	std::string rx, sec;
+	void text(int channel, unsigned int c, int) override
+	{
+		if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.';
+		if (channel == TEXT_SECONDARY && c) sec += (c >= 32 && c < 127) ? (char)c : '.';
+	}
 
 };
 // A host with no spectrum to offer: every band is empty.
@@ -43,8 +49,10 @@ struct Text : simpledigi::TxText {
 	std::string s;
 	size_t at = 0;
 	bool ended = false;
+	int idle = 0;     // "nothing waiting" this many times before the text
 	int next() override
 	{
+		if (idle > 0) { idle--; return NODATA; }
 		if (at < s.size()) return (unsigned char)s[at++];
 		if (ended) return NODATA;
 		ended = true;
@@ -55,6 +63,7 @@ struct Text : simpledigi::TxText {
 struct Settings : simpledigi::SettingsSource {
 	std::vector<std::pair<const char *, int>> ints;
 	std::vector<std::pair<const char *, bool>> bools;
+	std::vector<std::pair<const char *, std::string>> strings;
 	bool get(const char *name, bool &v) const override
 	{
 		for (const auto &p : bools) if (!strcmp(p.first, name)) { v = p.second; return true; }
@@ -66,7 +75,11 @@ struct Settings : simpledigi::SettingsSource {
 		return false;
 	}
 	bool get(const char *, double &) const override { return false; }
-	bool get(const char *, std::string &) const override { return false; }
+	bool get(const char *name, std::string &v) const override
+	{
+		for (const auto &p : strings) if (!strcmp(p.first, name)) { v = p.second; return true; }
+		return false;
+	}
 };
 struct Audio : simpledigi::TxAudio {
 	std::vector<double> out;
@@ -74,7 +87,7 @@ struct Audio : simpledigi::TxAudio {
 };
 
 template <class M>
-std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, const Settings *settings = 0)
+std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, const Settings *settings = 0, int idle = 0)
 {
 	NoSpectrum spectrum;
 	simpledigi::RxControls rxc;
@@ -82,6 +95,7 @@ std::vector<double> transmit(trx_mode mode, double hz, const std::string &text, 
 	Text src;
 	Audio audio;
 	src.s = text;
+	src.idle = idle;
 	simpledigi::ModemContext c;
 	c.settings = settings;
 	c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio;
@@ -232,6 +246,53 @@ bool two_throb()
 	return ok;
 }
 
+// A DOMX16 and a DOMEX8 modem, one stream of audio (both modes run at 8 kHz).
+// The DOMX16 transmitter sends its secondary text while it waits for the
+// text; the DOMEX8 one sends with MultiPSK's FEC, and only its decoder reads
+// DOMINOEX_FEC. A third decoder has no spectrum service.
+bool two_dominoex()
+{
+	const std::string text1 = "CQ DE FIRST alpha 12345";
+	const std::string text2 = "SECOND ZULU 67890 ";   // FEC: capitals; the last character is lost in the flush
+	Settings sec, fec;
+	sec.strings = { { "secText", "SIDE CHANNEL " } };
+	fec.bools = { { "DOMINOEX_FEC", true } };
+	std::vector<double> a = transmit<dominoex>(MODE_DOMINOEX16, 1000, text1, &sec, 30),
+		b = transmit<dominoex>(MODE_DOMINOEX8, 2000, text2, &fec);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a DominoEX modem transmitted nothing\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c2.settings = &fec;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	dominoex m1(MODE_DOMINOEX16, c1), m2(MODE_DOMINOEX8, c2), m3(MODE_DOMINOEX16, c3);
+	m1.init(); m1.set_freq(1000); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(1000); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("DOMX16 decoder 1 at 1000 Hz: [%s], secondary [%s]\n", sink1.rx.c_str(), sink1.sec.c_str());
+	printf("DOMEX8 decoder 2 at 2000 Hz (FEC): [%s]\n", sink2.rx.c_str());
+	printf("DOMX16 decoder 3, no spectrum, at 1000 Hz: [%s]\n", sink3.rx.c_str());
+	bool ok = sink1.rx.find(text1) != std::string::npos && sink1.sec.find("SIDE CHANNEL SIDE") != std::string::npos
+		&& sink2.rx.find("SECOND ZULU 67890") != std::string::npos && sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("ALPHA") == std::string::npos;
+	if (!ok) fprintf(stderr, "the DominoEX decoders did not each decode their own signal\n");
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -284,6 +345,7 @@ int main()
 	if (!two_rtty()) ok = false;
 	if (!two_scamp()) ok = false;
 	if (!two_throb()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP and two Throb modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_dominoex()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb and two DominoEX modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

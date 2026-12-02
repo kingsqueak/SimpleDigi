@@ -25,11 +25,45 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S4b SCAMP)
+## Resume here (state on 2026-12-02, after S4b DominoEX)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for DominoEX is done (2026-12-02)** on the branch
+  `s4b-modernise-dominoex` in the worktree `~/src/SimpleDigi-s4b`, cut from
+  `main` `250dfc8`; not yet merged or pushed. DominoEX (9 modes, 8000 and
+  11025 Hz) uses no global: settings in
+  `modems/dominoex/dominoex_settings.h` (`DOMINOEX_BW`, `secText`,
+  `DOMINOEX_FILTER`, `DOMINOEX_FEC`, `DomCWI`, `slowcpu`, `softDOMINOEX`,
+  and `SoftStart`, which it reads to time the tone of its soft stop); five
+  file and function statics (the S/N line and history, the secondary text
+  position, the FEC character table) are members; two declared, never
+  defined functions (`afc`, `reset_afc`) and an unused global (`usingFEC`)
+  are gone. As for Throb, the sweet spot settings and the saved carrier are
+  not read. Checked against a reference made before the change (482
+  files: all nine modes, each sent with each setting DominoEX reads, with
+  idle time so the secondary text is sent, with FEC, and with `TxOffset`;
+  decoded on and off frequency, without squelch, with lead and tail, FEC
+  and plain crossed; the corpus clips of five channels; a clip with a CW
+  carrier, decoded with three `DomCWI` values; a DOMX16 + DOMX22
+  recording). The secondary text was compared too, through a test-only
+  patch to `modem_decode` (`docs/MODERNISING.md`, "Things DominoEX
+  taught"). Every transmission bit for bit the same, every decode and every
+  secondary character the same, also with the heap scribbled. Only hook
+  counts differ (no mode label or scope mode from the modem, one starting
+  frequency report fewer), as for the others. Settings pages unchanged.
+  Tests: `modern_alone` runs a DOMX16 with secondary text, a DOMEX8 with
+  FEC and a DOMX16 with no spectrum; `engine_decoders` runs DOMX16 on
+  decoder 0 and DOMX22 (11025 Hz) on decoder 1, each equal to
+  `modem_decode` alone (its `reference()` now reads `modem_decode`'s bytes
+  as the engine does: UTF-8, else Latin-1). On the Mac Studio: `ctest` 33
+  of 33 (with `corpus_full` and `sigid_full`), `dotnet test` 39 of 39,
+  `--check-registry` 160 modes, 0 mismatched. On air (the Anan into the
+  dummy load at -12 dB, the SunSDR2 DX receiving): DOMX16 at 1000 Hz and
+  DOMX22 at 2000 Hz, each copied exactly on its own decoder of one engine.
+  Not run: GitHub's Linux and Windows jobs.
 
 - **S4b for Throb is done (2026-12-02) and in `main`** (`8a587b7`,
   pushed; branch `s4b-modernise-throb` in the worktree
@@ -140,8 +174,8 @@ Where things stand:
   or tested on Linux and Windows**; start CI by hand when that result is
   wanted.
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
-  SCAMP and Throb done (above), the others to come; the small modems of
-  group A (DominoEX, MT63, NAVTEX) are the next easiest.
+  SCAMP, Throb and DominoEX done (above), the others to come; the small
+  modems of group A (MT63, NAVTEX) are the next easiest.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -640,8 +674,8 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-RTTY, SCAMP and Throb are done (S4b, 2026-12-02); 12 modem families (94
-modes) are left, one session each (S4b).
+RTTY, SCAMP, Throb and DominoEX are done (S4b, 2026-12-02); 11 modem
+families (85 modes) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -664,9 +698,8 @@ work is finished when that table says "yes" in every row.
       others of modernised modes. `decoder.create`, `decoder.destroy`,
       `decoder.list`.)
 
-Each step is checked by the corpus. PSK, RTTY, SCAMP and Throb are done;
-the small modems of group A (DominoEX, MT63, NAVTEX) are the next
-easiest.
+Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb and DominoEX
+are done; the small modems of group A (MT63, NAVTEX) are the next easiest.
 
 What S4a built, and where:
 

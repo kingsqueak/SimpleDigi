@@ -26,13 +26,15 @@
 #define _DOMINOEX_H
 
 #include <string>
+#include <map>
 
 #include "complex.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "filters.h"
 #include "fftfilt.h"
 #include "dominovar.h"
 #include "mbuffer.h"
+#include "dominoex_settings.h"
 
 // NASA coefficients for viterbi encode/decode algorithms
 #define	NASA_K	7
@@ -54,7 +56,7 @@ struct domrxpipe {
 	cmplx vector[MAXFFTS * NUMTONES * 6];
 };
 
-class dominoex : public modem {
+class dominoex : public simpledigi::ModemBase {
 public:
 	enum {
 		TX_STATE_PREAMBLE,
@@ -129,6 +131,15 @@ protected:
 	unsigned char Mu_symbolpair[2];
 	unsigned int	Mu_datashreg;
 	int			Mu_symcounter;
+
+	DominoexSettings cfg;
+	void	own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+// fldigi: file and function statics, shared by every DominoEX in the program
+	char	dommsg[80];			// the S/N status line
+	double	s2nvals[500];		// the S/N history it is taken from
+	int		s2nptr;
+	unsigned int	sec_cptr;	// where the secondary text is (get_secondary_char's cptr)
+	std::map<int, unsigned char> mupsksec2pri;	// MultiPSK FEC: secondary to primary characters
 	
 private:
 	cmplx	mixer(int n, cmplx in);
@@ -138,8 +149,6 @@ private:
 	int		harddecode();
 	void	update_syncscope();
 	void	synchronize();
-	void	afc();
-	void	reset_afc();
 	void	eval_s2n();
 	void	sendtone(int tone, int duration);
 	void	sendsymbol(int sym);
@@ -161,14 +170,14 @@ private:
 	void	MuPskFlushTx();
 	void	MuPsk_sec2pri_init(void);
 public:
-	dominoex (trx_mode md);
+	dominoex (trx_mode md, const simpledigi::ModemContext &context);
 	~dominoex ();
-	void	init();
-	void	rx_init();
-	void	tx_init();
-	void	restart();
-	int		rx_process(const double *buf, int len);
-	int		tx_process();
+	void	init() override;
+	void	rx_init() override;
+	void	tx_init() override;
+	void	restart() override;
+	int		rx_process(const double *buf, int len) override;
+	int		tx_process() override;
 };
 
 #endif

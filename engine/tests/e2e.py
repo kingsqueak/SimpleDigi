@@ -74,7 +74,16 @@ def reference(mode, carrier, wav):
     r = subprocess.run([A.decoder, "rx", mode, str(carrier), wav], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
     if r.returncode != 0:
         fail("modem_decode failed for " + mode)
-    return norm(r.stdout.decode("utf-8", "replace"))
+    return norm(as_engine_text(r.stdout))
+
+
+def as_engine_text(raw):
+    """modem_decode prints the modem's bytes as they come; the engine sends
+    them as UTF-8, taking a byte that is not part of a UTF-8 sequence as
+    Latin-1 (host.cxx, Utf8). Read them the same way, so a noise character
+    such as 0xBC compares as the engine's "\u00bc", not as a replacement."""
+    s = raw.decode("utf-8", "surrogateescape")
+    return "".join(chr(ord(ch) - 0xDC00) if 0xDC80 <= ord(ch) <= 0xDCFF else ch for ch in s)
 
 
 TOKENS = {}   # engine url -> (token file, token)
@@ -863,7 +872,8 @@ def test_decoders():
     """Several decoders in one engine (docs/PROTOCOL.md, "Decoders"):
     two PSK signals in one recording, each decoded by its own decoder exactly
     as modem_decode decodes it alone; then two RTTY signals the same way,
-    two SCAMP signals of two SCAMP modes, and a Throb and a ThrobX signal."""
+    two SCAMP signals of two SCAMP modes, a Throb and a ThrobX signal, and
+    two DominoEX signals of modes that run at different sample rates."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -1106,6 +1116,37 @@ def test_decoders():
             log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, twant1, got2, twant2))
             fail("the two Throb decoders did not decode as modem_decode does")
         log("ok: two Throb decoders at once (THROB2 at 1000 Hz, THRBX2 at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # DominoEX (S4b): DOMX16 at 1000 Hz on decoder 0 (8 kHz), DOMX22 at
+    # 2000 Hz on decoder 1, which runs at 11025 Hz and resamples for itself;
+    # each as modem_decode decodes it alone.
+    d1, d2, dboth = (os.path.join(work, n) for n in ("domex1.wav", "domex2.wav", "domex_both.wav"))
+    dtext1 = "CQ DE SD1TEST DOMINOEX 16 12345 K"
+    dtext2 = "de sd2test dominoex 22 67890 sk"
+    for mode, hz, path, text in (("DOMX16", 1000, d1, dtext1), ("DOMX22", 2000, d2, dtext2)):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(dboth, [d1, d2])
+    dwant1, dwant2 = reference("DOMX16", 1000, dboth), reference("DOMX22", 2000, dboth)
+    check(dtext1 in dwant1 and dtext2 in dwant2, "modem_decode decodes each of the two DominoEX signals in the mixed recording")
+    eng = Engine("decoders-dominoex")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="DOMX16")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="DOMX22", carrierHz=2000).get("decoder") == 1, "a DOMX22 decoder beside a DOMX16 decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=dboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the DominoEX recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != dwant1 or got2 != dwant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, dwant1, got2, dwant2))
+            fail("the two DominoEX decoders did not decode as modem_decode does")
+        log("ok: two DominoEX decoders at once (DOMX16 at 1000 Hz, DOMX22 at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
         c.ws.close()
     finally:
         eng.stop()

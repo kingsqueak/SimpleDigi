@@ -32,27 +32,14 @@
 
 #include <map>
 
-#include "confdialog.h"
-#include "status.h"
-
 #include "dominoex.h"
-#include "trx.h"
-#include "fl_digi.h"
 #include "filters.h"
 #include "misc.h"
-#include "sound.h"
 #include "mfskvaricode.h"
-#include "debug.h"
 
-LOG_FILE_SOURCE(debug::LOG_MODEM);
-
-static char   dommsg[80];
-static double s2nvals[500];
-static int    s2nptr = 0;
-
-static std::map<int, unsigned char> mupsksec2pri;
-
-bool usingFEC = false;
+// fldigi's file statics (dommsg, s2nvals, s2nptr, mupsksec2pri) are members
+// now; so is get_secondary_char's cptr. fldigi's global usingFEC was set and
+// read by nothing.
 
 void dominoex::tx_init()
 {
@@ -62,11 +49,11 @@ void dominoex::tx_init()
 	counter = 0;
 	txphase = 0;
 
-	strSecXmtText = progdefaults.secText;
+	strSecXmtText = cfg.secText;
 	if (strSecXmtText.length() == 0)
 		strSecXmtText = TCIDIGI_NAME " " TCIDIGI_VERSION " ";
 
-	videoText();
+	// fldigi: videoText(). The video ID is the host's (host/txout.h).
 }
 
 void dominoex::rx_init()
@@ -80,7 +67,7 @@ void dominoex::rx_init()
 	phase[0] = 0.0;
 	for (int i = 0; i < MAXFFTS; i++)
 		phase[i+1] = 0.0;
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
 	put_sec_char(0);
 	syncfilter->reset();
 
@@ -94,8 +81,8 @@ void dominoex::rx_init()
 void dominoex::reset_filters()
 {
 // fft filter at first IF frequency
-	fft->create_filter( (FIRSTIF - 0.5 * progdefaults.DOMINOEX_BW * bandwidth) / samplerate,
-						(FIRSTIF + 0.5 * progdefaults.DOMINOEX_BW * bandwidth)/ samplerate );
+	fft->create_filter( (FIRSTIF - 0.5 * cfg.DOMINOEX_BW * bandwidth) / samplerate,
+						(FIRSTIF + 0.5 * cfg.DOMINOEX_BW * bandwidth)/ samplerate );
 
 	for (int i = 0; i < MAXFFTS; i++) {
 		if (binsfft[i]) delete binsfft[i];
@@ -131,21 +118,16 @@ void dominoex::init()
 	if (mupsksec2pri.empty())
 		MuPsk_sec2pri_init();
 
-	modem::init();
+	// the operator's reverse, on the sideband received (fldigi: the
+	// waterfall's Reverse() and USB()), and stopflag = false
+	ModemBase::init();
 //	reset_filters();
 	rx_init();
 
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
-
-	set_scope_mode(Digiscope::DOMDATA);
+	// fldigi chose where to start here (the sweet spot, the carrier saved in
+	// progStatus, else the waterfall's): a host always sets the carrier with
+	// set_freq() right after init().
+	// fldigi: set_scope_mode(Digiscope::DOMDATA). Drawing only.
 }
 
 void dominoex::MuPsk_sec2pri_init(void)
@@ -215,8 +197,18 @@ dominoex::~dominoex()
 
 }
 
-dominoex::dominoex(trx_mode md)
+void dominoex::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
 {
+	decls = dominoex_setting_decls;
+	n = DOMINOEX_SETTING_COUNT;
+	obj = &cfg;
+}
+
+dominoex::dominoex(trx_mode md, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(md, context)
+{
+	settings_changed();		// reads cfg: before anything uses a setting
+
 	cap |= CAP_REV;
 
 	mode = md;
@@ -286,13 +278,13 @@ dominoex::dominoex(trx_mode md)
 	hilbert->init_hilbert(37, 1);
 
 // fft filter at first if frequency
-	fft = new fftfilt( (FIRSTIF - 0.5 * progdefaults.DOMINOEX_BW * bandwidth) / samplerate,
-					   (FIRSTIF + 0.5 * progdefaults.DOMINOEX_BW * bandwidth)/ samplerate,
+	fft = new fftfilt( (FIRSTIF - 0.5 * cfg.DOMINOEX_BW * bandwidth) / samplerate,
+					   (FIRSTIF + 0.5 * cfg.DOMINOEX_BW * bandwidth)/ samplerate,
 					   1024 );
 
 	basetone = (int)floor(BASEFREQ * symlen / samplerate + 0.5);
 
-	slowcpu = progdefaults.slowcpu;
+	slowcpu = cfg.slowcpu;
 
 	for (int i = 0; i < MAXFFTS; i++)
 		binsfft[i] = 0;
@@ -318,6 +310,10 @@ dominoex::dominoex(trx_mode md)
 	for (int n = 0; n < 500; n++) {
 		s2nvals[n] = -20;
 	}
+	s2nptr = 0;			// fldigi: a static, 0 at the start of the program
+	sec_cptr = 0;		// the same
+	dommsg[0] = 0;
+	bitshreg = 0;		// fldigi: never set before the first use; the heap was still zeros
 
 	fragmentsize = symlen;
 
@@ -361,7 +357,7 @@ cmplx dominoex::mixer(int n, cmplx in)
 
 void dominoex::recvchar(int c)
 {
-	if (!progStatus.sqlonoff || metric > progStatus.sldrSquelchValue) {
+	if (!rx().squelch || metric > rx().squelch_level) {
 
 		if (c == -1)
 			return;
@@ -383,7 +379,7 @@ void dominoex::decodeDomino(int c)
 				sym |= symbolbuf[i] << (4 * i);
 			ch = dominoex_varidec(sym);
 
-				if (!progdefaults.DOMINOEX_FEC)
+				if (!cfg.DOMINOEX_FEC)
 					if (!staticburst && !outofrange)
 						recvchar(ch);
 		}
@@ -448,7 +444,7 @@ int dominoex::harddecode()
 			int p = pipeptr - j;
 			if (p < 0) p += twosym;
 			cwmag = abs(pipe[j].vector[i])/numtests;
-			if (cwmag >= 50.0 * (1.0 - progdefaults.DomCWI) * avg) count++;
+			if (cwmag >= 50.0 * (1.0 - cfg.DomCWI) * avg) count++;
 		}
 		cwi[i] = (count == numtests);
 	}
@@ -477,7 +473,7 @@ void dominoex::update_syncscope()
 // dom waterfall
 	memset(videodata, 0, (paths * numbins) * sizeof(double));
 
-	if (!progStatus.sqlonoff || metric >= progStatus.sldrSquelchValue) {
+	if (!rx().squelch || metric >= rx().squelch_level) {
 		for (int i = 0; i < (paths * numbins); i++ ) {
 			mag = abs(pipe[pipeptr].vector[i]);
 			if (max < mag) max = mag;
@@ -501,7 +497,7 @@ void dominoex::update_syncscope()
 // 64 data points is sufficient to show the signal progression through the
 // convolution filter.
 	memset(scopedata, 0, SCOPESIZE * sizeof(double));
-	if (!progStatus.sqlonoff || metric >= progStatus.sldrSquelchValue) {
+	if (!rx().squelch || metric >= rx().squelch_level) {
 		for (unsigned int i = 0, j = 0; i < SCOPESIZE; i++) {
 			j = (pipeptr + i * twosym / SCOPESIZE + 1) % (twosym);
 			scopedata[i] = vidfilter[i]->run(abs(pipe[j].vector[prev1symbol]));
@@ -573,9 +569,11 @@ void dominoex::eval_s2n()
 	}
 
 	if (maxs2n > -12) {
-		if (metric >= progStatus.sldrSquelchValue) {
+		if (metric >= rx().squelch_level) {
 			snprintf(dommsg, sizeof(dommsg), "s/n %3.0f dB", maxs2n );
-			put_Status1(dommsg, 15, STATUS_CLEAR);
+			// fldigi: put_Status1(dommsg, 15, STATUS_CLEAR): 15 s, then
+			// cleared, whatever StatusTimeout and StatusDim say
+			if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_1, dommsg, 15.0, false);
 		}
 	}
 }
@@ -588,8 +586,8 @@ int dominoex::rx_process(const double *buf, int len)
 
 	if (filter_reset) reset_filters();
 
-	if (slowcpu != progdefaults.slowcpu) {
-		slowcpu = progdefaults.slowcpu;
+	if (slowcpu != cfg.slowcpu) {
+		slowcpu = cfg.slowcpu;
 		reset_filters();
 	}
 
@@ -600,7 +598,7 @@ int dominoex::rx_process(const double *buf, int len)
 		hilbert->run(zref, zref);
 		zref = mixer(0, zref);
 
-		if (progdefaults.DOMINOEX_FILTER) {
+		if (cfg.DOMINOEX_FILTER) {
 // filter using fft convolution
 			n = fft->run(zref, &zp);
 		} else {
@@ -645,10 +643,9 @@ int dominoex::rx_process(const double *buf, int len)
 
 int dominoex::get_secondary_char()
 {
-	static unsigned int cptr = 0;
 	char chr;
-	if (cptr >= strSecXmtText.length()) cptr = 0;
-	chr = strSecXmtText[cptr++];
+	if (sec_cptr >= strSecXmtText.length()) sec_cptr = 0;
+	chr = strSecXmtText[sec_cptr++];
 	put_sec_char( chr );
 	return chr;
 }
@@ -683,7 +680,7 @@ void dominoex::sendsymbol(int sym)
 
 void dominoex::sendchar(unsigned char c, int secondary)
 {
-	if (progdefaults.DOMINOEX_FEC)
+	if (cfg.DOMINOEX_FEC)
 		sendMuPskEX(c, secondary);
 	else {
 		unsigned char *code = dominoex_varienc(c, secondary);
@@ -717,23 +714,24 @@ void dominoex::flushtx()
 		for (int i = 0; i < 4; i++)
 			sendidle();
 
-	if (progdefaults.softDOMINOEX) {
-		sig_stop = true;
-		sendtone( 0, (samplerate * progdefaults.SoftStart / 1000) / symlen + 1 );
+	if (cfg.softDOMINOEX) {
+		tx_soft_stop();
+		sendtone( 0, (samplerate * cfg.SoftStart / 1000) / symlen + 1 );
 	}
 
 }
 
 int dominoex::tx_process()
 {
-	modem::tx_process();
+	// fldigi: modem::tx_process(), which sent a video ID asked for by a
+	// macro. The video ID is the host's.
 
 	int i;
 	switch (txstate) {
 	case TX_STATE_PREAMBLE:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.DOMINOEX_FEC)
 			MuPskClearbits();
-		if (progdefaults.softDOMINOEX) sig_start = true;
+		if (cfg.softDOMINOEX) tx_soft_start();
 		sendidle();
 		txstate = TX_STATE_START;
 		break;
@@ -747,9 +745,9 @@ int dominoex::tx_process()
 		break;
 	case TX_STATE_DATA:
 		i = get_tx_char();
-		if (i == GET_TX_CHAR_NODATA)
+		if (i == simpledigi::TxText::NODATA)
 			sendsecondary();
-		else if (i == GET_TX_CHAR_ETX)
+		else if (i == simpledigi::TxText::ETX)
 			txstate = TX_STATE_END;
 		else
 			sendchar(i, 0);
@@ -843,13 +841,13 @@ void dominoex::decodeMuPskSymbol(unsigned char symbol)
 	if (c == -1)
 		return;
 
-	if (progStatus.sqlonoff && metric < progStatus.sldrSquelchValue)
+	if (rx().squelch && metric < rx().squelch_level)
 		return;
 
 	Mu_datashreg = (Mu_datashreg << 1) | !!c;
 	if ((Mu_datashreg & 7) == 1) {
 		ch = varidec(Mu_datashreg >> 1);
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.DOMINOEX_FEC)
 			recvchar(MuPskPriSecChar(ch));
 		Mu_datashreg = 1;
 	}

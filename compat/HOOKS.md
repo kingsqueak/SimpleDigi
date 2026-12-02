@@ -13,7 +13,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 |---|---|---|
 | PSK | 34 | the baseline; includes the globals `progdefaults`, `progStatus`, `active_modem`, `wf`, `trx_state`, `cbq`, `bHistory`, `mode_info`, `TXscard`, `debug::*` |
 | MT63 | 0 (+1 stub-header call) | `Fl::awake` |
-| DominoEX | 3 (+1 header) | `put_sec_char`, `set_scope`, `set_video`; `tcidigi_version.h` |
+| DominoEX | 3 (+1 header) (0 since S4b) | `put_sec_char`, `set_scope`, `set_video`; `tcidigi_version.h`. Modernised in S4b: none (the version header stays, for the default secondary text) |
 | Throb | 0 (0 since S4b) | Modernised in S4b: none |
 | NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
 | SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
@@ -701,6 +701,17 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.mt63_8bit`, `progdefaults.mt63_at500`, `progdefaults.mt63_centered`, `progdefaults.mt63_rx_integration`, `progdefaults.mt63_tone_duration`, `progdefaults.mt63_twotones`, `progdefaults.mt63_usetones`
 
 ## DominoEX
+
+**Since S4b (2026-12-02) DominoEX uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), like PSK, RTTY, SCAMP and Throb, and
+`modern_alone` links it with `ModemBase` and the DSP library alone. Its
+settings are `DominoexSettings` (`modems/dominoex/dominoex_settings.h`);
+secondary text goes to the event sink's secondary channel; the sweet spot
+settings and the saved carrier, which it read only to choose where to start,
+are the host's choice now. `tcidigi_version.h` is still included: it only
+defines the program name for the default secondary text. The 11025 Hz rule
+below holds for every decoder: the engine resamples per decoder. The rest of
+this section is what DominoEX needed before.
 
 New: `put_sec_char` (secondary-channel text, shown in a separate pane),
 `set_scope`, `set_video` (scope traces, which the engine can drop or forward).

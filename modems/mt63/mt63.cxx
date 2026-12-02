@@ -22,33 +22,24 @@
 
 #include <config.h>
 
-#include "configuration.h"
-#include "fl_digi.h"
-#include "status.h"
 #include "mt63.h"
 
-//------------------------------------------------------------------------------
-#include "threads.h"
-
-static pthread_mutex_t mt63_mutex = PTHREAD_MUTEX_INITIALIZER;
-//------------------------------------------------------------------------------
-
-bool startflag = true;
+// fldigi held a mutex (mt63_mutex, one for every MT63 in the program) around
+// the DSP, because its UI thread called set_freq() and restart() while the
+// receive thread ran. A host calls a modem from one thread only
+// (docs/INTERFACE.md), so it is gone. fldigi's global startflag and
+// rx_process's two static status lines are members.
 
 void mt63::tx_init()
 {
-	guard_lock dsp_lock(&mt63_mutex);
-
 	Tx->Preset(get_txfreq_woffset(), (int)bandwidth, Interleave == 64 ? 1 : 0);
 	flush = Tx->DataInterleave;
-	videoText();
+	// fldigi: videoText(). The video ID is the host's (host/txout.h).
 	startflag = true;
 }
 
 void mt63::rx_init()
 {
-	guard_lock dsp_lock(&mt63_mutex);
-
 	Rx->Preset( frequency,
 				(int)bandwidth,
 				Interleave == 64 ? 1 : 0,
@@ -62,49 +53,46 @@ int mt63::tx_process()
 	rx_flush();
 // do not put above rx_flush()
 
-	modem::tx_process();
-
-	guard_lock dsp_lock(&mt63_mutex);
+	// fldigi: modem::tx_process(), which sent a video ID asked for by a
+	// macro. The video ID is the host's.
 
 	int c;
 
 	if (startflag == true) {
 		startflag = false;
 		maxval = 0.0;
-		if (progdefaults.mt63_usetones) {
+		if (cfg.mt63_usetones) {
 			double w1 = 2.0 * M_PI * (get_txfreq_woffset() - bandwidth / 2.0) / samplerate;
 			double w2 = 2.0 * M_PI * (get_txfreq_woffset() + 31.0 * bandwidth / 64.0) / samplerate;
 			double phi1 = 0.0;
 			double phi2 = 0.0;
 			double buff[512];
-			int numsmpls = samplerate * progdefaults.mt63_tone_duration / 512;
+			int numsmpls = samplerate * cfg.mt63_tone_duration / 512;
 			for (int i = 0; i < numsmpls; i++) {
 				for (int j = 0; j < 512; j++) {
-					buff[j] = TONE_AMP * (progdefaults.mt63_twotones ? 0.5 : 1.0) * cos(phi1) +
-							  TONE_AMP * (progdefaults.mt63_twotones ? 0.5 : 0.0) * cos(phi2);
+					buff[j] = TONE_AMP * (cfg.mt63_twotones ? 0.5 : 1.0) * cos(phi1) +
+							  TONE_AMP * (cfg.mt63_twotones ? 0.5 : 0.0) * cos(phi2);
 					phi1 += w1;
 					phi2 += w2;
 					if (i == 0) buff[j] *= (1.0 - exp(-1.0 * j / 40.0));
-					if (i == progdefaults.mt63_tone_duration - 1)
+					if (i == cfg.mt63_tone_duration - 1)
 						buff[j] *= (1.0 - exp(-1.0 * (samplerate - j) / 40.0));
 				}
-				Fl::awake();
 				ModulateXmtr(buff, 512);
 			}
 		}
 		for (int i = 0; i < Tx->DataInterleave; i++) {
 			Tx->SendChar(0);
-			Fl::awake();
 		}
 	}
 
 	c = get_tx_char();
-	if (c == GET_TX_CHAR_ETX)  {
+	if (c == simpledigi::TxText::ETX)  {
 		stopflag = true;
 		flush = Tx->DataInterleave;
 	}
 
-	if (c == GET_TX_CHAR_NODATA || stopflag == true) c = 0;
+	if (c == simpledigi::TxText::NODATA || stopflag == true) c = 0;
 
 	if (stopflag) {
 		stopflag = false;
@@ -130,7 +118,7 @@ int mt63::tx_process()
 		return -1;	/* we're done */
 	}
 
-	if (c > 255 || (!progdefaults.mt63_8bit && c > 127))
+	if (c > 255 || (!cfg.mt63_8bit && c > 127))
 		c = '.';
 	
 	int sendc = c;
@@ -169,33 +157,29 @@ int mt63::rx_process(const double *buf, int len)
 	double snr;
 	unsigned int c;
 	int i;
-	static char msg1[20];
-	static char msg2[20];
 	double f_offset;
 
-	if (long_integral != progdefaults.mt63_rx_integration) {
-		long_integral = progdefaults.mt63_rx_integration;
+	if (long_integral != cfg.mt63_rx_integration) {
+		long_integral = cfg.mt63_rx_integration;
 		restart();
 	}
 
 	if (InpBuff->EnsureSpace(len) == -1) {
-		fprintf(stderr, "mt63_rxprocess: buffer error\n");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "mt63_rxprocess: buffer error");
 		return -1;
 	}
 
 	for (i = 0; i < len; i++)
 		InpBuff->Data[i] = buf[i];
 
-	{ // critical section
-		guard_lock dsp_lock(&mt63_mutex);
-
+	{ // fldigi: critical section
 		InpBuff->Len = len;
 		InpLevel->Process(InpBuff);
 
 		Rx->Process(InpBuff);
 
 		snr = Rx->FEC_SNR();
-		if (progStatus.sqlonoff && snr < progStatus.sldrSquelchValue) {
+		if (rx().squelch && snr < rx().squelch_level) {
 			put_Status1("");
 			put_Status2("");
 			display_metric(0);
@@ -204,7 +188,7 @@ int mt63::rx_process(const double *buf, int len)
 
 		for (i = 0; i < Rx->Output.Len; i++) {
 			c = Rx->Output.Data[i];
-			if (!progdefaults.mt63_8bit) {
+			if (!cfg.mt63_8bit) {
 				put_rx_char(c);
 				continue;
 			}
@@ -223,7 +207,7 @@ int mt63::rx_process(const double *buf, int len)
 
 		f_offset = Rx->TotalFreqOffset();
 
-	} // end critical section
+	} // fldigi: end critical section
 
 	if (snr > 99.9) snr = 99.9;
 
@@ -234,7 +218,9 @@ int mt63::rx_process(const double *buf, int len)
 	put_Status1(msg1);
 
 	snprintf(msg2, sizeof(msg2), "f/o %+4.1f Hz", f_offset);
-	put_Status2(msg2, 5, STATUS_CLEAR);
+	// fldigi: put_Status2(msg2, 5, STATUS_CLEAR): 5 s, then cleared,
+	// whatever StatusTimeout and StatusDim say
+	if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_2, msg2, 5.0, false);
 
 	flushbuffer = true;
 
@@ -243,8 +229,6 @@ int mt63::rx_process(const double *buf, int len)
 
 void mt63::rx_flush()
 {
-	guard_lock dsp_lock(&mt63_mutex);
-
 	unsigned int c;
 	int len = 512;
 	int dlen = 0;
@@ -266,7 +250,7 @@ void mt63::rx_flush()
 	while (Rx->SYNC_LockStatus()) {
 		for (int i = 0; i < dlen; i++) {
 			c = Rx->Output.Data[i];
-			if (!progdefaults.mt63_8bit) {
+			if (!cfg.mt63_8bit) {
 				put_rx_char(c);
 				continue;
 			}
@@ -298,55 +282,59 @@ void mt63::restart()
 {
 	int err;
 
-	put_MODEstatus(mode);
-	set_scope_mode(Digiscope::BLANK);
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
+	// fldigi: set_scope_mode(Digiscope::BLANK). Drawing only.
 
-	{ // critical section
-		guard_lock dsp_lock(&mt63_mutex);
-
+	{ // fldigi: critical section
 		err = Tx->Preset(get_txfreq_woffset(), (int)bandwidth, Interleave == 64 ? 1 : 0);
 		if (err)
-			fprintf(stderr, "mt63_txinit: init failed\n");
+			log(simpledigi::EventSink::LOG_ERROR, __func__, "mt63_txinit: init failed");
 		flush = Tx->DataInterleave;
 
 		err = Rx->Preset( frequency, (int)bandwidth,
 					  Interleave == 64 ? 1 : 0,
 					  long_integral ? 32 : 16);
-	} // end critical section
+	} // fldigi: end critical section
 	if (err)
-		fprintf(stderr, "mt63_rxinit: init failed\n");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "mt63_rxinit: init failed");
 	InpLevel->Preset(64.0, 0.75);
 	stopflag = false;
 }
 
 void mt63::init()
 {
-	modem::init();
+	// the operator's reverse, on the sideband received (fldigi: the
+	// waterfall's Reverse() and USB()), and stopflag = false
+	ModemBase::init();
 	restart();
 	flushbuffer = false;
 	maxval = 0.0;
 
-	if (progdefaults.mt63_at500) {
+	if (cfg.mt63_at500) {
 		frequency = 500 + bandwidth / 2;
-		modem::set_freq(frequency);
+		ModemBase::set_freq(frequency);
 	}
-	else if (progdefaults.mt63_centered) {
+	else if (cfg.mt63_centered) {
 		frequency = 1500;
-		modem::set_freq(frequency);
+		ModemBase::set_freq(frequency);
 	}
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
-
+	// fldigi chose where to start here otherwise (the carrier saved in
+	// progStatus, else the waterfall's): a host always sets the carrier with
+	// set_freq() right after init().
 }
 
-mt63::mt63 (trx_mode mt63_mode) : modem()
+void mt63::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
 {
-	mode = mt63_mode;
+	decls = mt63_setting_decls;
+	n = MT63_SETTING_COUNT;
+	obj = &cfg;
+}
+
+mt63::mt63 (trx_mode mt63_mode, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(mt63_mode, context)
+{
+	settings_changed();		// reads cfg: before anything uses a setting
+
 	switch (mode) {
 	case MODE_MT63_500S:
 		Interleave = 32;
@@ -374,7 +362,7 @@ mt63::mt63 (trx_mode mt63_mode) : modem()
 		break;
 	}
 
-	long_integral = progdefaults.mt63_rx_integration;
+	long_integral = cfg.mt63_rx_integration;
 
 	Tx = new MT63tx;
 	Rx = new MT63rx;
@@ -386,31 +374,35 @@ mt63::mt63 (trx_mode mt63_mode) : modem()
 	samplerate = 8000;
 	fragmentsize = 1024;
 
+	startflag = true;		// fldigi: a global, true at the start of the program
+	msg1[0] = msg2[0] = 0;
+	flushbuffer = false;	// fldigi: first set in init()
+	maxval = 0.0;
+	escape = 0;
 }
 
 mt63::~mt63()
 {
-	guard_lock dsp_lock(&mt63_mutex);
-
 	if (Tx) delete Tx;
 	if (Rx) delete Rx;
 
 	if (InpLevel) delete InpLevel;
 	if (InpBuff) delete InpBuff;
+	delete emptyBuff;		// fldigi: never deleted
 }
 
 // W1HKJ
 // user can select manual or fixed positioning of the MT63 encoder/decoder
-// progdefaults.mt63_at500 TRUE ==> fixed position
+// mt63_at500 TRUE ==> fixed position
 void mt63::set_freq(double f)
 {
-	if (progdefaults.mt63_at500)
+	if (cfg.mt63_at500)
 		frequency = 500 + bandwidth / 2;
-	else if (progdefaults.mt63_centered)
+	else if (cfg.mt63_centered)
 		frequency = 1500;
 	else
 		frequency = f;
 
-	modem::set_freq(frequency);
+	ModemBase::set_freq(frequency);
 	rx_init();
 }

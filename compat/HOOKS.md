@@ -12,7 +12,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Modem | New hooks | Notes |
 |---|---|---|
 | PSK | 34 | the baseline; includes the globals `progdefaults`, `progStatus`, `active_modem`, `wf`, `trx_state`, `cbq`, `bHistory`, `mode_info`, `TXscard`, `debug::*` |
-| MT63 | 0 (+1 stub-header call) | `Fl::awake` |
+| MT63 | 0 (+1 stub-header call) (0 since S4b) | `Fl::awake`. Modernised in S4b: none |
 | DominoEX | 3 (+1 header) (0 since S4b) | `put_sec_char`, `set_scope`, `set_video`; `tcidigi_version.h`. Modernised in S4b: none (the version header stays, for the default secondary text) |
 | Throb | 0 (0 since S4b) | Modernised in S4b: none |
 | NAVTEX / SITOR-B | 5 (+4 stub headers) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum` |
@@ -678,6 +678,17 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.VIEWER_psksquelch`, `progStatus.afconoff`, `progStatus.carrier`, `progStatus.psk8DCDShortFlag`, `progStatus.show_channels`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.ACQsn`, `progdefaults.HighFreqCutoff`, `progdefaults.LowFreqCutoff`, `progdefaults.PSKmailSweetSpot`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SearchRange`, `progdefaults.ServerACQsn`, `progdefaults.ServerAFCrange`, `progdefaults.ServerCarrier`, `progdefaults.ServerOffset`, `progdefaults.StartAtSweetSpot`, `progdefaults.StatusDim`, `progdefaults.StatusTimeout`, `progdefaults.VIEWERchannels`, `progdefaults.VIEWERtimeout`, `progdefaults.pilot_power`, `progdefaults.pskpilot`, `progdefaults.report_when_visible`, `progdefaults.softPSK`, `progStatus.EnableVideo_ID`, `progStatus.kpsql_enabled`, `progStatus.tx_lock`, `progStatus.txlevel`, `progdefaults.CWIDwpm`, `progdefaults.CWid`, `progdefaults.DOMINOEX_FEC`, `progdefaults.HighFreqCutoff`, `progdefaults.ID_SMALL`, `progdefaults.LowFreqCutoff`, `progdefaults.PSKmailSweetSpot`, `progdefaults.PSKsweetspot`, `progdefaults.PTTrightchannel`, `progdefaults.QSKfrequency`, `progdefaults.RxFilt_track_wf`, `progdefaults.SoftStart`, `progdefaults.TxOffset`, `progdefaults.contestiabw`, `progdefaults.contestiatones`, `progdefaults.cwid_modes`, `progdefaults.macroCWid`, `progdefaults.macroid`, `progdefaults.macrotextid`, `progdefaults.myCall`, `progdefaults.noise`, `progdefaults.oliviabw`, `progdefaults.oliviatones`, `progdefaults.pretone`, `progdefaults.rtty_baud`, `progdefaults.rtty_bits`, `progdefaults.sendid`, `progdefaults.sendtextid`, `progdefaults.strTextid`, `progdefaults.videoid_modes`, `progdefaults.videowidth`, `progdefaults.vidlimit`, `progdefaults.vidmodelimit`, `progdefaults.viewXmtSignal`, `progdefaults.A_aelig`, `progdefaults.A_ring`, `progdefaults.A_umlaut`, `progdefaults.CW_apostrophe`, `progdefaults.CW_at_symbol`, `progdefaults.CW_backslash`, `progdefaults.CW_close_paren`, `progdefaults.CW_colon`, `progdefaults.CW_dollar_sign`, `progdefaults.CW_exclamation`, `progdefaults.CW_open_paren`, `progdefaults.CW_prosign_display`, `progdefaults.CW_prosigns`, `progdefaults.CW_quote`, `progdefaults.CW_semi_colon`, `progdefaults.CW_underscore`, `progdefaults.C_cedilla`, `progdefaults.E_acute`, `progdefaults.E_grave`, `progdefaults.N_tilde`, `progdefaults.O_acute`, `progdefaults.O_slash`, `progdefaults.O_umlaut`, `progdefaults.U_circ`, `progdefaults.U_umlaut`
 
 ## MT63
+
+**Since S4b (2026-12-02) MT63 uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), like PSK, RTTY, SCAMP, Throb and DominoEX,
+and `modern_alone` links it with `ModemBase` and the DSP library alone. Its
+settings are `Mt63Settings` (`modems/mt63/mt63_settings.h`); `Fl::awake()`
+and fldigi's mutex are gone (a host calls a modem from one thread); the
+saved carrier and the waterfall's, which it read only to choose where to
+start, are the host's choice now (`mt63_at500` and `mt63_centered` still hold
+it at a fixed place). The trailing silence below still holds: the engine
+feeds every decoder the longest `flush_s` of the decoders running. The rest
+of this section is what MT63 needed before.
 
 No new function or global. One stub-header addition: `Fl::awake()` (a static FLTK
 call, in `compat/include/fltk_stub.h`), made twice in the transmit tone

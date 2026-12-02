@@ -25,15 +25,44 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S4b DominoEX)
+## Resume here (state on 2026-12-02, after S4b MT63)
 
 A new session should read this section first.
 
 Where things stand:
 
+- **S4b for MT63 is done (2026-12-02)** (branch `s4b-modernise-mt63` in
+  the worktree `~/src/SimpleDigi-s4b`). MT63 (6 modes) uses no global:
+  settings in `modems/mt63/mt63_settings.h` (the seven `mt63_*`); the
+  global `startflag` and the two static status lines are members;
+  fldigi's mutex around the DSP (one for all MT63s, held against its UI
+  thread) and `Fl::awake()` are gone, since a host calls a modem from one
+  thread; a buffer that was never deleted is. The saved carrier and the
+  waterfall's are not read; `mt63_at500` and `mt63_centered` are, since
+  they hold the modem at a fixed place on every `set_freq()`. Checked
+  against a reference made before the change (326 files: all six modes,
+  each sent with each MT63 setting, at three carriers, with `TxOffset`
+  and with characters above 127; decoded on frequency, 3 and 20 Hz off,
+  without squelch, at squelch 30, with lead and tail, with long
+  integration, 7- and 8-bit crossed, fixed positions on and off; the
+  corpus clips of five channels; an MT63-500S + MT63-1KL recording): every
+  transmission bit for bit the same, every decode and S/N and offset
+  status line the same, also with the heap scribbled. Only hook counts
+  differ, as for the others (no mode label or scope mode from the modem,
+  one starting frequency report fewer, except with `mt63_at500` or
+  `mt63_centered`). Settings pages unchanged. Tests: `modern_alone` runs
+  an MT63-500S without start tones, an MT63-1KL with long integration and
+  an MT63-500S with no spectrum; `engine_decoders` runs MT63-500S on
+  decoder 0 and MT63-1KL on decoder 1, each equal to `modem_decode` alone.
+  On the Mac Studio: `ctest` 33 of 33 (with `corpus_full` and
+  `sigid_full`), `dotnet test` 39 of 39, `--check-registry` 160 modes,
+  0 mismatched. On air (14.070 MHz DIGU, the Anan into the dummy load at
+  -12 dB, the SunSDR2 DX receiving): MT63-1KS at 1000 Hz and MT63-500L at
+  2200 Hz (with an "é"), each copied exactly on its own decoder of one
+  engine. Not run: GitHub's Linux and Windows jobs.
+
 - **S4b for DominoEX is done (2026-12-02) and in `main`** (`28b0506`,
-  pushed; branch `s4b-modernise-dominoex` in the worktree
-  `~/src/SimpleDigi-s4b`, which can be deleted). DominoEX (9 modes, 8000 and
+  pushed; branch `s4b-modernise-dominoex`, which can be deleted). DominoEX (9 modes, 8000 and
   11025 Hz) uses no global: settings in
   `modems/dominoex/dominoex_settings.h` (`DOMINOEX_BW`, `secText`,
   `DOMINOEX_FILTER`, `DOMINOEX_FEC`, `DomCWI`, `slowcpu`, `softDOMINOEX`,
@@ -174,8 +203,8 @@ Where things stand:
   or tested on Linux and Windows**; start CI by hand when that result is
   wanted.
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
-  SCAMP, Throb and DominoEX done (above), the others to come; the small
-  modems of group A (MT63, NAVTEX) are the next easiest.
+  SCAMP, Throb, DominoEX and MT63 done (above), the others to come;
+  NAVTEX, the last small modem of group A, is the next easiest.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -674,8 +703,8 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-RTTY, SCAMP, Throb and DominoEX are done (S4b, 2026-12-02); 11 modem
-families (85 modes) are left, one session each (S4b).
+RTTY, SCAMP, Throb, DominoEX and MT63 are done (S4b, 2026-12-02); 10 modem
+families (79 modes) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -698,8 +727,8 @@ work is finished when that table says "yes" in every row.
       others of modernised modes. `decoder.create`, `decoder.destroy`,
       `decoder.list`.)
 
-Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb and DominoEX
-are done; the small modems of group A (MT63, NAVTEX) are the next easiest.
+Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX and
+MT63 are done; NAVTEX, the last small modem of group A, is the next easiest.
 
 What S4a built, and where:
 

@@ -12,7 +12,8 @@
 // 850 Hz shift at 2200 Hz, each modem reading its own settings. Then two
 // SCAMPFSK signals, one sent with resync and repeated frames. Then a THROB2
 // and a THRBX2 signal, one decoder printing in lower case. Then a DOMX16
-// signal with secondary text and a DOMEX8 signal sent with FEC.
+// signal with secondary text and a DOMEX8 signal sent with FEC. Then an
+// MT63-500S and an MT63-1KL signal, one decoder with long integration.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -24,6 +25,7 @@
 #include "scamp.h"
 #include "throb.h"
 #include "dominoex.h"
+#include "mt63.h"
 
 namespace {
 
@@ -293,6 +295,59 @@ bool two_dominoex()
 	return ok;
 }
 
+// An MT63-500S and an MT63-1KL modem, one stream of audio. The 500S
+// transmitter sends no start tones, so its signal is shorter by their 4 s;
+// the 1KL decoder reads long integration. A third decoder has no spectrum
+// service. MT63's interleaver holds the last characters until it has had
+// some seconds of silence after the signal.
+bool two_mt63()
+{
+	const std::string text1 = "CQ DE FIRST alpha 12345";
+	const std::string text2 = "SECOND zulu 67890";
+	Settings notones, integ;
+	notones.bools = { { "mt63_usetones", false } };
+	integ.bools = { { "mt63_rx_integration", true } };
+	std::vector<double> a = transmit<mt63>(MODE_MT63_500S, 800, text1, &notones),
+		a_tones = transmit<mt63>(MODE_MT63_500S, 800, text1),
+		b = transmit<mt63>(MODE_MT63_1000L, 2000, text2);
+	if (a.empty() || b.empty()) { fprintf(stderr, "an MT63 modem transmitted nothing\n"); return false; }
+	bool ok = a_tones.size() >= a.size() + 3 * 8000;
+	if (!ok) fprintf(stderr, "mt63_usetones made no difference (%zu and %zu samples)\n", a.size(), a_tones.size());
+	std::vector<double> mix((std::max(a.size(), b.size()) + 10 * 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c2.settings = &integ;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	mt63 m1(MODE_MT63_500S, c1), m2(MODE_MT63_1000L, c2), m3(MODE_MT63_500S, c3);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("MT63-500S decoder 1 at 800 Hz: [%s]\n", sink1.rx.c_str());
+	printf("MT63-1KL decoder 2 at 2000 Hz (long integration): [%s]\n", sink2.rx.c_str());
+	printf("MT63-500S decoder 3, no spectrum, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find(text2) != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("zulu") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
+		fprintf(stderr, "the MT63 decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -346,6 +401,7 @@ int main()
 	if (!two_scamp()) ok = false;
 	if (!two_throb()) ok = false;
 	if (!two_dominoex()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb and two DominoEX modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_mt63()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX and two MT63 modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

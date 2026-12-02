@@ -28,9 +28,10 @@
 
 #include "dsp.h"
 #include "mt63base.h"
-#include "modem.h"
+#include "modem_base.h"
+#include "mt63_settings.h"
 
-class mt63 : public modem {
+class mt63 : public simpledigi::ModemBase {
 #define TONE_AMP 0.8
 
 private:
@@ -48,18 +49,25 @@ private:
 	bool            flushbuffer;
 	double         maxval;
 
-public:
-	mt63(trx_mode mode);
-	~mt63();
-	void    init();
-	void    rx_init();
-	void    tx_init();
-	void    restart();
-	int     rx_process(const double *buf, int len);
-	int     tx_process();
+	Mt63Settings	cfg;
+	void	own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+// fldigi: a global and two function statics, shared by every MT63 in the program
+	bool	startflag;		// the start tones and the interleaver's fill are still to send
+	char	msg1[20];		// rx_process's S/N status line
+	char	msg2[20];		// ... and its frequency offset line
 
-	void    rx_flush();
-	void	set_freq(double);
+public:
+	mt63(trx_mode mode, const simpledigi::ModemContext &context);
+	~mt63();
+	void    init() override;
+	void    rx_init() override;
+	void    tx_init() override;
+	void    restart() override;
+	int     rx_process(const double *buf, int len) override;
+	int     tx_process() override;
+
+	void    rx_flush() override;
+	void	set_freq(double) override;
 };
 
 

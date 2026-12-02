@@ -233,7 +233,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | scamp | 6 | yes (S4b, 2026-12-02) |
 | throb | 6 | yes (S4b, 2026-12-02) |
 | dominoex | 9 | yes (S4b, 2026-12-02) |
-| contestia, cw, feld, fsq, ifkp, mfsk, mt63, navtex, olivia, thor, wefax | 85 | no |
+| mt63 | 6 | yes (S4b, 2026-12-02) |
+| contestia, cw, feld, fsq, ifkp, mfsk, navtex, olivia, thor, wefax | 79 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -362,3 +363,29 @@ mode: it listens beside decoder 0 and is the host's.
   runs DOMX16 (8 kHz) on decoder 0 and DOMX22 (11025 Hz) on decoder 1. The
   test's `reference()` reads `modem_decode`'s bytes as the engine does
   (UTF-8, else Latin-1); a noise character above 127 did not compare before.
+
+## Things MT63 taught
+
+- `nm` finds what `grep static` misses. A writable global that is not
+  `static` (MT63's `startflag`) and function statics the compiler merges
+  (`__MergedGlobals`) show in `nm -C` of the modem's object files as `B`,
+  `D`, `b` or `d` symbols. Run it on each `.o` of the modem before and after:
+  what is left should be tables that are only read (MT63: the symbol shape,
+  the interleave patterns, the AX.25 CRC table).
+- A mutex a modem held against fldigi's UI thread goes. A host calls a
+  modem from one thread (`docs/INTERFACE.md`), and a file-scope mutex would
+  have made every MT63 decoder wait for the others.
+- Not every frequency setting is a starting place. `mt63_at500` and
+  `mt63_centered` hold the modem at a fixed place in every `set_freq()`, so
+  they are read; `init()` keeps its own frequency report for them, and
+  their reference files keep fldigi's count of `put_freq`.
+- A modem fldigi made once leaked without harm; a host makes and deletes
+  them. MT63 never deleted one of its buffers (`emptyBuff`): the destructor
+  does now. No reference file shows it.
+- A setting that changes how characters are carried needs a text that uses
+  it. `mt63_8bit` sends characters above 127 as an escape (127) and the low
+  seven bits; the reference sends Latin-1 letters both ways and decodes
+  each transmission with the other setting.
+- A long interleaver needs silence after the audio: the engine feeds every
+  decoder the longest `flush_s` of the modes running, so a second MT63
+  decoder needs nothing of its own.

@@ -435,8 +435,9 @@ private:
 				from_decoder("image.start");
 				j["imageId"] = e.a;
 				j["width"] = e.b;
-				j["height"] = e.x;
-				j["format"] = "rgb8";
+				j["height"] = e.x;   // 0: not known yet, rows keep coming until image.end
+				j["format"] = e.flag ? "gray8" : "rgb8";
+				j["kind"] = e.y == 1 ? "hell" : e.y == 2 ? "fax" : "picture";
 				broadcast(j);
 				break;
 			case Event::IMAGE_END:
@@ -455,8 +456,8 @@ private:
 					binary_header(f, 3, 28, seq, e.time_ms);
 					put32(f, (uint32_t)e.a);                       // imageId
 					put16(f, (uint16_t)e.b);                       // row
-					put16(f, (uint16_t)(e.bytes.size() / 3));      // width
-					f += (char)1;                                  // format: rgb8
+					put16(f, (uint16_t)(e.bytes.size() / (e.flag ? 1 : 3)));   // width
+					f += (char)(e.flag ? 2 : 1);                   // format: 1 rgb8, 2 gray8
 					f += (char)0; f += (char)0; f += (char)0;
 					f.append((const char *)e.bytes.data(), e.bytes.size());
 					ws::encode(c.out, ws::OP_BINARY, f.data(), f.size(), false);

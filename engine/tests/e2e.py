@@ -145,6 +145,16 @@ def cli(url, *args, timeout=120):
     return out, err
 
 
+def run_limited(args, timeout=240):
+    """Run a tool with its own limits on time and on what it may write: a
+    modem_decode that runs away must not fill the disk before the timeout."""
+    def limits():
+        import resource
+        resource.setrlimit(resource.RLIMIT_FSIZE, (400 << 20, 400 << 20))
+        resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout + 5))
+    return subprocess.run(args, capture_output=True, timeout=timeout, preexec_fn=limits if os.name != "nt" else None)
+
+
 def load_client_module():
     spec = importlib.util.spec_from_file_location("sdcli", A.cli)
     mod = importlib.util.module_from_spec(spec)
@@ -565,6 +575,76 @@ def test_image():
         check(len(heard) == 1 and heard[0]["mode"] == "MFSK16" and abs(heard[0]["audioHz"] - 1500) <= 3 and heard[0]["switchRequested"],
               "rx.rsid: MFSK16 heard at 1500 Hz while decoding BPSK31; the engine reports, it does not switch")
         check(c.must("state.get")["state"]["mode"]["mode"] == "BPSK31", "the mode is still BPSK31")
+        c.must("settings.set", key="modem.rsid", value=False)
+
+        # ---- Hell and WEFAX (finding 13 of the design review): open-ended grey
+        # pictures, through the host and the WebSocket, against modem_decode's own
+        def receive(mode, carrier, path, then_mode=None):
+            c.must("mode.set", mode=mode)
+            c.must("rx.set", carrierHz=carrier)
+            c.must("audio.open", source="wav", path=path, pace="fast")
+            starts, ends, rows, done, switched = [], [], [], False, False
+            t_end = time.time() + 180
+            while time.time() < t_end and not done:
+                m = c.ws.recv(0.5)
+                if not m:
+                    continue
+                if m[0] == "binary":
+                    b = sd.parse_binary(m[1])
+                    if b and b["type"] == 3:
+                        rows.append(b)
+                elif m[0] == "text":
+                    j = json.loads(m[1])
+                    if j.get("event") == "image.start":
+                        starts.append(j)
+                    elif j.get("event") == "image.end":
+                        ends.append(j)
+                    if j.get("event") == "audio" and j.get("state") == "ended":
+                        if then_mode and not switched:
+                            switched = True
+                            c.ws.send_json({"cmd": "mode.set", "mode": then_mode, "id": "then"})
+                        else:
+                            done = True
+                    done = done or (switched and j.get("reply") == "mode.set")
+            return starts, ends, rows
+
+        hwav, href = os.path.join(work, "hell.wav"), os.path.join(work, "hell_ref.ppm")
+        r = run_limited([A.decoder, "tx", "FELDHELL", "1500", hwav, "TEST DE SD1TEST K", "-maxtx", "120"])
+        check(r.returncode == 0, "modem_decode wrote a FELDHELL transmission")
+        run_limited([A.decoder, "rx", "FELDHELL", "1500", hwav, "-image", href])
+        rw, rh, ref = ic.read_ppm(href)            # rw columns, each rh/2 pixels, stacked twice
+        n = rh // 2
+        starts, ends, rows = receive("FELDHELL", 1500, hwav, then_mode="BPSK31")
+        check(len(starts) == 1 and starts[0]["kind"] == "hell" and starts[0]["format"] == "gray8" and starts[0]["height"] == 0
+              and starts[0]["width"] == n, "Hell: image.start with kind hell, format gray8, height 0 (open-ended), width %d" % n)
+        check(len(rows) > 100 and abs(len(rows) - rw) <= 0.1 * rw and all(x["format"] == 2 and x["width"] == n and len(x["data"]) == n
+              and x["imageId"] == starts[0]["imageId"] for x in rows) and [x["row"] for x in rows] == list(range(len(rows))),
+              "Hell: %d columns as grey rows of %d bytes, numbered from 0 (modem_decode: %d)" % (len(rows), n, rw))
+        k = min(len(rows), rw)
+        same = sum(1 for x in range(k) if all(rows[x]["data"][n - 1 - y] == ref[(y * rw + x) * 3] for y in range(n)))
+        check(same == k and len(set(bytes(x["data"]) for x in rows)) > 20, "Hell: the columns equal the ones modem_decode receives (%d of %d)" % (same, k))
+        check(len(ends) == 1 and ends[0]["imageId"] == starts[0]["imageId"] and ends[0]["rows"] == len(rows),
+              "Hell: changing mode ends the picture (image.end with the number of rows)")
+
+        fwav, fref, fcard = os.path.join(work, "wefax.wav"), os.path.join(work, "wefax_ref.ppm"), os.path.join(work, "wefax_card.ppm")
+        with open(fcard, "wb") as f:
+            f.write(b"P6\n400 60\n255\n" + bytes(((x * 255 // 399) if (y // 10) % 2 else 255 - (x * 255 // 399)) for y in range(60) for x in range(400) for _ in range(3)))
+        r = run_limited([A.decoder, "tx", "WEFAX576", "1900", fwav, "-image", fcard, "-maxtx", "300"])
+        check(r.returncode == 0, "modem_decode wrote a WEFAX576 transmission")
+        run_limited([A.decoder, "rx", "WEFAX576", "1900", fwav, "-image", fref])
+        fw, fh, ref = ic.read_ppm(fref)
+        starts, ends, rows = receive("WEFAX576", 1900, fwav)
+        # fldigi's WEFAX opens a picture each time it finds a start tone or phasing lines; the last one is the fax
+        check(len(starts) >= 1 and all(x["kind"] == "fax" and x["format"] == "gray8" and x["height"] == 0 and x["width"] == fw == 1809 for x in starts),
+              "WEFAX: image.start with kind fax, format gray8, height 0, width 1809 (%d starts)" % len(starts))
+        check([x["imageId"] for x in ends] == [x["imageId"] for x in starts], "WEFAX: every picture that was started is ended, in order")
+        last = [x for x in rows if x["imageId"] == starts[-1]["imageId"]]
+        check(len(last) >= 60 and abs(len(last) - fh) <= 2 and all(x["format"] == 2 and len(x["data"]) == fw for x in last)
+              and [x["row"] for x in last] == list(range(len(last))), "WEFAX: %d fax lines as grey rows (modem_decode: %d)" % (len(last), fh))
+        k = min(len(last), fh)
+        same = sum(1 for y in range(k) if last[y]["data"] == ref[y * fw * 3:(y + 1) * fw * 3:3])
+        check(same == k, "WEFAX: the lines equal the ones modem_decode receives (%d of %d)" % (same, k))
+        check(ends[-1]["rows"] == len(last) and ends[-1]["height"] == len(last), "WEFAX: image.end at the end of the fax, with its height")
     finally:
         eng.stop()
 

@@ -37,6 +37,10 @@ struct HookSink {
 	virtual void image_start(int width, int height) {}
 	virtual void image_row(int row, int width, const unsigned char *rgb) {}
 	virtual void image_end(int rows_received, int height) {}
+	// False when the sink has no picture open (it ended one itself, at a
+	// change of mode for instance): a source of open-ended pictures (Hell)
+	// then starts a new one before its next row.
+	virtual bool image_active() { return true; }
 	virtual void cw_speed(double wpm) {}                                   // CW: measured receive speed
 	// RSID heard: fldigi mode number, audio Hz, whether it marks the end of a
 	// transmission, and whether fldigi would now switch to that mode.

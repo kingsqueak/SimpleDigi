@@ -52,8 +52,8 @@ void put_rx_data(int *data, int len)
 	}
 	if (simpledigi::hook_sink) {
 		static int width = 0, row = 0;
-		if (width != n) {   // first column, or the column height setting changed
-			if (width) simpledigi::hook_sink->image_end(row, 0);
+		if (width != n || !simpledigi::hook_sink->image_active()) {   // first column, the column height setting changed, or the sink ended the picture
+			if (width && simpledigi::hook_sink->image_active()) simpledigi::hook_sink->image_end(row, 0);
 			width = n; row = 0;
 			simpledigi::hook_sink->image_start_kind(simpledigi::HookSink::IMAGE_HELL, n, 0);
 		}

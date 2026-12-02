@@ -22,8 +22,8 @@ struct Event {
 		SCOPE,           // a = kind (1 phase, 2 trace, 3 video, 4 xy), flag, f = values
 		CHANNEL_TEXT,    // a = channel, x = audio Hz, s = text
 		CHANNEL_CLEAR,   // a = channel
-		IMAGE_START,     // a = image id, b = width, x = height
-		IMAGE_ROW,       // a = image id, b = row, bytes = RGB, 3 bytes a pixel
+		IMAGE_START,     // a = image id, b = width, x = height (0: open-ended), y = kind (0 picture, 1 hell, 2 fax), flag = grey rows
+		IMAGE_ROW,       // a = image id, b = row, flag = grey; bytes = one byte a pixel if grey, else RGB, 3 bytes a pixel
 		IMAGE_END,       // a = image id, b = rows received, x = height
 		// from the host
 		SPECTRUM,        // bytes = one byte per Hz from 0, 0.5 dB steps below 0 dBFS

@@ -200,27 +200,75 @@ struct Host::Impl : simpledigi::HookSink {
 	{
 		if (h.verbose) fprintf(stderr, "modem log %d %s: %s\n", level, func, msg);
 	}
-	void image_start(int width, int height) override
+	// Pictures. One is open at a time. kind is HookSink::IMAGE_PICTURE (MFSK,
+	// THOR, IFKP: the size is known at the start), IMAGE_HELL (the raster: rows
+	// are received columns and keep coming for as long as the modem runs, so
+	// height is 0) or IMAGE_FAX (one row a fax line; height 0 until the fax
+	// ends). Hell and fax rows are grey, one byte a pixel, and stay so.
+	bool img_open = false;
+	int img_kind = 0, img_width = 0, img_height = 0;
+	bool img_grey = false;
+	long img_rows = 0;                  // rows of the open picture sent so far
+	long img_base = 0;                  // the source's number of this picture's row 0
+	// An open-ended picture is cut into pictures of this many rows, so that
+	// a row number always fits the 16 bits it has on the wire and no client
+	// is asked to keep a picture without end.
+	enum { IMAGE_MAX_ROWS = 60000 };
+
+	void image_start(int width, int height) override { image_start_kind(IMAGE_PICTURE, width, height); }
+	void image_start_kind(int kind, int width, int height) override
 	{
-		if (width < 1 || width > 4096 || height < 1 || height > 4096) return;
+		if (width < 1 || width > 4096 || height < 0 || height > 4096) return;
+		if (kind != IMAGE_PICTURE && kind != IMAGE_HELL && kind != IMAGE_FAX) return;
+		if (kind == IMAGE_PICTURE && height < 1) return;
+		open_image(kind, width, height, kind != IMAGE_PICTURE, 0);
+	}
+	void open_image(int kind, int width, int height, bool grey, long base)
+	{
+		if (img_open) close_image(img_rows, img_height);   // the one before never ended
+		img_open = true;
+		img_kind = kind; img_width = width; img_height = height; img_grey = grey;
+		img_rows = 0;
+		img_base = base;
 		Event e(Event::IMAGE_START);
-		e.a = ++image_id; e.b = width; e.x = height;
+		e.a = ++image_id; e.b = width; e.x = height; e.y = kind; e.flag = grey;
 		h.batch.push_back(std::move(e));
 	}
-	void image_row(int row, int width, const unsigned char *rgb) override
+	void close_image(long rows, int height)
 	{
-		if (row < 0 || row > 65535 || width < 1 || width > 4096 || !rgb) return;
-		Event e(Event::IMAGE_ROW);
-		e.a = image_id; e.b = row;
-		e.bytes.assign(rgb, rgb + (size_t)width * 3);
+		if (!img_open) return;
+		img_open = false;
+		Event e(Event::IMAGE_END);
+		e.a = image_id; e.b = (int)rows; e.x = height;
 		h.batch.push_back(std::move(e));
 	}
+	void put_row(long row, int width, const unsigned char *px, bool grey)
+	{
+		// A row with no picture open has nowhere to go: there was no start to
+		// say what it belongs to (the modem was changed in the middle of one).
+		if (!img_open || !px || width != img_width || grey != img_grey) return;
+		row -= img_base;
+		if (row < 0) return;
+		if (row >= IMAGE_MAX_ROWS) {
+			if (img_height != 0) return;                     // a picture of known size has no such row
+			long base = img_base + row;
+			open_image(img_kind, img_width, 0, img_grey, base);   // ends this one, starts the next
+			row = 0;
+		}
+		Event e(Event::IMAGE_ROW);
+		e.a = image_id; e.b = (int)row; e.flag = grey;
+		e.bytes.assign(px, px + (size_t)width * (grey ? 1 : 3));
+		if (row + 1 > img_rows) img_rows = row + 1;
+		h.batch.push_back(std::move(e));
+	}
+	void image_row(int row, int width, const unsigned char *rgb) override { put_row(row, width, rgb, false); }
+	void image_row_grey(int row, int width, const unsigned char *grey) override { put_row(row, width, grey, true); }
 	void image_end(int rows_received, int height) override
 	{
-		Event e(Event::IMAGE_END);
-		e.a = image_id; e.b = rows_received; e.x = height;
-		h.batch.push_back(std::move(e));
+		// rows_received is the source's count; of an open-ended picture that was cut, this is the last piece
+		close_image(img_base ? img_rows : rows_received, height);
 	}
+	bool image_active() override { return img_open; }
 	void cw_speed(double wpm) override
 	{
 		Json j = Json::object();
@@ -724,8 +772,13 @@ void Host::block(double *buf, int n)
 			sd.src_ratio = d->modem_ratio;
 			if (src_process(d->modem_src, &sd) == 0) {
 				for (long i = 0; i < sd.output_frames_gen; i++) dbl[i] = out[i];
-				listen(dbl, (int)sd.output_frames_gen);
-				active_modem->rx_process(dbl, (int)sd.output_frames_gen);
+				// at most 512 samples a call, as fldigi's receive loop
+				// (SCBLOCKSIZE): WEFAX ignores longer blocks
+				for (long i = 0; i < sd.output_frames_gen; i += 512) {
+					int k = (int)std::min<long>(512, sd.output_frames_gen - i);
+					listen(dbl + i, k);
+					active_modem->rx_process(dbl + i, k);
+				}
 			}
 		}
 	}
@@ -797,6 +850,7 @@ bool Host::set_mode(const std::string &name, Err &err)
 	if (d->tx_active) { err = { "busy", "not while transmitting" }; return false; }
 	// As fldigi's trx loop changes modem: shut the old one down, init the new.
 	if (active_modem) active_modem->shutdown();
+	d->close_image(d->img_rows, d->img_height);   // a picture the old modem was in the middle of ends here
 	modem *&slot = d->made[(int)mi->mode];
 	if (!slot) slot = mi->make(mi->mode);
 	active_modem = slot;

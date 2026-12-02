@@ -418,8 +418,13 @@ private:
 				c.q[2].pop_front();
 			}
 		} else if (c.waiting[cls] + frame.size() > OUT_LIMIT[cls]) {
-			too_slow(c, cls);
-			return;
+			// Over the limit: first give the socket what it takes, now. Many
+			// events are queued in one turn of the loop (EVENTS_A_TURN) before
+			// anything is written, and a client that reads well must not be
+			// closed for that. Only what the kernel will not take counts.
+			flush(c);
+			if (c.dead) return;
+			if (c.waiting[cls] + frame.size() > OUT_LIMIT[cls]) { too_slow(c, cls); return; }
 		}
 		c.waiting[cls] += frame.size();
 		c.q[cls].push_back(std::move(frame));

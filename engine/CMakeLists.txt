@@ -4,6 +4,7 @@ add_executable(simpledigi-engine
   server.cxx
   host.cxx
   settings.cxx
+  fldigi_import.cxx
   tci.cxx
   iq.cxx
   auth.cxx

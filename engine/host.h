@@ -103,6 +103,11 @@ public:
 	void set_source_kind(bool iq);
 	bool set_setting(const std::string &key, const Json &value, Err &err);
 	bool save_settings(std::string &err);
+	// settings.import: fldigi's or TCIdigi's settings (engine/fldigi_import.h).
+	// path empty: the usual places. apply false: only say what would change
+	// (reply); true: change them, as settings.set does each, and save.
+	// keys not empty: only these of the changes ("modem.myCall", ...).
+	bool import_fldigi(const std::string &path, bool apply, const std::vector<std::string> &keys, Json &reply, Err &err);
 	// Transmit (docs/INTERFACE.md section 4). tx_id is the number the network
 	// thread got from TxControl::request_start when the command arrived;
 	// TxControl::begin carries out only that one, if nothing cancelled it.

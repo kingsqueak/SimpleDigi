@@ -62,6 +62,12 @@ bool save(const std::string &path, std::string &err);
 // choices ("out of range: ...").
 bool get(const std::string &key, Json &value);
 bool set(const std::string &key, const Json &value, std::string &err);
+// As set(), without changing anything: whether set() would take this value.
+bool check(const std::string &key, const Json &value, std::string &err);
+// "bool", "int", "double" or "string"; empty for no such key.
+std::string type_of(const std::string &key);
+// The setting's label (a few words for a person); empty for no such key.
+std::string label_of(const std::string &key);
 // [{key, type, value, default, label, doc, group, choices?, min?, max?, common?, unit?}],
 // keys starting with prefix.
 // group: the settings page ("engine", a modem's, "general"), or "unused" for a

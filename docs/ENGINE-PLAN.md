@@ -25,11 +25,39 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4j)
+## Resume here (state on 2026-12-03, after S2d)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S2d (2026-12-03): fldigi's and TCIdigi's settings come over**
+  (branch `s2d-fldigi-import`). Section 2's import box. `host/fldigi_tags.inc`
+  (written by `tools/fldigi_tags.py` from TCIdigi's and fldigi's
+  `configuration.h`, checked in) gives each of the 171 modem settings its
+  tag in `fldigi_def.xml` and fldigi's default; `engine/fldigi_import.cxx`
+  reads the file (comments skipped, XML entities undone) and plans the
+  changes. The rule: **only what the operator chose comes over** (a value
+  differing from fldigi's default; `VIEWERTIMEOUT` has two, 15 in fldigi
+  and 300 in TCIdigi), so SimpleDigi's better defaults (`rtty_baud` 45.45,
+  `contestia8bit` off, FSQ directed, Hell's Auto width) stand for whoever
+  never touched them. A value the settings refuse is named and left;
+  `HELL_BW0` is never taken (fldigi saved the last Hell mode's width).
+  From TCIdigi also `TCI_HOST`, `TCI_PORT`, `TCI_RX` and `TX_TIMEOUT`
+  (minutes) into the engine's settings; nothing from `tcidigi.ini` (it
+  holds the QRZ and eQSL logins). New: `settings::check()` (set without
+  writing), `type_of`, `label_of`. Command `settings.import` (`path` only
+  a file named `fldigi_def.xml`, `apply`, `keys`) and
+  `simpledigi-engine --import-fldigi [PATH] [--dry-run]`. UI: "Import from
+  fldigi or TCIdigi…" under the settings pages: the list of changes with a
+  tick box each ("from → to", choices by name), what is not taken and why,
+  then "Bring them over". On the user's own `~/.tcidigi/fldigi_def.xml`
+  (dry run, throwaway settings file): 13 changes (call, QTH, idle texts,
+  RSID wide search and notify only, Farnsworth 18, CW matched filter,
+  Olivia width, resampler, `HighFreqCutoff` 4000, SigID repeat 180, TCI
+  host 192.168.16.1), 161 never chosen, 1 the same. Test `engine_import`.
+  **Not looked at: the UI panel on screen** (the dev build is a bare
+  executable the screen tools cannot see).
 
 - **S4j (2026-12-03): the S4h follow-ups** (branch `s4j-followups`). Every
   fault S4h found and left is fixed:
@@ -1380,9 +1408,10 @@ Estimate: 3-4 weeks.
       stopped or crashed engine; hard limits on text, time and buffers.)
 - [x] Event queue in place of `REQ()`: modems never call into a client.
 - [x] WebSocket server, protocol version in the greeting.
-- [ ] Settings: one file, read and written by the engine. Import from
+- [x] Settings: one file, read and written by the engine. Import from
       `~/.tcidigi/fldigi_def.xml` for the settings that still exist.
-      (S2a: the file is done; the import is not.)
+      (S2a: the file. S2d, 2026-12-03: the import, `settings.import`,
+      `--import-fldigi`, and a button in the UI's settings window.)
 - [x] A command-line client for testing: watch decodes, change mode and
       frequency, send text. (`clients/sdcli.py`; send text since S2b:
       `--unlock --tx TEXT`.)

@@ -3,7 +3,11 @@
 //
 //   simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS]
 //                     [--token-file FILE] [--allow-origin ORIGIN]... [--verbose]
+//   simpledigi-engine [--config FILE] --import-fldigi [PATH] [--dry-run]
 //
+// --import-fldigi takes the settings an operator chose in fldigi or TCIdigi
+// (fldigi_def.xml; without PATH the usual places), saves them in the
+// settings file, says what changed and exits (engine/fldigi_import.h).
 // --port and --bind override the settings file for this run and are not saved.
 // --port 0 takes any free port; the first line on stdout says which, the
 // second where the token is: the file a client reads to be allowed to send
@@ -13,6 +17,7 @@
 #include "host.h"
 #include "settings.h"
 #include "auth.h"
+#include "fldigi_import.h"
 
 #include <atomic>
 #include <csignal>
@@ -35,15 +40,46 @@ static void on_crash(int sig)
 	raise(sig);
 }
 
+// --import-fldigi: no engine, no network; the settings file and nothing else.
+static int import_fldigi(const std::string &config, std::string from, bool dry_run)
+{
+	std::string err;
+	if (!settings::load(config, err)) { fprintf(stderr, "simpledigi-engine: %s\n", err.c_str()); return 1; }
+	if (from.empty()) from = fldigi_import::find_default();
+	if (from.empty()) {
+		fprintf(stderr, "simpledigi-engine: no settings of fldigi or TCIdigi found; looked for:\n");
+		for (const std::string &p : fldigi_import::default_paths()) fprintf(stderr, "  %s\n", p.c_str());
+		return 1;
+	}
+	fldigi_import::Plan plan;
+	if (!fldigi_import::plan(from, plan, err)) { fprintf(stderr, "simpledigi-engine: %s\n", err.c_str()); return 1; }
+	fputs(fldigi_import::to_text(plan).c_str(), stdout);
+	if (dry_run || plan.changes.empty()) {
+		if (dry_run) printf("dry run: %s not changed\n", config.c_str());
+		return 0;
+	}
+	for (const fldigi_import::Change &c : plan.changes)
+		if (!settings::set(c.key, c.to, err)) { fprintf(stderr, "simpledigi-engine: %s: %s\n", c.key.c_str(), err.c_str()); return 1; }
+	if (!settings::save(config, err)) { fprintf(stderr, "simpledigi-engine: %s\n", err.c_str()); return 1; }
+	printf("saved in %s\n", config.c_str());
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	std::string config = settings::default_path(), bind, token_file;
 	std::vector<std::string> origins;
 	int port = -1;
-	bool verbose = false;
+	bool verbose = false, import = false, dry_run = false;
+	std::string import_path;
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--config" && i + 1 < argc) config = argv[++i];
+		else if (a == "--import-fldigi") {
+			import = true;
+			if (i + 1 < argc && argv[i + 1][0] != '-') import_path = argv[++i];
+		}
+		else if (a == "--dry-run") dry_run = true;
 		else if (a == "--port" && i + 1 < argc) port = atoi(argv[++i]);
 		else if (a == "--bind" && i + 1 < argc) bind = argv[++i];
 		else if (a == "--token-file" && i + 1 < argc) token_file = argv[++i];
@@ -54,12 +90,15 @@ int main(int argc, char **argv)
 			fprintf(a == "--help" || a == "-h" ? stdout : stderr,
 				"usage: simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS]\n"
 				"                         [--token-file FILE] [--allow-origin ORIGIN]... [--verbose]\n"
+				"       simpledigi-engine [--config FILE] --import-fldigi [PATH] [--dry-run]\n"
 				"settings file: %s\n"
 				"token file:    %s (made new at every start; a client needs it to send commands)\n",
 				settings::default_path().c_str(), auth::token_path(settings::default_path()).c_str());
 			return a == "--help" || a == "-h" ? 0 : 2;
 		}
 	}
+
+	if (import) return import_fldigi(config, import_path, dry_run);
 
 	net::init();
 	// Code copied from fldigi may still call exit() (NAVTEX's self-test does).

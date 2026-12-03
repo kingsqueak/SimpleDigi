@@ -75,7 +75,7 @@ const CommandInfo COMMANDS[] = {
 	{ "rx.search", true },
 	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
 	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true },
-	{ "settings.set", true }, { "settings.save", true }, { "rig.set", true },
+	{ "settings.set", true }, { "settings.save", true }, { "settings.import", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
 	// reserved: defined in the protocol, answered with not_implemented
@@ -121,6 +121,8 @@ const FieldSpec FIELDS[] = {
 	{ "settings.list", "prefix", F_STR, false },
 	{ "settings.get", "key", F_STR, true },
 	{ "settings.set", "key", F_STR, true }, { "settings.set", "value", F_ANY, true },
+	{ "settings.import", "path", F_STR, false }, { "settings.import", "apply", F_BOOL, false },
+	{ "settings.import", "keys", F_ANY, false },
 	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false }, { "rig.set", "centerRfHz", F_NUM, false },
 	{ "tx.send", "text", F_STR, true },
 	{ "tx.start", "stopWhenEmpty", F_BOOL, false }, { "tx.start", "rfHz", F_NUM, false },
@@ -1289,6 +1291,29 @@ private:
 			host.post([h, cid, cmd, id, key, value] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_setting(key, value, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "settings.import") {
+			// Only a file named as fldigi names it: the engine may listen on
+			// the network, and a client is not to have it read just any file.
+			std::string path = j["path"].str("");
+			bool apply = j["apply"].boolean(false);
+			std::string base = path.substr(path.find_last_of("/\\") == std::string::npos ? 0 : path.find_last_of("/\\") + 1);
+			if (!path.empty() && base != "fldigi_def.xml") {
+				send_json(c, reply_fail(cmd, id, "bad_request", "path names a file fldigi_def.xml (fldigi's or TCIdigi's settings)")); return;
+			}
+			std::vector<std::string> keys;
+			if (!j["keys"].is_null()) {
+				bool ok = j["keys"].is_arr() && j["keys"].elems().size() <= 1000;
+				if (ok) for (const Json &k : j["keys"].elems()) { ok = ok && k.is_str(); if (ok) keys.push_back(k.str()); }
+				if (!ok || keys.empty()) { send_json(c, reply_fail(cmd, id, "bad_request", "keys is a list of setting keys (\"modem.myCall\", ...)")); return; }
+			}
+			host.post([h, cid, cmd, id, path, apply, keys] {
+				Err e;
+				Json out;
+				if (!h->import_fldigi(path, apply, keys, out, e)) { h->emit(Event::reply(cid, reply_fail(cmd, id, e.code, e.message))); return; }
+				Json r = reply_ok(cmd, id);
+				for (const auto &kv : out.items()) r[kv.first] = kv.second;
+				h->emit(Event::reply(cid, r));
 			});
 		} else if (cmd == "settings.save") {
 			host.post([h, cid, cmd, id] {

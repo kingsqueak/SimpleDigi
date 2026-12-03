@@ -123,6 +123,17 @@ public sealed partial class SettingItem : ObservableObject
     }
 }
 
+/// <summary>One setting the import from fldigi or TCIdigi would change: ticked
+/// ones are brought over.</summary>
+public sealed partial class ImportItem(string key, string title, string from, string to) : ObservableObject
+{
+    public string Key { get; } = key;
+    public string Title { get; } = title;
+    /// <summary>"what it is here → what fldigi had"</summary>
+    public string Change { get; } = $"{from}  →  {to}";
+    [ObservableProperty] private bool _selected = true;
+}
+
 public sealed partial class SettingsPageVm(string id, string title, string note) : ObservableObject
 {
     public string Id { get; } = id;
@@ -156,6 +167,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private readonly UiSettings _ui;
     private readonly Func<string, JsonNode, Task<string?>> _setEngine;
+    private readonly Func<bool, IReadOnlyList<string>?, Task<(JsonObject? Reply, string? Error)>>? _import;
+    private bool _canEdit;
     private readonly Dictionary<string, SettingItem> _byKey = [];
     private string? _wanted;
 
@@ -170,10 +183,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _searching;
 
     /// <param name="setEngine">Sends <c>settings.set</c>; the refusal's text, or null when accepted.</param>
-    public SettingsViewModel(UiSettings ui, Func<string, JsonNode, Task<string?>> setEngine)
+    /// <param name="import">Sends <c>settings.import</c> (apply, keys): the reply, or the refusal's text.</param>
+    public SettingsViewModel(UiSettings ui, Func<string, JsonNode, Task<string?>> setEngine,
+        Func<bool, IReadOnlyList<string>?, Task<(JsonObject? Reply, string? Error)>>? import = null)
     {
         _ui = ui;
         _setEngine = setEngine;
+        _import = import;
         Load(null, canEdit: false, "Not connected to the engine: its settings are not shown.");
     }
 
@@ -181,6 +197,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Load(SettingsList? list, bool canEdit, string status)
     {
         var keep = SelectedPage?.Id ?? _wanted;
+        _canEdit = canEdit;
+        CanImport = canEdit && _import != null;
+        if (!CanImport) ImportOpen = false;
         Pages.Clear();
         _byKey.Clear();
         Pages.Add(BuildUiPage());
@@ -246,6 +265,96 @@ public sealed partial class SettingsViewModel : ObservableObject
             Note = page.Note;
         }
     }
+
+    // ---- bringing over the settings of fldigi or TCIdigi (settings.import) ----
+
+    public ObservableCollection<ImportItem> ImportItems { get; } = [];
+    /// <summary>What is not brought over, and why: one line each.</summary>
+    public ObservableCollection<string> ImportNotes { get; } = [];
+    [ObservableProperty] private bool _canImport;
+    /// <summary>The import panel is shown in place of the settings.</summary>
+    [ObservableProperty] private bool _importOpen;
+    [ObservableProperty] private string _importFrom = "";
+    [ObservableProperty] private string _importSummary = "";
+    [ObservableProperty] private bool _importBusy;
+    public bool HasImportItems => ImportItems.Count > 0;
+    public bool HasImportNotes => ImportNotes.Count > 0;
+
+    /// <summary>Ask the engine what it would bring over, and show it.</summary>
+    [RelayCommand]
+    private async Task StartImport()
+    {
+        if (_import == null || !_canEdit) return;
+        ImportBusy = true;
+        try
+        {
+            var (reply, error) = await _import(false, null);
+            ImportItems.Clear();
+            ImportNotes.Clear();
+            if (reply == null)
+            {
+                ImportFrom = "";
+                ImportSummary = error ?? "The engine could not read the settings.";
+            }
+            else
+            {
+                ImportFrom = "From " + (reply["path"]?.GetValue<string>() ?? "");
+                foreach (var c in reply["changes"]?.AsArray() ?? [])
+                {
+                    var key = c?["key"]?.GetValue<string>() ?? "";
+                    ImportItems.Add(new ImportItem(key, c?["label"]?.GetValue<string>() is { Length: > 0 } l ? l : key,
+                        AsShown(key, c?["from"]), AsShown(key, c?["to"])));
+                }
+                foreach (var r in reply["refused"]?.AsArray() ?? [])
+                    ImportNotes.Add($"{r?["label"]?.GetValue<string>() ?? r?["key"]?.GetValue<string>()}: fldigi had \"{r?["text"]?.GetValue<string>()}\", which SimpleDigi does not take ({r?["reason"]?.GetValue<string>()}).");
+                foreach (var n in reply["notTaken"]?.AsArray() ?? [])
+                    ImportNotes.Add(Capital(n?.GetValue<string>() is { } s && s.IndexOf(": ", StringComparison.Ordinal) is var i and > 0 ? s[(i + 2)..] : n?.ToString() ?? "") + ".");
+                var kept = reply["notChosen"]?.GetValue<int>() ?? 0;
+                ImportSummary = ImportItems.Count == 0
+                    ? "Nothing to bring over: every setting you changed there is already the same here."
+                    : $"These are the settings you changed in fldigi or TCIdigi. The {kept} you never changed there keep SimpleDigi's defaults. "
+                      + "Untick any you do not want, then choose Bring them over.";
+            }
+            OnPropertyChanged(nameof(HasImportItems));
+            OnPropertyChanged(nameof(HasImportNotes));
+            ImportOpen = true;
+        }
+        finally { ImportBusy = false; }
+    }
+
+    /// <summary>Bring the ticked ones over; the settings events update the pages.</summary>
+    [RelayCommand]
+    private async Task ApplyImport()
+    {
+        if (_import == null) return;
+        var keys = ImportItems.Where(i => i.Selected).Select(i => i.Key).ToList();
+        if (keys.Count == 0) { ImportOpen = false; return; }
+        ImportBusy = true;
+        try
+        {
+            var (reply, error) = await _import(true, keys);
+            if (reply == null) { ImportSummary = "Not brought over: " + (error ?? "the engine refused"); return; }
+            var n = reply["changes"]?.AsArray().Count ?? 0;
+            ImportOpen = false;
+            Status = n == 1 ? "1 setting brought over from fldigi or TCIdigi, and saved." : $"{n} settings brought over from fldigi or TCIdigi, and saved.";
+        }
+        finally { ImportBusy = false; }
+    }
+
+    [RelayCommand]
+    private void CloseImport() => ImportOpen = false;
+
+    /// <summary>A value as the settings page shows it: a choice by its name.</summary>
+    private string AsShown(string key, JsonNode? v)
+    {
+        if (_byKey.TryGetValue(key, out var item) && item.Choices.FirstOrDefault(c => SettingsList.Same(c.Value, v)) is { } ch) return ch.Label;
+        var s = SettingsList.Format(v);
+        if (s.Length == 0) return "empty";
+        if (v is JsonValue jv && jv.TryGetValue<bool>(out var b)) return b ? "On" : "Off";
+        return _byKey.TryGetValue(key, out var it) && it.Unit.Length > 0 ? $"{s} {it.Unit}" : s;
+    }
+
+    private static string Capital(string s) => s.Length > 0 ? char.ToUpperInvariant(s[0]) + s[1..] : s;
 
     // ---- this program's own settings, shown the same way ----
 

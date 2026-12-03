@@ -1780,6 +1780,125 @@ def test_search():
         eng.stop()
 
 
+FLDIGI_DEF = """<FLDIGI_DEFS>
+
+<!-- type: std::string; default: ""
+Callsign -->
+<MYCALL>N0CALL &amp; co</MYCALL>
+
+<!-- type: double; default: 18
+CW speed (WPM) -->
+<CWSPEED>18</CWSPEED>
+
+<!-- type: double; default: 15 -->
+<CWFARNSWORTH>12.5</CWFARNSWORTH>
+
+<!-- type: int; default: 0 (45 baud) -->
+<RTTYBAUD>0</RTTYBAUD>
+
+<!-- type: bool; default: true -->
+<CONTESTIA8BIT>1</CONTESTIA8BIT>
+
+<!-- type: int; default: 3 -->
+<RTTYSHIFT>-3</RTTYSHIFT>
+
+<!-- type: bool; default: false -->
+<CWMFILT>yes</CWMFILT>
+
+<!-- type: double; default: 245 -->
+<HELL_BW0>1225</HELL_BW0>
+
+<!-- type: int; default: 5 (minutes) -->
+<TX_TIMEOUT>10</TX_TIMEOUT>
+
+<TCI_HOST>192.168.1.5</TCI_HOST>
+<TCI_PORT>50001</TCI_PORT>
+
+<!-- a comment that looks like a setting: <MYCALL>WRONG</MYCALL> -->
+<SOMETHING_ELSE>x</SOMETHING_ELSE>
+</FLDIGI_DEFS>
+"""
+
+
+def test_import():
+    """S2d: fldigi's and TCIdigi's settings (settings.import and
+    --import-fldigi). Only what the operator chose in fldigi comes over: a
+    value at fldigi's default is left at SimpleDigi's (rtty_baud 0, 45 baud,
+    stays 45.45; contestia8bit stays off); a value the settings refuse is
+    named and not taken; HELL_BW0 is not taken (its meaning differs); TCIdigi's
+    TX_TIMEOUT in minutes becomes engine.txMaxSeconds; a dry run changes
+    nothing; keys picks some of the changes; the file is saved; only a file
+    named fldigi_def.xml is read."""
+    sd = load_client_module()
+    work = os.path.join(A.work, "e2e-import", "tcidigi")
+    os.makedirs(work, exist_ok=True)
+    xml = os.path.join(work, "fldigi_def.xml")
+    with open(xml, "w") as f:
+        f.write(FLDIGI_DEF)
+    eng = Engine("import")
+    try:
+        c = make_client(sd, eng.url)
+        mon = make_client(sd, eng.url, monitor=True)
+        check(err_of(mon, "settings.import", path=xml) == "not_authorized", "a monitor cannot import")
+        check(err_of(c, "settings.import", path="/etc/passwd") == "bad_request"
+              and err_of(c, "settings.import", path=xml, keys="modem.myCall") == "bad_request"
+              and err_of(c, "settings.import", path=xml, keys=[1]) == "bad_request",
+              "settings.import of a file not named fldigi_def.xml, or keys not a list of names -> bad_request")
+        check(err_of(c, "settings.import", path=os.path.join(work, "none", "fldigi_def.xml")) == "failed",
+              "settings.import of a file that is not there -> failed")
+
+        r = c.must("settings.import", path=xml)
+        log("dry run: %s" % json.dumps({k: r[k] for k in ("changes", "refused", "notTaken", "notChosen", "same")}))
+        ch = {x["key"]: x["to"] for x in r["changes"]}
+        check(ch == {"modem.myCall": "N0CALL & co", "modem.CWfarnsworth": 12.5, "engine.txMaxSeconds": 600,
+                     "engine.tciHost": "192.168.1.5"},
+              "the changes: myCall (unescaped, not the comment's), CWfarnsworth, TX_TIMEOUT 10 min as 600 s, the TCI host: %s" % ch)
+        check(r["applied"] is False and c.must("settings.get", key="modem.myCall")["value"] == ""
+              and c.must("settings.get", key="engine.tciHost")["value"] == "127.0.0.1",
+              "without apply nothing changes")
+        ref = {x["key"]: x["reason"] for x in r["refused"]}
+        check(set(ref) == {"modem.rtty_shift", "modem.CWmfilt"} and ref["modem.rtty_shift"].startswith("out of range")
+              and ref["modem.CWmfilt"] == "not a bool",
+              "refused: rtty_shift -3 (out of range), CWmfilt \"yes\" (not a bool): %s" % ref)
+        check(len(r["notTaken"]) == 1 and r["notTaken"][0].startswith("HELL_BW0"), "HELL_BW0 is not taken, and said so")
+        check(r["same"] == 1 and r["notChosen"] == 3 and all(x.get("label") for x in r["changes"]),
+              "TCI_PORT 50001 is already the same; CWSPEED, RTTYBAUD, CONTESTIA8BIT at fldigi's default are not chosen; labels given")
+
+        n = len(c.events)
+        r = c.must("settings.import", path=xml, apply=True, keys=["modem.myCall", "engine.tciHost", "modem.nothing"])
+        check(r["applied"] is True and sorted(x["key"] for x in r["changes"]) == ["engine.tciHost", "modem.myCall"],
+              "apply with keys: only those two")
+        e = wait_for(c, lambda j: j.get("event") == "settings" and j.get("key") == "modem.myCall", 5, "a settings event for modem.myCall", n)
+        check(e["value"] == "N0CALL & co" and c.must("settings.get", key="modem.CWfarnsworth")["value"] == 15
+              and c.must("settings.get", key="modem.rtty_baud")["value"] == 1
+              and c.must("settings.get", key="modem.contestia8bit")["value"] is False,
+              "myCall set with its event; CWfarnsworth not (not in keys); rtty_baud and contestia8bit keep SimpleDigi's defaults")
+        saved = json.load(open(eng.config))
+        check(saved["modem"].get("myCall") == "N0CALL & co" and saved["engine"]["tciHost"] == "192.168.1.5",
+              "the settings file is saved")
+        r = c.must("settings.import", path=xml, apply=True)
+        check(sorted(x["key"] for x in r["changes"]) == ["engine.txMaxSeconds", "modem.CWfarnsworth"] and r["same"] == 3,
+              "apply again: the other two, the first two now the same")
+        mon.ws.close()
+    finally:
+        eng.stop()
+
+    # the command line: --import-fldigi PATH [--dry-run], with no engine running
+    cfg = os.path.join(A.work, "e2e-import-cli.json")
+    if os.path.exists(cfg):
+        os.remove(cfg)
+    r = run_limited([A.engine, "--config", cfg, "--import-fldigi", xml, "--dry-run"])
+    out = r.stdout.decode()
+    check(r.returncode == 0 and "modem.myCall" in out and "4 to change" in out and "dry run" in out and not os.path.exists(cfg),
+          "--import-fldigi --dry-run says what would change and writes nothing: %r" % out[-300:])
+    r = run_limited([A.engine, "--config", cfg, "--import-fldigi", xml])
+    saved = json.load(open(cfg)) if os.path.exists(cfg) else {}
+    check(r.returncode == 0 and saved.get("modem", {}).get("CWfarnsworth") == 12.5 and saved["engine"]["txMaxSeconds"] == 600,
+          "--import-fldigi saves the changes in the settings file")
+    r = run_limited([A.engine, "--config", cfg, "--import-fldigi", os.path.join(work, "nothing.xml")])
+    check(r.returncode == 1, "--import-fldigi of a file that is not there fails")
+
+
 def start_fake(pace="realtime", rcvbuf=None):
     spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
     mod = importlib.util.module_from_spec(spec)
@@ -3809,11 +3928,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import}[A.test]()
     log("PASS")
 
 

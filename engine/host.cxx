@@ -22,6 +22,7 @@
 #include "host.h"
 #include "settings.h"
 #include "settings_store.h"
+#include "fldigi_import.h"
 #include "iq.h"
 
 // The modem settings, which the host reads too (the IDs, RSID, SigID).
@@ -1726,6 +1727,38 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 bool Host::save_settings(std::string &err)
 {
 	return settings::save(path, err);
+}
+
+bool Host::import_fldigi(const std::string &file, bool apply, const std::vector<std::string> &keys, Json &reply, Err &err)
+{
+	std::string from = file.empty() ? fldigi_import::find_default() : file;
+	if (from.empty()) {
+		std::string where;
+		for (const std::string &p : fldigi_import::default_paths()) where += (where.empty() ? "" : ", ") + p;
+		err = { "failed", "no settings of fldigi or TCIdigi found (looked for " + where + ")" };
+		return false;
+	}
+	fldigi_import::Plan plan;
+	std::string msg;
+	if (!fldigi_import::plan(from, plan, msg)) { err = { "failed", msg }; return false; }
+	if (!keys.empty()) {
+		std::vector<fldigi_import::Change> only;
+		for (const fldigi_import::Change &c : plan.changes)
+			for (const std::string &k : keys)
+				if (k == c.key) { only.push_back(c); break; }
+		plan.changes = only;
+	}
+	if (apply && !plan.changes.empty()) {
+		if (d->tx_active || d->pending) { err = { "busy", "settings cannot be imported while transmitting" }; return false; }
+		for (const fldigi_import::Change &c : plan.changes) {
+			Err e;
+			if (!set_setting(c.key, c.to, e)) { err = { e.code, c.key + ": " + e.message }; return false; }
+		}
+		if (!save_settings(msg)) { err = { "failed", msg }; return false; }
+	}
+	reply = fldigi_import::to_json(plan);
+	reply["applied"] = apply;
+	return true;
 }
 
 // ---- transmit, on the modem thread (docs/INTERFACE.md section 4) ---------------

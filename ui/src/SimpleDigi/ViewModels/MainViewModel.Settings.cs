@@ -12,7 +12,7 @@ public sealed partial class MainViewModel
 
     /// <summary>The settings window's state: made at first use, loaded again
     /// each time the window opens and after each reconnect while it is open.</summary>
-    public SettingsViewModel SettingsVm => _settingsVm ??= new SettingsViewModel(_settings, SetSetting);
+    public SettingsViewModel SettingsVm => _settingsVm ??= new SettingsViewModel(_settings, SetSetting, ImportFldigi);
 
     /// <summary>Set while the settings window is open, so a reconnect reloads it.</summary>
     public bool SettingsOpen { get; set; }
@@ -53,6 +53,17 @@ public sealed partial class MainViewModel
         _saveTimer.Stop();
         _saveTimer.Start();
         return null;
+    }
+
+    /// <summary><c>settings.import</c> from the usual places (the engine saves
+    /// what it brings over): the reply, or the refusal's text.</summary>
+    private async Task<(JsonObject? Reply, string? Error)> ImportFldigi(bool apply, IReadOnlyList<string>? keys)
+    {
+        var f = new JsonObject { ["apply"] = apply };
+        if (keys != null) f["keys"] = new JsonArray(keys.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
+        var r = await Ask("settings.import", f);
+        if (r == null) return (null, "Not connected to the engine");
+        return r.Ok ? (r.Json, null) : (null, r.Message ?? r.Error);
     }
 
     partial void OnConnectedChanged(bool value)

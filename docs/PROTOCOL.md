@@ -273,6 +273,9 @@ A command that is refused changes nothing.
 | `settings.get` | `key` | string | yes | |
 | `settings.set` | `key` | string | yes | |
 | | `value` | the setting's type | yes | |
+| `settings.import` | `path` | string | | a file named `fldigi_def.xml` |
+| | `apply` | boolean | | default false |
+| | `keys` | list of strings | | 1 to 1000 setting keys |
 | `rig.set` | `frequencyHz` | number | one of the three | 10,000 to 25,000,000,000 |
 | | `modulation` | string | one of the three | letters, digits, `-`, `_`; 16 at most |
 | | `centerRfHz` | number | one of the three | an open IQ source; from `centerMinHz` to `centerMaxHz` |
@@ -533,6 +536,7 @@ and `rfHz` on `tx.start` or `tx.tune` is `not_implemented`.
 | `settings.get` | `key` | Reply has `value`. |
 | `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so a `modem.` value takes effect; see below for the `engine.` ones. `bad_request` for a value of the wrong type; `out_of_range` for a number outside the setting's `min` and `max`, or a value that is not one of its `choices`. |
 | `settings.save` | | Writes the settings file now. It is also written when the engine stops. |
+| `settings.import` | `path`, `apply`, `keys` (all optional) | (S2d) The settings an operator chose in fldigi or TCIdigi, from their `fldigi_def.xml`: without `path`, `~/.tcidigi/` then `~/.fldigi/` (Windows: `%USERPROFILE%\fldigi.files\`). Only a value that differs from fldigi's own default counts as chosen; the rest keep SimpleDigi's defaults. Read: every modem setting, and TCIdigi's `TCI_HOST`, `TCI_PORT`, `TCI_RX` and `TX_TIMEOUT` (minutes, as `engine.txMaxSeconds`); never the logbook or any account. The reply has `path`; `changes`: `[{"key","label","fldigiTag","from","to"}]`; `refused`: `[{"key","label","fldigiTag","text","reason"}]` (a value the setting does not take); `notTaken`: lines naming settings whose meaning differs here (`HELL_BW0`); the counts `notChosen`, `same`, `missing`; and `applied`. With `apply` false (the default) nothing changes: a client shows the list first. With `apply` true each change is made as `settings.set` makes it (a `settings` event each) and the file is saved; `keys` limits the changes to those keys (the others are left out of the reply too). `bad_request` for a `path` not named `fldigi_def.xml` (the engine may listen on the network and reads no other file for a client); `failed` when there is no such file or it is not fldigi's; `busy` to apply while transmitting. The engine does the same from the command line: `simpledigi-engine --import-fldigi [PATH] [--dry-run]`. |
 
 Keys are `modem.NAME` for the modems', where `NAME` is the fldigi variable
 name (`modem.rtty_shift`, `modem.CWspeed`), and `engine.NAME` for the

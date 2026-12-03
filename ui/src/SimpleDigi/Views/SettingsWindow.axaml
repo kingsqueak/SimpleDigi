@@ -10,7 +10,7 @@
 
   <!-- Pages on the left, the settings of one page (or what a search found) on
        the right. Every row is made from the engine's list: see SettingItem. -->
-  <Grid ColumnDefinitions="230,*" RowDefinitions="Auto,*" Margin="8">
+  <Grid ColumnDefinitions="230,*" RowDefinitions="Auto,*,Auto" Margin="8">
 
     <TextBox Grid.Row="0" Grid.Column="0" Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search all settings"
              Margin="0,0,8,8" />
@@ -30,6 +30,10 @@
       </ListBox.ItemTemplate>
     </ListBox>
 
+    <Button Grid.Row="2" Grid.Column="0" Content="Import from fldigi or TCIdigi…" Command="{Binding StartImportCommand}"
+            IsEnabled="{Binding CanImport}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,8,0"
+            ToolTip.Tip="Brings over the settings you changed in fldigi or TCIdigi, such as your call, CW speed and idle text. You see the list first." />
+
     <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,8" Spacing="4">
       <TextBlock Text="{Binding Heading}" FontSize="18" FontWeight="SemiBold" />
       <TextBlock Text="{Binding Note}" Classes="muted" TextWrapping="Wrap"
@@ -39,7 +43,45 @@
       </Border>
     </StackPanel>
 
-    <Border Grid.Row="1" Grid.Column="1" Background="{StaticResource PanelBg}" CornerRadius="6">
+    <!-- The import: what would change, each with a tick box, shown in place of the settings. -->
+    <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Background="{StaticResource PanelBg}" CornerRadius="6" Padding="12"
+            IsVisible="{Binding ImportOpen}">
+      <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <StackPanel Spacing="4" Margin="0,0,0,8">
+          <TextBlock Text="Settings from fldigi or TCIdigi" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding ImportFrom}" Classes="key" />
+          <TextBlock Text="{Binding ImportSummary}" TextWrapping="Wrap" />
+        </StackPanel>
+        <ItemsControl Grid.Row="1" ItemsSource="{Binding ImportNotes}" IsVisible="{Binding HasImportNotes}" Margin="0,0,0,8">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Text="{Binding}" Classes="muted" FontSize="12" TextWrapping="Wrap" Margin="0,2" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ScrollViewer Grid.Row="2">
+          <ItemsControl ItemsSource="{Binding ImportItems}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ImportItem">
+                <CheckBox IsChecked="{Binding Selected}" Margin="0,2">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Change}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                  </StackPanel>
+                </CheckBox>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,8,0,0">
+          <Button Content="Bring them over" Command="{Binding ApplyImportCommand}" IsVisible="{Binding HasImportItems}" IsDefault="True" />
+          <Button Content="Cancel" Command="{Binding CloseImportCommand}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Background="{StaticResource PanelBg}" CornerRadius="6"
+            IsVisible="{Binding !ImportOpen}">
       <ScrollViewer>
         <ItemsControl ItemsSource="{Binding Shown}">
           <ItemsControl.ItemTemplate>

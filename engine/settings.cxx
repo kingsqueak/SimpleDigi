@@ -320,7 +320,8 @@ bool get(const std::string &key, Json &value)
 	return false;
 }
 
-bool set(const std::string &key, const Json &value, std::string &err)
+// check() and set(): one walk, which writes only when told to.
+static bool check_or_set(const std::string &key, const Json &value, std::string &err, bool do_write)
 {
 	if (key.compare(0, 7, "engine.") == 0) {
 		for (const EngEntry &e : engine_table()) {
@@ -328,7 +329,7 @@ bool set(const std::string &key, const Json &value, std::string &err)
 			if (!typed(e.kind, value)) { err = "wrong type: " + key + " is " + kind_name(e.kind); return false; }
 			std::string why = refuse(e, value);
 			if (!why.empty()) { err = "out of range: " + why; return false; }
-			write(e, value);
+			if (do_write) write(e, value);
 			return true;
 		}
 	} else if (key.compare(0, 6, "modem.") == 0) {
@@ -338,12 +339,37 @@ bool set(const std::string &key, const Json &value, std::string &err)
 			if (!typed(k, value)) { err = "wrong type: " + key + " is " + kind_name(k); return false; }
 			std::string why = value.is_num() ? SettingsStore::refuse(*e, value.num()) : "";
 			if (!why.empty()) { err = "out of range: " + why; return false; }
-			write(*e, value);
+			if (do_write) write(*e, value);
 			return true;
 		}
 	}
 	err = "no setting named " + key;
 	return false;
+}
+
+bool check(const std::string &key, const Json &value, std::string &err) { return check_or_set(key, value, err, false); }
+bool set(const std::string &key, const Json &value, std::string &err) { return check_or_set(key, value, err, true); }
+
+std::string type_of(const std::string &key)
+{
+	if (key.compare(0, 7, "engine.") == 0) {
+		for (const EngEntry &e : engine_table())
+			if (key.substr(7) == e.name) return kind_name(e.kind);
+	} else if (key.compare(0, 6, "modem.") == 0) {
+		if (const SettingsStore::Entry *e = store_().find(key.substr(6).c_str())) return kind_name(kind_of(e->type));
+	}
+	return "";
+}
+
+std::string label_of(const std::string &key)
+{
+	if (key.compare(0, 7, "engine.") == 0) {
+		for (const EngEntry &e : engine_table())
+			if (key.substr(7) == e.name) return e.label;
+	} else if (key.compare(0, 6, "modem.") == 0) {
+		if (const SettingsStore::Entry *e = store_().find(key.substr(6).c_str())) return e->label;
+	}
+	return "";
 }
 
 Json list(const std::string &prefix)

@@ -25,15 +25,58 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b Olivia and Contestia)
+## Resume here (state on 2026-12-03, after S4b MFSK and THOR)
 
 A new session should read this section first.
 
 Where things stand:
 
+- **S4b for MFSK and THOR is done (2026-12-03), on branch
+  `s4b-modernise-mfsk`** (`9a13b8f`, in the worktree `~/src/SimpleDigi-s4b`;
+  not yet in `main` or pushed: that waits for the user's word; one change,
+  since both send pictures). MFSK (11 modes) and THOR (15) use no global:
+  settings in `modems/mfsk/mfsk_settings.h` and
+  `modems/thor/thor_settings.h`; the pictures, S/N history, CW
+  interference counters and THOR's secondary-channel and Doppler state are
+  members, so two decoders keep two pictures. Pictures: a received one goes
+  into `simpledigi::RxPicture` (`modems/base/rx_picture.h`), which sends
+  `image_start/row/end` to the modem's event sink (the bridge forwards them
+  to the shim's image hooks); one to send is `Modem::send_picture(rgb, w,
+  h, grey)` after `tx_init()`, pixels in memory (`modem_decode tx -image`
+  reads the file). MFSK keeps its picture speed (`set_picture_speed`);
+  THOR takes only its own sizes and its avatar through `send_avatar()`
+  (`thor_avatar_image_file` is no longer read). THOR's turning off of the
+  soft start is `TxAudio::soft_start_cancel()`/`soft_stop_cancel()`. Shim
+  hooks 41 and 44 (the "send picture" menu items) are gone; `qrunner::flush`
+  (WEFAX) and `AvatarDir` (IFKP) stay. Checked against references made
+  before the change (MFSK 475 files, THOR 1068: every mode sent with each
+  setting, decoded on and off frequency, with and without squelch, a
+  colour and a grey picture in each mode, the corpus clips, a two-signal
+  recording; THOR also the secondary text, CW interference, a picture after
+  a long soft start, a 160x120 picture): every transmission, decode and
+  received picture the same, also with the heap scribbled; only hook counts
+  differ (no mode status, scope mode or menu item; one starting frequency
+  report fewer for MFSK, two for THOR, whose constructor calls `init()`).
+  Settings pages unchanged apart from `thor_avatar_image_file`. Tests:
+  `modern_alone` runs MFSK16 + MFSK32 (colour, and grey at double speed
+  without a soft start) and THOR8 + THOR44 (a colour picture without a soft
+  start, and an avatar), each decoder with its own text and picture;
+  `engine_decoders` runs MFSK16 + MFSK32 and THOR8 + THOR44 on two decoders
+  each, the same as `modem_decode` alone, a picture each. The tests that
+  used MFSK16 as their mode without a second decoder use FELDHELL. Inherited
+  and kept (`compat/HOOKS.md`): pictures land in place only in some modes,
+  MFSK drops the character it was about to send when a picture starts, an
+  avatar sent with `softTHOR` off is not received (`docs/MODERNISING.md`,
+  "Things MFSK and THOR taught"). On the Mac Studio: `ctest` 33 of 33 (with
+  `corpus_full` and `sigid_full`), `dotnet test` 39 of 39,
+  `--check-registry` 160 modes, 0 mismatched. On air (14.067 MHz, the Anan
+  into the dummy load at -12 dB, the SunSDR2 DX receiving): MFSK16 at
+  1000 Hz (with an "é") and THOR16 at 2000 Hz (with an "ñ"), each copied
+  exactly on its own decoder of one engine; no picture, since the protocol
+  has no command to send one yet. Not run: GitHub's Linux and Windows jobs.
+
 - **S4b for Olivia and Contestia is done (2026-12-03) and in `main`**
-  (`2094411`, pushed; branch `s4b-modernise-olivia` in the worktree
-  `~/src/SimpleDigi-s4b`, which can be deleted; one change, since they
+  (`2094411`, pushed; branch `s4b-modernise-olivia`; one change, since they
   share Jalocha's MFSK core). Olivia (19 modes) and
   Contestia (20) use no global: settings in
   `modems/olivia/olivia_settings.h` (`olivia*`) and
@@ -291,8 +334,8 @@ Where things stand:
   wanted.
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
   SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
-  finished. Group B: Olivia and Contestia done (above); next MFSK and
-  THOR (pictures), CW last (93 settings).
+  finished. Group B: Olivia, Contestia, MFSK and THOR done (above); CW
+  last (93 settings).
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -795,8 +838,8 @@ picked from the Heard list.
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
 RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
-and Olivia and Contestia (S4b, 2026-12-03); 7 modem families (38 modes)
-are left, one session each (S4b).
+and Olivia, Contestia, MFSK and THOR (S4b, 2026-12-03); 5 modem families
+(12 modes) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -820,8 +863,8 @@ work is finished when that table says "yes" in every row.
       `decoder.list`.)
 
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
-and NAVTEX are done, which finishes group A; of group B, Olivia and
-Contestia are done, MFSK and THOR (pictures) are next.
+and NAVTEX are done, which finishes group A; of group B, Olivia,
+Contestia, MFSK and THOR are done, CW is next.
 
 What S4a built, and where:
 

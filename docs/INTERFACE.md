@@ -527,8 +527,11 @@ the host puts a channeliser between source and modem (`engine/iq.h`):
   offset from the DDC centre (`set_shift`, an NCO) before its filter, so
   the user moves the window anywhere the stream reaches clean
   (`max_shift`: 0.45 × the rate − 4500 Hz either side) without a command
-  to the radio. The engine never sets the DDC (`send_text` refuses a
-  `dds` with a frequency).
+  to the radio. The engine sets the DDC only for a `rig.set` frequency
+  outside the radio's window (`if_limits` around the DDC centre): it sends
+  `dds:R,HZ-IF;` (IF the reported VFO less the reported centre) ahead of
+  the `vfo`, since ExpertSDR3 ignores a VFO it cannot reach. Nothing else
+  moves it (`send_text` refuses a `dds` with a frequency).
 - On the modem thread, `IqSpectrum` makes the spectrum of the 9 kHz window
   (stream 1, for clients), and `IqChannel` cuts the decoder's channel out
   of it: the 4 kHz above the channel's dial, mixed down to the 8 kHz real

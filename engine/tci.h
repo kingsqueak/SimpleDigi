@@ -26,6 +26,9 @@ public:
 	bool is_open() const { return thread.joinable(); }
 	// Ask the radio to change frequency (hz > 0) and/or mode (not empty). Any
 	// thread. False when no server is connected or too many requests wait.
+	// A frequency outside the radio's receive window (if_limits around its
+	// DDC centre) moves the DDC centre first, keeping the VFO's offset in the
+	// window (ExpertSDR3 ignores a VFO it cannot reach).
 	bool set_rig(unsigned long long hz, const std::string &modulation);
 	// Move the IQ window inside the radio's IQ stream: no command goes to the
 	// radio. hz must lie where the stream reaches (window_range); otherwise
@@ -64,7 +67,8 @@ private:
 	std::mutex req_m;
 	// Rig commands waiting for the TCI thread, 16 at most, each with the radio
 	// session it was accepted for: one from an earlier connection is never sent.
-	struct Request { std::string cmds; unsigned gen; };
+	// hz: the VFO asked for (it is also in cmds), 0 none.
+	struct Request { std::string cmds; unsigned gen; unsigned long long hz; };
 	std::deque<Request> requests;
 };
 #endif

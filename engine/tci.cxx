@@ -46,7 +46,8 @@
 // radio's stream: its centre is the receiver's DDC centre ("dds") until the
 // user moves it with set_center(), which only changes how the stream is
 // mixed down here (no command to the radio), anywhere the stream reaches.
-// The VFO ("vfo") is apart from both. To transmit on the
+// The VFO ("vfo") is apart from both. The one command that moves the DDC
+// centre is a rig.set VFO outside the radio's window (Session::retune_dds). To transmit on the
 // frequency it receives on, the host asks for a VFO before the transmission
 // begins (TxControl::want_vfo): this thread sends it while nothing is keyed,
 // marks it confirmed when the radio reports it, and keys only for a
@@ -84,7 +85,7 @@ const char *const ALLOWED[] = {
 	"audio_samplerate", "audio_stream_sample_type", "audio_stream_channels",
 	"audio_stream_samples", "audio_start", "audio_stop", "line_out_start", "line_out_stop",
 	"vfo", "modulation", "rx_filter_band", "tx_filter_band_ex", "trx",
-	"iq_samplerate", "iq_start", "iq_stop", "dds",   // dds: read only (no frequency)
+	"iq_samplerate", "iq_start", "iq_stop", "dds",   // dds: read only here (rig.set: Session::retune_dds)
 };
 
 // For tci_emergency_unkey(): the socket, whether we keyed it, and a
@@ -303,6 +304,8 @@ struct TciClient::Session {
 			if (name == "dds" && one.find(',') != std::string::npos) {
 				// The engine only reads the DDC centre: its IQ window moves inside
 				// the stream, and other programs on the radio keep their view.
+				// (The one exception, a rig.set VFO the window does not reach,
+				// does not come through here: retune_dds.)
 				fprintf(stderr, "simpledigi-engine: refused to move the radio's DDC centre\n");
 				return false;
 			}
@@ -444,8 +447,8 @@ struct TciClient::Session {
 		// queue, never after it, and never while keyed. While an unkey is
 		// not confirmed (radio_off) it waits here, ahead of the next key.
 		// Anything from an earlier connection is dropped.
-		// This is the one way a vfo or modulation command passes while the
-		// state is not RX; send_text refuses all others.
+		// This is the one way a vfo, dds or modulation command passes while
+		// the state is not RX; send_text refuses all others.
 		std::deque<TciClient::Request> todo;
 		{ std::lock_guard<std::mutex> l(c.req_m); todo.swap(c.requests); }
 		const bool off = radio_off(now);
@@ -454,6 +457,7 @@ struct TciClient::Session {
 			if (r.gen != gen || gen == 0) continue;
 			if (keyed) { fprintf(stderr, "simpledigi-engine: dropped a rig command: the radio is keyed\n"); continue; }
 			if (!off) { held.push_back(r); continue; }
+			retune_dds(r.hz);
 			std::string frame;
 			ws::encode(frame, ws::OP_TEXT, r.cmds.data(), r.cmds.size(), true);
 			enqueue(std::move(frame));
@@ -493,6 +497,35 @@ struct TciClient::Session {
 			if (keyed && (!may_transmit() || t.tx_id != keyed_id)) unkey();
 		}
 		flush();
+	}
+
+	// A rig.set VFO (hz) outside the radio's receive window: move the DDC
+	// centre first, to hz less the IF (the VFO's offset from the centre,
+	// which the radio keeps), so that hz is where the VFO is now. ExpertSDR3
+	// ignores a "vfo" it cannot reach and keeps VFO A at DDS + IF; servers
+	// that follow a far VFO themselves (Thetis, Zeus) take the "dds" as well
+	// and the "vfo" after it. The IF is the reported VFO less the reported
+	// centre, not the radio's "if" (the Zeus server always says 0 there).
+	// Only with the centre, the VFO and the limits known; otherwise the
+	// "vfo" goes alone, as before. Called by service()
+	// for a request it is about to send (nothing keyed, the radio off), in
+	// its own message, ahead of the request's.
+	void retune_dds(unsigned long long hz)
+	{
+		if (hz == 0 || dds == 0 || freq == 0 || if_lo >= if_hi) return;
+		const long long off = (long long)hz - (long long)dds;
+		if (off >= if_lo && off <= if_hi) return;
+		long long ifo = (long long)freq - (long long)dds;
+		if (ifo < if_lo || ifo > if_hi) ifo = 0;
+		const long long centre = (long long)hz - ifo;
+		if (centre <= 0) return;
+		char b[96];
+		snprintf(b, sizeof b, "dds:%d,%lld;", c.receiver, centre);
+		fprintf(stderr, "simpledigi-engine: %llu Hz is outside the radio's window (DDC centre %llu, %d to %+d Hz): moving the centre to %lld\n",
+			hz, dds, if_lo, if_hi, centre);
+		std::string frame;
+		ws::encode(frame, ws::OP_TEXT, b, strlen(b), true);
+		enqueue(std::move(frame));
 	}
 
 	// The radio asks for a block of transmit audio.
@@ -936,7 +969,7 @@ bool TciClient::set_rig(unsigned long long hz, const std::string &modulation)
 	if (cmds.empty()) return false;
 	std::lock_guard<std::mutex> l(req_m);
 	if (requests.size() >= 16) return false;
-	requests.push_back(Request{ cmds, host.tx.radio_gen.load() });
+	requests.push_back(Request{ cmds, host.tx.radio_gen.load(), hz });
 	return true;
 }
 

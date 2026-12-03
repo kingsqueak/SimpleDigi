@@ -493,7 +493,7 @@ int main(int argc, char **argv)
 		// Olivia's decoder divides 0 by 0 and prints different garbage each run.
 		quiet(tail, [&](long k) { if (k == (long)(1.0 * 8000 / 512)) clip_end_1s = poc::rx_text.size(); });
 		if (use_ocr) {
-			std::string t = hell_ocr(poc::hell, active_modem);
+			std::string t = hell_ocr(poc::hell, simpledigi::main_modem);
 			fputs(t.c_str(), stdout); fputc('\n', stdout);
 			fprintf(stderr, "hell: %zu columns of %d pixels read as %zu characters\n", poc::hell.columns.size(), poc::hell.len, t.size());
 		} else {

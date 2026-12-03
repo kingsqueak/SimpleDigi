@@ -32,23 +32,23 @@
 
 struct fntchr { char c; int byte[14]; };
 
-extern fntchr feld7x7_14[];
-extern fntchr feld7x7n_14[];
-extern fntchr feldDx_14[];
-extern fntchr feldfat_14[];
-extern fntchr feldhell_12[];
-extern fntchr feldlittle_12[];
-extern fntchr feldlo8_14[];
-extern fntchr feldlow_14[];
-extern fntchr feldmodern_14[];
-extern fntchr feldmodern8_14[];
-extern fntchr feldnarr_14[];
-extern fntchr feldreal_14[];
-extern fntchr feldstyl_14[];
-extern fntchr feldvert_14[];
-extern fntchr feldwide_14[];
+extern const fntchr feld7x7_14[];
+extern const fntchr feld7x7n_14[];
+extern const fntchr feldDx_14[];
+extern const fntchr feldfat_14[];
+extern const fntchr feldhell_12[];
+extern const fntchr feldlittle_12[];
+extern const fntchr feldlo8_14[];
+extern const fntchr feldlow_14[];
+extern const fntchr feldmodern_14[];
+extern const fntchr feldmodern8_14[];
+extern const fntchr feldnarr_14[];
+extern const fntchr feldreal_14[];
+extern const fntchr feldstyl_14[];
+extern const fntchr feldvert_14[];
+extern const fntchr feldwide_14[];
 
-extern char szFeldFonts[];
+extern const char szFeldFonts[];
 
 
 #endif

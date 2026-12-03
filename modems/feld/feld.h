@@ -29,10 +29,12 @@
 #ifndef _FELD_H
 #define _FELD_H
 
-#include "modem.h"
+#include "modem_base.h"
+#include "globals.h"
 #include "filters.h"
 #include "fftfilt.h"
 #include "mbuffer.h"
+#include "feld_settings.h"
 
 #define	FeldSampleRate	8000
 #define FeldMaxSymLen	1024
@@ -42,7 +44,7 @@
 #define FELD_COLUMN_LEN     14
 #define MAX_RX_COLUMN_LEN   42
 
-class feld : public modem {
+class feld : public simpledigi::ModemBase {
 enum FELD_STATE {PREAMBLE, POSTAMBLE, DATA};
 protected:
 	int    RxColumnLen;
@@ -75,7 +77,7 @@ protected:
 
 	int depth;
 	double feldcolumnrate;
-	int hardkeying;
+	int hardkeying = -1;		// the pulse shape OnShape/OffShape were made for (-1: none yet)
 
 	int preamble;
 	int postamble;
@@ -89,6 +91,15 @@ protected:
 	int col_pointer;
 	int fntnbr;
 
+	FeldSettings cfg;
+	void	own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+
+// the received raster, as a picture of the modem's event sink
+	int	img_width = 0;		// pixels in a column of the open picture (0: none open)
+	long	img_row = 0;		// columns sent in it
+	void	put_rx_data(int *data, int len);
+	int	rx_column_len() const;
+
 	cmplx mixer(cmplx);
 	double nco(double);
 	void	rx(cmplx);
@@ -98,15 +109,17 @@ protected:
 	void	tx_char(char);
 	void	initKeyWaveform();
 public:
-	feld(trx_mode);
+	feld(trx_mode mode, const simpledigi::ModemContext &context);
 	~feld();
-	void	init();
-	void	rx_init();
-	void	tx_init();
-	void 	restart();
-	int		rx_process(const double *buf, int len);
-	int		tx_process();
-	int		get_font_data(unsigned char c, int col);
+	void	init() override;
+	void	rx_init() override;
+	void	tx_init() override;
+	void 	restart() override;
+	int		rx_process(const double *buf, int len) override;
+	int		tx_process() override;
+	// The column bits of a character in the font the settings choose
+	// (modem_decode -ocr reads the received columns back with it).
+	int		get_font_data(unsigned char c, int col) const;
 };
 
 

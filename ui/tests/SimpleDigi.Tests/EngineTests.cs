@@ -210,7 +210,7 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         var d0 = ds.OfType<JsonObject>().First(x => x["decoder"]!.GetValue<int>() == 0);
         Assert.Equal("BPSK31", d0["mode"]!["mode"]!.GetValue<string>());   // decoder 0 is as it was
         // A mode that is not modernised runs as decoder 0 only.
-        var no = await c.SendAsync("decoder.create", new JsonObject { ["mode"] = "FELDHELL", ["carrierHz"] = 1500 });
+        var no = await c.SendAsync("decoder.create", new JsonObject { ["mode"] = "WEFAX576", ["carrierHz"] = 1500 });
         Assert.False(no.Ok);
         Assert.Equal("not_implemented", no.Error);
 

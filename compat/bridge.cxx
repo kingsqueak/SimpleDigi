@@ -22,6 +22,7 @@
 #include "debug.h"
 #include "picture.h"
 #include "bridge.h"
+#include "poc_c.h"
 
 extern void callback_set_metric(double metric);
 
@@ -134,7 +135,25 @@ struct ShimEvents : EventSink {
 	// MFSK's and THOR's pictures: the image-row hooks (compat/include/picture.h).
 	void image_start(int width, int height) override { put_image_start(width, height); }
 	void image_row(int row, int width, const unsigned char *rgb) override { put_image_row(row, width, rgb); }
-	void image_end(int rows_received, int height) override { put_image_end(rows_received, height); }
+	void image_end(int rows_received, int height) override
+	{
+		if (kind == IMAGE_HELL) hell_image_end(rows_received);
+		else put_image_end(rows_received, height);
+	}
+	// Hell's received columns: rows of an open-ended grey picture (compat/shim_c.cxx).
+	int kind = IMAGE_PICTURE;   // of the picture open now
+	void image_start_kind(int k, int width, int height) override
+	{
+		kind = k;
+		if (k == IMAGE_HELL) hell_image_start(width);
+		else image_start(width, height);
+	}
+	void image_row_grey(int row, int width, const unsigned char *grey) override
+	{
+		if (kind == IMAGE_HELL) hell_image_row(row, width, grey);
+		else EventSink::image_row_grey(row, width, grey);
+	}
+	bool image_active() override { return kind == IMAGE_HELL ? hell_image_active() : true; }
 	// NAVTEX's bulletins: the way FSQ's messages go (fl_digi.h).
 	void message(const char *kind, const char *text, const char *const *fields, int nfields) override
 	{

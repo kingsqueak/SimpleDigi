@@ -248,7 +248,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | mfsk | 11 | yes (S4b, 2026-12-03) |
 | thor | 15 | yes (S4b, 2026-12-03) |
 | cw | 1 | yes (S4b, 2026-12-03) |
-| feld, fsq, ifkp, wefax | 11 | no |
+| feld (Hell) | 7 | yes (S4b, 2026-12-03) |
+| fsq, ifkp, wefax | 4 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -583,3 +584,56 @@ marker that reported nothing); `put_freq` is the host's one call.
 - **A modem that waits for text returns at once.** CW slept 50 ms in
   `tx_process()` when nothing was waiting; the engine's loop notices many
   quiet calls and sleeps itself.
+
+## Things Hell taught
+
+Hell (`feld`, seven modes) sends pictures of characters, not codes; its
+receiver's output is a raster of columns, which left through a shim hook.
+Its reference is `hell_ref.sh` in the project's notes (902 files: every mode
+sent with each setting it reads (column width, the four pulse shapes, idle
+dots before the text, all 15 fonts for FELDHELL and HELL80, the per-mode
+width settings it used to write), with `TxOffset`, at 900 Hz, with the sweet
+spot settings and Latin-1 letters; each decoded with `-ocr` and `-image`
+(the raster's checksum); the default transmission decoded 3, 10 and 40 Hz
+off, without squelch, at squelch 30 and 80, with each column height, AGC
+speed, reverse video and filter width, with lead and tail; the corpus clips
+on and 5 Hz off; a FELDHELL + HELL80 recording). Every transmission, read-back
+text and raster came back the same, also with the heap scribbled; the hook
+counts lost the mode status, the scope mode and one `put_freq`.
+
+- **State a shim hook kept is a global too.** fldigi's display drew the
+  raster; the shim's `put_rx_data` turned the columns into picture events
+  and kept the open picture's width and row number in two function statics,
+  one pair for every Hell modem in the process. They are members now
+  (`feld::put_rx_data`). `modern_alone` runs three decoders with column
+  heights of 20 and 14; with the pair made static again, they start a
+  picture at nearly every column and read back nothing (tried).
+- **A test tool that asks the modem something follows it.** `modem_decode
+  -ocr` reads the columns back with the modem's own font
+  (`feld::get_font_data`), and found the modem through `active_modem`, which
+  is null once the modem is modernised: it takes `simpledigi::main_modem`
+  (a `const simpledigi::Modem *`) now, and the font comes from the modem's
+  settings. `modern_alone` links `tools/hell_ocr.cxx` too.
+- **A picture of another kind goes through the bridge as that kind.** The
+  bridge's `ShimEvents` forwarded the colour picture events only; Hell's
+  `image_start_kind(IMAGE_HELL, ...)` and `image_row_grey` would have become
+  an RGB picture of height 0, which nothing keeps. It remembers the kind of
+  the open picture and hands Hell's to `compat/shim_c.cxx`.
+- **Settings written and never read go.** Hell wrote the filter width of
+  each mode into its own setting (`HELL_BW_FH`, ...) for fldigi's settings
+  tab, and nothing read them; the filter it used was the one working width,
+  `HELL_BW`, at the first block after a restart, for every mode. The writes
+  are gone, so those settings leave the Hell page; the filter is kept as it
+  was (a filter per mode would change every X5 and X9 raster).
+- **Tables that are only read can say so.** The 15 fonts were writable
+  globals (`nm`: `D`); they are `const` now, so `nm` on the modem's objects
+  shows nothing writable but the registry's registrar.
+- **Look at a picture mode's output, not only its checksum.** On the air
+  the strips were drawn and read by eye (`hell_onair_rx.py` keeps each
+  decoder's columns; the client `sdcli.py` keeps none, and a client gets
+  image rows only after `stream.set` `images`). That is how the FSK
+  decoders' dark raster beside a strong AM signal was seen; the old modem
+  draws it too.
+- **The "not modernised" example moves again.** The engine and UI tests use
+  WEFAX576 now; when WEFAX is done, the check that a mode is refused as a
+  second decoder has no mode left to use and goes.

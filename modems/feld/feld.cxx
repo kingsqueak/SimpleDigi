@@ -39,22 +39,22 @@
 #include <iostream>
 
 #include "feld.h"
-#include "fl_digi.h"
 #include "fontdef.h"
-#include "confdialog.h"
-#include "qrunner.h"
-#include "status.h"
-#include "debug.h"
-#include "threads.h"
 
-#include <FL/Fl.H>
-#include <FL/Fl_Value_Slider.H>
+#ifndef CLAMP
+#define CLAMP(x, low, high) (((x) > (high)) ? (high) : (((x) < (low)) ? (low) : (x)))
+#endif
 
-LOG_FILE_SOURCE(debug::LOG_MODEM);
+// SimpleDigi: fldigi's feld_mutex (the receive raster against its UI thread)
+// is gone: a host calls a modem from one thread. So is feldmsg, a global
+// nothing used.
 
-pthread_mutex_t feld_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-char feldmsg[80];
+void feld::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
+{
+	decls = feld_setting_decls;
+	n = FELD_SETTING_COUNT;
+	obj = &cfg;
+}
 
 void feld::tx_init()
 {
@@ -62,7 +62,7 @@ void feld::tx_init()
 	tx_state = PREAMBLE;
 	preamble = 3;
 	prevsymb = false;
-	videoText();
+	// fldigi sent the video ID here (videoText()): the host's
 	return;
 }
 
@@ -76,7 +76,7 @@ void feld::rx_init()
 	peakhold = 0.0;
 	agc = 0.0;
 
-	RxColumnLen = progdefaults.HellRcvHeight;
+	RxColumnLen = rx_column_len();
 	switch (mode) {
 // Amplitude modulation modes
 		case MODE_FELDHELL:
@@ -119,33 +119,26 @@ void feld::rx_init()
 
 void feld::init()
 {
-	modem::init();
+	ModemBase::init();
 	initKeyWaveform();
-	set_scope_mode(Digiscope::BLANK);
-	put_MODEstatus(mode);
-
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
+	// fldigi blanked its scope and showed the mode here, then chose the
+	// carrier (the sweet spot, the saved one, the waterfall's): the host
+	// labels the mode and sets the carrier with set_freq() after init().
 
 	rx_init();
 
 }
 
-static void set_HellBW(double val)
+// The column height setting, kept to what col_data holds (fldigi did not
+// check: a height above 42 wrote past the end of it).
+int feld::rx_column_len() const
 {
-	sldrHellBW->value(val);
+	return CLAMP(cfg.HellRcvHeight, 1, MAX_RX_COLUMN_LEN);
 }
 
 void feld::restart()
 {
-	RxColumnLen = progdefaults.HellRcvHeight;
+	RxColumnLen = rx_column_len();
 	TxColumnLen = FELD_COLUMN_LEN;
 
 	switch (mode) {
@@ -158,7 +151,6 @@ void feld::restart()
 			upsampleinc = (double)(txpixrate/samplerate);
 			hell_bandwidth = txpixrate;
 			filter_bandwidth = 5 * round(1.2 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_FH = filter_bandwidth;
 			break;
 		case MODE_SLOWHELL:
 			feldcolumnrate = 2.1875;
@@ -168,7 +160,6 @@ void feld::restart()
 			upsampleinc = (double)(txpixrate/samplerate);
 			hell_bandwidth = txpixrate;
 			filter_bandwidth = 5 * round(1.2 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_FH = filter_bandwidth;
 			break;
 		case MODE_HELLX5:
 			feldcolumnrate = 87.5;
@@ -178,7 +169,6 @@ void feld::restart()
 			upsampleinc = (double)(txpixrate/samplerate);
 			hell_bandwidth = txpixrate;
 			filter_bandwidth = 5 * round(1.2 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_X5 = filter_bandwidth;
 			break;
 		case MODE_HELLX9:
 			feldcolumnrate = 157.5;
@@ -188,7 +178,6 @@ void feld::restart()
 			upsampleinc = (double)(txpixrate/samplerate);
 			hell_bandwidth = txpixrate;
 			filter_bandwidth = 5 * round(1.2 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_X9 = filter_bandwidth;
 			break;
 // Frequency modulation modes
 		case MODE_FSKH245:
@@ -200,7 +189,6 @@ void feld::restart()
 			hell_bandwidth = 122.5;
 			phi2freq = samplerate / M_PI / (hell_bandwidth / 2.0);
 			filter_bandwidth = 5 * round(4.0 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_FSKH245 = filter_bandwidth;
 			cap |= CAP_REV;
 			break;
 		case MODE_FSKH105:
@@ -212,7 +200,6 @@ void feld::restart()
 			hell_bandwidth = 55;
 			phi2freq = samplerate / M_PI / (hell_bandwidth / 2.0);
 			filter_bandwidth = 5 * round(4.0 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_FSKH105 = filter_bandwidth;
 			cap |= CAP_REV;
 			break;
 		case MODE_HELL80:
@@ -224,26 +211,24 @@ void feld::restart()
 			hell_bandwidth = 300;
 			phi2freq = samplerate / M_PI / (hell_bandwidth / 2.0);
 			filter_bandwidth = 5 * round(4.0 * hell_bandwidth / 5.0);
-			progdefaults.HELL_BW_HELL80 = filter_bandwidth;
 			cap |= CAP_REV;
 			break;
 		default :
 			feldcolumnrate = 17.5;
 			break;
 	}
+	// fldigi wrote filter_bandwidth into the mode's own width setting
+	// (HELL_BW_FH, ...) for its settings tab, which nothing read, and
+	// showed it on its filter slider.
 	set_bandwidth(hell_bandwidth);
 	lpfilt->create_filter(0, 1.0 * filter_bandwidth / samplerate);//0.5 * filter_bandwidth / samplerate);
 	average->setLength( 500 * samplerate / rxpixrate);
 
 	rx_init();
 
-	wf->redraw_marker();
-
-	REQ(set_HellBW, filter_bandwidth);
-
 /*
 std::cout <<
-"HellRcvHeight:      " << progdefaults.HellRcvHeight << "\n" <<
+"HellRcvHeight:      " << cfg.HellRcvHeight << "\n" <<
 "rx column length:   " << RxColumnLen << "\n" <<
 "tx column length:   " << TxColumnLen << "\n" <<
 "feldcolumrate:      " << feldcolumnrate << "\n" <<
@@ -265,9 +250,11 @@ feld::~feld()
 	if (average) delete average;
 }
 
-feld::feld(trx_mode m)
+feld::feld(trx_mode m, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(m, context)
 {
-	mode = m;
+	settings_changed();		// reads cfg: before anything uses a setting
+
 	samplerate = FeldSampleRate;
 
 	cap |= CAP_BW;
@@ -280,10 +267,9 @@ feld::feld(trx_mode m)
 
 	rxphacc = 0.0;
 	txphacc = 0.0;
+	peakval = 0.0;		// rx() reads it first: fldigi's heap was zeros
 
-	wf->redraw_marker();
-
-	REQ(&Raster::set_marquee, FHdisp, progdefaults.HellMarquee);
+	// fldigi set its receive window scrolling here (HellMarquee): the display's
 
 	col_data.alloc(2 * MAX_RX_COLUMN_LEN);
 
@@ -292,6 +278,32 @@ feld::feld(trx_mode m)
 }
 
 // rx section
+
+// A received column to the event sink, as a row of an open-ended grey
+// picture of the IMAGE_HELL kind (compat/HOOKS.md, Hell). data holds the
+// previous column, then the new one (fldigi's raster stacked the two, so a
+// character cut by the column phase is still seen whole); only the new one
+// is sent, and a display can stack it with the one before. A new picture
+// starts at the first column, when the column height changes, and when the
+// sink has ended the one that was open.
+void feld::put_rx_data(int *data, int len)
+{
+	int n = len / 2;
+	if (n < 1 || n > MAX_RX_COLUMN_LEN || !ctx.events) return;
+	unsigned char col[MAX_RX_COLUMN_LEN];
+	for (int i = 0; i < n; i++) {
+		int v = data[n + i];
+		col[i] = (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v);
+	}
+	simpledigi::EventSink *ev = ctx.events;
+	if (img_width != n || !ev->image_active()) {
+		if (img_width && ev->image_active()) ev->image_end((int)img_row, 0);
+		img_width = n;
+		img_row = 0;
+		ev->image_start_kind(simpledigi::EventSink::IMAGE_HELL, n, 0);
+	}
+	ev->image_row_grey((int)img_row++, n, col);
+}
 
 cmplx feld::mixer(cmplx in)
 {
@@ -311,8 +323,6 @@ cmplx feld::mixer(cmplx in)
 
 void feld::FSKH_rx(cmplx z)
 {
-	guard_lock raster_lock(&feld_mutex);
-
 	double f;
 	double vid;
 	double avg;
@@ -331,7 +341,7 @@ void feld::FSKH_rx(cmplx z)
 	if (avg > agc)
 		agc = avg;
 	else
-		switch (progdefaults.hellagc) {
+		switch (cfg.hellagc) {
 			case 3:
 				agc *= (1.0 - 0.2 / RxColumnLen);
 				break;
@@ -350,17 +360,17 @@ void feld::FSKH_rx(cmplx z)
 
 	if (reverse)
 		vid = 1.0 - vid;
-	if (progdefaults.HellBlackboard)
+	if (cfg.HellBlackboard)
 		vid = 1.0 - vid;
 
 	col_data[col_pointer + RxColumnLen] = (int)(vid * 255.0);
 	col_pointer++;
 	if (col_pointer == RxColumnLen) {
-		if (metric > progStatus.sldrSquelchValue || progStatus.sqlonoff == false) {
+		if (metric > ModemBase::rx().squelch_level || ModemBase::rx().squelch == false) {
 			// SimpleDigi: one call per received column. fldigi called it
 			// HellRcvWidth times to widen the picture; that is the display's
 			// business (compat/HOOKS.md, Hell).
-			REQ(put_rx_data, col_data, 2 * RxColumnLen);
+			put_rx_data(col_data, 2 * RxColumnLen);
 		}
 		col_pointer = 0;
 		for (int i = 0; i < RxColumnLen; i++)
@@ -370,8 +380,6 @@ void feld::FSKH_rx(cmplx z)
 
 void feld::rx(cmplx z)
 {
-	guard_lock raster_lock(&feld_mutex);
-
 	double x, avg;
 	int ix;
 
@@ -396,7 +404,7 @@ void feld::rx(cmplx z)
 	if (avg > agc)
 		agc = avg;
 	else
-		switch (progdefaults.hellagc) {
+		switch (cfg.hellagc) {
 			case 3:
 				agc *= (1.0 - 0.2 / RxColumnLen);
 				break;
@@ -411,17 +419,17 @@ void feld::rx(cmplx z)
 	metric = CLAMP(1000*agc, 0.0, 100.0);
 	display_metric(metric);
 
-	if (!progdefaults.HellBlackboard)
+	if (!cfg.HellBlackboard)
 		ix = 255 - ix;
 
 	col_data[col_pointer + RxColumnLen] = ix;
 	col_pointer++;
 	if (col_pointer >= RxColumnLen) {
-		if (metric > progStatus.sldrSquelchValue || progStatus.sqlonoff == false) {
+		if (metric > ModemBase::rx().squelch_level || ModemBase::rx().squelch == false) {
 			// SimpleDigi: one call per received column. fldigi called it
 			// HellRcvWidth times to widen the picture; that is the display's
 			// business (compat/HOOKS.md, Hell).
-			REQ(put_rx_data, col_data, 2 * RxColumnLen);
+			put_rx_data(col_data, 2 * RxColumnLen);
 		}
 		col_pointer = 0;
 		for (int i = 0; i < RxColumnLen; i++)
@@ -436,33 +444,13 @@ int feld::rx_process(const double *buf, int len)
 	cmplx z, *zp;
 	int i, n;
 
-	if (progdefaults.HELL_BW != filter_bandwidth) {
-		filter_bandwidth = progdefaults.HELL_BW;
-		switch (mode) {
-			case MODE_FELDHELL:
-				progdefaults.HELL_BW_FH = filter_bandwidth;
-				break;
-			case MODE_SLOWHELL:
-				progdefaults.HELL_BW_SH = filter_bandwidth;
-				break;
-			case MODE_HELLX5:
-				progdefaults.HELL_BW_X5 = filter_bandwidth;
-				break;
-			case MODE_HELLX9:
-				progdefaults.HELL_BW_X9 = filter_bandwidth;
-				break;
-			case MODE_FSKH245:
-				progdefaults.HELL_BW_FSKH245 = filter_bandwidth;
-				break;
-			case MODE_FSKH105:
-				progdefaults.HELL_BW_FSKH105 = filter_bandwidth;
-				break;
-			case MODE_HELL80:
-				progdefaults.HELL_BW_HELL80 = filter_bandwidth;
-		}
-
+	// The working width (HELL_BW, fldigi's filter slider) replaces the
+	// mode's own at the first block after restart(), with half the cutoff
+	// restart() gave it. Kept as fldigi had it; fldigi also wrote the width
+	// into the mode's own setting, which nothing read.
+	if (cfg.HELL_BW != filter_bandwidth) {
+		filter_bandwidth = cfg.HELL_BW;
 		lpfilt->create_filter(0, 0.5 * filter_bandwidth / samplerate);
-		wf->redraw_marker();
 	}
 
 	while (len-- > 0) {
@@ -504,18 +492,18 @@ int feld::rx_process(const double *buf, int len)
 // and no lesser bits are set then character is complete
 // then return -1;
 
-int feld::get_font_data(unsigned char c, int col)
+int feld::get_font_data(unsigned char c, int col) const
 {
 	int bits = 0;
 	int mask;
 	int bin;
 	int ordbits = 0;
-	fntchr *font = 0;
+	const fntchr *font = 0;
 
 	if (col > 15 || c < ' ' || c > '~')
 		return -1;
 	mask = 1 << (15 - col);
-	switch (progdefaults.feldfontnbr) {
+	switch (cfg.feldfontnbr) {
 		case 0: font = feld7x7_14; break;
 		case 1: font = feld7x7n_14; break;
 		case 2: font = feldDx_14; break;
@@ -564,8 +552,8 @@ void feld::send_symbol(int currsymb, int nextsymb)
 	double Amp = 1.0;
 	double tone = get_txfreq_woffset();
 
-	if (hardkeying != progdefaults.HellPulseFast) {
-		hardkeying = progdefaults.HellPulseFast;
+	if (hardkeying != cfg.HellPulseFast) {
+		hardkeying = cfg.HellPulseFast;
 		initKeyWaveform();
 	}
 
@@ -591,7 +579,7 @@ void feld::send_symbol(int currsymb, int nextsymb)
 		outbuf[outlen++] = Amp * nco(tone);
 
 		if (outlen >= OUTBUFSIZE) {
-			LOG_DEBUG("feld reset");
+			// fldigi: LOG_DEBUG("feld reset"), below its log level
 			outlen = 0;
 			break;
 		}
@@ -628,7 +616,7 @@ void feld::tx_char(char c)
 		send_null_column();
 	} else {
 		while ((bits = get_font_data(c, column)) != -1) {
-			for (int col = 0; col < progdefaults.HellXmtWidth; col++) {
+			for (int col = 0; col < cfg.HellXmtWidth; col++) {
 				colbits = bits;
 				for (int i = 0; i < 14; i++) {
 					currbit = colbits & 1;
@@ -646,12 +634,13 @@ void feld::tx_char(char c)
 
 int feld::tx_process()
 {
-	modem::tx_process();
+	// fldigi's modem::tx_process() sent a video text a macro had asked for:
+	// the video ID is the host's
 
 	int c;
 
-	if (hardkeying != progdefaults.HellPulseFast) {
-		hardkeying = progdefaults.HellPulseFast;
+	if (hardkeying != cfg.HellPulseFast) {
+		hardkeying = cfg.HellPulseFast;
 		initKeyWaveform();
 	}
 
@@ -675,7 +664,7 @@ int feld::tx_process()
 
 	c = get_tx_char();
 
-	if (c == GET_TX_CHAR_ETX || stopflag) {
+	if (c == simpledigi::TxText::ETX || stopflag) {
 		tx_state = POSTAMBLE;
 		postamble = 3;
 		return 0;
@@ -683,8 +672,8 @@ int feld::tx_process()
 
 // if TX buffer empty
 // send idle character
-	if (c == GET_TX_CHAR_NODATA) {
-		if (progdefaults.HellXmtIdle == true)
+	if (c == simpledigi::TxText::NODATA) {
+		if (cfg.HellXmtIdle == true)
 			c = '.';
 		else {
 			send_null_column();

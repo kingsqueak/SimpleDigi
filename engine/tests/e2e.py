@@ -876,8 +876,9 @@ def test_decoders():
     two DominoEX signals of modes that run at different sample rates,
     two MT63 signals of a short and a long interleave, a NAVTEX and a
     SITOR-B signal (11025 Hz), an Olivia and a Contestia signal, two
-    MFSK signals and two THOR signals, each with a picture, and two CW
-    signals at two speeds, each decoder measuring its own."""
+    MFSK signals and two THOR signals, each with a picture, two CW
+    signals at two speeds, each decoder measuring its own, and two Hell
+    signals, each decoder's columns the ones modem_decode receives alone."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -900,7 +901,7 @@ def test_decoders():
         c.must("rx.set", carrierHz=1000)
 
         # what is refused, and how
-        check(err_of(c, "decoder.create", mode="FELDHELL", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
+        check(err_of(c, "decoder.create", mode="WEFAX576", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
         check(err_of(c, "decoder.create", mode="NOPE", carrierHz=1500) == "unknown_mode", "an unknown mode -> unknown_mode")
         check(err_of(c, "decoder.create", mode="BPSK63") == "bad_request", "neither carrierHz nor rfHz -> bad_request")
         check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, rfHz=14070000) == "bad_request", "both carrierHz and rfHz -> bad_request")
@@ -936,7 +937,7 @@ def test_decoders():
         check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
               "decoder.list (a monitor may ask) has both")
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
-        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is True and modes["THOR22"]["multiDecoder"] is True and modes["FELDHELL"]["multiDecoder"] is False,
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is True and modes["THOR22"]["multiDecoder"] is True and modes["FELDHELL"]["multiDecoder"] is True and modes["WEFAX576"]["multiDecoder"] is False,
               "mode.list says which modes can run beside decoder 0")
 
         # both decode the same recording at once, each as modem_decode does alone
@@ -986,7 +987,7 @@ def test_decoders():
         e = wait_for(c, lambda j: j.get("event") == "mode", 5, "mode of decoder 1", n)
         check(e["decoder"] == 1 and e["mode"] == "QPSK31" and c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31",
               "mode.set with decoder 1 changes decoder 1 only")
-        check(err_of(c, "mode.set", decoder=1, mode="FELDHELL") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
+        check(err_of(c, "mode.set", decoder=1, mode="WEFAX576") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
         check(err_of(c, "tx.start", decoder=1) == "tx_locked", "the transmit lock comes first, whichever decoder is named")
         c.must("tx.unlock")
         check(err_of(c, "tx.start", decoder=1) == "not_implemented" and err_of(c, "tx.tune", decoder=1, on=True) == "not_implemented",
@@ -1379,6 +1380,62 @@ def test_decoders():
         check(0 in speed and 1 in speed and 15 <= speed[0] <= 21 and 22 <= speed[1] <= 28,
               "each CW decoder reports the speed of its own signal (rx.cwSpeed): %s" % speed)
         log("ok: two CW decoders at once (700 Hz, 1500 Hz): %d and %d characters, each the same as modem_decode alone, at %s wpm" % (len(got1), len(got2), speed))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # Hell (S4b): FELDHELL at 1000 Hz on decoder 0 and FSKH245 at 2000 Hz on
+    # decoder 1. Hell has no text: each decoder's received columns (rows of
+    # an open-ended picture of kind hell) must equal the ones modem_decode
+    # receives from the same recording alone (its -image raster).
+    spec = importlib.util.spec_from_file_location("image_check", A.decoder_tests)
+    ic = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ic)
+    l1, l2, lboth = (os.path.join(work, n) for n in ("hell_1.wav", "hell_2.wav", "hell_both.wav"))
+    for mode, hz, path, text in (("FELDHELL", 1000, l1, "CQ DE SD1TEST FELDHELL 12345 K"), ("FSKH245", 2000, l2, "DE SD2TEST FSKH245 67890 SK")):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(lboth, [l1, l2])
+    lref = []
+    for d, (mode, hz) in enumerate((("FELDHELL", 1000), ("FSKH245", 2000))):
+        path = os.path.join(work, "hell_ref%d.ppm" % d)
+        run_limited([A.decoder, "rx", mode, str(hz), lboth, "-image", path])
+        lref.append(ic.read_ppm(path))   # columns, each height/2 pixels, stacked twice
+    eng = Engine("decoders-hell")
+    try:
+        c = make_client(sd, eng.url)
+        rows = {0: [], 1: []}
+        plain = c.handle
+
+        def handle(kind, payload):
+            j = plain(kind, payload)
+            if j is None and kind == "binary":
+                b = sd.parse_binary(payload)
+                if b and b["type"] == 3 and b["decoder"] in rows:
+                    rows[b["decoder"]].append(b)
+            return j
+        c.handle = handle
+        c.must("stream.set", images={"enabled": True})
+        c.must("mode.set", mode="FELDHELL")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="FSKH245", carrierHz=2000).get("decoder") == 1, "an FSKH245 decoder beside a FELDHELL decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=lboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the Hell recording to end", n)
+        counts = []
+        for d in (0, 1):
+            rw, rh, ref = lref[d]
+            h = rh // 2
+            st = [j for j in c.events[n:] if j.get("event") == "image.start" and j.get("decoder") == d]
+            check(len(st) == 1 and st[0]["kind"] == "hell" and st[0]["width"] == h and st[0]["height"] == 0,
+                  "decoder %d opens one Hell picture, columns of %d pixels" % (d, h))
+            got = [x for x in rows[d] if x["imageId"] == st[0]["imageId"]]
+            same = sum(1 for x in range(min(len(got), rw)) if all(got[x]["data"][h - 1 - y] == ref[(y * rw + x) * 3] for y in range(h)))
+            check(len(got) == rw and same == rw and [x["row"] for x in got] == list(range(rw)),
+                  "decoder %d: %d columns, %d of them equal to modem_decode's %d" % (d, len(got), same, rw))
+            counts.append(rw)
+        log("ok: two Hell decoders at once (FELDHELL at 1000 Hz, FSKH245 at 2000 Hz): %d and %d columns, each the same as modem_decode alone" % tuple(counts))
         c.ws.close()
     finally:
         eng.stop()

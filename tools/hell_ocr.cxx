@@ -4,7 +4,7 @@
 // score. This puts the received columns back in time order (each column is
 // one pass from the first pixel sent to the last), samples them at the 14
 // symbols a column the transmitter sends, and fits the transmitter's own font
-// (feld::get_font_data, the font in progdefaults.feldfontnbr) to the result
+// (feld::get_font_data, the font in the modem's feldfontnbr setting) to the result
 // by dynamic programming: each step either skips one blank column or places
 // one character. Gaps of five or more blank columns between characters are a
 // space (the transmitter sends 2 between characters, 7 around a space).
@@ -22,9 +22,9 @@ namespace {
 struct glyph { char c; int w; std::vector<int> cols; };
 }
 
-std::string hell_ocr(const poc::hell_rx &h, modem *m)
+std::string hell_ocr(const poc::hell_rx &h, const simpledigi::Modem *m)
 {
-	feld *f = dynamic_cast<feld *>(m);
+	const feld *f = dynamic_cast<const feld *>(m);
 	const int L = h.len, N = (int)h.columns.size();
 	if (!f || L < 7 || N < 4) return "";
 

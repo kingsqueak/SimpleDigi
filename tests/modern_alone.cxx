@@ -27,6 +27,10 @@
 // without a soft start, and a THOR44 signal with an avatar. Then two CW
 // signals at 18 and 28 words a minute, one sent with prosigns of its own,
 // decoded by three decoders, each with its own Morse table and speed.
+// Then a FELDHELL signal and an FSKH245 signal sent in another font after
+// idle dots, received by three decoders with different column heights, one
+// in reverse video; each decoder's columns are its own open-ended picture,
+// read back as text (tools/hell_ocr.cxx) with the font its settings name.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -46,6 +50,8 @@
 #include "mfsk.h"
 #include "thor.h"
 #include "cw.h"
+#include "feld.h"
+#include "poc_c.h"
 
 namespace {
 
@@ -69,7 +75,26 @@ struct Sink : simpledigi::EventSink {
 		memcpy(&pic[(size_t)row * w * 3], rgb, (size_t)w * 3);
 		pic_rows++;
 	}
-	void image_end(int, int) override { pic_ended++; }
+	void image_end(int, int) override { pic_ended++; hell_open = false; }
+	// Hell: received columns, rows of an open-ended grey picture.
+	int hell_starts = 0;
+	bool hell_open = false, in_hell = false;
+	poc::hell_rx hell;
+	void image_start_kind(int kind, int w, int h) override
+	{
+		in_hell = kind == IMAGE_HELL;
+		if (!in_hell) { image_start(w, h); return; }
+		hell_starts++;
+		hell_open = true;
+		hell.len = w;
+		hell.columns.clear();
+	}
+	void image_row_grey(int row, int w, const unsigned char *grey) override
+	{
+		if (!in_hell) { EventSink::image_row_grey(row, w, grey); return; }
+		if (w == hell.len && row == (int)hell.columns.size()) hell.columns.emplace_back(grey, grey + w);
+	}
+	bool image_active() override { return !in_hell || hell_open; }
 	void text(int channel, unsigned int c, int) override
 	{
 		if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.';
@@ -880,6 +905,72 @@ bool two_cw()
 	return ok;
 }
 
+// Two Hell modems, one stream of audio. A FELDHELL transmitter at 800 Hz
+// in the default font, an FSKH245 one at 2000 Hz in font 0 (7x7) with idle
+// dots before its text. Decoders: FELDHELL at 800 Hz (20-pixel columns),
+// FSKH245 at 2000 Hz (14-pixel columns, font 0), and FELDHELL at 800 Hz in
+// reverse video (HellBlackboard), whose pixels are the first decoder's
+// inverted. Each sends one picture of its own column height, every column in
+// order, and the first two read back as their own text.
+bool two_hell()
+{
+	const std::string text1 = "FIRST ALPHA 12345";
+	const std::string text2 = "SECOND ZULU 67890";
+	Settings font0, rx14, black;
+	font0.ints = { { "feldfontnbr", 0 } };
+	font0.bools = { { "HellXmtIdle", true } };
+	rx14.ints = { { "feldfontnbr", 0 }, { "HellRcvHeight", 14 } };
+	black.bools = { { "HellBlackboard", true } };
+	std::vector<double> a = transmit<feld>(MODE_FELDHELL, 800, text1), b = transmit<feld>(MODE_FSKH245, 2000, text2, &font0, 3);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a Hell modem transmitted nothing\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	simpledigi::RxControls rxc;
+	rxc.squelch = false;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c2.settings = &rx14;
+	c3.settings = &black;
+	c1.events = &sink1; c2.events = &sink2; c3.events = &sink3;
+	feld m1(MODE_FELDHELL, c1), m2(MODE_FSKH245, c2), m3(MODE_FELDHELL, c3);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	auto upper = [](std::string t) { for (char &c : t) c = (char)toupper((unsigned char)c); return t; };
+	std::string t1 = upper(hell_ocr(sink1.hell, &m1)), t2 = upper(hell_ocr(sink2.hell, &m2));
+	printf("FELDHELL decoder 1 at 800 Hz: %d picture, %zu columns of %d: [%s]\n", sink1.hell_starts, sink1.hell.columns.size(), sink1.hell.len, t1.c_str());
+	printf("FSKH245 decoder 2 at 2000 Hz: %d picture, %zu columns of %d: [%s]\n", sink2.hell_starts, sink2.hell.columns.size(), sink2.hell.len, t2.c_str());
+	bool inverted = sink3.hell.columns.size() == sink1.hell.columns.size() && sink3.hell.len == sink1.hell.len;
+	for (size_t n = 0; inverted && n < sink1.hell.columns.size(); n++)
+		for (int i = 0; i < sink1.hell.len; i++)
+			if (sink3.hell.columns[n][i] != 255 - sink1.hell.columns[n][i]) { inverted = false; break; }
+	printf("FELDHELL decoder 3 (reverse video): %d picture, %zu columns, %s\n", sink3.hell_starts, sink3.hell.columns.size(),
+		inverted ? "the first decoder's pixels inverted" : "NOT the first decoder's pixels inverted");
+	bool ok = true;
+	if (sink1.hell_starts != 1 || sink2.hell_starts != 1 || sink3.hell_starts != 1 || sink1.hell.len != 20 || sink2.hell.len != 14) {
+		fprintf(stderr, "the Hell decoders did not each send one picture of their own column height\n");
+		ok = false;
+	}
+	if (t1.find(text1) == std::string::npos || t1.find("ZULU") != std::string::npos
+		|| t2.find("...") == std::string::npos || t2.find(text2) == std::string::npos || t2.find("ALPHA") != std::string::npos) {
+		fprintf(stderr, "the Hell decoders did not each read back their own signal\n");
+		ok = false;
+	}
+	if (!inverted) {
+		fprintf(stderr, "the reverse video decoder did not invert the pixels\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -940,6 +1031,7 @@ int main()
 	if (!two_mfsk()) ok = false;
 	if (!two_thor()) ok = false;
 	if (!two_cw()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR and two CW modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_hell()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW and two Hell modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

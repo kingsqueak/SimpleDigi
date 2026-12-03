@@ -25,11 +25,63 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b CW)
+## Resume here (state on 2026-12-03, after S4b Hell)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for Hell is done (2026-12-03) on its branch** (branch
+  `s4b-modernise-feld`, worktree `~/src/SimpleDigi-s4b`; not yet in
+  `main`). Hell (`feld`, 7 modes) uses no global: settings in
+  `modems/feld/feld_settings.h` (`HELL_BW`, `HellRcvHeight`,
+  `HellBlackboard`, `HellXmtWidth`, `HellXmtIdle`, `HellPulseFast`,
+  `hellagc`, `feldfontnbr`). A received column leaves through the modem's
+  event sink as a row of an open-ended grey picture of kind hell
+  (`image_start_kind`, `image_row_grey`); the open picture's width and row
+  count, two statics in the shim's `put_rx_data` shared by every Hell modem,
+  are members (`feld::put_rx_data`). The bridge hands Hell's picture events
+  to `compat/shim_c.cxx`, where `modem_decode` keeps the columns for `-ocr`
+  and `-image`; `-ocr` finds the modem through `simpledigi::main_modem` and
+  reads the font from its settings. Gone: fldigi's raster mutex, the unused
+  global `feldmsg`, the hooks `put_rx_data`, `FHdisp` (`Raster`) and
+  `sldrHellBW` with the stand-in `FL/Fl_Value_Slider.H` and the
+  `PocValuator` widgets; the writes of each mode's filter width into
+  `HELL_BW_FH` ... `HELL_BW_HELL80`, which nothing read (they leave the Hell
+  settings page with `HellMarquee`; `HellRcvWidth` was already off it). The
+  15 fonts are `const`. Fixed in passing: a column height above 42 wrote past
+  the column buffer (now kept to 1 to 42). Kept as it was: every mode's
+  receive filter becomes the one working width `HELL_BW` (245 Hz) at half
+  the cutoff at the first block, as in fldigi, part of why X5 and X9 blur
+  (`compat/HOOKS.md`, Hell). Checked against a reference made before the
+  change (`hell_ref.sh`, 902 files: every mode sent with each setting Hell
+  reads, all 15 fonts, idle dots, `TxOffset`, 900 Hz, sweet spot settings;
+  each decoded with `-ocr` and `-image`; the default transmission off
+  frequency, with and without squelch, with each column height, AGC speed,
+  reverse video and filter width, with lead and tail; the corpus clips; a
+  two-signal recording): every transmission, read-back text and raster the
+  same, also with the heap scribbled. Only hook counts differ: no mode
+  status or scope mode, `put_freq` once. Tests: `modern_alone` runs a
+  FELDHELL and an FSKH245 transmitter (font 0, idle dots) and three
+  decoders (columns of 20 and 14 pixels, one in reverse video), each its own
+  picture read back as its own text (fails with the picture state shared
+  again: tried); `engine_decoders` runs FELDHELL at 1000 Hz on decoder 0 and
+  FSKH245 at 2000 Hz on decoder 1, every column of each equal to
+  `modem_decode -image` alone. The tests that used FELDHELL as their mode
+  without a second decoder use WEFAX576. Full `ctest` (33 tests, with
+  `corpus_full` and `sigid_full`) and the UI's `dotnet test` (39) pass;
+  `--check-registry` 160 modes, 0 mismatched; `modern_guard`, `nm` clean.
+  On the air (`hell_onair.sh`, 14.067 MHz DIGU, the Anan into the dummy
+  load at -12 dB, the SunSDR2 DX receiving, both decoders in one engine,
+  each decoder's columns drawn as a strip by `hell_onair_rx.py`): FELDHELL
+  at 1000 Hz on decoder 0 read "...CQ DE KC2RGW S4B FELDHELL TEST 12345
+  K..."; FSKH245 at 2000 Hz on decoder 1 read "..KC2RGW FSKH245 TEST 67890
+  CAFE SK..."; one picture each for the whole window. While the FELDHELL
+  signal was on, the FSKH245 decoder's raster went dark with its pattern:
+  an FSK discriminator follows the phase of whatever is strongest, and with
+  nothing in its own band a signal 1 kHz away is that. The old modem draws
+  the same raster from the same audio (checked offline); kept.
+  Not run: GitHub's Linux and Windows jobs.
 
 - **S4b for CW is done (2026-12-03) and in `main`** (branch
   `s4b-modernise-cw`, worktree `~/src/SimpleDigi-s4b`, fast-forwarded). CW uses no
@@ -386,8 +438,8 @@ Where things stand:
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
   SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
   finished. Group B: Olivia, Contestia, MFSK, THOR and CW done (above):
-  group B is finished. Next is group C: Hell (`feld`), FSQ, IFKP and
-  WEFAX, the modems that draw pictures or own dialogs.
+  group B is finished. Group C: Hell (`feld`) done (above); next FSQ,
+  then IFKP and WEFAX, the modems that draw pictures or own dialogs.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -890,8 +942,8 @@ picked from the Heard list.
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
 RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
-and Olivia, Contestia, MFSK, THOR and CW (S4b, 2026-12-03); 4 modem
-families (11 modes) are left, one session each (S4b).
+and Olivia, Contestia, MFSK, THOR, CW and Hell (S4b, 2026-12-03); 3 modem
+families (4 modes: FSQ, IFKP, WEFAX) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -916,8 +968,8 @@ work is finished when that table says "yes" in every row.
 
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
 and NAVTEX are done, which finishes group A; Olivia, Contestia, MFSK,
-THOR and CW are done, which finishes group B. Group C (Hell, FSQ, IFKP,
-WEFAX) is next.
+THOR and CW are done, which finishes group B. Of group C (Hell, FSQ, IFKP,
+WEFAX), Hell is done; FSQ is next.
 
 What S4a built, and where:
 

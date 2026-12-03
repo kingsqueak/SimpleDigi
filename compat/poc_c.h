@@ -19,8 +19,15 @@ namespace poc {
 	extern int calls_c[N_HOOKS_C];
 	extern const char *hook_names_c[N_HOOKS_C];
 }
+// Hell's received columns, from the modernised modem's events through the
+// bridge (compat/bridge.cxx): to the engine's hook sink when there is one,
+// else into poc::hell (compat/shim_c.cxx).
+void hell_image_start(int width);
+void hell_image_row(int row, int width, const unsigned char *col);
+void hell_image_end(int rows);
+bool hell_image_active();
 // tools/hell_ocr.cxx: read received Hell columns back as text with the font
 // the modem sends (feld::get_font_data), for scoring against the corpus.
-class modem;
-std::string hell_ocr(const poc::hell_rx &h, modem *m);
+namespace simpledigi { class Modem; }
+std::string hell_ocr(const poc::hell_rx &h, const simpledigi::Modem *m);
 #endif

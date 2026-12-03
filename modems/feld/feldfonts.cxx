@@ -38,7 +38,7 @@
 #include "FeldVert-14.cxx"
 #include "FeldWide-14.cxx"
 
-char szFeldFonts[] = "\
+const char szFeldFonts[] = "\
 7x7     14|\
 7x7n    14|\
 Dx      14|\

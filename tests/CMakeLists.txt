@@ -109,7 +109,8 @@ set(MODERNISED_DIRS
   ${PROJECT_SOURCE_DIR}/modems/contestia
   ${PROJECT_SOURCE_DIR}/modems/mfsk
   ${PROJECT_SOURCE_DIR}/modems/thor
-  ${PROJECT_SOURCE_DIR}/modems/cw)
+  ${PROJECT_SOURCE_DIR}/modems/cw
+  ${PROJECT_SOURCE_DIR}/modems/feld)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
@@ -135,6 +136,9 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/thor/thorvaricode.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/cw.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/morse.cxx
+  ${PROJECT_SOURCE_DIR}/modems/feld/feld.cxx
+  ${PROJECT_SOURCE_DIR}/modems/feld/feldfonts.cxx
+  ${PROJECT_SOURCE_DIR}/tools/hell_ocr.cxx
   ${PROJECT_SOURCE_DIR}/dsp/fftfilt.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/interleave.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx

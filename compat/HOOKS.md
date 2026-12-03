@@ -26,7 +26,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
 | SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
-| Hell | 3 (+1 stub header) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx` |
+| Hell | 3 (+1 stub header) (0 since S4b) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx`. Modernised in S4b: none; the columns leave through its event sink (`image_start_kind`, `image_row_grey`), and the three hooks and the stand-in header are gone |
 | FSQ | 9 + message | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`) |
 | IFKP | 3 | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); uses FSQ's heard list and `message`; `ifkp-pic.cxx` replaced; `re.h` now comes with the `fl_digi.h` stand-in, as in fldigi |
 | WEFAX | 2 + image rows | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins |
@@ -42,7 +42,8 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/rsid/rsid.cxx` (`cRsId::assigned`) | a fixed Olivia or Contestia mode sends its own code, from the tables; only OLIVIA and CONTESTIA read `oliviatones`/`oliviabw` (`contestia...`) | fldigi's fixed modes wrote their tones and bandwidth into those settings when made, so the settings always named the mode; the modernised modems (S4b) do not write settings, and RSID sent Cont-8/500's code for Cont-16/500 |
 | `modems/mt63/dsp.h` (`dspSeq::EnsureSpace`) | the new buffer is zeroed (`new type[n]()`) | fldigi leaves it uninitialised and the MT63 receiver reads part of it before writing it. A fresh process gets zeroed memory, so `modem_decode` never showed it; in the engine, after another modem had run, MT63 decoded nothing (Windows CI). To check a modem for this: make `malloc` return memory filled with 0xFF and compare the decode |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
-| `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
+| `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column (since S4b a member that sends the column to the modem's event sink) | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
+| `modems/feld/feld.cxx` (`feld::rx_column_len`) | the column height setting (`HellRcvHeight`) is kept to 1 to 42 pixels | fldigi used it as it was, and a height above 42 wrote past the end of the column buffer (`col_data`, 84 values) |
 | `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; heard/audit log files only when the host sets `TempDir`; received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
 | `modems/ifkp/ifkp.cxx` | the avatar picker (FLTK picture with a file dialog: `load_default_ifkp_image`, `select_ifkp_avatar`, `init_def_ifkp_avatar`) removed; `m_ifkp_send_avatar` uses the `<AvatarDir><call>.png` name it builds (fldigi built it and then loaded the bare call sign), and sends Tux when there is no file (fldigi sent nothing); heard/audit log files only when the host sets `TempDir` | the picker is UI; the file name was a bug; logs as FSQ |
 | `modems/wefax/wefax.cxx` (`wefax::qso_rec_save`) | the record of a received fax is a `wefax.log` message event instead of a logbook entry and an ADIF file write | the engine has no logbook |
@@ -552,22 +553,30 @@ Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.
 `feld.cxx`, `feld.h`, `feldfonts.cxx` and the 15 font files are copied; one change
 in `feld.cxx` (see the changes table): each received column is reported once.
 `mbuffer.h` is copied with them. The display (fldigi's `Raster` widget, `FHdisp`)
-is not: `put_rx_data(int *data, int len)` gets the previous column and the new
-one (`len` = 2 x `HellRcvHeight`, default 20 pixels a column), and
-`compat/shim_c.cxx` sends the new column on as an image row:
-`image_start_kind(IMAGE_HELL, width = column pixels, height 0)` once, then
-`image_row_grey(row, width, pixels)` for every column, first-received pixel
-first, dark = signal. Height 0 means the rows keep coming while the modem
-runs; a display draws each row as a vertical column, bottom up, and stacks it
-on the one before (as fldigi does) so a character cut by the column phase is
-still seen whole. `HellRcvWidth` (draw each column 1 to 4 times) and
-`HellMarquee` are the display's; `HellBlackboard` is still read by the modem
-(it inverts the pixels it sends).
+is not.
 
-New hooks: `put_rx_data`, `FHdisp` (a `Raster` stand-in whose `set_marquee` does
-nothing), `sldrHellBW` (the receive filter slider: an invisible valuator).
-Stand-in header: `FL/Fl_Value_Slider.H` (it leaked in from an FLTK installed
-on the Mac until there was one).
+Modernised in S4b (2026-12-03): the modem reaches the world through its
+context only (`docs/MODERNISING.md`); settings in `modems/feld/feld_settings.h`.
+A received column leaves through the modem's event sink, as a row of an
+open-ended grey picture: `image_start_kind(IMAGE_HELL, width = column pixels,
+height 0)` at the first column, then `image_row_grey(row, width, pixels)` for
+every column, first-received pixel first, dark = signal. A new picture starts
+when the column height changes or when the sink has ended the one that was
+open (`image_active()`); the state is the modem's own (it was one static in
+the shim for every Hell modem). Height 0 means the rows keep coming while the
+modem runs; a display draws each row as a vertical column, bottom up, and
+stacks it on the one before (as fldigi does) so a character cut by the column
+phase is still seen whole. `HellRcvWidth` (draw each column 1 to 4 times) and
+`HellMarquee` are the display's and are not read; `HellBlackboard` is still
+read by the modem (it inverts the pixels it sends). The transmitter also feeds
+its own audio to its receiver, as fldigi's did, so a transmission shows in the
+raster as it is sent.
+
+Under the shim (`modem_decode`) the bridge hands the Hell picture events to
+`compat/shim_c.cxx` (`hell_image_start`, `hell_image_row`, ...), which keeps
+the columns for `-ocr` and `-image` (or passes them to a hook sink); the hook
+count `put_rx_data` counts the columns there. The hooks `put_rx_data`,
+`FHdisp`, `sldrHellBW` and the stand-in `FL/Fl_Value_Slider.H` are gone.
 
 Testing: Hell has no text. `modem_decode -ocr` reads the received columns back
 as text with the font the modem sends (`tools/hell_ocr.cxx`: columns back in
@@ -577,9 +586,22 @@ text modes, case-blind. `-image F` writes the raster as fldigi shows it.
 TCIdigi's baseline has no Hell text (0 characters for every Hell clip).
 Inherited from fldigi, not changed: the X5 and X9 raster is blurred at the
 default column height (the modem's own transmission loops back the same), and
-Hell 80's FM raster is mostly noise at 10 dB and below.
+Hell 80's FM raster is mostly noise at 10 dB and below. The FSK modes
+(FSKH245, FSKH105, Hell 80) measure phase, not amplitude: with nothing in
+their own band, a strong signal 1 kHz away steers them, and their raster goes
+dark with its pattern (seen on the air in S4b). Part of the blur: the
+receive filter. `restart()` makes it for the mode's own width, and the first
+block after it replaces that with the one working width `HELL_BW` (fldigi's
+filter slider, 245 Hz by default) at half the cutoff, for every mode; fldigi
+did the same (its slider set `HELL_BW`, nothing set it per mode). A filter
+per mode is a change of its own.
 
-Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.HELL_BW*` (written back per mode), `progdefaults.HellBlackboard`, `progdefaults.HellMarquee`, `progdefaults.HellPulseFast`, `progdefaults.HellRcvHeight`, `progdefaults.HellXmtIdle`, `progdefaults.HellXmtWidth`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.feldfontnbr`, `progdefaults.hellagc`
+Settings read (S4b): `HELL_BW`, `HellRcvHeight`, `HellBlackboard`,
+`HellXmtWidth`, `HellXmtIdle`, `HellPulseFast`, `hellagc`, `feldfontnbr`; the
+receive controls squelch and squelch level. No longer read: `HELL_BW_FH`,
+`_SH`, `_X5`, `_X9`, `_FSKH245`, `_FSKH105`, `_HELL80` (fldigi wrote them,
+nothing read them), `HellMarquee`, `HellRcvWidth`, `StartAtSweetSpot`,
+`PSKsweetspot`, the saved carrier.
 
 ## FSQ
 

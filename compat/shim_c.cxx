@@ -30,39 +30,35 @@ using namespace poc;
 #define HOOK_C(n) calls_c[n]++
 
 // ---- Hell -----------------------------------------------------------------------
-// feld.cxx calls put_rx_data once a received column (SimpleDigi change; fldigi
-// called it HellRcvWidth times to widen the picture). data holds the previous
-// column, then the new one: fldigi stacks the two so that a character cut by
-// the column phase is still seen whole. Only the new column leaves here; a
-// display can stack it with the one before.
-static Raster raster;
-Raster *FHdisp = &raster;
-static PocValuator w_sldrHellBW;
-Fl_Value_Slider2 *sldrHellBW = &w_sldrHellBW;
+// The modernised Hell modem sends each received column as a row of an
+// open-ended grey picture (feld::put_rx_data); the bridge hands those events
+// here. With a hook sink (an engine running the shim) they go on to it;
+// without one (modem_decode) the columns are kept for -ocr and -image.
+// The first hook count, "put_rx_data", counts the columns, as it did when
+// the modem called that hook.
+void hell_image_start(int width)
+{
+	if (simpledigi::hook_sink) { simpledigi::hook_sink->image_start_kind(simpledigi::HookSink::IMAGE_HELL, width, 0); return; }
+	if (hell.len != width) { hell.columns.clear(); hell.len = width; }
+}
 
-void put_rx_data(int *data, int len)
+void hell_image_row(int row, int width, const unsigned char *col)
 {
 	HOOK_C(0);
-	int n = len / 2;
-	if (n < 1 || n > 4096) return;
-	unsigned char col[4096];
-	for (int i = 0; i < n; i++) {
-		int v = data[n + i];
-		col[i] = (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v);
-	}
-	if (simpledigi::hook_sink) {
-		static int width = 0, row = 0;
-		if (width != n || !simpledigi::hook_sink->image_active()) {   // first column, the column height setting changed, or the sink ended the picture
-			if (width && simpledigi::hook_sink->image_active()) simpledigi::hook_sink->image_end(row, 0);
-			width = n; row = 0;
-			simpledigi::hook_sink->image_start_kind(simpledigi::HookSink::IMAGE_HELL, n, 0);
-		}
-		simpledigi::hook_sink->image_row_grey(row++, n, col);
-		return;
-	}
-	if (hell.len != n) { hell.columns.clear(); hell.len = n; }
+	if (simpledigi::hook_sink) { simpledigi::hook_sink->image_row_grey(row, width, col); return; }
+	if (width != hell.len) return;
 	if (hell.columns.size() >= max_hell_columns) return;   // bounded: keep the first ones
-	hell.columns.emplace_back(col, col + n);
+	hell.columns.emplace_back(col, col + width);
+}
+
+void hell_image_end(int rows)
+{
+	if (simpledigi::hook_sink) simpledigi::hook_sink->image_end(rows, 0);
+}
+
+bool hell_image_active()
+{
+	return simpledigi::hook_sink ? simpledigi::hook_sink->image_active() : true;
 }
 
 // ---- protocol messages (FSQ, IFKP) ---------------------------------------------

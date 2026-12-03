@@ -61,11 +61,6 @@ extern void note_qrg(bool no_dup = true, const char* prefix = " ", const char* s
 	      trx_mode mode = NUM_MODES, unsigned long long rfc = 0ULL, int afreq = 0);
 extern void set_rtty_tab_widgets();
 extern void set_dominoex_tab_widgets();
-// Hell (feld.cxx): the receive raster. put_rx_data gets 2 x column length
-// values, the previous column then the new one (compat/shim_c.cxx).
-struct Raster { void set_marquee(bool) {} };   // the scrolling display: not here
-extern Raster *FHdisp;
-extern void put_rx_data(int *data, int len);
 // FSQ and IFKP: their receive panes, transmit queue line, SELCAL button
 // (compat/shim_c.cxx). Text reaching these becomes events.
 extern void display_fsq_rx_text(std::string text, int style = FTextBase::FSQ_DIR);

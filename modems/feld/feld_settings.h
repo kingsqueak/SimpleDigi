@@ -11,8 +11,9 @@
 // Not read here any more:
 // - The filter width of each mode (HELL_BW_FH, _SH, _X5, _X9, _FSKH245,
 //   _FSKH105, _HELL80). fldigi's Hell wrote them, for its settings tab, and
-//   nothing read them; the modem keeps the width it works out for the mode
-//   and then uses the one working width, HELL_BW, as fldigi's did.
+//   nothing read them; it used the one width, HELL_BW, for every mode.
+//   Here their defaults are fixed in feld::mode_filter_width(), used while
+//   HELL_BW is 0 (S4i); another HELL_BW is the width for every mode.
 // - HellMarquee (a scrolling receive window) and HellRcvWidth (each column
 //   drawn 1 to 4 times): how the raster is drawn is the display's.
 // - The sweet spot settings and the carrier saved in the program state,
@@ -24,7 +25,7 @@
 #include "context.h"
 
 struct FeldSettings {
-	double HELL_BW = 245.0;         // the receive filter's width (Hz), read before each block
+	double HELL_BW = 0.0;           // the receive filter's width (Hz); 0: the mode's own
 	int    HellRcvHeight = 20;      // pixels in a received column (1 to 42)
 	bool   HellBlackboard = false;  // received columns in reverse video
 	int    HellXmtWidth = 1;        // each column of a character sent this many times

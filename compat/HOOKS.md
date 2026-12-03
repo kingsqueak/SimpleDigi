@@ -615,17 +615,20 @@ time order, sampled at the 14 symbols a column, the font fitted by dynamic
 programming at every column phase), so `tests/check.py` scores Hell like the
 text modes, case-blind. `-image F` writes the raster as fldigi shows it.
 TCIdigi's baseline has no Hell text (0 characters for every Hell clip).
-Inherited from fldigi, not changed: the X5 and X9 raster is blurred at the
-default column height (the modem's own transmission loops back the same), and
-Hell 80's FM raster is mostly noise at 10 dB and below. The FSK modes
+Inherited from fldigi until S4i: the X5, X9 and Hell 80 raster was blurred
+or mostly noise (X5 38 to 47%, X9 19 to 23%, Hell 80 18% at 10 dB and below).
+The cause was the receive filter: `restart()` makes it for the mode's own
+width, and the first block after it replaced that with the one working width
+`HELL_BW` (fldigi's filter slider, 245 Hz by default) at half the cutoff, for
+every mode; fldigi did the same (its slider set `HELL_BW`, nothing set it per
+mode, and its per-mode widths `HELL_BW_FH` ... were written, never read).
+Since S4i `HELL_BW` 0, the default, takes fldigi's default width for the mode
+(`feld::mode_filter_width`: 245, 30, 1225, 2205, 250, 120, 450 Hz), still at
+half the cutoff; X5, X9 and Hell 80 read 97 to 99% from clean down to 3 dB.
+Another `HELL_BW` is used for every mode, as before. The FSK modes
 (FSKH245, FSKH105, Hell 80) measure phase, not amplitude: with nothing in
 their own band, a strong signal 1 kHz away steers them, and their raster goes
-dark with its pattern (seen on the air in S4b). Part of the blur: the
-receive filter. `restart()` makes it for the mode's own width, and the first
-block after it replaces that with the one working width `HELL_BW` (fldigi's
-filter slider, 245 Hz by default) at half the cutoff, for every mode; fldigi
-did the same (its slider set `HELL_BW`, nothing set it per mode). A filter
-per mode is a change of its own.
+dark with its pattern (seen on the air in S4b).
 
 Settings read (S4b): `HELL_BW`, `HellRcvHeight`, `HellBlackboard`,
 `HellXmtWidth`, `HellXmtIdle`, `HellPulseFast`, `hellagc`, `feldfontnbr`; the

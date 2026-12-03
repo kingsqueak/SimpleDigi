@@ -438,18 +438,39 @@ void feld::rx(cmplx z)
 
 }
 
+// fldigi's default receive filter width for each Hell mode (Hz): its
+// HELL_BW_FH, _SH, _X5, _X9, _FSKH245, _FSKH105 and _HELL80. On the
+// corpus they beat the one 245 Hz width for X5, X9 and Hell 80 and match
+// it for the others.
+double feld::mode_filter_width(trx_mode m)
+{
+	switch (m) {
+	case MODE_SLOWHELL: return 30.0;
+	case MODE_HELLX5:   return 1225.0;
+	case MODE_HELLX9:   return 2205.0;
+	case MODE_FSKH245:  return 250.0;
+	case MODE_FSKH105:  return 120.0;
+	case MODE_HELL80:   return 450.0;
+	case MODE_FELDHELL:
+	default:            return 245.0;
+	}
+}
+
 int feld::rx_process(const double *buf, int len)
 {
 
 	cmplx z, *zp;
 	int i, n;
 
-	// The working width (HELL_BW, fldigi's filter slider) replaces the
-	// mode's own at the first block after restart(), with half the cutoff
-	// restart() gave it. Kept as fldigi had it; fldigi also wrote the width
-	// into the mode's own setting, which nothing read.
-	if (cfg.HELL_BW != filter_bandwidth) {
-		filter_bandwidth = cfg.HELL_BW;
+	// The receive filter replaces the one restart() made at the first
+	// block, and again whenever HELL_BW changes. HELL_BW 0 (the default)
+	// takes the mode's own width, fldigi's default for that mode's filter
+	// (HELL_BW_FH, ... in fldigi, which its slider was meant to move to but
+	// never did: fldigi used one width for every Hell mode, as SimpleDigi
+	// did until S4i); another value is the width for every mode.
+	double bw = cfg.HELL_BW > 0 ? cfg.HELL_BW : mode_filter_width(mode);
+	if (bw != filter_bandwidth) {
+		filter_bandwidth = bw;
 		lpfilt->create_filter(0, 0.5 * filter_bandwidth / samplerate);
 	}
 

@@ -25,11 +25,36 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4h)
+## Resume here (state on 2026-12-03, after S4i)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4i (2026-12-03): each Hell mode receives through its own filter
+  width** (branch `s4i-hell-filter`). The receive filter was one width,
+  `HELL_BW` 245 Hz, for all seven Hell modes (fldigi too: its per-mode
+  widths `HELL_BW_FH` ... were written, never read), so X5, X9 and Hell 80
+  were received through a filter far too narrow. `HELL_BW` 0, the new
+  default ("Auto"), takes fldigi's default width for the mode
+  (`feld::mode_filter_width`: Feld Hell 245, Slow Hell 30, X5 1225, X9
+  2205, FSK Hell 245 250, FSK Hell 105 120, Hell 80 450 Hz), at the same
+  half cutoff; another value is the width for every mode, as before (limits
+  0 to 4000 Hz). Corpus (`check.py`, `-ocr`): X5 38-47% to 98.6-98.9%, X9
+  19-23% to 99.4% (57% at 0 dB), Hell 80 18-90% to 97.3%; the other four
+  the same. `tests/baseline.json` has the new scores; X5 and Hell 80 left
+  `known_poor`, X9 stays for its 0 dB clip. `allmodes_ref.sh` before and
+  after (1433 files): only Hell's lines differ (X5, X9, Hell 80, and Slow
+  Hell's signal metric on one corpus clip, text the same).
+  **On the air** (`s4i_onair.sh`: the Anan into the dummy load at -30 dB,
+  the SunSDR2 DX receiving at 14.067 MHz; an engine draws the columns live
+  while `tci_rx.py` records the same audio, read back with `-ocr` by this
+  build and by `main`): Feld Hell 92% both (control); X5 100% (`main` 43%),
+  X9 100% (`main` 17%), Hell 80 100% (`main` 79%) on the second pass; the
+  first Hell 80 pass, 85% (`main` 68%), had two jumps in the raster from an
+  audio hiccup (peak above full scale) that did not come back. The live
+  strips read cleanly in all four modes. ctest 34 of 34, dotnet 40 of 40,
+  GCC clean, `--check-registry` 160 modes, 0 mismatched.
 
 - **S4h (2026-12-03): the settings are written for operators** (branch
   `s4h-settings-text`). Every setting, the modems' and the engine's, has a
@@ -89,8 +114,7 @@ Where things stand:
   Found and not fixed (follow-ups): **Hell's receive filter is one width,
   `HELL_BW` 245 Hz, for every Hell mode** (fldigi's slider moved to each
   mode's width when the mode changed; nothing does here, so X5, X9 and Hell
-  80 are received through a filter far too narrow; the help says so; next:
-  S4i); RSID
+  80 are received through a filter far too narrow; fixed in S4i); RSID
   is deaf on LSB or with reverse when it searches near the carrier (a
   mirrored window that is empty below about 2.7 kHz, from fldigi);
   `rsid_auto_disable` and RSID's RTTY/Olivia/Contestia writes change the

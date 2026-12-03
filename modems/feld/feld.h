@@ -116,6 +116,7 @@ public:
 	void	tx_init() override;
 	void 	restart() override;
 	int		rx_process(const double *buf, int len) override;
+	static double mode_filter_width(trx_mode m);	// fldigi's width for the mode (Hz)
 	int		tx_process() override;
 	// The column bits of a character in the font the settings choose
 	// (modem_decode -ocr reads the received columns back with it).

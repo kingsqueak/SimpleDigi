@@ -624,8 +624,10 @@ counts lost the mode status, the scope mode and one `put_freq`.
   each mode into its own setting (`HELL_BW_FH`, ...) for fldigi's settings
   tab, and nothing read them; the filter it used was the one working width,
   `HELL_BW`, at the first block after a restart, for every mode. The writes
-  are gone, so those settings leave the Hell page; the filter is kept as it
-  was (a filter per mode would change every X5 and X9 raster).
+  are gone, so those settings leave the Hell page; the filter was kept as it
+  was in S4b. S4i gave each mode its own width (`HELL_BW` 0, the default,
+  takes fldigi's width for the mode), which reads X5, X9 and Hell 80
+  cleanly.
 - **Tables that are only read can say so.** The 15 fonts were writable
   globals (`nm`: `D`); they are `const` now, so `nm` on the modem's objects
   shows nothing writable but the registry's registrar.

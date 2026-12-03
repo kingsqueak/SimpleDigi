@@ -7,7 +7,6 @@
 #include "globals.h"
 #include "complex.h"
 #include "digiscope.h"
-#include "waterfall.h"
 
 struct FTextBase { enum { RECV, XMIT, CTRL, SKIP, ALTR, FSQ_TX, FSQ_DIR, FSQ_UND, NATTR }; };
 enum status_timeout { STATUS_CLEAR, STATUS_DIM, STATUS_NUM };

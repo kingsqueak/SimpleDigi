@@ -3,11 +3,11 @@
 // directly: it comes through the bridge (compat/bridge.h), and RSID and SigID,
 // which are not modems, still use it.
 //
-// Three kinds of thing live here:
+// Two kinds of thing live here:
 //   1. global state: the transmit/receive state and the qrunner queues
-//      (the settings left in S4d for the host's SettingsStore)
-//   2. the spectrum service the bridge builds on the waterfall stand-in
-//   3. the UI hooks, which here just collect text (in an engine: events)
+//      (the settings left in S4d for the host's SettingsStore, the
+//      spectrum in S4e for the host's AudioSpectrum)
+//   2. the UI hooks, which here just collect text (in an engine: events)
 #include <config.h>
 #include <cstdarg>
 #include <unistd.h>
@@ -24,7 +24,6 @@
 #include "arq_io.h"
 #include "debug.h"
 #include "qrunner.h"
-#include "gfft.h"
 #include "rtty.h"
 #include "soundconf.h"
 #include "serial.h"
@@ -79,60 +78,10 @@ public:
 static SoundCapture capture;
 SoundBase *TXscard = &capture;
 
-// ---- 2. spectrum service --------------------------------------------------
-waterfall *wf = 0;
-static g_fft<double> *wfft = 0;
-static std::complex<double> *wfbuf = 0;
+// (The spectrum service, the waterfall stand-in `wf`, left in S4e: each host
+// has its own AudioSpectrum, host/audio_spectrum.h.)
 
-waterfall::waterfall() : fill(0), carrier(1000), usb(true), reverse(false)
-{
-	circ = new double[WF_FFTLEN]();
-	win  = new double[WF_FFTLEN];
-	pwr  = new double[IMAGE_WIDTH + 1]();
-	for (int i = 0; i < WF_FFTLEN; i++) {   // Blackman
-		double x = 2.0 * M_PI * i / (WF_FFTLEN - 1);
-		win[i] = 0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x);
-	}
-	wfft = new g_fft<double>(WF_FFTLEN);
-	wfbuf = new std::complex<double>[WF_FFTLEN];
-}
-waterfall::~waterfall() { delete [] circ; delete [] win; delete [] pwr; }
-
-void waterfall::sig_data(double *sig, int len)
-{
-	for (int n = 0; n < len; n++) {
-		circ[WF_FFTLEN - WF_BLOCKSIZE + fill] = sig[n];
-		if (++fill < WF_BLOCKSIZE) continue;
-		fft();
-		memmove(circ, circ + WF_BLOCKSIZE, (WF_FFTLEN - WF_BLOCKSIZE) * sizeof(double));
-		fill = 0;
-	}
-}
-
-void waterfall::fft()
-{
-	const double vscale = 2.0 / WF_FFTLEN, scale = WF_FFTLEN / 8000.0;
-	memset((void *)wfbuf, 0, WF_FFTLEN * sizeof(*wfbuf));
-	double *p = reinterpret_cast<double *>(wfbuf);
-	for (int i = 0; i < WF_FFTLEN; i++) p[i] = win[i] * circ[i] * vscale;
-	wfft->RealFFT(wfbuf);
-	for (int i = 1; i < IMAGE_WIDTH; i++)
-		pwr[i] = norm(wfbuf[(int)round(scale * i)]);
-}
-
-double waterfall::powerDensity(double f0, double bw)
-{
-	int lo = (int)(f0 - bw / 2), hi = (int)(f0 + bw / 2);
-	if (lo < 0 || hi > IMAGE_WIDTH) return 0.0;
-	double s = 0;
-	for (int i = lo; i <= hi; i++) s += pwr[i];
-	return s / (bw + 1);
-}
-
-// (powerDensityMaximum, fldigi's AFC peak search, is the bridge's
-// Spectrum::peak now: compat/bridge.cxx.)
-
-// ---- 3. UI hooks ----------------------------------------------------------
+// ---- 2. UI hooks ----------------------------------------------------------
 namespace poc {
 	std::string rx_text, tx_text;
 	size_t tx_pos = 0;

@@ -156,7 +156,7 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `notify_rsid`, `notify_rsid_eot`, `init_modem`, `init_modem_squelch` (RSID heard; fldigi would switch mode) | `message` (`rx.rsid` on the wire). The host reports; it does not switch. |
 | `note_sigid` | `message` (`rx.sigid` on the wire) |
 | `TXscard->Write()`, `Write_stereo()` | transmit audio sink (`HookSink::tx_audio`, then `Host::Impl::tx_audio`) |
-| `wf->...` | spectrum service (the shim's `waterfall` class is the service) |
+| `wf->...` | spectrum service (since S4e the host's `AudioSpectrum`, `host/audio_spectrum.h`; until then the shim's `waterfall` stand-in) |
 | `debug::log()` | engine log |
 | `start_tx()` | dropped: NAVTEX asks fldigi's UI to switch to transmit when it has queued a message. In the engine only a client starts a transmission. |
 | `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |

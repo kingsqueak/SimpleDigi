@@ -88,6 +88,7 @@ add_library(simpledigi_modems OBJECT
   host/txout.cxx
   host/idfont.cxx
   host/settings_store.cxx
+  host/audio_spectrum.cxx
   compat/bridge.cxx
   modems/contestia/contestia.cxx
   modems/contestia/register.cxx

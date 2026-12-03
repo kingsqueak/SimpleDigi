@@ -61,6 +61,7 @@
 #include "ifkp.h"
 #include "wefax.h"
 #include "gfft.h"
+#include "audio_spectrum.h"
 #include "poc_c.h"
 
 namespace {
@@ -1512,6 +1513,66 @@ bool two_wefax()
 
 } // namespace
 
+// The host's own spectrum (host/audio_spectrum.h), linked here with no shim:
+// it reads no global. A sine shows where it is, at the level the engine's
+// spectrum frames assume (a full-scale sine reads 0.42^2); feeding the audio
+// in odd pieces gives the same numbers as whole blocks; two PSK decoders
+// share one, and one started at 700 Hz finds its signal at 1000 Hz with the
+// signal search (searchUp(), which reads the spectrum).
+static bool host_spectrum(const std::vector<double> &mix)
+{
+	bool ok = true;
+	simpledigi::AudioSpectrum whole, pieces;
+	std::vector<double> sine(8000 * 2);
+	for (size_t i = 0; i < sine.size(); i++) sine[i] = 0.5 * sin(2.0 * M_PI * 1000.0 * i / 8000.0);
+	whole.feed(sine.data(), (int)sine.size());
+	for (size_t i = 0, k = 1; i < sine.size(); i += k, k = k % 700 + 37)
+		pieces.feed(&sine[i], (int)std::min(k, sine.size() - i));
+	int at = 0;
+	for (int hz = 1; hz < whole.span_hz(); hz++) {
+		if (whole.power(hz) != pieces.power(hz)) { fprintf(stderr, "spectrum: pieces differ at %d Hz\n", hz); ok = false; break; }
+		if (whole.power(hz) > whole.power(at)) at = hz;
+	}
+	const double expect = (0.5 * 0.42) * (0.5 * 0.42);
+	const int band[1][2] = { { -50, 50 } };
+	printf("spectrum: a 1000 Hz sine at half scale peaks at %d Hz, %.4f (expected %.4f); peak() from 1030 Hz: %.0f\n",
+		at, whole.power(at), expect, whole.peak(1030, 1, band));
+	if (at != 1000 || fabs(whole.power(at) - expect) > 0.002) ok = false;
+	if (whole.peak(1030, 1, band) != 1000) ok = false;
+	if (!(whole.power_density(1000, 20) > 100 * whole.power_density(2000, 20))) { fprintf(stderr, "spectrum: power_density does not find the sine\n"); ok = false; }
+	if (whole.power(0) != 0 || whole.power(whole.span_hz()) != 0) { fprintf(stderr, "spectrum: power outside the span\n"); ok = false; }
+	if (!whole.usb() || whole.dial_hz() != 0) ok = false;
+	whole.set_usb(false); whole.set_dial(14070000);
+	if (whole.usb() || whole.dial_hz() != 14070000) ok = false;
+	whole.clear();
+	if (whole.power(1000) != 0) { fprintf(stderr, "spectrum: clear() left power\n"); ok = false; }
+
+	// Two PSK decoders on the mixed signals of main(), sharing one spectrum
+	// that the host feeds after the decoders, as the engine does.
+	simpledigi::AudioSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink s1, s2;
+	simpledigi::ModemContext c1, c2;
+	c1.rx = c2.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;
+	c1.events = &s1; c2.events = &s2;
+	psk m1(MODE_PSK31, c1), m2(MODE_PSK63, c2);
+	m1.init(); m1.set_freq(700); m1.rx_init();
+	m2.init(); m2.set_freq(1800); m2.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		if (i == 24 * 512) m1.searchUp();   // after 1.5 s: the spectrum has seen the signals
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		spectrum.feed(&mix[i], 512);
+	}
+	printf("shared spectrum, BPSK31 searched up from 700 Hz, now at %d Hz: [%s]\n", m1.get_freq(), s1.rx.c_str());
+	printf("shared spectrum, BPSK63 at 1800 Hz: [%s]\n", s2.rx.c_str());
+	if (abs(m1.get_freq() - 1000) > 2 || s1.rx.find("delta echo 11111") == std::string::npos
+	    || s2.rx.find("zulu yankee") == std::string::npos) ok = false;
+	if (!ok) fprintf(stderr, "the host's AudioSpectrum failed\n");
+	return ok;
+}
+
 int main()
 {
 	const std::string text1 = "first signal: alpha bravo charlie delta echo 11111";
@@ -1559,6 +1620,7 @@ int main()
 		m3.set_reverse(false);
 		if (m3.get_reverse()) { fprintf(stderr, "reverse stayed on without a spectrum service\n"); ok = false; }
 	}
+	if (!host_spectrum(mix)) ok = false;
 	if (!two_rtty()) ok = false;
 	if (!two_scamp()) ok = false;
 	if (!two_throb()) ok = false;
@@ -1574,6 +1636,6 @@ int main()
 	if (!two_fsq()) ok = false;
 	if (!two_ifkp()) ok = false;
 	if (!two_wefax()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal" : "FAIL");
+	puts(ok ? "PASS: the host's spectrum, two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

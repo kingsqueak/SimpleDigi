@@ -12,12 +12,12 @@
 
 #include "globals.h"
 #include "trx.h"
-#include "waterfall.h"
 #include "threads.h"
 #include "fl_digi.h"
 #include "hooksink.h"
 #include "bridge.h"
 #include "txout.h"
+#include "audio_spectrum.h"
 #include "registry.h"
 #include "rsid.h"
 #include "sigid.h"
@@ -109,6 +109,9 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 	bool tx_active = false;             // a transmission or a tune is running (the modem thread's own copy of tx.state)
 	double rig_hz = 0;                  // the dial frequency of the audio the decoders hear, 0: not known
 	bool usb = true;
+	// The spectrum of that audio: every decoder's Spectrum service, and the
+	// spectrum frames sent to clients (host/audio_spectrum.h).
+	simpledigi::AudioSpectrum spectrum;
 
 	Shared(std::vector<Event> &b, const std::atomic<bool> &sw, bool v) : batch(b), scope_wanted(sw), verbose(v) {}
 
@@ -163,7 +166,7 @@ struct Dec : simpledigi::HookSink {
 	{
 		ctx.settings = &settings::modem();
 		ctx.rx = &rx;
-		ctx.spectrum = &simpledigi::global_spectrum();
+		ctx.spectrum = &o.spectrum;
 		ctx.events = this;
 		ctx.clock = &o;
 	}
@@ -593,10 +596,10 @@ struct Host::Impl : Shared {
 		const bool u = iq ? true : radio.usb;
 		const bool moved = ref != rig_hz || u != usb;
 		rig_hz = ref;
-		wf->rfcarrier((long long)ref);
+		spectrum.set_dial((double)(long long)ref);   // whole hertz, as fldigi's waterfall kept it
 		if (u != usb) {
 			usb = u;
-			wf->USB(u);
+			spectrum.set_usb(u);
 			for (auto &kv : decs) if (kv.second->modem) kv.second->modem->set_reverse(kv.second->rx.reverse);
 		}
 		if (moved) h.report_tracking(true);   // the same audio frequency is another RF frequency now
@@ -1055,9 +1058,6 @@ void Host::run()
 	// fatal() unkeys the radio before the process stops.
 	ReedSolomon = new cRsId(settings::modem());   // listens only while the setting modem.rsid is on
 	sigid_use_settings(&settings::modem());
-	wf = new waterfall;
-	wf->Carrier(es.carrierHz);
-	wf->Reverse(es.reverse);
 	{
 		Dec &m0 = *d->main;
 		m0.rx.afc = es.afc;
@@ -1330,13 +1330,13 @@ void Host::block(double *buf, int n)
 		if (kv.first == 0) kv.second->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
 		else kv.second->feed(buf, n, [](const double *, int) {});
 	}
-	wf->sig_data(buf, n);
+	d->spectrum.feed(buf, n);
 	d->blocks++;
 	const double block_ms = d->clock_ms;
 	if (d->blocks % 156 == 0) d->timeline("periodic");   // every ten seconds of audio: where the clock is (it follows the source's)
 
 	if (spectrum_wanted && n == BLOCK) {
-		// The shim's spectrum is |FFT|^2 of the Blackman-windowed block scaled
+		// The spectrum is |FFT|^2 of the Blackman-windowed block scaled
 		// by 2/N: a full-scale sine reads 0.42^2. Add that back (7.54 dB) so
 		// a full-scale sine is 0 dBFS.
 		Event e(Event::SPECTRUM);
@@ -1344,9 +1344,10 @@ void Host::block(double *buf, int n)
 		e.disc = d->disc;
 		e.rf = d->rig_hz;               // the dial as it was when this row was made
 		e.a = d->rig_hz > 0 ? (d->usb ? 1 : -1) : 0;
-		e.bytes.resize(IMAGE_WIDTH);
-		for (int i = 0; i < IMAGE_WIDTH; i++) {
-			double p = wf->Pwr(i);
+		const int span = d->spectrum.span_hz();
+		e.bytes.resize((size_t)span);
+		for (int i = 0; i < span; i++) {
+			double p = d->spectrum.power(i);
 			int v = p > 0 ? (int)lround(255.0 + 2.0 * (10.0 * log10(p) + 7.535)) : 0;
 			e.bytes[(size_t)i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 		}
@@ -1503,7 +1504,6 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 		dc->rx.reverse = f["reverse"].boolean();
 		if (is_main) {
 			es.reverse = dc->rx.reverse;
-			wf->Reverse(es.reverse);
 		}
 		if (dc->modem) dc->modem->set_reverse(dc->rx.reverse);
 	}
@@ -1513,7 +1513,6 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 		dc->carrier = (int)lround(hz);
 		if (is_main) {
 			es.carrierHz = dc->carrier;
-			wf->Carrier(es.carrierHz);
 		}
 		if (dc->modem) {
 			dc->modem->set_freq(hz);

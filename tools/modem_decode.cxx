@@ -48,7 +48,7 @@
 #include "globals.h"
 #include "trx.h"
 #include "settings_store.h"
-#include "waterfall.h"
+#include "audio_spectrum.h"
 #include "threads.h"
 #include "picture.h"
 #include "rsid.h"
@@ -68,12 +68,14 @@ static const mode_entry *find_mode(const char *s)
 }
 
 // ---- the modem ------------------------------------------------------------------
-// A modem (docs/MODERNISING.md) is made with a context: here the bridge's
-// (compat/bridge.h), which leads to the shim, so that its text and its
-// transmit audio are collected where RSID's and SigID's results are.
+// A modem (docs/MODERNISING.md) is made with a context: its own settings and
+// spectrum, and the bridge's events and transmit text (compat/bridge.h),
+// which lead to the shim, so that its text and its transmit audio are
+// collected where RSID's and SigID's results are.
 static simpledigi::Modem *M = 0;          // the modem this run is about
 static simpledigi::SettingsStore settings;   // the modem settings, at their defaults but for -set
 static simpledigi::RxControls rx_controls;
+static simpledigi::AudioSpectrum spectrum;   // of the audio the modem hears (host/audio_spectrum.h)
 static simpledigi::TxOutput tx_output([](const double *s, size_t n) { TXscard->Write(const_cast<double *>(s), n); });
 
 static simpledigi::ModemContext shim_context(bool with_settings = true)
@@ -81,7 +83,7 @@ static simpledigi::ModemContext shim_context(bool with_settings = true)
 	simpledigi::ModemContext c;
 	c.settings = with_settings ? &settings : 0;
 	c.rx = &rx_controls;
-	c.spectrum = &simpledigi::global_spectrum();
+	c.spectrum = &spectrum;
 	c.events = &simpledigi::shim_events();
 	c.tx_text = &simpledigi::shim_tx_text();
 	c.tx_audio = &tx_output;
@@ -135,8 +137,6 @@ static int check_registry()
 {
 	CREATE_THREAD_ID();
 	SET_THREAD_ID(FLMAIN_TID);
-	wf = new waterfall;
-	wf->Carrier(1500);
 	int bad = 0, n = 0;
 	for (const mode_entry *m : simpledigi::all_modes()) {
 		simpledigi::Modem *x = make_modem(m);
@@ -261,7 +261,7 @@ static void feed(double *buf, int n)
 		// same order as fldigi's receive loop: RSID, modem, then the spectrum
 		rsid_feed(buf, n);
 		M->rx_process(buf, n);
-		wf->sig_data(buf, n);
+		spectrum.feed(buf, n);
 		return;
 	}
 	static float in[512];
@@ -281,7 +281,7 @@ static void feed(double *buf, int n)
 		rsid_feed(dbl + i, k);
 		M->rx_process(dbl + i, k);
 	}
-	wf->sig_data(buf, n);
+	spectrum.feed(buf, n);
 }
 
 // Quiet input: noise at about -100 dBFS from a fixed seed, in 512-sample
@@ -361,8 +361,6 @@ int main(int argc, char **argv)
 	CREATE_THREAD_ID();
 	SET_THREAD_ID(FLMAIN_TID);
 
-	wf = new waterfall;
-	wf->Carrier(carrier);
 	M = make_modem(row);
 	M->init();
 	M->set_freq(carrier);

@@ -291,7 +291,9 @@ void cRsId::search(void)
 	if (nBinLow < 10) nBinLow = 10;
 	if (nBinHigh > RSID_FFT_SIZE - 32) nBinHigh = RSID_FFT_SIZE - 32;
 
-	bool bReverse = !(wf->Reverse() ^ wf->USB());
+	// The operator's reverse, swapped again on a lower-sideband receiver: what
+	// the main modem works with (fldigi: the waterfall's Reverse() and USB()).
+	bool bReverse = simpledigi::main_modem->get_reverse();
 	if (bReverse) {
 		nBinLow  = RSID_FFT_SIZE - nBinHigh;
 		nBinHigh = RSID_FFT_SIZE - nBinLow;

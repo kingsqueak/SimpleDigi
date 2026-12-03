@@ -84,8 +84,10 @@ set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)
 # ---- modernised modems (docs/MODERNISING.md) ---------------------------------
 # A modernised modem reaches the world through its context and nothing else.
 # Two tests hold that: modern_alone links the modernised modems with their
-# base class and the DSP library ONLY (no shim, no fldigi modem base, no
-# settings), so a global used anywhere in them is a link error; then it runs
+# base class, the host's spectrum (host/audio_spectrum.cxx) and the DSP
+# library ONLY (no shim, no fldigi modem base, no settings), so a global used
+# anywhere in them is a link error; then it checks the host's spectrum (two
+# PSK modems share one, and one finds its signal with it) and runs
 # two PSK modems on one stream of audio, two RTTY modems with different
 # settings on another, two SCAMP modems on a third, two Throb modems on a
 # fourth, two DominoEX modems on a fifth, two MT63 modems on a sixth, a
@@ -118,6 +120,7 @@ set(MODERNISED_DIRS
   ${PROJECT_SOURCE_DIR}/modems/wefax)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
+  ${PROJECT_SOURCE_DIR}/host/audio_spectrum.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/pskcoeff.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/pskeval.cxx
@@ -162,8 +165,11 @@ if(SIMPLEDIGI_PACKAGE AND MINGW)
   target_link_options(modern_alone PRIVATE -static)
 endif()
 add_test(NAME modern_alone COMMAND modern_alone)
+# host/ (the settings store, the spectrum, the transmit output) is held to
+# the same rule: it is what replaced fldigi's globals.
 add_test(NAME modern_guard
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/modern_guard.py ${MODERNISED_DIRS})
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/modern_guard.py ${MODERNISED_DIRS}
+          ${PROJECT_SOURCE_DIR}/host)
 
 # The identifications are the host's (host/txout.h): the call in Morse after a
 # transmission is decoded by the CW modem; the pretone and the video ID make

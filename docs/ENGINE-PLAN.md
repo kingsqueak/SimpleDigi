@@ -25,11 +25,47 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4d)
+## Resume here (state on 2026-12-03, after S4e)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4e (2026-12-03): the spectrum has a home of its own** (branch
+  `s4e-spectrum-home`). fldigi's waterfall stand-in is gone: the global
+  `wf`, `compat/include/waterfall.h`, the shim's FFT and the bridge's
+  `global_spectrum()`. In their place: `simpledigi::AudioSpectrum`
+  (`host/audio_spectrum.{h,cxx}`), the same arithmetic (8192-point
+  Blackman-windowed FFT every 512 samples at 8 kHz, power at each whole
+  hertz to 4000 Hz, `power_density`, and fldigi's `powerDensityMaximum` as
+  `peak()`), with the sideband and the dial set by the host. A host owns
+  one: the engine's is in `Shared` (every decoder's `ctx.spectrum`, and the
+  spectrum frames sent to clients; `update_ref()` sets its dial and
+  sideband), `modem_decode` has its own. `wf->Carrier()` and
+  `wf->Reverse()` were written and read by nothing, so they went. RSID read
+  the waterfall's `Reverse()` and `USB()`; it reads the main modem's
+  `get_reverse()` now, the same value (the operator's reverse, swapped
+  again on lower sideband). `modern_alone` links `host/audio_spectrum.cxx`
+  with no shim and checks it (a sine's level and bin, feeding in odd pieces
+  gives the same numbers, `peak()`, `power_density()`, `clear()`, two PSK
+  decoders sharing one, BPSK31 finding its signal from 700 Hz with
+  `searchUp()`), and `modern_guard` now reads `host/` too. Checked:
+  `allmodes_ref.sh` before and after (1433 files) the same but the wall
+  clock in FSQ's and IFKP's lines; `ctest` 33 of 33 (Clang), `dotnet test`
+  39 of 39, the GCC build. On the air (`s4e_onair.sh`, Anan into the dummy
+  load, SunSDR2 DX receiving, 14.067 MHz): RTTY at 1500 Hz and BPSK31 at
+  1000 Hz decoded in full by two decoders sharing the spectrum, their S/N
+  read from it, the spectrum rows' peaks where the signals were; MFSK16
+  with RSID: heard as MFSK16 at 1499 Hz with the receiver's reverse off,
+  not heard with it on (RSID looks in the mirrored band), as before.
+  Noticed: at `--tx-level -12` the Sun's TCI audio came in at about +13
+  dBFS (clipping; S4d used the same level); -30 gave about -5 dBFS. RSID is
+  not sent for BPSK31, RTTY or CW (fldigi's default mode set), so an RSID
+  check needs another mode. Not run: GitHub's Linux and Windows jobs.
+  Next: the bridge, the shim and RSID's and SigID's remaining globals
+  (`main_modem`, `main_tx`, the hooks); the engine needs a command to send
+  a picture; and the settings' text and defaults are rewritten for the user
+  (the note "Goals for the end user").
 
 - **S4d (2026-12-03): the settings have a home of their own** (`2357110`,
   and the tx.start fix `444a32e`; made on the branch `s4d-settings-home`,
@@ -79,7 +115,7 @@ Where things stand:
   and the reply comes at once, as `docs/PROTOCOL.md` says (step 2).
   `engine_tx` checks it (a 4 s pretone and an RSID: the reply in under
   1.5 s; it failed on the old engine at 6.1 s). Not run: GitHub's Linux and
-  Windows jobs. Next: the spectrum (`wf`) gets its own home, then the
+  Windows jobs. Next: the spectrum (`wf`) gets its own home (done: S4e), then the
   bridge, the shim and RSID's and SigID's remaining globals (`main_modem`,
   `main_tx`, the hooks) go; the engine needs a command to send a picture;
   and the settings' text and defaults are rewritten for the user (the note

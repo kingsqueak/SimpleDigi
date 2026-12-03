@@ -4,8 +4,9 @@
 //
 // A host (the engine, modem_decode) takes what it needs from here to fill a
 // ModemContext. The settings have their own home since S4d (the host's
-// SettingsStore, host/settings_store.h); when the spectrum has one too, this
-// file goes, with the shim.
+// SettingsStore, host/settings_store.h), the spectrum since S4e (the host's
+// AudioSpectrum, host/audio_spectrum.h); when the events and the transmit
+// text have one too, this file goes, with the shim.
 #ifndef SIMPLEDIGI_BRIDGE_H
 #define SIMPLEDIGI_BRIDGE_H
 #include "context.h"
@@ -13,9 +14,6 @@
 
 namespace simpledigi {
 
-// The shim's spectrum service: the waterfall stand-in `wf`, looked up at
-// each call, so this may be taken before wf is made.
-Spectrum &global_spectrum();
 // Events to the shim's UI hooks (put_rx_char, put_status, ...). Those collect
 // text for modem_decode, and hand on to hook_sink when an engine listens.
 EventSink &shim_events();

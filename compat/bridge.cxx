@@ -8,7 +8,6 @@
 #include "trx.h"
 #include "fl_digi.h"
 #include "Viewer.h"
-#include "waterfall.h"
 #include "debug.h"
 #include "picture.h"
 #include "bridge.h"
@@ -27,39 +26,6 @@ void main_tx_write(double *buf, int len)
 }
 
 namespace {
-
-// ---- spectrum: the waterfall stand-in ----------------------------------------
-struct GlobalSpectrum : Spectrum {
-	int    span_hz() const override { return IMAGE_WIDTH; }
-	double power(int hz) const override { return wf ? wf->Pwr(hz) : 0.0; }
-	double power_density(double f0, double bw) const override { return wf ? wf->powerDensity(f0, bw) : 0.0; }
-	// As waterfall::powerDensityMaximum (compat/shim.cxx), around centre.
-	double peak(double centre_hz, int nbands, const int (*bw)[2]) const override
-	{
-		const int carrier = (int)centre_hz;
-		if (!wf || nbands < 1) return carrier;
-		std::vector<int> fmax(nbands, carrier);
-		std::vector<double> pnbw(nbands, 0.0);
-		for (int i = 0; i < nbands; i++) {
-			int lo = carrier + bw[i][0]; if (lo <= 0) lo = 0;
-			int hi = carrier + bw[i][1]; if (hi > IMAGE_WIDTH) hi = IMAGE_WIDTH;
-			double mx = 0;
-			for (int n = lo; n < hi; n++) {
-				double p = wf->Pwr(n);
-				if (p > mx) { mx = p; fmax[i] = n; }
-				pnbw[i] += p;
-			}
-			if (pnbw[i] == 0) return carrier;
-		}
-		int fmid = 0;
-		double total = 0;
-		for (int i = 0; i < nbands; i++) total += pnbw[i];
-		for (int i = 0; i < nbands; i++) fmid += fmax[i] * pnbw[i] / total;
-		return fmid;
-	}
-	bool   usb() const override { return wf ? wf->USB() : true; }
-	double dial_hz() const override { return wf ? (double)wf->rfcarrier() : 0.0; }
-};
 
 // ---- events: the shim's hooks ------------------------------------------------
 // Only the kinds of event a modernised modem emits so far are handed on.
@@ -145,7 +111,6 @@ struct ShimTxText : TxText {
 
 } // namespace
 
-Spectrum &global_spectrum() { static GlobalSpectrum s; return s; }
 EventSink &shim_events() { static ShimEvents s; return s; }
 TxText &shim_tx_text() { static ShimTxText s; return s; }
 

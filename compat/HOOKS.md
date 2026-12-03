@@ -82,7 +82,7 @@ hitting a cap exits with status 3 and says which. Every ctest has a TIMEOUT.
 
 ## Services the engine must provide (not hooks the modem calls out to)
 
-- **Spectrum service** (`waterfall` in the PoC): `sig_data`, `powerDensity(f, bw)`, `powerDensityMaximum`, `Pwr(i)`, `Carrier()`, `Reverse()`, `USB()`, `rfcarrier()`. The modems use it for squelch, AFC and signal search. The shim computes it from the 8 kHz input with an 8192-point FFT.
+- **Spectrum service** (`waterfall` in the PoC): `sig_data`, `powerDensity(f, bw)`, `powerDensityMaximum`, `Pwr(i)`, `Carrier()`, `Reverse()`, `USB()`, `rfcarrier()`. The modems use it for squelch, AFC and signal search. It is computed from the 8 kHz input with an 8192-point FFT. Since S4e (2026-12-03) it is the host's own `simpledigi::AudioSpectrum` (`host/audio_spectrum.{h,cxx}`, the same arithmetic): the engine has one for the audio its decoders share, `modem_decode` its own. The shim's `waterfall` stand-in, the global `wf`, `compat/include/waterfall.h` and the bridge's `global_spectrum()` are gone; `Carrier()` and `Reverse()` had no reader left, and RSID takes the sideband swap from the main modem's `get_reverse()` (the operator's reverse, swapped again on lower sideband, the same value).
 - **Sample-rate conversion** to `modem->get_samplerate()` (11025 Hz for five DominoEX modes).
 - **Receive loop order**: `rx_process(modem rate)`, then the spectrum.
 - **`rx_init()` each time receiving starts**, after `init()` and `set_freq()`, as fldigi's receive loop (`trx.cxx`) does. Olivia sets its escape flag only there; without it the first characters depended on leftover memory.

@@ -179,7 +179,6 @@ protected:
 	int		s2nptr = 0;
 	int		lastc = 0, lastmag = 0, nowmag = 0, prev1rawdoppler = 0;   // softdecodesymbol()
 	double	lastdoppler = 0, nowdoppler = 0;
-	bool	cwi[MAXPATHS] = {false};                                  // harddecode()
 	bool	lastCWI[MAXPATHS] = {false};                              // softdecode()
 	bool	nextCWI[MAXPATHS] = {false};
 	int		preamblecheck = 0, twocount = 0;                          // preambledetect()

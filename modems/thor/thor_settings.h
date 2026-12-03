@@ -27,7 +27,6 @@ struct ThorSettings {
 	bool        THOR_FILTER = true;         // filter before decoding
 	std::string THORsecText = "";           // sent while there is nothing to send; empty: the program's name
 	double      THOR_RISETIME = 4.0;        // raised cosine edges of each tone (ms)
-	double      ThorCWI = 0.0;              // CW interference threshold
 	bool        THOR_PREAMBLE = true;       // detect the preamble and flush the receive pipeline
 	bool        THOR_SOFTSYMBOLS = true;    // soft-symbol decoding
 	bool        THOR_SOFTBITS = true;       // soft-bit decoding
@@ -48,7 +47,6 @@ static const simpledigi::SettingDecl thor_setting_decls[] = {
 	SD_SETTING(ThorSettings, THOR_FILTER, "Enable filtering before decoding"),
 	SD_SETTING(ThorSettings, THORsecText, "Secondary text (sent during keyboard idle times)"),
 	SD_SETTING(ThorSettings, THOR_RISETIME, "Leading/trailing edge raised cosine"),
-	SD_SETTING(ThorSettings, ThorCWI, "CWI threshold (CWI detection and suppression)"),
 	SD_SETTING(ThorSettings, THOR_PREAMBLE, "Detect THOR preamble (and flush Rx pipeline)"),
 	SD_SETTING(ThorSettings, THOR_SOFTSYMBOLS, "Enable Soft-symbol decoding"),
 	SD_SETTING(ThorSettings, THOR_SOFTBITS, "Enable Soft-bit decoding"),

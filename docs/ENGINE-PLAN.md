@@ -81,8 +81,10 @@ Where things stand:
     lowers the copy to 85% and 70%, or to 0): neither setting helps at any
     value, before or after the fix; THOR with soft symbols on (the default)
     ignores it entirely (the soft decoder replaces the hard decoder's pick);
-    at 0.98 and above DominoEX gets worse. **Open: the user's decision
-    whether to remove the two settings** (the help still promises a cure).
+    at 0.98 and above DominoEX gets worse. At the user's word the detector
+    and both settings are removed (`s4j-cwi-removal`): the hard decoders
+    take the strongest bin, as with the setting at 0 on real audio. (THOR's
+    soft decoder keeps its own repeated-tone mask, which no setting drives.)
   - **`HighFreqCutoff` is on the page "All modes"**: `tools/settings_groups.py`
     now puts a setting the modems' shared code reads on "general", and
     ignores comments (context.h's example line named `ACQsn`).

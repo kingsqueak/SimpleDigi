@@ -419,13 +419,14 @@ void dominoex::decodesymbol()
 	decodeMuPskEX(c);
 }
 
+// The strongest bin of this symbol. fldigi skipped bins it took for a steady
+// carrier (DomCWI); measured in S4j, that never helped at any value and made
+// copy worse at 0.98 and above, so the detector and its setting are gone.
 int dominoex::harddecode()
 {
 	double x, max = 0.0;
 	int symbol = 0;
 	double avg = 0.0;
-	bool cwi[paths * numbins];
-	double cwmag;
 
 	for (int i = 0; i < paths * numbins; i++)
 		avg += abs(pipe[pipeptr].vector[i]);
@@ -433,30 +434,12 @@ int dominoex::harddecode()
 
 	if (avg < 1e-10) avg = 1e-10;
 
-	int numtests = 10;
-	int count = 0;
-	for (int i = 0; i < paths * numbins; i++) {
-		cwmag = 0.0;
-		count = 0;
-		for (int j = 1; j <= numtests; j++) {
-			int p = pipeptr - j;
-			if (p < 0) p += twosym;
-			// the last ten symbols (fldigi read slots 1 to 10 of the pipe,
-			// whatever was in them: p was worked out and not used)
-			cwmag = abs(pipe[p].vector[i])/numtests;
-			if (cwmag >= 50.0 * (1.0 - cfg.DomCWI) * avg) count++;
-		}
-		cwi[i] = (count == numtests);
-	}
-
 	for (int i = 0; i <  (paths * numbins); i++) {
-		if (cwi[i] == false) {
-			x = abs(pipe[pipeptr].vector[i]);
-			avg += x;
-			if (x > max) {
-				max = x;
-				symbol = i;
-			}
+		x = abs(pipe[pipeptr].vector[i]);
+		avg += x;   // as fldigi: on top of the mean above, then averaged again
+		if (x > max) {
+			max = x;
+			symbol = i;
 		}
 	}
 	avg /= (paths * numbins);

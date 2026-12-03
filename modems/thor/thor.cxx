@@ -714,15 +714,15 @@ void thor::softdecodesymbol()
 	lastdoppler = nowdoppler;
 }
 
+// The strongest bin of this symbol. fldigi skipped bins it took for a steady
+// carrier (ThorCWI); measured in S4j, that never helped at any value, and
+// with soft symbols (the default) softdecode() replaces this pick anyway, so
+// the detector and its setting are gone.
 int thor::harddecode()
 {
 	double x;
 	int symbol = 0;
 	double avg = 0.0;
-	// cwi[MAXPATHS], a function static in fldigi, is a member (thor.h)
-	double cwmag;
-
-	for (int i = 0; i < MAXPATHS; i++) cwi[i] = false;
 
 	for (int i = 0; i < paths * numbins; i++)
 		avg += abs(pipe[pipeptr].vector[i]);
@@ -730,38 +730,16 @@ int thor::harddecode()
 
 	if (avg < 1e-10) avg = 1e-10;
 
-	int numtests = 10;
-	int count = 0;
-	for (int i = 0; i < paths * numbins; i++) {
-		cwmag = 0.0;
-		count = 0;
-		for (int j = 1; j <= numtests; j++) {
-			int p = pipeptr - j;
-			if (p < 0) p += twosym;
-			// the last ten symbols (fldigi read slots 1 to 10 of the pipe,
-			// whatever was in them: p was worked out and not used)
-			cwmag = abs(pipe[p].vector[i])/numtests;
-			if (cwmag >= 50.0 * (1.0 - cfg.ThorCWI) * avg) count++;
-		}
-		cwi[i] = (count == numtests);
-	}
-
 	max = 0.0;
 	min = 1.0e9;
 	for (int i = 0; i <  paths * numbins ; i++) {
-		if (cwi[i] == false) {
-			x = abs(pipe[pipeptr].vector[i]);
-			if (x > max) {
-				max = x;
-				symbol = i;
-			}
-			if (x < min) min = x;
-		} else
-
-			if (cfg.thordebug)
-				LOG_DEBUG("cwi detected in bin %d", i);
+		x = abs(pipe[pipeptr].vector[i]);
+		if (x > max) {
+			max = x;
+			symbol = i;
+		}
+		if (x < min) min = x;
 	}
-//printf("max: %3f, min: %3f\n", max, min);
 	staticburst = (max / avg < 1.2);
 
 	return symbol;

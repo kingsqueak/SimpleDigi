@@ -25,7 +25,6 @@ struct DominoexSettings {
 	std::string secText = "";             // sent while there is nothing to send; empty: the program's name
 	bool        DOMINOEX_FILTER = true;   // filter before decoding
 	bool        DOMINOEX_FEC = false;     // MultiPSK-compatible FEC
-	double      DomCWI = 0.0;             // CW interference threshold
 	bool        softDOMINOEX = true;      // soft start and stop
 	int         SoftStart = 100;          // their length (ms): DominoEX sends a tone for the stop
 };
@@ -35,7 +34,6 @@ static const simpledigi::SettingDecl dominoex_setting_decls[] = {
 	SD_SETTING(DominoexSettings, secText, "Secondary text (sent during keyboard idle times)"),
 	SD_SETTING(DominoexSettings, DOMINOEX_FILTER, "Enable filtering before decoding"),
 	SD_SETTING(DominoexSettings, DOMINOEX_FEC, "Enable MultiPSK-compatible FEC"),
-	SD_SETTING(DominoexSettings, DomCWI, "CWI threshold (CWI detection and suppression)"),
 	SD_SETTING(DominoexSettings, softDOMINOEX, "Enable for DOMINOEX modems"),
 	SD_SETTING(DominoexSettings, SoftStart, "(1 - cos(x)) shaping of signal start over SoftStart milliseconds"),
 };

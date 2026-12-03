@@ -108,7 +108,8 @@ enum {
 	UNKEY_MS = 100,         // the unkey command not taken by the kernel after this long: reset the connection
 	SEND_STALL_KEYED_MS = 1000,   // keyed, and the radio has taken nothing we sent for this long: abort, unkey
 	SEND_STALL_MS = 2000,   // not keyed: the same, then the connection is dropped
-	MAX_AUDIO_WAITING = 4   // audio frames in the queue; a radio that asks faster than it reads gets no more
+	MAX_AUDIO_WAITING = 4,  // audio frames in the queue; a radio that asks faster than it reads gets no more
+	FOLLOW_MS = 2000        // a rig.set the radio has not reported after this long gets a warning
 };
 
 // For the handler: send(), waiting a little while the socket is full (it is
@@ -207,6 +208,13 @@ struct TciClient::Session {
 	bool tx_asked = false, tx_answered = false;   // asked for tx_ask_lo..hi; a report came since
 	int tx_ask_lo = 0, tx_ask_hi = 0;
 	int if_lo = 0, if_hi = 0;     // how far the VFO may be from the DDC centre ("if_limits"); 0, 0 not known
+	// The last rig.set sent: the frequency and mode the radio is to report
+	// within FOLLOW_MS (0, empty: reported, or nothing asked), and the
+	// warning for the user when it did not ("rigWarning").
+	unsigned long long follow_hz = 0;
+	std::string follow_mod;
+	std::chrono::steady_clock::time_point follow_at;
+	std::string rig_warning;
 	// IQ
 	iq::IqDecimator dec;
 	std::vector<float> iq_in, iq_out;
@@ -457,11 +465,16 @@ struct TciClient::Session {
 			std::string frame;
 			ws::encode(frame, ws::OP_TEXT, r.cmds.data(), r.cmds.size(), true);
 			enqueue(std::move(frame));
+			follow_hz = r.hz != 0 && r.hz != freq ? r.hz : 0;
+			follow_mod = !r.mod.empty() && lower(r.mod) != lower(modulation) ? r.mod : "";
+			follow_at = now;
+			if (!rig_warning.empty()) { rig_warning.clear(); push_rig(true); }
 		}
 		if (!held.empty()) {
 			std::lock_guard<std::mutex> l(c.req_m);
 			c.requests.insert(c.requests.begin(), held.begin(), held.end());
 		}
+		check_follow(now);
 		// 2b. The VFO a starting transmission is to go out with (an IQ
 		// source: transmit on the frequency we receive on). Sent once, while
 		// the start is STARTING, after any rig command asked for before it,
@@ -493,6 +506,36 @@ struct TciClient::Session {
 			if (keyed && (!may_transmit() || t.tx_id != keyed_id)) unkey();
 		}
 		flush();
+	}
+
+	// A rig.set the radio has not reported FOLLOW_MS after it was sent: a
+	// warning for the user, in the rig event, until the next rig.set or a
+	// change of frequency or mode on the radio. ExpertSDR3 with its VFO
+	// locked takes the command and does nothing (rig.set has already answered
+	// ok: it says only that the request was accepted).
+	void check_follow(std::chrono::steady_clock::time_point now)
+	{
+		if (follow_hz == 0 && follow_mod.empty()) return;
+		if (now - follow_at < std::chrono::milliseconds(FOLLOW_MS)) return;
+		char b[400];
+		std::string w;
+		if (follow_hz) {
+			snprintf(b, sizeof b, "The radio did not move to %.6f MHz (it reports %.6f MHz): is its VFO (tuning) locked? Unlock it and tune again.",
+				follow_hz / 1e6, freq / 1e6);
+			w = b;
+		}
+		if (!follow_mod.empty()) {
+			snprintf(b, sizeof b, "The radio did not change its mode to %s (it reports %s)%s",
+				follow_mod.c_str(), modulation.empty() ? "nothing" : modulation.c_str(),
+				follow_hz ? "." : ": it may not have that mode, or it may be locked.");
+			if (!w.empty()) w += " ";
+			w += b;
+		}
+		fprintf(stderr, "simpledigi-engine: %s\n", w.c_str());
+		follow_hz = 0;
+		follow_mod.clear();
+		rig_warning = w;
+		push_rig(true);
 	}
 
 	// The radio asks for a block of transmit audio.
@@ -717,6 +760,7 @@ struct TciClient::Session {
 		j["filterHiHz"] = filt_hi;
 		j["transmitting"] = connected && trx;
 		if (tx_known) { j["txFilterLoHz"] = tx_lo; j["txFilterHiHz"] = tx_hi; }
+		if (connected && !rig_warning.empty()) j["rigWarning"] = rig_warning;
 		// The filter SimpleDigi asked for and the radio did not take: the
 		// audio (and the waterfall of an audio source) is cut by it, and a
 		// transmission's tone must fit inside it.
@@ -793,11 +837,13 @@ struct TciClient::Session {
 				int channel = av.size() >= 3 ? atoi(av[1].c_str()) : 0;
 				unsigned long long hz = parse_hz(av.size() >= 3 ? av[2] : av[1]);
 				if (channel != 0 || hz == 0) continue;
-				if (hz != freq) { freq = hz; dirty = true; }
+				if (hz == follow_hz) follow_hz = 0;
+				if (hz != freq) { freq = hz; dirty = true; rig_warning.clear(); }
 				c.host.tx.vfo_reported(hz);   // confirms the VFO a starting transmission waits for
 			} else if ((name == "modulation" || name == "mode") && av.size() >= 2) {
 				if (atoi(av[0].c_str()) != rx) continue;
-				if (lower(av[1]) != lower(modulation)) { modulation = av[1]; dirty = true; }
+				if (!follow_mod.empty() && lower(av[1]) == lower(follow_mod)) follow_mod.clear();
+				if (lower(av[1]) != lower(modulation)) { modulation = av[1]; dirty = true; rig_warning.clear(); }
 			} else if (name == "rx_filter_band" && av.size() >= 3) {
 				if (atoi(av[0].c_str()) != rx) continue;
 				int lo = atoi(av[1].c_str()), hi = atoi(av[2].c_str());
@@ -936,7 +982,7 @@ bool TciClient::set_rig(unsigned long long hz, const std::string &modulation)
 	if (cmds.empty()) return false;
 	std::lock_guard<std::mutex> l(req_m);
 	if (requests.size() >= 16) return false;
-	requests.push_back(Request{ cmds, host.tx.radio_gen.load() });
+	requests.push_back(Request{ cmds, host.tx.radio_gen.load(), hz, modulation });
 	return true;
 }
 

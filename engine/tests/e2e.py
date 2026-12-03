@@ -2103,6 +2103,27 @@ def test_tx():
         c.must("rig.set", frequencyHz=14070000, modulation="DIGU")
         check("trx" not in fake.commands, "rig.set sent the radio no trx command")
 
+        # A radio that does not follow (its VFO locked, as ExpertSDR3 with the
+        # lock on): after 2 s the rig event carries rigWarning, which goes at
+        # the next rig.set; one the radio follows brings no warning
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000 and j.get("modulation") == "DIGU", 5, "the radio back at 14070000 DIGU", n)
+        n = len(c.events)
+        fake.ignore_vfo = True
+        c.must("rig.set", frequencyHz=7040000)
+        ev = wait_for(c, lambda j: j.get("event") == "rig" and "rigWarning" in j, 5, "a warning that the radio did not follow", n)
+        w = ev["rigWarning"]
+        check(ev["frequencyHz"] == 14070000 and "7.040000 MHz" in w and "14.070000 MHz" in w and "locked" in w,
+              "a VFO the radio does not take: rigWarning names the frequency asked for, the one it reports, and its VFO lock (%s)" % w)
+        fake.ignore_vfo = False
+        n = len(c.events)
+        c.must("rig.set", frequencyHz=7040000)
+        ev = wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7040000, 5, "the radio at 7040000", n)
+        check("rigWarning" not in ev, "the next rig.set clears the warning")
+        c.must("rig.set", frequencyHz=14070000)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000, 5, "the radio at 14070000", n)
+        c.pump(2.5)
+        check(not any("rigWarning" in j for j in c.events[n:] if j.get("event") == "rig"), "rig.set that the radio follows: no warning")
+
         # ---- unlock: one holder ---------------------------------------------
         n = len(c.events)
         c.must("tx.unlock")

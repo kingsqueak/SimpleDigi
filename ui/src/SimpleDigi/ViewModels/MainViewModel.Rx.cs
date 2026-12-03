@@ -263,6 +263,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _rigText = "No radio";
     [ObservableProperty] private bool _rigTransmitting;
     [ObservableProperty] private string _filterWarning = "";
+    /// <summary>The radio did not follow the last rig.set (its VFO may be locked).</summary>
+    [ObservableProperty] private string _rigWarning = "";
     /// <summary>The carrier (audio source) is where the radio's filters would not let it out.</summary>
     [ObservableProperty] private string _txFilterWarning = "";
     private (int Lo, int Hi)? _rxFilter, _txFilter;
@@ -297,6 +299,7 @@ public sealed partial class MainViewModel
         RigTransmitting = e["transmitting"]?.GetValue<bool>() ?? false;
         // The receive filter the engine asked the radio for, and the radio kept narrower.
         FilterWarning = RigConnected ? e["filterWarning"]?.GetValue<string>() ?? "" : "";
+        RigWarning = RigConnected ? e["rigWarning"]?.GetValue<string>() ?? "" : "";
         int rl = e["filterLoHz"]?.GetValue<int>() ?? 0, rh = e["filterHiHz"]?.GetValue<int>() ?? 0;
         _rxFilter = rl != 0 || rh != 0 ? (rl, rh) : null;
         _txFilter = e["txFilterLoHz"] is { } tl && e["txFilterHiHz"] is { } th ? (tl.GetValue<int>(), th.GetValue<int>()) : null;

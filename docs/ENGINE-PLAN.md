@@ -803,8 +803,9 @@ Other things still open:
   was the radio's VFO lock, which was on. Unlocked, ExpertSDR3 takes
   `vfo:R,0,HZ` anywhere and moves its DDS itself; `dds` gets through the
   lock, so the engine does not send it (a fix that did was reverted).
-  Still open: `rig.set` answers ok and says nothing when the radio does not
-  follow, as with its VFO locked.)
+  A `rig.set` the radio has not reported after 2 s now brings `rigWarning`
+  in the `rig` event, asking whether its VFO is locked; checked on the
+  SunSDR2 with its lock on.)
 - Milestone 2 leftovers: settings import from `fldigi_def.xml`, sound
   card audio.
 - The SimpleHPSDR TCI audio level: its master AF level also sets the TCI

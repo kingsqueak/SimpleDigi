@@ -148,6 +148,9 @@
       <Border Classes="warn" IsVisible="{Binding SourceWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
         <TextBlock Text="{Binding SourceWarning}" Foreground="{StaticResource WarnText}" />
       </Border>
+      <Border Classes="warn" IsVisible="{Binding RigWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding RigWarning}" Foreground="{StaticResource WarnText}" TextWrapping="Wrap" />
+      </Border>
       <Border Classes="warn" IsVisible="{Binding FilterWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
         <TextBlock Text="{Binding FilterWarning}" Foreground="{StaticResource WarnText}" TextWrapping="Wrap" />
       </Border>

@@ -18,7 +18,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | NAVTEX / SITOR-B | 5 (+4 stub headers) (0 since S4b) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum`. Modernised in S4b: none, and the stub headers are gone |
 | SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
 | RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
-| MFSK | 3 + image-row (3) (0 since S4b) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced. Modernised in S4b: none; pictures leave through its event sink (`qrunner::flush` stays, for WEFAX) |
+| MFSK | 3 + image-row (3) (0 since S4b) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced. Modernised in S4b: none; pictures leave through its event sink (`qrunner::flush` stayed for WEFAX until its S4b, and is gone) |
 | Olivia | 2 (0 since S4b) | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)`. Modernised in S4b: none (RSID still calls the tab hook) |
 | Contestia | 1 (0 since S4b) | `set_contestia_tab_widgets` (same). Modernised in S4b: none (RSID still calls the tab hook) |
 | THOR | 2 + image-row (0 since S4b) | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks. Modernised in S4b: none; pictures and avatars leave through its event sink (`AvatarDir` stayed for IFKP until IFKP's S4b, and is gone) |
@@ -29,7 +29,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Hell | 3 (+1 stub header) (0 since S4b) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx`. Modernised in S4b: none; the columns leave through its event sink (`image_start_kind`, `image_row_grey`), and the three hooks and the stand-in header are gone |
 | FSQ | 9 + message (0 since S4b) | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`). Modernised in S4b: none; the protocol's requests, the heard list, the FSQ pane's lines and pictures leave through its event sink, the monitor text as styled receive text |
 | IFKP | 3 (0 since S4b) | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); kept fldigi's heard list for the program (`modems/ifkp/ifkp_station.cxx`, the code FSQ used) and `message`; `ifkp-pic.cxx` replaced; `re.h` came with the `fl_digi.h` stand-in, as in fldigi. Modernised in S4b: none; the heard list is the modem's own, pictures and avatars leave through its event sink, and the three hooks, `zdate`/`ztime`, `TempDir`, `AvatarDir`, `ifkp_station.cxx` and `re.h` in `fl_digi.h` are gone |
-| WEFAX | 2 + image rows | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins |
+| WEFAX | 2 + image rows (0 since S4b) | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins. Modernised in S4b: none; fax lines, the picture's end and the log record leave through its event sink, and the hook, `wefax-pic.h`, `logbook.h`, `start_tx`, `qrunner::flush` and the file-based picture sending are gone |
 
 ## Changes to copied fldigi source
 
@@ -47,11 +47,11 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; no heard/audit log files (since S4b; before, only when the host set `TempDir`); the sounder is gone (since S4b); '>' and '<' change the modem's own speed, not the setting `fsqbaud` (since S4b); received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
 | `modems/ifkp/ifkp.cxx` | the avatar picker (FLTK picture with a file dialog: `load_default_ifkp_image`, `select_ifkp_avatar`, `init_def_ifkp_avatar`) removed; so is `m_ifkp_send_avatar`, which loaded the avatar from a file (since S4b: the host hands it to `send_avatar()`, and a null one sends Tux); no heard/audit log files (since S4b; before, only when the host set `TempDir`); a picture or avatar is sent when the host hands it over after `tx_init()`, not by starting a transmission (`start_tx`) | the picker is UI; files are the host's; transmit belongs to the host |
 | `modems/wefax/wefax.cxx` (`wefax::qso_rec_save`) | the record of a received fax is a `wefax.log` message event instead of a logbook entry and an ADIF file write | the engine has no logbook |
+| `modems/wefax/wefax.cxx` (S4b) | the XML-RPC paths (the queue of received pictures, `send_image` from a file, the transmit queue's `start_tx`) are gone; the input filter setting out of range is clamped in a local, not written back; an `lpm` index out of range gives 120 (fldigi read past its table) | the engine's host does what XML-RPC did; a modem must not write settings or read past an array |
 | `modems/wefax/wefax.cxx` (`tx_process`, `trx_do_next`, `current_time`) | transmit with no picture set ends at once and sends nothing; the picture is forgotten after each transmission; the `exit()` on an inconsistent row ends the picture instead; the `abort()` when `clock_gettime` fails falls back to `time()`; the transmit picture members are initialised | fldigi reached `exit()` part way through the APT tones when asked to transmit with no picture (found by S2b's transmit tests): a modem must not end the engine |
-| `modems/wefax/wefax-pic.h` | `<FL/...>` includes replaced by the widget stand-ins (`fltk_stub.h`, `Fl_Light_Button`) | no FLTK here |
 
-Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx` and
-`modems/thor/thor-pic.cxx` (new headless files that replace fldigi's FLTK picture
+Not copies, so not listed as changes: `modems/mfsk/mfsk-pic.cxx`,
+`modems/thor/thor-pic.cxx` and `modems/wefax/wefax-pic.cxx` (new headless files that replace fldigi's FLTK picture
 windows of the same names; see MFSK and THOR).
 
 ## Transmit text: ETX once, then NODATA
@@ -107,8 +107,12 @@ which reports `image_start`, `image_row` and `image_end` to the modem's event
 sink; the bridge (`compat/bridge.cxx`, `ShimEvents`) passes those to the three
 hooks above when the modem runs under the shim. A host hands a picture in
 memory to `Modem::send_picture(rgb, w, h, grey)` after `tx_init()`;
-`modem_decode tx -image` reads the file and does that, and offers it to the
-`picture_sender`s (FSQ, IFKP, WEFAX) when the modem says no.
+`modem_decode tx -image` reads the file and does that.
+
+Since WEFAX's S4b no modem uses the `picture` stand-in or the file-based
+sending (`picture_sender`, `send_picture(path, grey)`, `Fl_Shared_Image`):
+they are gone. `compat/picture.cxx` keeps `read_pnm`, which `modem_decode`
+uses, and `picture.h` the three image-row hooks.
 
 ## MFSK
 
@@ -661,7 +665,7 @@ transmits at 1500 Hz whatever the carrier, as in fldigi
 Hooks it had until S4b: `display_fsq_rx_text`, `display_fsq_mon_text`,
 `write_fsq_que`, `fsq_que_clear` (the queue status line: the events say it),
 `btn_SELCAL`, `enableSELCAL`, `zshowtime`, `TempDir` (for the two log files,
-gone), `proto_message` (the `message` hook; WEFAX still uses it). `zdate` and
+gone), `proto_message` (the `message` hook, which only the bridge calls now). `zdate` and
 `ztime` stayed for IFKP until its S4b. `fl_filename_name` is a local function of `fsq.cxx`.
 
 Testing: the corpus FSQ clip holds only the frame header (`KC2RGW:`): fldigi's
@@ -746,12 +750,14 @@ the receive controls squelch and squelch level. No longer read: `myCall` and
 
 ## WEFAX (IOC 576, IOC 288)
 
-`wefax.cxx` (one change, see the changes table), `wefax.h` and `wefax-pic.h`
-(includes changed) are copied. fldigi's `wefax-pic.cxx` (1,455 lines, the 17
-FLTK includes: receive and send windows) and `wefax_map.cxx` (the picture
-widget, PNG writing with zlib/libpng) are not; `wefax.cxx` reaches them only
-through the static class `wefax_pic`, which a new headless `wefax-pic.cxx`
-implements. The split took hours, not days: the DSP never touched a widget.
+Modernised in S4b (2026-12-03, `docs/MODERNISING.md`): WEFAX calls no hook.
+`wefax.cxx` (changed, see the changes table) and `wefax.h` are copied.
+fldigi's `wefax-pic.cxx` (1,455 lines, the 17 FLTK includes: receive and send
+windows) and `wefax_map.cxx` (the picture widget, PNG writing with
+zlib/libpng) are not; `wefax.cxx` reached them only through the static class
+`wefax_pic`, whose calls are now members of the modem in a new headless
+`wefax-pic.cxx`. New file: `wefax_settings.h` (every setting read). The
+split took hours, not days: the DSP never touched a widget.
 
 Receive: each fax line leaves as a grey image row,
 `image_start_kind(IMAGE_FAX, width, 0)` then `image_row_grey(line, width,
@@ -760,28 +766,53 @@ height 0 because a fax's length is known only at its end. The APT stop ends
 the picture (`image_end`) and is a `wefax.image` message (text: fldigi's PNG
 comment block, LPM, carrier, correlation figures; fields `name`, the file name
 fldigi would have saved it under, and `rows`). `wefax.log` carries the log
-record fldigi would have written (`WEFAX_AdifLog`, default off). Left out,
-all display work: horizontal centring, slant correction, noise removal,
-binary threshold, PNG files.
+record fldigi would have written (`WEFAX_AdifLog`, default off; fields
+`call`, `mode`, `freqHz`). Left out, all display work: horizontal centring,
+slant correction, noise removal, binary threshold, PNG files.
 
-Send: `send_picture()` (`modem_decode tx WEFAX576 F out.wav -image pic.ppm`)
-and `wefax_pic::send_image(file)` (fldigi's XML-RPC path) load a binary
-PPM/PGM and send it in grey at 120 lines a minute, stretched to the fax width.
+Send: `send_picture(rgb, w, h, grey)` after `tx_init()` (`modem_decode tx
+WEFAX576 F out.wav -image pic.ppm`) takes the picture in memory and sends it in
+grey at 120 lines a minute, stretched to the fax width. A transmission with no
+picture ends at once and sends nothing.
+
+Inherited, not changed: `rx_init()` and `tx_init()` move the modem to
+`WEFAX_Center` (1900 Hz) whatever carrier the host set, so every WEFAX
+decoder receives at the centre; AFC searches around the carrier the host set
+(`Spectrum::peak()`). The APT start tones (300 Hz at IOC 576, 675 Hz at IOC
+288) and the stop tone (450 Hz) are fixed audio frequencies found through the
+spectrum's power, not offsets from the carrier: two faxes on different
+carriers still hear each other's APT tones, and a stop tone ends every fax
+being received. Without a spectrum from the host there is no APT detection,
+so no fax starts or ends on its tones.
 
 `wefax::rx_process` ignores any block longer than 512 samples, as fldigi's
-receive loop never gives one; `modem_decode` now feeds every modem at most 512
+receive loop never gives one; `modem_decode` feeds every modem at most 512
 samples a call (it gave the resampled 11025 Hz modems about 705; DominoEX
 scores are unchanged). The engine host must keep the same rule.
 
-New hooks: `activate_wefax_image_item`; `wefax_fax_row_store` (modem_decode's
-growing picture, at most 4000 lines). Stand-in: `cQsoRec` (keeps its fields).
+Hooks it had until S4b: `activate_wefax_image_item`, `wefax_fax_row_store`
+(modem_decode's growing picture; now `fax_image_row`, which the bridge
+calls), `cQsoRec` (stand-in in `logbook.h`), `start_tx` and
+`qrunner::flush` (fldigi's XML-RPC transmit), `put_MODEstatus`,
+`set_scope_mode`, `progStatus.afconoff` (now `rx().afc`), the
+`wf->powerDensity`/`powerDensityMaximum` waterfall (now the `Spectrum`), and
+the widget stand-ins of `wefax-pic.h`.
 
 Testing: the corpus has no WEFAX. `tests/proto_check.py wefax_picture`
 (ctest `wefax_loop`) sends a 400x120 card as a grey IOC 576 fax and checks
 the received 1809-pixel lines against it (mean difference 7.4 per pixel; the
 picture starts 5 lines in, after phasing) and that the APT stop ended it.
+`modern_alone` sends an IOC 576 fax at 1100 Hz and an IOC 288 fax at 2600 Hz
+(shift 850) side by side, mixes them with the second starting at the first's
+stop tone, and has two decoders with AFC on, sharing one spectrum, each end
+its own fax (mean difference 10.0 and 5.8); it also checks that an aborted
+transmission stops. `engine_decoders` runs a WEFAX576 and a WEFAX288 decoder
+on one mix and compares each with `modem_decode`, picture by picture.
 
-Settings read: `progStatus.afconoff`, `progdefaults.WEFAX_AdifLog`, `progdefaults.WEFAX_Center`, `progdefaults.WEFAX_MaxRows`, `progdefaults.WEFAX_Shift`, `progdefaults.wefax_correlation`, `progdefaults.wefax_correlation_rows`, `progdefaults.wefax_filter`, `progdefaults.wefax_lpm_288`, `progdefaults.wefax_lpm_576`
+Settings read (`modems/wefax/wefax_settings.h`): `WEFAX_Center`,
+`WEFAX_Shift`, `wefax_filter`, `wefax_correlation`, `wefax_correlation_rows`,
+`WEFAX_MaxRows`, `WEFAX_AdifLog`, `wefax_lpm_288`, `wefax_lpm_576`; the
+receive control AFC.
 
 ## Packet (pkt.cxx): not brought in
 

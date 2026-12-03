@@ -1,5 +1,5 @@
 // shim_c.cxx -- the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX):
-// since S4b only what WEFAX and the bridge still use.
+// since S4b only what the bridge uses for the modernised modems.
 //
 // Kept apart from compat/shim.cxx so that work on the engine host and on
 // these modems does not touch the same file. Same rules as there: each hook
@@ -18,6 +18,7 @@
 #include "testsigs.h"
 #include "poc.h"
 #include "poc_c.h"
+#include "picture.h"
 #include "hooksink.h"
 
 namespace poc {
@@ -26,8 +27,8 @@ namespace poc {
 	std::vector<proto_msg> proto_msgs;
 	int calls_c[N_HOOKS_C];
 	// 3-6: FSQ's panes, queue line and SELCAL button, 7: IFKP's picture menu
-	// item, which left with S4b
-	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "-", "-", "-", "-", "-", "activate_wefax_image_item" };
+	// item, 8: WEFAX's picture menu items, which left with S4b
+	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "-", "-", "-", "-", "-", "-" };
 }
 using namespace poc;
 #define HOOK_C(n) calls_c[n]++
@@ -64,7 +65,7 @@ bool hell_image_active()
 	return simpledigi::hook_sink ? simpledigi::hook_sink->image_active() : true;
 }
 
-// ---- protocol messages (WEFAX; the bridge for modernised modems) -----------------
+// ---- protocol messages (the bridge, for the modernised modems) -------------------
 // The modem's protocol logic (who called, which trigger) stays in the modem;
 // what it wants shown or done arrives here as a message (hooksink.h).
 void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields)
@@ -112,13 +113,21 @@ void rx_styled_char(unsigned int c, int style)
 }
 
 // ---- WEFAX -----------------------------------------------------------------------
-void activate_wefax_image_item(bool) { HOOK_C(8); }   // the picture menu items
-
-// modem_decode only (no engine): a received fax grows the last picture one
-// line at a time; at most max_fax_rows lines are kept.
-static const int max_fax_rows = 4000;   // a typical fax has about 1300
-void wefax_fax_row_store(int row, int width, const unsigned char *grey)
+// The modernised WEFAX modem sends each fax line as a row of an open-ended
+// grey picture; the bridge hands those events here. With a hook sink (an
+// engine running the shim) they go on to it; without one (modem_decode) a
+// received fax grows the last picture one line at a time; at most
+// max_fax_rows lines are kept. The start and the end are the image-row hooks'.
+void fax_image_start(int width)
 {
+	if (simpledigi::hook_sink) { simpledigi::hook_sink->image_start_kind(simpledigi::HookSink::IMAGE_FAX, width, 0); return; }
+	put_image_start(width, 0);
+}
+
+static const int max_fax_rows = 4000;   // a typical fax has about 1300
+void fax_image_row(int row, int width, const unsigned char *grey)
+{
+	if (simpledigi::hook_sink) { simpledigi::hook_sink->image_row_grey(row, width, grey); return; }
 	image_rx &im = image;
 	if (im.width != width || row >= max_fax_rows) return;
 	if (row >= im.height) {

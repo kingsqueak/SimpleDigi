@@ -13,11 +13,10 @@ Hell's raster come out row by row (`image-row`); FSQ's and IFKP's own
 protocols (directed messages, heard list, reply requests) come out as
 `message` events. Modes are listed in a registry each modem adds itself to.
 
-Milestone 4 has begun: PSK (53 modes) no longer uses any of fldigi's
-global state, so the engine can run several PSK decoders at once at
-different carriers (`decoder.create` in `docs/PROTOCOL.md`). The other
-modems follow one at a time (`docs/MODERNISING.md`); until then each of
-them runs as the one main decoder.
+Milestone 4: every modem is modernised (`docs/MODERNISING.md`, finished
+2026-12-03): none uses fldigi's global state, so the engine can run several
+decoders of any mode at once at different carriers (`decoder.create` in
+`docs/PROTOCOL.md`).
 
 Milestone 2: `simpledigi-engine` is the engine process. It takes audio and
 rig state from a TCI server (or a recording), runs a modem with RSID and
@@ -43,7 +42,7 @@ each file's header says which applies.
 
 | Path | Holds |
 |---|---|
-| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`, `feld` (Hell), `fsq`, `ifkp`, `wefax`; each has a `register.cxx`; `base` holds the mode registry, the interface of a modernised modem (`modem_api.h`, `context.h`, `modem_base.h`) and fldigi's `modem` base class for the modems not yet modernised |
+| `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`, `feld` (Hell), `fsq`, `ifkp`, `wefax`; each has a `register.cxx`; `base` holds the mode registry, the interface of a modernised modem (`modem_api.h`, `context.h`, `modem_base.h`) and fldigi's `modem` base class, which no modem derives from any more |
 | `host/` | what a host does with a modernised modem's transmit audio: level, limiter, soft start, CW ID, video ID, pretone (`txout.h`) |
 | `sigid/` | SigID, the signal identifier, and its receive-loop hook |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
@@ -52,7 +51,7 @@ each file's header says which applies.
 | `docs/` | `INTERFACE.md` (the modem interface and its typed events), `PROTOCOL.md` (the client protocol, version 2) and `MODERNISING.md` (how a modem is freed of fldigi's globals, so that several can run at once) |
 | `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
 | `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
-| `compat/shim.cxx` | global state, spectrum service and UI hooks the unmodernised modems call |
+| `compat/shim.cxx` | fldigi's global state, spectrum service and UI hooks, which the modems called before they were modernised; RSID, SigID and the bridge still use part of it |
 | `compat/bridge.h` | that old world as the interfaces a modernised modem takes (settings, spectrum, event sink), so both kinds run in one program |
 | `compat/shim_c.cxx` | the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX), kept apart from `shim.cxx` |
 | `compat/hooksink.h` | where those hooks go when an engine is listening: one function per kind of UI call, turned into events by `engine/host.cxx` |
@@ -245,7 +244,7 @@ Those files are unmodified, except where `compat/HOOKS.md` ("Changes to
 copied fldigi source") says otherwise: three bug fixes in
 `modems/mt63/dsp.h` and Olivia's `pj_mfsk.h`, and the Group C modems, which
 own dialogs or draw pictures and were split into DSP and display
-(`feld.cxx`, `fsq.cxx`, `ifkp.cxx`, `wefax.cxx`, `wefax-pic.h`). The files
+(`feld.cxx`, `fsq.cxx`, `ifkp.cxx`, `wefax.cxx`). The files
 named `*-pic.cxx` in `modems/` and `modems/base/heard_list.h` (FSQ's and
 IFKP's heard list) are new headless code in place of fldigi's FLTK windows. `engine/`, `clients/` and
 `docs/` are new code, not from fldigi; `engine/tci.cxx` follows TCIdigi's

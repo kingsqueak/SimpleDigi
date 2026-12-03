@@ -251,7 +251,7 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | feld (Hell) | 7 | yes (S4b, 2026-12-03) |
 | fsq | 1 | yes (S4b, 2026-12-03) |
 | ifkp | 1 | yes (S4b, 2026-12-03) |
-| wefax | 2 | no |
+| wefax | 2 | yes (S4b, 2026-12-03) |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -638,7 +638,8 @@ counts lost the mode status, the scope mode and one `put_freq`.
   draws it too.
 - **The "not modernised" example moves again.** The engine and UI tests use
   WEFAX576 now; when WEFAX is done, the check that a mode is refused as a
-  second decoder has no mode left to use and goes.
+  second decoder has no mode left to use and goes (it went with WEFAX's
+  turn: `mode.list` gives `multiDecoder` true for every mode).
 
 ## Things FSQ taught
 
@@ -720,3 +721,54 @@ menu item and the constructor's `put_freq`.
   not tell `hdr.M` from `hdr.m`; the first run of the reference wrote one
   picture header's files over the other's. Names that differ only in case
   need a suffix.
+
+## Things WEFAX taught
+
+WEFAX (IOC 576 and IOC 288) was the last modem. Its reference is
+`wefax_ref.sh` in the project's notes (130 files: colour and grey pictures
+of four sizes sent in both modes, at another carrier, with each setting it
+reads at each value, an invalid shift, `TxOffset`, and with no picture;
+decoded in the other mode, at another host carrier, with AFC on and off,
+with each input filter and one out of range, with the correlation settings,
+`WEFAX_MaxRows`, `WEFAX_AdifLog`, lead and tail; a fax 10 Hz off the
+centre; a noisy one; two faxes at once on different centres). Every
+transmission, decode and received picture came back the same, also with the
+heap scribbled; the hook counts lost the menu item, the mode status, the
+scope mode and the constructor's `put_freq`.
+
+- **A modem may move itself.** `rx_init()` and `tx_init()` put WEFAX on
+  `WEFAX_Center` whatever carrier the host set, as in fldigi. The modem's own
+  moves go through a member that does not touch the carrier the host set
+  (`own_set_freq`), and AFC searches around the host's carrier
+  (`m_tuned_hz`), so a host that asks for 1100 Hz is not told 1900.
+- **Some modems need the spectrum.** WEFAX finds its APT start and stop
+  tones through the power at fixed audio frequencies (300 or 675 Hz to
+  start, 450 Hz to stop), not through its own filters. `modern_alone` had
+  no spectrum and saw no fax start; it now has a small FFT spectrum
+  (`FftSpectrum`, the shim's arithmetic) that every decoder shares, as the
+  engine's waterfall is shared.
+- **Fixed tones are heard by every decoder.** Two faxes on different
+  carriers both hear any APT tone: the stop tone of one ended the other.
+  The two-fax tests start the second fax at the first's stop tone, and the
+  engine test compares each decoder with `modem_decode` picture by
+  picture, since both modes start (and end) on both faxes. Kept as fldigi
+  does it; it is the protocol.
+- **A setting read once at the start must be read at every change.** The
+  shift (and so the FM deviation and the bandwidth) was read when the modem
+  was made; it is read in `settings_changed()` now, which the constructor
+  also calls.
+- **An index setting needs a bound.** `wefax_lpm_576`/`_288` index a table
+  of four speeds; fldigi read past it on a bad value. Out of range gives 120
+  lines a minute now. The input filter setting out of range was written
+  back to 0; it is clamped in a local, since a modem does not write
+  settings.
+- **The last modem takes the shim's leftovers with it.** `start_tx`,
+  `qrunner::flush`, `logbook.h`, the `picture` widget stand-in, the
+  file-based picture sending (`picture_sender`) and `Fl_Shared_Image` had
+  only WEFAX left; they are gone. `grep` the shim for what the modem named
+  and nothing else does.
+- **A test tool's picture follows the kind.** `modem_decode` kept only the
+  last picture, and for IOC 576 that is often an empty false start; the
+  bridge hands fax rows to `fax_image_start`/`fax_image_row`
+  (`compat/shim_c.cxx`), and the reference and engine tests compare the line
+  count of every picture from `-v`, not just the last one.

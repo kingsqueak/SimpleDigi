@@ -39,37 +39,68 @@
 #include <map>
 #include <libgen.h>
 
-#include "debug.h"
+#include <cstdarg>
+#include <cassert>
+#include <algorithm>
+
 #include "gettext.h"
 #include "wefax.h"
-#include "modem.h"
-#include "main.h"
 
 #include "misc.h"
-#include "timeops.h"
-#include "fl_digi.h"
-#include "configuration.h"
-#include "status.h"
 #include "filters.h"
-#include "strutil.h"
 
-#include "wefax-pic.h"
+// SimpleDigi: fldigi's log macros (debug.h). LOG_VERBOSE and LOG_DEBUG lines
+// never passed fldigi's log level (INFO): they stay where they were and do
+// nothing. The others go to the modem's log with their text and function
+// name, through logf(), which the modem and its implementation both have.
+#define LOG_VERBOSE(...) ((void)0)
+#define LOG_DEBUG(...)   ((void)0)
+#define LOG_INFO(...)    logf(simpledigi::EventSink::LOG_INFO, __func__, __VA_ARGS__)
+#define LOG_WARN(...)    logf(simpledigi::EventSink::LOG_WARN, __func__, __VA_ARGS__)
+#define LOG_ERROR(...)   logf(simpledigi::EventSink::LOG_ERROR, __func__, __VA_ARGS__)
 
-#include "ascii.h"
+// fldigi's strformat (strutil.h): printf into a string.
+static std::string strformat(const char *fmt, ...)
+#if defined(__GNUC__)
+	__attribute__((format(printf, 1, 2)))
+#endif
+	;
+static std::string strformat(const char *fmt, ...)
+{
+	char buf[1024];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	return buf;
+}
 
-#include "qrunner.h"
+// The lines a minute the settings wefax_lpm_576 and wefax_lpm_288 choose
+// from (fldigi: all_lpm_values, in its fax windows' file).
+struct LPM_VALUES {
+	int          m_value ;
+	const char * m_label ;
+};
+static const LPM_VALUES all_lpm_values[] = {
+	{ 240, "240" },
+	{ 120, "120" },
+	{  90,  "90" },
+	{  60,  "60" },
+};
+// SimpleDigi: an index out of range read past the table; it is 120 now.
+static int lpm_at(int index)
+{
+	if (index < 0 || index >= (int)(sizeof all_lpm_values / sizeof *all_lpm_values)) index = 1;
+	return all_lpm_values[index].m_value;
+}
 
 // ---------------------------------------------------------------------
 //
 // ---------------------------------------------------------------------
 
-#define PUT_STATUS(A)                          \
-{                                                \
-	std::stringstream strm_status ;              \
-	strm_status << A ;                           \
-	LOG_DEBUG("%s", strm_status.str().c_str()); \
-}
-//	put_status(strm_status.str().c_str());
+// fldigi: the text went to LOG_DEBUG (put_status commented out), which its
+// log level left out. SimpleDigi: it is not made at all.
+#define PUT_STATUS(A) {}
 
 // ---------------------------------------------------------------------
 // Core of the code taken from Hamfax.
@@ -146,18 +177,7 @@ class fir_filter_pair_set : public std::vector< C_FIR_filter > {
 	fir_filter_pair_set & operator = (const fir_filter_pair_set &);
 
 public:
-	static const char ** filters_list(void) {
-		/// There will be a small memory leak when leaving. No problem at all.
-		static const char ** stt_filters = NULL ;
-		if (stt_filters == NULL) {
-			stt_filters = new const char * [nb_filters + 1];
-			for(size_t ix_filt = 0 ; ix_filt < nb_filters ; ++ix_filt) {
-				stt_filters[ix_filt] = input_filters[ix_filt]._name ;
-			}
-			stt_filters[nb_filters] = NULL ;
-		}
-		return stt_filters ;
-	}
+	// SimpleDigi: filters_list(), the names for fldigi's filter menu, is gone.
 
 	fir_filter_pair_set() {
 		/// Beware that C_FIR_filter cannot be copied with its content.
@@ -266,7 +286,8 @@ static int ioc_to_width(int ioc)
 
 /// Used by bandwidth. Standard shift is 800 Hz, so deviation is 400 Hz.
 /// Deutsche Wetterdienst (DWD) shift is 850 Hz.
-static int fm_deviation = -1 ;
+/// SimpleDigi: fm_deviation() was a file static, one for every fax modem; it
+/// is the modem's now (wefax::m_fm_deviation, fm_deviation() below).
 
 #define GARBAGE_STR "garbage"
 
@@ -316,8 +337,9 @@ class fax_implementation {
 	// At the moment, never found an example where it should be negated.
 	static const bool m_phase_inverted = false;
 
-	/// This is always the same filter for all objects.
-	static fir_filter_pair_set m_rx_filters ;
+	/// SimpleDigi: one set for each modem (fldigi: one for all, static; a
+	/// filter keeps the samples it has seen).
+	fir_filter_pair_set m_rx_filters ;
 
 	/// These are used for transmission.
 	lookup_table<double> m_dbl_sine;
@@ -380,6 +402,73 @@ class fax_implementation {
 	};
 
 	statistics m_statistics ;
+
+	// SimpleDigi: fldigi's statics, one set for each modem (they were shared
+	// by every fax modem in the program). Each function names its own as it
+	// did, by reference; they start as the statics did.
+	mutable double m_avg_pwr_noise = 0.0 ;       // power_usb_noise ...
+	mutable double m_avg_pwr_apt_start = 0.0 ;
+	mutable double m_avg_pwr_phasing = 0.0 ;
+	mutable double m_avg_pwr_image = 0.0 ;
+	mutable double m_avg_pwr_black = 0.0 ;
+	mutable double m_avg_pwr_apt_stop = 0.0 ;    // ... power_usb_apt_stop
+	mutable bool   m_shift_is_init = false ;     // correlation_shift
+	mutable size_t m_shift_histogram[100] = {};
+	mutable size_t m_shift_nb_calls = 0 ;
+	mutable fax_state m_stable_state = IDLE ;    // correlation_state
+	mutable double m_last_corr_avg = 0.0 ;
+	size_t m_cnt_upd = 0 ;                       // correlation_update
+	mutable int    m_afc_prev_row = -1 ;         // process_afc
+	mutable int    m_afc_total_img_rows = 0 ;
+	mutable int    m_afc_stable_carrier = 0 ;
+	mutable double m_afc_median_freqs[20] = {};
+	mutable int    m_afc_nb_median_freqs = 0 ;
+	mutable long long m_afc_stable_rfcarrier = 0 ;
+	mutable bool   m_afc_prev_was_right = true ;
+	int m_apt_curr_freq = 0 ;                    // decode_apt
+	int m_apt_cr_1_freq = 0 ;
+	int m_apt_cr_2_freq = 0 ;
+	int m_apt_cr_3_freq = 0 ;
+	size_t m_phasing_count = 0 ;                 // decode_phasing
+	int    m_phasing_history[16] = {};
+
+	// ---- the context, through the modem (fldigi: globals) -----------------
+	const WefaxSettings & cfg(void) const { return m_ptr_wefax->cfg; }
+	int fm_deviation(void) const { return m_ptr_wefax->m_fm_deviation; }
+	double power_density(double f, double bw) const {
+		const simpledigi::Spectrum * sp = m_ptr_wefax->ctx.spectrum;
+		return sp ? sp->power_density(f, bw) : 0.0 ;
+	}
+	/// AFC: the strongest place in each band, around the carrier the host set.
+	double power_density_maximum(int bw_nb, const int (*bw)[2]) const {
+		const simpledigi::Spectrum * sp = m_ptr_wefax->ctx.spectrum;
+		double centre = (double)lround(m_ptr_wefax->m_tuned_hz);
+		return sp ? sp->peak(centre, bw_nb, bw) : centre ;
+	}
+	/// The width of the spectrum, Hz (fldigi: the waterfall's IMAGE_WIDTH).
+	int span_hz(void) const {
+		const simpledigi::Spectrum * sp = m_ptr_wefax->ctx.spectrum;
+		return sp ? sp->span_hz() : 0 ;
+	}
+	/// The radio's dial, Hz (fldigi: the waterfall's rfcarrier()).
+	long long rfcarrier(void) const {
+		const simpledigi::Spectrum * sp = m_ptr_wefax->ctx.spectrum;
+		return sp ? (long long)sp->dial_hz() : 0 ;
+	}
+	void put_Status1(const char * msg) { m_ptr_wefax->put_Status1(msg); }
+	void put_Status2(const char * msg) { m_ptr_wefax->put_Status2(msg); }
+	void logf(int level, const char * func, const char * fmt, ...) const
+#if defined(__GNUC__)
+		__attribute__((format(printf, 4, 5)))
+#endif
+	{
+		char msg[512];
+		va_list ap;
+		va_start(ap, fmt);
+		vsnprintf(msg, sizeof msg, fmt, ap);
+		va_end(ap);
+		m_ptr_wefax->log(level, func, msg);
+	}
 
 	fax_implementation();
 
@@ -476,13 +565,13 @@ public:
 		int index = 0;
 		switch(wefax_mode) {
 			case MODE_WEFAX_576:
-				index = progdefaults.wefax_lpm_576;
+				index = cfg().wefax_lpm_576;
 				break;
 			case MODE_WEFAX_288:
-				index = progdefaults.wefax_lpm_288;
+				index = cfg().wefax_lpm_288;
 				break;
 		}
-		m_lpm_img = all_lpm_values[index].m_value;;
+		m_lpm_img = lpm_at(index);
 		m_smpl_per_lin = lpm_to_samples(m_lpm_img);
 //std::cout << (wefax_mode == MODE_WEFAX_576 ? "wefax 576" : "wefax 288") << ", LPM: " << m_lpm_img << ", index: " << index << std::endl;
 	}
@@ -506,35 +595,35 @@ public:
 private:
 	/// Centered around the frequency.
 	double power_usb_noise(void) const {
-		static double avg_pwr = 0.0 ;
-		double pwr = wf->powerDensity(m_carrier, 2 * fm_deviation) + 1e-10;
+		double & avg_pwr = m_avg_pwr_noise ;
+		double pwr = power_density(m_carrier, 2 * fm_deviation()) + 1e-10;
 		return decayavg(avg_pwr, pwr, 25);//10);
 	}
 
 	/// This evaluates the power signal when APT start frequency. This frequency pattern
 	/// can be observed on the waterfall.
 	double power_usb_apt_start(void) const {
-		static double avg_pwr = 0.0 ;
+		double & avg_pwr = m_avg_pwr_apt_start ;
 		/// Value approximated by watching the waterfall.
-		double pwr = wf->powerDensity(m_apt_start_freq, 10);
+		double pwr = power_density(m_apt_start_freq, 10);
 		return decayavg(avg_pwr, pwr, 10);
 	}
 
 	/// Estimates the signal power when the phasing signal is received.
 	double power_usb_phasing(void) const {
-		static double avg_pwr = 0.0 ;
+		double & avg_pwr = m_avg_pwr_phasing ;
 		/// Rough estimate based on waterfall observation.
 		static const int bandwidth_phasing = 1 ;
-		double pwr = wf->powerDensity(m_carrier - fm_deviation, bandwidth_phasing);
+		double pwr = power_density(m_carrier - fm_deviation(), bandwidth_phasing);
 		return decayavg(avg_pwr, pwr, 10);
 	}
 
-	/// There is some power at m_carrier + fm_deviation but this is neglictible.
+	/// There is some power at m_carrier + fm_deviation() but this is neglictible.
 	double power_usb_image(void) const {
-		static double avg_pwr = 0.0 ;
+		double & avg_pwr = m_avg_pwr_image ;
 		/// This value is obtained by watching the waterfall.
 		static const int bandwidth_image = 100 ;
-		double pwr = wf->powerDensity(m_carrier + fm_deviation, bandwidth_image);
+		double pwr = power_density(m_carrier + fm_deviation(), bandwidth_image);
 		return decayavg(avg_pwr, pwr, 10);
 	}
 
@@ -544,18 +633,18 @@ private:
 	/// If not, the image is very important, but not the black.
 	/// TODO: Consider removing this, because it is not used.
 	double power_usb_black(void) const {
-		static double avg_pwr = 0.0 ;
+		double & avg_pwr = m_avg_pwr_black ;
 		/// This value is obtained by watching the waterfall.
 		static const int bandwidth_black = 20 ;
-		double pwr = wf->powerDensity(m_carrier - fm_deviation, bandwidth_black);
+		double pwr = power_density(m_carrier - fm_deviation(), bandwidth_black);
 		return decayavg(avg_pwr, pwr, 10);
 	}
 
 	/// Evaluates the signal power for APT stop frequency.
 	double power_usb_apt_stop(void) const {
-		static double avg_pwr = 0.0 ;
+		double & avg_pwr = m_avg_pwr_apt_stop ;
 		/// This value is obtained by watching the waterfall.
-		double pwr = wf->powerDensity(m_apt_stop_freq, 10);
+		double pwr = power_density(m_apt_stop_freq, 10);
 		return decayavg(avg_pwr, pwr, 10);
 	}
 
@@ -722,111 +811,9 @@ private:
 	void decode_phasing(int x, const fax_signal & the_signal);
 	bool decode_image(int x);
 
-private:
-	/// Each received file has its name pushed in this queue.
-	syncobj m_sync_rx ;
-	std::queue< std::string > m_received_files ;
-
-public:
-	/// Called by the engine each time a file is saved.
-	void put_received_file(const std::string &filnam) {
-		guard_lock g(m_sync_rx.mtxp());
-		LOG_INFO("%s", filnam.c_str());
-		m_received_files.push(filnam);
-		m_sync_rx.signal();
-	}
-
-	/// Returns a received file name, by chronological order.
-	std::string get_received_file(int max_seconds) {
-		guard_lock g(m_sync_rx.mtxp());
-
-		LOG_VERBOSE(_("delay = %d"), max_seconds);
-		if (m_received_files.empty()) {
-			if (! m_sync_rx.wait(max_seconds))
-				return std::string();
-		}
-		std::string filnam = m_received_files.front();
-		m_received_files.pop();
-		return filnam ;
-	}
-
-private:
-	/// No unicity if the same filename is sent by several clients at the same time.
-	/// This does not really matter because the error codes should be the same.
-	syncobj m_sync_tx_fil ;
-	std::string m_tx_fil ; // Filename being transmitted.
-
-	syncobj m_sync_tx_msg ;
-	typedef std::map< std::string, std::string > sent_files_type ;
-	sent_files_type m_sent_files ;
-
-public:
-	/// If the delay is exceeded, returns with an error message.
-	std::string send_file(const std::string & filnam, double max_seconds) {
-#ifdef __WIN32__
-// this subterfuge is necessary due to a bug in mingw gcc macro parser
-		char dummy[50];
-		snprintf(dummy, sizeof(dummy), "%s rf_carrier = %llu carrier = %d", filnam.c_str(),
-				wf->rfcarrier(), m_carrier);
-		LOG_VERBOSE("%s", dummy);
-#else
-		LOG_VERBOSE("%s rf_carrier = %llu carrier = %d", filnam.c_str(),
-				wf->rfcarrier(), m_carrier);
-#endif
-		bool is_acquired = transmit_lock_acquire(filnam, max_seconds);
-		if (! is_acquired) return "Timeout sending " + filnam ;
-
-		REQ(wefax_pic::send_image, filnam);
-
-		guard_lock g(m_sync_tx_fil.mtxp());
-
-		sent_files_type::iterator itFi ;
-		while(true) {
-			itFi = m_sent_files.find(filnam);
-			if (itFi != m_sent_files.end()) {
-				break ;
-			}
-			LOG_VERBOSE("Locking");
-			guard_lock g(m_sync_tx_msg.mtxp());
-			LOG_VERBOSE("Waiting %f",max_seconds);
-			if (! m_sync_tx_msg.wait(max_seconds)) {
-				LOG_VERBOSE("Timeout %f", max_seconds);
-				return "Timeout";
-			}
-		}
-		std::string err_msg = itFi->second ;
-		LOG_VERBOSE("err_msg = %s", err_msg.c_str());
-		m_sent_files.erase(itFi);
-		return err_msg ;
-	}
-
-	/// Called when loading a file from the GUI, or indirectly from XML-RPC.
-	bool transmit_lock_acquire(const std::string & filnam, double delay = wefax::max_delay) {
-		LOG_VERBOSE("Sending %s delay = %f tid = %d", filnam.c_str(), delay, (int)GET_THREAD_ID());
-		guard_lock g(m_sync_tx_fil.mtxp());
-		LOG_VERBOSE("Locked");
-		if (! m_tx_fil.empty()) {
-			if (! m_sync_tx_fil.wait(delay)) return false ;
-		}
-		m_tx_fil = filnam ;
-		LOG_VERBOSE("Sent %s", filnam.c_str());
-		return true ;
-	}
-
-	/// Allows to send another file. Called by XML-RPC and the GUI.
-	void transmit_lock_release(const std::string & err_msg) {
-		LOG_VERBOSE("err_msg = %s tid = %d", err_msg.c_str(), (int)GET_THREAD_ID());
-		guard_lock g(m_sync_tx_msg.mtxp());
-		LOG_VERBOSE("%s %s", m_tx_fil.c_str(), err_msg.c_str());
-		if (m_tx_fil.empty()) {
-			LOG_WARN(_("%s: File name should not be empty"), err_msg.c_str());
-		} else {
-			m_sent_files[ m_tx_fil ] = err_msg ;
-			m_tx_fil.clear();
-		}
-		LOG_VERBOSE("Signaling");
-		m_sync_tx_msg.signal();
-	}
+	// SimpleDigi: fldigi's XML-RPC file queue (put_received_file,
+	// get_received_file, send_file) and its transmit lock
+	// (transmit_lock_acquire/release) are gone: no XML-RPC here.
 
 	/// Maybe we could reset this buffer when we change the state so that we could
 	/// use the current LPM width.
@@ -880,12 +867,12 @@ public:
 	}
 
 	size_t correlation_shift(size_t corr_smpl_lin) const {
-		static bool is_init = false ;
+		bool & is_init = m_shift_is_init ;
 		static const size_t max_space_echo = 100 ;
 
 		/// Specific to the antenna and the reception, so no need to clean it up.
-		static size_t shift_histogram[max_space_echo];
-		static size_t nb_calls = 0 ;
+		size_t (& shift_histogram)[max_space_echo] = m_shift_histogram ;
+		size_t & nb_calls = m_shift_nb_calls ;
 
 		if (! is_init) {
 			for(size_t i = 0; i < max_space_echo; ++i) shift_histogram[i] = 0 ;
@@ -945,7 +932,7 @@ public:
 			current_corr = 1.0;
 		}
 
-		int crows = progdefaults.wefax_correlation_rows;
+		int crows = cfg().wefax_correlation_rows;
 		if (m_corr_calls_nb < crows) {
 			m_curr_corr_avg = current_corr ;
 			/// The max value of the correlation must be significative (Does not take peak values).
@@ -995,7 +982,7 @@ if ((m_corr_calls_nb % 10) == 0) {
 	/// average of statistical correlation between consecutive lines, whether this is a wefax
 	/// signal or not.
 	fax_state correlation_state(const char ** stop_code) const {
-		static fax_state stable_state = IDLE ;
+		fax_state & stable_state = m_stable_state ;
 
 		switch(stable_state) {
 			case RXAPTSTART : *stop_code = "stable_start"  ; break;
@@ -1008,14 +995,14 @@ if ((m_corr_calls_nb % 10) == 0) {
 
 		/// If the mobile average is not computed on enough lines, returns IDLE
 		/// which means "Do not know" in this context.
-		if (m_corr_calls_nb >= progdefaults.wefax_correlation_rows) {
+		if (m_corr_calls_nb >= cfg().wefax_correlation_rows) {
 			int crr_row = m_img_sample / m_smpl_per_lin ;
 
 			/// Sometimes, we detected a Stop just after the header, and we create an image
 			/// of 300 lines. This is a rule of thumb. The bad consequence is that the image
 			/// would be a bit too high. This an approximate row number.
 			/// On the other hand, if we read very few lines, we assume this is just noise.
-			double low_corr = progdefaults.wefax_correlation;
+			double low_corr = cfg().wefax_correlation;
 			/// If high threshold, we cut images in two.
 			/// If low threshold, we go on reading an image after its end if apt stop is not seen,
 			/// and might read the beginning of the next image.
@@ -1036,7 +1023,7 @@ if ((m_corr_calls_nb % 10) == 0) {
 				// crr8row continues to grow although it makes no sense.
 				LOG_INFO("Flushing dummy image m_imag_corr_max = %f crr_row = %d 200 lines.",
 					m_imag_corr_max, crr_row);
-				static const char * garbage_200 = GARBAGE_STR ".200";
+				static const char * const garbage_200 = GARBAGE_STR ".200";
 				*stop_code = garbage_200;
 				reset_afc();
 				stable_state = RXAPTSTOP ;
@@ -1044,7 +1031,7 @@ if ((m_corr_calls_nb % 10) == 0) {
 				// If the max line-to-line correlation still low for a bigger image.
 				LOG_INFO("Flushing dummy image m_imag_corr_max = %f crr_row = %d 500 lines.",
 					m_imag_corr_max, crr_row);
-				static const char * garbage_500 = GARBAGE_STR ".500";
+				static const char * const garbage_500 = GARBAGE_STR ".500";
 				*stop_code = garbage_500;
 				reset_afc();
 				stable_state = RXAPTSTOP ;
@@ -1054,8 +1041,8 @@ if ((m_corr_calls_nb % 10) == 0) {
 		}
 
 		/// Message for first detection.
-		if ((stable_state == IDLE) && (m_corr_calls_nb == progdefaults.wefax_correlation_rows)) {
-			static double last_corr_avg = 0.0 ;
+		if ((stable_state == IDLE) && (m_corr_calls_nb == cfg().wefax_correlation_rows)) {
+			double & last_corr_avg = m_last_corr_avg ;
 			if (m_curr_corr_avg != last_corr_avg) {
 				LOG_INFO("Correlation average %lf m_imag_corr_max = %f: Detected %s",
 					m_curr_corr_avg, m_imag_corr_max, state_to_str(stable_state));
@@ -1071,7 +1058,7 @@ if ((m_corr_calls_nb % 10) == 0) {
 		size_t corr_smpl_lin = lpm_to_samples(m_default_lpm);
 		size_t corr_buff_sz = 2 * corr_smpl_lin ;
 
-		static size_t cnt_upd = 0 ;
+		size_t & cnt_upd = m_cnt_upd ;
 
 		if (m_correlation_buffer.size() != corr_buff_sz) {
 			m_correlation_buffer.resize(corr_buff_sz, 0);
@@ -1094,18 +1081,18 @@ if ((m_corr_calls_nb % 10) == 0) {
 
 	/// Called once for each row of input data.
 	void process_afc(bool reset_afc = false) const {
-		static int prev_row = -1 ;
-		static int total_img_rows = 0 ;
+		int & prev_row = m_afc_prev_row ;
+		int & total_img_rows = m_afc_total_img_rows ;
 		/// Audio frequency.
-		static int stable_carrier = 0 ;
+		int & stable_carrier = m_afc_stable_carrier ;
 
 		static const int max_median_freqs = 20 ;
-		static double median_freqs[ max_median_freqs ];
-		static int nb_median_freqs = 0 ;
+		double (& median_freqs)[ max_median_freqs ] = m_afc_median_freqs ;
+		int & nb_median_freqs = m_afc_nb_median_freqs ;
 
 
 		/// Rig frequency.
-		static long long stable_rfcarrier = 0 ;
+		long long & stable_rfcarrier = m_afc_stable_rfcarrier ;
 
 		/// TODO: Maybe we could restrict the range of frequencies.
 		if (reset_afc) {
@@ -1121,7 +1108,7 @@ if ((m_corr_calls_nb % 10) == 0) {
 			return;
 		}
 
-		if (progStatus.afconoff == false) return ;
+		if (m_ptr_wefax->rx().afc == false) return ;
 
 		/// The LPM might have changed, but this is very improbable.
 		/// We do not know the LPM so we assume the default.
@@ -1131,7 +1118,7 @@ if ((m_corr_calls_nb % 10) == 0) {
 		if (crr_row == prev_row)
 			return ;
 
-		long long curr_rfcarr = wf->rfcarrier() ;
+		long long curr_rfcarr = rfcarrier() ;
 
 		/// If the freq changed, reset the number of good lines read.
 		if ((m_carrier != stable_carrier)
@@ -1169,20 +1156,20 @@ if ((m_corr_calls_nb % 10) == 0) {
 				LOG_VERBOSE("Stable total_img_rows = %d m_curr_corr_avg = %f", total_img_rows, m_curr_corr_avg);
 			}
 			//If the reception is always poor for a long time restart AFC.
-			stable_carrier = progdefaults.WEFAX_Center;
-			m_ptr_wefax->set_freq(stable_carrier);
+			stable_carrier = cfg().WEFAX_Center;
+			m_ptr_wefax->own_set_freq(stable_carrier);
 			return ;
 		}
 
 		/// This centers the carrier where the activity is the strongest.
-		static const int bw_dual[][2] = {
-			{ -fm_deviation - 50, -fm_deviation + 50 },
-			{  fm_deviation - 50,  fm_deviation + 50 } };
-       		double max_carrier_dual = wf->powerDensityMaximum(2, bw_dual);
+		const int bw_dual[][2] = {
+			{ -fm_deviation() - 50, -fm_deviation() + 50 },
+			{  fm_deviation() - 50,  fm_deviation() + 50 } };
+       		double max_carrier_dual = power_density_maximum(2, bw_dual);
 
-		static const int bw_right[][2] = {
-			{  fm_deviation - 50,  fm_deviation + 50 } };
-       		double max_carrier_right = wf->powerDensityMaximum(1, bw_right);
+		const int bw_right[][2] = {
+			{  fm_deviation() - 50,  fm_deviation() + 50 } };
+       		double max_carrier_right = power_density_maximum(1, bw_right);
 
 		// This might have to be adjusted because DWD has all the energy on the right
 		// band, but Northwood has some on the left.
@@ -1192,19 +1179,19 @@ if ((m_corr_calls_nb % 10) == 0) {
 		if (max_carrier_dual < 0.0) {
 			LOG_DEBUG("Invalid AFC: Dual band = %f, right band = %f. Take right",
 			max_carrier_dual, max_carrier_right);
-			max_carrier = max_carrier_right - fm_deviation;
+			max_carrier = max_carrier_right - fm_deviation();
 		} else
 		/// Both mask detect approximately the same frequency: This is the consistent case.
 		if (fabs(max_carrier_dual - max_carrier_right) < 20) {
-			max_carrier = max_carrier_right - fm_deviation;
+			max_carrier = max_carrier_right - fm_deviation();
 		} else
 		if (max_carrier_dual < max_carrier_right) {
 			LOG_DEBUG("Inconsistent AFC: Dual band = %f, right band = %f. Take right",
 			max_carrier_dual, max_carrier_right);
-			max_carrier = max_carrier_right - fm_deviation;
+			max_carrier = max_carrier_right - fm_deviation();
 		} else
 		/// Single-band mask close to the left frequency of the dual-freq mask
-		if (fabs(fabs(max_carrier_dual - max_carrier_right) - 2 * fm_deviation) < 20) {
+		if (fabs(fabs(max_carrier_dual - max_carrier_right) - 2 * fm_deviation()) < 20) {
 			LOG_DEBUG("Dual band = %f instead of right band = %f. Take dual",
 			max_carrier_dual, max_carrier_right);
 			max_carrier = max_carrier_dual ;
@@ -1215,10 +1202,10 @@ if ((m_corr_calls_nb % 10) == 0) {
 		}
 
 		/// The max power is unreachable, there might be another reason. Stay where we are.
-		static bool prevWasRight = true ;
+		bool & prevWasRight = m_afc_prev_was_right ;
 
 		/// TODO: We might find the next solution, maybe by giving to powerDensityMaximum a smaller range.
-		if ((max_carrier <= fm_deviation) || (max_carrier >= IMAGE_WIDTH - fm_deviation)) {
+		if ((max_carrier <= fm_deviation()) || (max_carrier >= span_hz() - fm_deviation())) {
 			/// Display this message once only.
 			if (prevWasRight) {
 				LOG_VERBOSE("Invalid max_carrier = %f", max_carrier);
@@ -1243,18 +1230,15 @@ if ((m_corr_calls_nb % 10) == 0) {
 		if (fabs(m_carrier - max_carrier) > 10)
 			return;
 		stable_carrier += 0.10*(max_carrier - stable_carrier);
-		if (stable_carrier < (progdefaults.WEFAX_Center - 25))
-			stable_carrier = progdefaults.WEFAX_Center;
-		if (stable_carrier > (progdefaults.WEFAX_Center + 25))
-			stable_carrier = progdefaults.WEFAX_Center;
-		m_ptr_wefax->set_freq(stable_carrier);
+		if (stable_carrier < (cfg().WEFAX_Center - 25))
+			stable_carrier = cfg().WEFAX_Center;
+		if (stable_carrier > (cfg().WEFAX_Center + 25))
+			stable_carrier = cfg().WEFAX_Center;
+		m_ptr_wefax->own_set_freq(stable_carrier);
 
 		LOG_DEBUG("m_carrier = %f max_carrier = %f next_carr = %d", (double)m_carrier, max_carrier, stable_carrier);
 	}
 }; // class fax_implementation
-
-/// Narrow, middle etc... input filters. Constructed at program startup. Readonly.
-fir_filter_pair_set fax_implementation::m_rx_filters ;
 
 fax_implementation::fax_implementation(int fax_mode, wefax * ptr_wefax )
 	: m_ptr_wefax(ptr_wefax)
@@ -1264,7 +1248,7 @@ fax_implementation::fax_implementation(int fax_mode, wefax * ptr_wefax )
 	m_apt_stop_freq  = 450 ;
 	m_img_color      = false ;
 	m_tx_phasing_lin = 20 ;
-	m_carrier        = progdefaults.WEFAX_Center ;
+	m_carrier        = cfg().WEFAX_Center ;
 	m_start_duration = 5 ;
 	m_stop_duration  = 5 ;
 	m_manual_mode    = false ;
@@ -1281,12 +1265,12 @@ fax_implementation::fax_implementation(int fax_mode, wefax * ptr_wefax )
 		case MODE_WEFAX_576:
 			m_apt_start_freq     = 300 ;
 			index_of_correlation = IOC_576 ;
-			m_default_lpm        = all_lpm_values[progdefaults.wefax_lpm_576].m_value;
+			m_default_lpm        = lpm_at(cfg().wefax_lpm_576);
 			break;
 		case MODE_WEFAX_288:
 			m_apt_start_freq     = 675 ;
 			index_of_correlation = IOC_288 ;
-			m_default_lpm        = all_lpm_values[progdefaults.wefax_lpm_288].m_value;
+			m_default_lpm        = lpm_at(cfg().wefax_lpm_288);
 			break;
 	}
 
@@ -1314,13 +1298,13 @@ void fax_implementation::init_rx(int the_smpl_rat)
 	m_apt_count = m_apt_trans = 0;
 	m_apt_high = false;
 	/// Centers the carriers on the GUI and reinits the trigonometric tables.
-	m_ptr_wefax->set_freq(progdefaults.WEFAX_Center);
+	m_ptr_wefax->own_set_freq(cfg().WEFAX_Center);
 
 	reset_increments();
 	m_i_fir_old = m_q_fir_old = 0;
 	m_corr_calls_nb = 0;
 
-	deviation_ratio = (m_sample_rate / progdefaults.WEFAX_Shift) / TWOPI;
+	deviation_ratio = (m_sample_rate / cfg().WEFAX_Shift) / TWOPI;
 
 	lpm_set();
 }
@@ -1405,10 +1389,10 @@ void fax_implementation::decode_apt(int x, const fax_signal & the_signal)
 
 	/// This makes one line if LPM = 120: // samples_per_line = m_sample_rate * 60.0 / the_lpm ;
 	 if (m_apt_count >= m_sample_rate/2) {
-		static int curr_freq = 0 ;
-		static int cr_1_freq = 0 ;
-		static int cr_2_freq = 0 ;
-		static int cr_3_freq = 0 ;
+		int & curr_freq = m_apt_curr_freq ;
+		int & cr_1_freq = m_apt_cr_1_freq ;
+		int & cr_2_freq = m_apt_cr_2_freq ;
+		int & cr_3_freq = m_apt_cr_3_freq ;
 
 		// For APT start, we have several lines with freq=300 nearly exactly.
 		// For APT stop, one or two lines maximum with freq=452, and this is not accurate.
@@ -1567,7 +1551,7 @@ std::string fax_implementation::generate_filename(const char *extra_msg) const
 	localtime_r(&tmp_time, &tmp_tm);
 
 	char buf_fil_nam[256] ;
-	unsigned long long tmp_fl = wf->rfcarrier() ;
+	unsigned long long tmp_fl = rfcarrier() ;
 	snprintf(buf_fil_nam, sizeof(buf_fil_nam),
 		"wefax_%04d%02d%02d_%02d%02d%02d_%llu_%s.png",
 		1900 + tmp_tm.tm_year,
@@ -1672,7 +1656,7 @@ void fax_implementation::save_automatic(
 	extra_comments << "Standard deviation:"               << stddev << "\n" ;
 	extra_comments << "Comment:"                          << comment << "\n" ;
 	extra_comments << "PID:"                              << getpid() << "\n" ;
-	wefax_pic::save_image(new_filnam, extra_comments.str());
+	m_ptr_wefax->save_image(new_filnam, extra_comments.str());
 
 cleanup_rx:
 	/// This clears the current image.
@@ -1692,8 +1676,8 @@ void fax_implementation::decode_phasing(int x, const fax_signal & the_signal)
 	if (filter_phasing) {
 		// The input is filtered over X columns because the blacks bands are very wide.
 		static const size_t phasing_width = 16 ;
-		static size_t phasing_count = 0 ;
-		static int phasing_history[ phasing_width ];
+		size_t & phasing_count = m_phasing_count ;
+		int (& phasing_history)[ phasing_width ] = m_phasing_history ;
 
 		/// Mobile average filters out parasites.
 		phasing_history[ phasing_count % phasing_width ] = x ;
@@ -1842,7 +1826,7 @@ bool fax_implementation::decode_image(int x)
 	} else {
 		if (m_pix_samples_nb>0) {
 			m_pixel_val /= m_pix_samples_nb;
-			REQ(wefax_pic::update_rx_pic_bw, m_pixel_val, m_fax_pix_num);
+			m_ptr_wefax->update_rx_pic_bw(m_pixel_val, m_fax_pix_num);
 			m_statistics.add_bw(m_pixel_val);
 			m_fax_pix_num += bytes_per_pixel ;
 		}
@@ -1859,9 +1843,9 @@ bool fax_implementation::decode_image(int x)
 	}
 
 	/// Hard-limit to the number of rows.
-	if (current_row >= progdefaults.WEFAX_MaxRows) {
+	if (current_row >= cfg().WEFAX_MaxRows) {
 		std::string comment = strformat(_("Maximum number of rows %d reached:%d. m_last_col = %d Manual = %d"),
-			progdefaults.WEFAX_MaxRows, current_row, m_last_col, m_manual_mode);
+			cfg().WEFAX_MaxRows, current_row, m_last_col, m_manual_mode);
 		LOG_VERBOSE("%s", comment.c_str());
 		/// The reception might be very poor, so reset AFC.
 		reset_afc();
@@ -1876,7 +1860,7 @@ bool fax_implementation::decode_image(int x)
 void fax_implementation::skip_apt_rx(void)
 {
 	LOG_VERBOSE("state = %s",state_rx_str());
-	REQ(wefax_pic::skip_rx_apt);
+	// fldigi: wefax_pic::skip_rx_apt, which showed the skip-phasing button
 	if (m_rx_state!= RXAPTSTART) {
 		LOG_ERROR(_("Should be in APT state. State = %s. Manual = %d"), state_rx_str(), m_manual_mode);
 	}
@@ -1917,7 +1901,7 @@ void fax_implementation::skip_phasing_to_image(bool auto_center)
 {
 	m_ptr_wefax->qso_rec_init();
 
-	REQ(wefax_pic::skip_rx_phasing, auto_center);
+	// fldigi: wefax_pic::skip_rx_phasing(auto_center), the picture's controls
 	m_rx_state = RXIMAGE;
 	rx_state_changed = true;
 
@@ -1941,7 +1925,7 @@ void fax_implementation::skip_phasing_rx(bool auto_center)
 void fax_implementation::end_rx(void)
 {
 	/// Synchronized otherwise there might be a crash if something tries to access the data.
-	REQ(wefax_pic::abort_rx_viewer);
+	m_ptr_wefax->abort_rx_viewer();
 	m_rx_state = RXAPTSTART;
 	rx_state_changed = true;
 	reset_counters();
@@ -1955,10 +1939,12 @@ void fax_implementation::rx_new_samples(const double* audio_ptr, int audio_sz)
 	int ix = 0;
 
 	/// The reception filter may have been changed by the GUI.
-	if (progdefaults.wefax_filter > 2 || progdefaults.wefax_filter < 0)
-		progdefaults.wefax_filter = 0;
+	/// SimpleDigi: fldigi set the setting back to 0; a modem writes no setting.
+	int filter = cfg().wefax_filter;
+	if (filter > 2 || filter < 0)
+		filter = 0;
 
-	C_FIR_filter & ref_fir_filt_pair = m_rx_filters[ progdefaults.wefax_filter];
+	C_FIR_filter & ref_fir_filt_pair = m_rx_filters[ filter ];
 
 	for (int i = 0; i < audio_sz; i++) {
 		if (!ref_fir_filt_pair.run(
@@ -1982,9 +1968,9 @@ void fax_implementation::rx_new_samples(const double* audio_ptr, int audio_sz)
 void fax_implementation::init_tx(int the_smpl_rat)
 {
 	m_sample_rate = the_smpl_rat;
-	set_carrier(progdefaults.WEFAX_Center);
+	set_carrier(cfg().WEFAX_Center);
 	/// These reset increments of trigo tables.
-	m_ptr_wefax->set_freq(progdefaults.WEFAX_Center);
+	m_ptr_wefax->own_set_freq(cfg().WEFAX_Center);
 	m_tx_state = TXAPTSTART;
 }
 
@@ -1995,7 +1981,7 @@ void fax_implementation::modulate(const double* buffer, int number)
 	double tmp_freq = 0;
 
 	for(int i = 0; i < number; i++) {
-		tmp_freq = m_carrier + 2.0 * (buffer[i] - 0.5) * fm_deviation ;
+		tmp_freq = m_carrier + 2.0 * (buffer[i] - 0.5) * fm_deviation() ;
 
 		m_dbl_sine.set_increment(m_dbl_sine.size() * tmp_freq / m_sample_rate);
 		stack[i] = m_dbl_sine.next_value();
@@ -2053,7 +2039,7 @@ bool fax_implementation::trx_do_next(void)
 		if (m_tx_state == TXAPTSTART) {
 			nb_samples_to_send = m_sample_rate * m_start_duration ;
 			if (curr_sample_idx < nb_samples_to_send) {
-				buf[num_bytes_to_write] = 0.5 - (m_carrier - m_apt_start_freq) / (2.0 * fm_deviation);
+				buf[num_bytes_to_write] = 0.5 - (m_carrier - m_apt_start_freq) / (2.0 * fm_deviation());
 				curr_sample_idx++;
 			} else {
 				m_tx_state = TXPHASING;
@@ -2130,7 +2116,7 @@ m_img_width);
 
 				curr_sample_idx++;
 
-				REQ(wefax_pic::set_tx_pic, temp_pix, tmp_col, tmp_row, m_img_color);
+				// fldigi: wefax_pic::set_tx_pic, which drew the line being sent
 
 				buf[num_bytes_to_write] = (double)temp_pix / 256.0 ;
 
@@ -2143,7 +2129,7 @@ m_img_width);
 		if (m_tx_state == TXAPTSTOP) {
 			nb_samples_to_send = m_sample_rate * m_stop_duration ;
 			if (curr_sample_idx < nb_samples_to_send) {
-				buf[num_bytes_to_write] = 0.5 - (m_carrier - m_apt_stop_freq) / (2.0 * fm_deviation);
+				buf[num_bytes_to_write] = 0.5 - (m_carrier - m_apt_stop_freq) / (2.0 * fm_deviation());
 				curr_sample_idx++;
 			} else {
 				m_tx_state = TXBLACK;
@@ -2200,42 +2186,26 @@ void fax_implementation::tx_apt_stop(void)
 /// Called by trx_trx_transmit_loop
 void  wefax::tx_init()
 {
-	videoText(); // In trx/modem.cxx
-	m_impl->init_tx(modem::samplerate) ;
-}
-
-/// This updates the window label according to the state.
-void wefax::update_rx_label(void) const
-{
-	std::string tmp_label(_("Reception "));
-	tmp_label += mode_info[modem::mode].name ;
-
-	if (m_impl->manual_mode_get()) {
-		tmp_label += _(" - Manual") ;
-	} else {
-		tmp_label += _(" - APT control") ;
-	}
-
-	REQ(wefax_pic::set_rx_label, tmp_label);
+	// SimpleDigi: fldigi sent the video ID here (videoText()); it is the host's.
+	m_impl->init_tx(samplerate) ;
 }
 
 void  wefax::rx_init()
 {
-	put_MODEstatus(modem::mode);
-	m_impl->init_rx(modem::samplerate) ;
+	// fldigi: put_MODEstatus(mode). The mode label is the host's.
+	m_impl->init_rx(samplerate) ;
 
-	REQ(wefax_pic::resize_rx_viewer, m_impl->fax_width());
+	resize_rx_viewer(m_impl->fax_width());
 }
 
 void wefax::init()
 {
-	modem::init();
+	ModemBase::init();
 
 	/// TODO: Maybe remove, probably not necessary because called by trx_trx_loop
 	rx_init();
 
-	/// TODO: Display scope.
-	set_scope_mode(Digiscope::SCOPE);
+	// fldigi: set_scope_mode(Digiscope::SCOPE). The scope is the host's.
 }
 
 void wefax::shutdown()
@@ -2244,15 +2214,11 @@ void wefax::shutdown()
 
 wefax::~wefax()
 {
-	modem::stopflag = true;
+	stopflag = true;
 
-	/// Maybe we are receiving an image, this must be stopped.
-	end_reception();
-
-	/// Maybe we are sending an image.
-	REQ(wefax_pic::abort_tx_viewer);
-
-	activate_wefax_image_item(false);
+	// fldigi ended a reception here (end_reception: its receive window) and
+	// closed its send window and picture menu items. A host ends a picture
+	// still open itself when it changes modems; the sink may be gone by now.
 
 	delete m_impl ;
 
@@ -2260,49 +2226,81 @@ wefax::~wefax()
 	m_impl = 0 ;
 }
 
-wefax::wefax(trx_mode wefax_mode) : modem()
+void wefax::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
 {
+	decls = wefax_setting_decls;
+	n = sizeof wefax_setting_decls / sizeof *wefax_setting_decls;
+	obj = &cfg;
+}
+
+// SimpleDigi: fldigi read the shift in the constructor only (the receive
+// filter's deviation ratio read it each time receiving started); it is read
+// at each change of the settings too.
+void wefax::settings_changed()
+{
+	ModemBase::settings_changed();
+	set_shift();
+}
+
+void wefax::set_shift(void)
+{
+	int tmpShift = cfg.WEFAX_Shift ;
+	if (
+	          (cfg.WEFAX_Shift < 100)
+	       || (cfg.WEFAX_Shift > 1000)) {
+		static const int standard_shift = 800;
+		LOG_WARN("Invalid weather fax shift: %d. setting standard value: %d",
+		cfg.WEFAX_Shift, standard_shift);
+		tmpShift = standard_shift ;
+	}
+	m_fm_deviation = tmpShift / 2 ;
+
+	bandwidth = m_fm_deviation * 2 ;
+}
+
+wefax::wefax(trx_mode wefax_mode, const simpledigi::ModemContext &context)
+	: ModemBase(wefax_mode, context)
+{
+	settings_changed();   // the settings, and the shift
+
 	/// Beware that it is already set by modem::modem
-	modem::cap |= CAP_AFC | CAP_REV | CAP_IMG ;
+	cap |= CAP_AFC | CAP_REV | CAP_IMG ;
 	LOG_DEBUG("wefax_mode = %d", (int)wefax_mode);
 
-	wefax::mode = wefax_mode;
+	samplerate = 11025;
 
-	modem::samplerate = 11025;
+	for (int i = 0; i < avg_buf_size; ++i) {
+		m_buf_tim[i] = 0.0;
+		m_buf_len[i] = 0;
+	}
 
 	m_impl = new fax_implementation(wefax_mode, this);
 
 	m_impl->set_mode(wefax_mode);
 
-	/// Now this object is usable by wefax_pic.
-	wefax_pic::setwefax_map_link(this);
-
-	int tmpShift = progdefaults.WEFAX_Shift ;
-	if (
-	          (progdefaults.WEFAX_Shift < 100)
-	       || (progdefaults.WEFAX_Shift > 1000)) {
-		static const int standard_shift = 800;
-		LOG_WARN("Invalid weather fax shift: %d. setting standard value: %d",
-		progdefaults.WEFAX_Shift, standard_shift);
-		tmpShift = standard_shift ;
-	}
-	fm_deviation = tmpShift / 2 ;
-
-	modem::bandwidth = fm_deviation * 2 ;
-
 	m_abortxmt = false;
-	modem::stopflag = false;
+	stopflag = false;
 
-	// There is only one instance of the reception and transmission
-	// windows, therefore only static methods.
-	wefax_pic::create_both(false);
+	// fldigi: set_rx_manual_mode(false), which also set its receive window's
+	// label. Its fax windows (wefax_pic::create_both, setwefax_map_link), the
+	// picture menu items (activate_wefax_image_item) and init(), which the
+	// host calls, were here too.
+	m_impl->manual_mode_set(false);
+}
 
-	/// This updates the window label.
-	set_rx_manual_mode(false);
+void wefax::logf(int level, const char * func, const char * fmt, ...)
+{
+	char msg[512];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	log(level, func, msg);
+}
 
-	activate_wefax_image_item(true);
-
-	init();
+const char * wefax::log_name(void) const
+{
+	return mode == MODE_WEFAX_288 ? "WEFAXIOC288" : "WEFAXIOC576";
 }
 
 
@@ -2373,12 +2371,11 @@ int wefax::rx_process(const double *buf, int len)
 	if (len == 0 || len > 512)
 		return 0 ;
 
-	static const int avg_buf_size = 256 ;
+	// SimpleDigi: these were statics; they are the modem's (avg_buf_size too).
+	int & idx = m_idx ;
 
-	static int idx = 0 ;
-
-	static double buf_tim[avg_buf_size];
-	static int    buf_len[avg_buf_size];
+	double (& buf_tim)[avg_buf_size] = m_buf_tim ;
+	int    (& buf_len)[avg_buf_size] = m_buf_len ;
 
 	int idx_mod = idx % avg_buf_size ;
 
@@ -2404,8 +2401,8 @@ int wefax::rx_process(const double *buf, int len)
 		double estim_smpl_rate = (double)total_len / total_tim ;
 
 		/// If too far from what it should be, it means that pixels were lost.
-		if (estim_smpl_rate < 0.95 * modem::samplerate) {
-			int expected_samples = (int)(modem::samplerate * total_tim + 0.5);
+		if (estim_smpl_rate < 0.95 * samplerate) {
+			int expected_samples = (int)(samplerate * total_tim + 0.5);
 			int missing_samples = expected_samples - total_len ;
 
 			LOG_VERBOSE(_("Lost %d samples idx = %d estim_smpl_rate = %f total_tim = %f total_len = %d. Auto-center."),
@@ -2454,31 +2451,28 @@ void wefax::set_tx_parameters(
 }
 
 /// Callback continuously called by fldigi modem class.
+/// The whole transmission is made in this one call.
 int wefax::tx_process()
 {
-	modem::tx_process();
-
 	// SimpleDigi: with no picture set, fldigi's loop reached exit() part way
 	// through the APT tones; send nothing and end the transmission at once
 	if (!m_impl->tx_ready()) {
 		LOG_ERROR("%s", "no picture to send");
-		transmit_lock_release("no picture to send");
 		return -1;
 	}
 
 	bool tx_was_completed = m_impl->trx_do_next();
 	m_impl->tx_clear();
+	m_xmtimg.clear();
 	std::string status ;
 	if (!tx_was_completed) {
 		status = _("Transmission cancelled");
 		LOG_VERBOSE("Sending cancelled");
-		m_qso_rec.putField(NOTES, status.c_str());
+		m_qso_notes = status ;
 	}
 
-	REQ_FLUSH(GET_THREAD_ID());
-
-	wefax_pic::restart_tx_viewer();
-	transmit_lock_release(status);
+	// fldigi: REQ_FLUSH (waited for its window updates), restart_tx_viewer()
+	// and transmit_lock_release(status), for which XML-RPC's send_file waited.
 	m_abortxmt = false;
 	m_impl->tx_apt_stop();
 	return -1;
@@ -2503,11 +2497,10 @@ void wefax::end_reception(void)
 }
 
 // Continuous reception or APT control.
+// fldigi also set its manual button (wefax_pic::set_manual) and window label.
 void wefax::set_rx_manual_mode(bool manual_flag)
 {
 	m_impl->manual_mode_set(manual_flag);
-	wefax_pic::set_manual(manual_flag);
-	update_rx_label();
 }
 
 void wefax::set_lpm()
@@ -2518,14 +2511,14 @@ void wefax::set_lpm()
 /// Transmission time in seconds. Factor 3 if b/w image.
 int wefax::tx_time(int nb_bytes) const
 {
-	return (double)nb_bytes / modem::samplerate ;
+	return (double)nb_bytes / samplerate ;
 }
 
 /// This prints a message about the progress of image sending,
 /// then tells whether the user has requested the end.
-bool wefax::is_tx_finished(int ix_sample, int nb_sample, const char * msg) const
+bool wefax::is_tx_finished(int ix_sample, int nb_sample, const char * msg)
 {
-	static char wefaxmsg[256];
+	char wefaxmsg[256];   // SimpleDigi: was static
 	double fraction_done = nb_sample ? 100.0 * (double)ix_sample / nb_sample : 0.0 ;
 	int tm_left = tx_time(nb_sample - ix_sample);
 	snprintf(
@@ -2537,24 +2530,15 @@ bool wefax::is_tx_finished(int ix_sample, int nb_sample, const char * msg) const
 			tm_left % 60);
 	put_status(wefaxmsg);
 
-	bool is_finished = modem::stopflag || m_abortxmt ;
+	// SimpleDigi: and the host's abort (the whole transmission is one call)
+	bool is_finished = stopflag || m_abortxmt || tx_aborted() ;
 	if (is_finished) {
 		LOG_VERBOSE("Transmit finished");
 	}
 	return is_finished ;
 }
 
-/// This returns the names of the possible reception filters.
-const char ** wefax::rx_filters(void)
-{
-	return fir_filter_pair_set::filters_list();
-}
-
-/// Allows to choose the reception filter.
-//void wefax::set_rx_filter(int idx_filter)
-//{
-//	m_impl->set_filter_rx(idx_filter);
-//}
+// SimpleDigi: rx_filters(), the names for fldigi's filter menu, is gone.
 
 std::string wefax::suggested_filename(void) const
 {
@@ -2562,39 +2546,45 @@ std::string wefax::suggested_filename(void) const
 };
 
 /// This creates a QSO record to be written to an adif file.
+/// SimpleDigi: fldigi filled a logbook record (call "Wefax", name "Weather
+/// fax", power 0, date and time, frequency, mode); what a host is given of it
+/// is a wefax.log message (qso_rec_save): call, mode, frequency and notes.
 void wefax::qso_rec_init(void)
 {
-	/// This is always initialised because the flag progdefaults.WEFAX_AdifLog
+	/// This is always initialised because the flag WEFAX_AdifLog
 	/// may be set in the middle of an image reception.
-	/// Ideally we should find out the name of the fax station.
-	m_qso_rec.putField(CALL, "Wefax");
-	m_qso_rec.putField(NAME, "Weather fax");
-	m_qso_rec.putField(TX_PWR, "0");
-	m_qso_rec.setDateTime(true);
-	m_qso_rec.setFrequency(wf->rfcarrier() + m_impl->carrier());
-	m_qso_rec.putField(ADIF_MODE, mode_info[get_mode()].adif_name);
+	double dial = ctx.spectrum ? ctx.spectrum->dial_hz() : 0.0 ;
+	m_qso_freq = dial + m_impl->carrier();
 }
 
 /// Called once a QSO rec has been filled with information. Saved to adif file.
 void wefax::qso_rec_save(void)
 {
-	if (progdefaults.WEFAX_AdifLog == false) {
+	if (cfg.WEFAX_AdifLog == false) {
 		return ;
 	}
 
-	m_qso_rec.setDateTime(false);
-
 	// SimpleDigi: fldigi added the record to its logbook and wrote the ADIF
 	// file; here the record is an event and the host keeps the log.
-	proto_message("wefax.log", m_qso_rec.getField(NOTES), {
-		"call", m_qso_rec.getField(CALL), "mode", m_qso_rec.getField(ADIF_MODE),
-		"freqHz", std::to_string((long long)m_qso_rec.freq) });
+	if (!ctx.events) return ;
+	std::string freq = std::to_string((long long)m_qso_freq);
+	const char * fields[] = { "call", "Wefax", "mode", log_name(), "freqHz", freq.c_str() };
+	ctx.events->message("wefax.log", m_qso_notes.c_str(), fields, 3);
 }
 
 /// Called when changing the carrier in the GUI, and by class modem with 1000Hz, when initializing.
+/// SimpleDigi: the host sets the carrier; the modem moves itself back to
+/// WEFAX_Center each time receiving or sending starts, as in fldigi.
 void wefax::set_freq(double freq)
 {
-	modem::set_freq(freq);
+	m_tuned_hz = freq;
+	own_set_freq(freq);
+}
+
+/// The modem's own moves: to WEFAX_Center, and AFC's.
+void wefax::own_set_freq(double freq)
+{
+	ModemBase::set_freq(freq);
 	/// This must recompute the increments of the trigonometric tables.
 	m_impl->set_carrier(freq);
 }
@@ -2604,33 +2594,3 @@ std::string wefax::state_string(void) const
 {
 	return m_impl->state_string();
 }
-
-/// Called when a file is saved, so XML-RPC calls can get the filename.
-void wefax::put_received_file(const std::string &filnam)
-{
-	m_impl->put_received_file(filnam);
-}
-
-/// Returns a received file name, by chronological order.
-std::string wefax::get_received_file(int max_seconds)
-{
-	return m_impl->get_received_file(max_seconds);
-}
-
-std::string wefax::send_file(const std::string & filnam, double max_seconds)
-{
-	return m_impl->send_file(filnam, max_seconds);
-}
-
-/// Transmitting files is done in exclusive mode.
-bool wefax::transmit_lock_acquire(const std::string & filnam, double max_seconds)
-{
-	return m_impl->transmit_lock_acquire(filnam, max_seconds);
-}
-
-/// Called after a file is sent.
-void wefax::transmit_lock_release(const std::string & err_msg)
-{
-	m_impl->transmit_lock_release(err_msg);
-}
-

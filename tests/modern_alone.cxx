@@ -31,6 +31,11 @@
 // idle dots, received by three decoders with different column heights, one
 // in reverse video; each decoder's columns are its own open-ended picture,
 // read back as text (tools/hell_ocr.cxx) with the font its settings name.
+// Then two FSQ and two IFKP signals (texts, pictures, heard stations). Then a
+// WEFAX IOC 576 fax and an IOC 288 fax sent with another shift, by two
+// transmitters made side by side, at once on two centres; each decoder
+// receives its own fax, line by line, and a transmission aborted part way
+// stops.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -54,6 +59,8 @@
 #include "feld.h"
 #include "fsq.h"
 #include "ifkp.h"
+#include "wefax.h"
+#include "gfft.h"
 #include "poc_c.h"
 
 namespace {
@@ -83,8 +90,14 @@ struct Sink : simpledigi::EventSink {
 	int hell_starts = 0;
 	bool hell_open = false, in_hell = false;
 	poc::hell_rx hell;
+	// WEFAX: fax lines, rows of an open-ended grey picture; the longest fax is kept.
+	bool in_fax = false;
+	int fax_starts = 0, fax_w = 0;
+	std::vector<std::vector<unsigned char>> fax, fax_longest;
 	void image_start_kind(int kind, int w, int h) override
 	{
+		in_fax = kind == IMAGE_FAX;
+		if (in_fax) { fax_starts++; fax_w = w; fax.clear(); return; }
 		in_hell = kind == IMAGE_HELL;
 		if (!in_hell) { image_start(w, h); return; }
 		hell_starts++;
@@ -94,6 +107,11 @@ struct Sink : simpledigi::EventSink {
 	}
 	void image_row_grey(int row, int w, const unsigned char *grey) override
 	{
+		if (in_fax) {
+			if (w == fax_w && row == (int)fax.size()) fax.emplace_back(grey, grey + w);
+			if (fax.size() > fax_longest.size()) fax_longest = fax;
+			return;
+		}
 		if (!in_hell) { EventSink::image_row_grey(row, w, grey); return; }
 		if (w == hell.len && row == (int)hell.columns.size()) hell.columns.emplace_back(grey, grey + w);
 	}
@@ -1289,6 +1307,209 @@ bool two_ifkp()
 	return ok;
 }
 
+// Two WEFAX modems. A sends an IOC 576 fax centred on 1100 Hz; B an IOC 288
+// fax centred on 2600 Hz with the DWD's 850 Hz shift (fldigi kept one shift
+// for every fax modem in the program, set by the last one made, and one copy
+// of the picture being sent). Both transmitters are made and given their
+// pictures before either sends; A's must be exactly what it sends alone.
+// Two decoders, one of each, hear the mixed audio, B starting where A's
+// APT stop does, with a spectrum to find the APT tones in (as a host has):
+// each must receive its own
+// fax, at its own width, line for line like the picture sent (the red byte of
+// each pixel, stretched to the fax width), and only one. Then a transmission
+// aborted after a second must stop: WEFAX sends a whole fax in one call.
+static void fax_card(std::vector<unsigned char> &p, int w, int h, bool bands)
+{
+	p.assign((size_t)w * h * 3, 0);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			unsigned char *px = &p[((size_t)y * w + x) * 3];
+			px[0] = bands ? ((y / 10) % 2) * 150 + x * 100 / w : ((x / 25) % 2) * 120 + y;
+			px[1] = x * 255 / w; px[2] = y * 2;
+		}
+}
+
+// WEFAX finds the APT tones (300 and 450 Hz) and its signal by their power:
+// a spectrum of the audio, the shim's arithmetic (8192-point FFT, Blackman
+// window, power at each hertz) at the modem's rate, fed by the host.
+struct FftSpectrum : simpledigi::Spectrum {
+	enum { N = 8192, SPAN = 4000 };
+	double rate;
+	std::vector<double> circ, win, pwr;
+	g_fft<double> fft{N};
+	std::vector<std::complex<double>> buf;
+	explicit FftSpectrum(double r) : rate(r), circ(N, 0.0), win(N), pwr(SPAN + 1, 0.0), buf(N)
+	{
+		for (int i = 0; i < N; i++) { double x = 2.0 * M_PI * i / (N - 1); win[i] = 0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x); }
+	}
+	void feed(const double *s, int n)
+	{
+		circ.erase(circ.begin(), circ.begin() + n);
+		circ.insert(circ.end(), s, s + n);
+		for (int i = 0; i < N; i++) buf[i] = 0;
+		double *p = reinterpret_cast<double *>(buf.data());
+		for (int i = 0; i < N; i++) p[i] = win[i] * circ[i] * 2.0 / N;
+		fft.RealFFT(buf.data());
+		for (int i = 1; i < SPAN; i++) pwr[i] = std::norm(buf[(int)round(N / rate * i)]);
+	}
+	int span_hz() const override { return SPAN; }
+	double power(int hz) const override { return hz > 0 && hz < SPAN ? pwr[hz] : 0; }
+	double power_density(double f0, double bw) const override
+	{
+		int lo = (int)(f0 - bw / 2), hi = (int)(f0 + bw / 2);
+		if (lo < 0 || hi > SPAN) return 0.0;
+		double t = 0;
+		for (int i = lo; i <= hi; i++) t += pwr[i];
+		return t / (bw + 1);
+	}
+	double peak(double centre, int nb, const int (*bw)[2]) const override
+	{
+		const int carrier = (int)centre;
+		std::vector<int> fmax(nb, carrier);
+		std::vector<double> pnbw(nb, 0.0);
+		for (int i = 0; i < nb; i++) {
+			int lo = std::max(0, carrier + bw[i][0]), hi = std::min((int)SPAN, carrier + bw[i][1]);
+			double mx = 0;
+			for (int n = lo; n < hi; n++) { if (pwr[n] > mx) { mx = pwr[n]; fmax[i] = n; } pnbw[i] += pwr[n]; }
+			if (pnbw[i] == 0) return carrier;
+		}
+		double total = 0;
+		int fmid = 0;
+		for (int i = 0; i < nb; i++) total += pnbw[i];
+		for (int i = 0; i < nb; i++) fmid += fmax[i] * pnbw[i] / total;
+		return fmid;
+	}
+	bool usb() const override { return true; }
+	double dial_hz() const override { return 0; }
+};
+
+static std::vector<double> wefax_send(trx_mode mode, const Settings *settings, const std::vector<unsigned char> &pic, int w, int h,
+	Audio *audio_to = 0)
+{
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink;
+	Audio own_audio;
+	Audio &audio = audio_to ? *audio_to : own_audio;
+	simpledigi::ModemContext c;
+	c.settings = settings; c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_audio = &audio;
+	wefax m(mode, c);
+	m.init(); m.set_freq(1500); m.tx_init();
+	if (!m.send_picture(pic.data(), w, h, false)) return {};
+	for (long k = 0; k < 100 && m.tx_process() >= 0; k++) ;
+	return audio.out;
+}
+
+// The mean difference between the picture sent (its red byte, stretched to
+// the fax width) and the fax received, at the best line the picture starts on.
+static double fax_diff(const std::vector<unsigned char> &sent, int w, int h, const std::vector<std::vector<unsigned char>> &got, int gw, int &from)
+{
+	double best = 1e9;
+	from = -1;
+	for (int off = 0; off + h <= (int)got.size(); off++) {
+		long tot = 0, cnt = 0;
+		for (int y = 0; y < h; y += 3)
+			for (int x = 0; x < gw; x += 9) {
+				int sx = std::min(w - 1, x * w / gw);
+				tot += abs((int)sent[((size_t)y * w + sx) * 3] - (int)got[y + off][x]); cnt++;
+			}
+		if (cnt && (double)tot / cnt < best) { best = (double)tot / cnt; from = off; }
+	}
+	return best;
+}
+
+bool two_wefax()
+{
+	Settings sa, sb;
+	sa.ints = { { "WEFAX_Center", 1100 } };
+	sb.ints = { { "WEFAX_Center", 2600 }, { "WEFAX_Shift", 850 } };
+	std::vector<unsigned char> card_a, card_b;
+	fax_card(card_a, 400, 120, false);
+	fax_card(card_b, 300, 100, true);
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	rxc.afc = false;
+	Sink tsink1, tsink2;
+	Audio audio1, audio2;
+	simpledigi::ModemContext t1c, t2c;
+	t1c.settings = &sa; t2c.settings = &sb;
+	t1c.rx = t2c.rx = &rxc;
+	t1c.spectrum = t2c.spectrum = &spectrum;
+	t1c.events = &tsink1; t2c.events = &tsink2;
+	t1c.tx_audio = &audio1; t2c.tx_audio = &audio2;
+	wefax t1(MODE_WEFAX_576, t1c), t2(MODE_WEFAX_288, t2c);
+	t1.init(); t1.set_freq(1500); t1.tx_init();
+	t2.init(); t2.set_freq(1500); t2.tx_init();
+	if (!t1.send_picture(card_a.data(), 400, 120, false) || !t2.send_picture(card_b.data(), 300, 100, true)) {
+		fprintf(stderr, "WEFAX refused a picture\n");
+		return false;
+	}
+	for (long k = 0; k < 100 && t1.tx_process() >= 0; k++) ;
+	for (long k = 0; k < 100 && t2.tx_process() >= 0; k++) ;
+	std::vector<double> alone = wefax_send(MODE_WEFAX_576, &sa, card_a, 400, 120);
+	if (audio1.out.empty() || audio2.out.empty()) {
+		fprintf(stderr, "a WEFAX modem transmitted nothing\n");
+		return false;
+	}
+	bool ok = true;
+	printf("WEFAX IOC 576 transmitter (made beside an IOC 288 one with another shift): %zu samples, %s alone\n",
+		audio1.out.size(), audio1.out == alone ? "the same as" : "NOT the same as");
+	if (audio1.out != alone) {
+		fprintf(stderr, "the WEFAX transmitter did not send what it sends alone\n");
+		ok = false;
+	}
+	AbortingAudio aborting;
+	aborting.limit = 11025;   // one second
+	wefax_send(MODE_WEFAX_576, &sa, card_a, 400, 120, &aborting);
+	if (aborting.out.size() > aborting.limit + 1024) {
+		fprintf(stderr, "WEFAX went on after an abort: %zu samples, the whole is %zu\n", aborting.out.size(), alone.size());
+		ok = false;
+	}
+
+	// B starts as A's APT stop does. fldigi sends the APT tones at fixed
+	// audio frequencies, whatever the centre (start 300 Hz at IOC 576, 675 Hz
+	// at IOC 288; stop 450 Hz for both), so a stop heard while a fax is coming
+	// in ends it: two faxes cannot overlap there, and do not on the air.
+	const size_t b_at = audio1.out.size() - 15 * 11025;   // A's stop tone (5 s) and black (10 s)
+	std::vector<double> mix((std::max(audio1.out.size(), b_at + audio2.out.size()) + 11025 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < audio1.out.size(); i++) mix[i] += 0.5 * audio1.out[i];
+	for (size_t i = 0; i < audio2.out.size(); i++) mix[b_at + i] += 0.5 * audio2.out[i];
+
+	FftSpectrum heard(11025);
+	simpledigi::RxControls afc;   // AFC on, as fldigi's default
+	Sink sink1, sink2;
+	simpledigi::ModemContext c1, c2;
+	c1.settings = &sa; c2.settings = &sb;
+	c1.rx = c2.rx = &afc;
+	c1.spectrum = c2.spectrum = &heard;
+	c1.events = &sink1; c2.events = &sink2;
+	wefax m1(MODE_WEFAX_576, c1), m2(MODE_WEFAX_288, c2);
+	m1.init(); m1.set_freq(1100); m1.rx_init();
+	m2.init(); m2.set_freq(2600); m2.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		heard.feed(&mix[i], 512);
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+	}
+	auto faxes = [](const Sink &s) {
+		int n = 0;
+		for (const Sink::Message &m : s.messages) if (m.kind == "wefax.image") n++;
+		return n;
+	};
+	int from1 = -1, from2 = -1;
+	double d1 = fax_diff(card_a, 400, 120, sink1.fax_longest, 1809, from1), d2 = fax_diff(card_b, 300, 100, sink2.fax_longest, 904, from2);
+	printf("WEFAX decoder 1 (IOC 576, 1100 Hz): %d fax ended, %zu lines of %d pixels, the picture from line %d, %.1f apart on average\n",
+		faxes(sink1), sink1.fax_longest.size(), sink1.fax_w, from1, d1);
+	printf("WEFAX decoder 2 (IOC 288, 2600 Hz, 850 Hz shift): %d fax ended, %zu lines of %d pixels, the picture from line %d, %.1f apart on average\n",
+		faxes(sink2), sink2.fax_longest.size(), sink2.fax_w, from2, d2);
+	if (faxes(sink1) != 1 || faxes(sink2) != 1 || sink1.fax_w != 1809 || sink2.fax_w != 904 || d1 > 20 || d2 > 20) {
+		fprintf(stderr, "the WEFAX decoders did not each receive their own fax\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -1352,6 +1573,7 @@ int main()
 	if (!two_hell()) ok = false;
 	if (!two_fsq()) ok = false;
 	if (!two_ifkp()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ and two IFKP modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_wefax()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

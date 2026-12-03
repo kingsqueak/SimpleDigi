@@ -16,7 +16,6 @@ enum status_timeout { STATUS_CLEAR, STATUS_DIM, STATUS_NUM };
 extern void put_rx_char(unsigned int data, int style = FTextBase::RECV);
 extern void put_echo_char(unsigned int data, int style = FTextBase::XMIT);
 extern void put_sec_char(char chr);
-extern void start_tx();
 extern int  get_tx_char();
 #define GET_TX_CHAR_NODATA -1
 #define GET_TX_CHAR_ETX    -3
@@ -60,11 +59,12 @@ extern void note_qrg(bool no_dup = true, const char* prefix = " ", const char* s
 	      trx_mode mode = NUM_MODES, unsigned long long rfc = 0ULL, int afreq = 0);
 extern void set_rtty_tab_widgets();
 extern void set_dominoex_tab_widgets();
-// (FSQ's panes, queue line and SELCAL button, and IFKP's clock and picture
-// menu item, went when those modems were modernised, S4b.)
-// A message from a modem's own protocol or bookkeeping (WEFAX):
-// kind, text, then key/value pairs (compat/shim_c.cxx, HookSink::message).
+// (FSQ's panes, queue line and SELCAL button, IFKP's clock and picture menu
+// item, and WEFAX's picture menu items, went when those modems were
+// modernised, S4b.)
+// A message from a modernised modem's own protocol or bookkeeping, through
+// the bridge: kind, text, then key/value pairs (compat/shim_c.cxx,
+// HookSink::message).
 #include <vector>
 void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields);
-extern void activate_wefax_image_item(bool b);   // WEFAX: the picture menu items
 #endif

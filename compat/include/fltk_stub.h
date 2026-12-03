@@ -20,17 +20,6 @@ typedef PocWidget Fl_Button;
 typedef PocWidget Fl_Check_Button;
 typedef PocWidget Fl_Counter;
 typedef PocWidget Fl_Group;
-// An image file, headless: get() loads a binary PPM or PGM (compat/picture.cxx),
-// scaled to W x H when they are given (nearest pixel). Always 3 bytes a pixel.
-struct Fl_Shared_Image {
-	int w_ = 0, h_ = 0;
-	char *pixels_ = 0;
-	const char *data_[1] = { 0 };
-	int w() const { return w_; } int h() const { return h_; } int d() const { return 3; }
-	const char * const *data() const { return data_; }
-	void release();
-	static Fl_Shared_Image *get(const char *name, int W = 0, int H = 0);
-};
 // Fl:: static calls the modems make (all no-ops here).
 struct Fl { static void awake() {} static void awake(void (*)(void *), void * = 0) {} };   // callbacks are UI updates: dropped
 #endif

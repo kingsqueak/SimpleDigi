@@ -1753,8 +1753,8 @@ bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)
 bool Host::tx_start(unsigned tx_id, Err &err)
 {
 	// WEFAX sends pictures and nothing else, and the protocol has no command
-	// for sending a picture yet. Started without one, fldigi's WEFAX code
-	// reads picture state that was never set (and may call exit()).
+	// for sending a picture yet. Started without one, WEFAX would key the
+	// radio and end at once without a sound (since S4b).
 	if (d->mm() && (d->mm()->get_mode() == MODE_WEFAX_576 || d->mm()->get_mode() == MODE_WEFAX_288)) {
 		tx.fail_start(tx_id, "failed");
 		err = { "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" };

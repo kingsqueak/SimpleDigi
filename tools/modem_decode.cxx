@@ -11,7 +11,7 @@
 // Options after the mode args:
 //   -tail S  after a recording ends, feed S seconds of silence (default: the mode's flush_s in the registry, 8 for MT63) so
 //            modems with long interleavers (MT63 long, Olivia) print their last text
-//   -image F  rx: write the last picture received (MFSK, THOR) to F: .png, .pgm (grey) or .ppm
+//   -image F  rx: write the last picture received (MFSK, THOR, FSQ, IFKP, WEFAX) to F: .png, .pgm (grey) or .ppm
 //             tx: send the picture in F (binary PPM or PGM) before the text; -grey sends it grey
 //   -rsid     rx: listen for RSIDs as well and print each one heard ("rsid: MODE at F Hz")
 //             tx: send the mode's RSID before the text
@@ -436,12 +436,11 @@ int main(int argc, char **argv)
 			if (ReedSolomon->assigned(M->get_mode())) ReedSolomon->send(true);
 			else fprintf(stderr, "%s has no RSID code: none sent\n", row->name);
 		}
-		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
-			// A modernised modem takes the picture itself; the others are
-			// offered the file through the shim (compat/picture.cxx).
+		if (image_path) {   // MFSK, THOR, FSQ, IFKP and WEFAX send pictures; other modes send none
+			// The modem takes the picture in memory (send_picture()).
 			std::vector<unsigned char> img; int iw = 0, ih = 0;
 			bool sent = read_pnm(image_path, img, iw, ih) && M->send_picture(img.data(), iw, ih, image_grey);
-			if (!sent && !send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
+			if (!sent) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
 		while (M->tx_process() >= 0) ;   // ends, or the -maxtx limit stops it (shim)
 		if (cwid_call) tx_output.cw_id(std::string(" DE ") + cwid_call, M->get_txfreq_woffset(), progdefaults.CWIDwpm);

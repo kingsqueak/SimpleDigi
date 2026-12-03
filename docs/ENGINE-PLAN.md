@@ -25,11 +25,56 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b IFKP)
+## Resume here (state on 2026-12-03, after S4b WEFAX)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for WEFAX is done (2026-12-03): every modem is modernised.** On
+  branch `s4b-modernise-wefax` (made from `s4b-modernise-ifkp`, worktree
+  `~/src/SimpleDigi-s4b`), not yet in `main`. WEFAX (IOC 576, IOC 288) uses
+  no global: settings in `modems/wefax/wefax_settings.h` (9 read; the file
+  says which are not read any more: the picture windows' slant, centring,
+  noise and alignment settings and the two folders). The static class
+  `wefax_pic` is gone: its calls are members of the modem (`wefax-pic.cxx`,
+  headless), fax lines leave as grey image rows of kind fax, the end of a
+  fax as `image_end` and a `wefax.image` message, the log record as
+  `wefax.log`. A picture to send comes through `send_picture`; the XML-RPC
+  queue and file sending are gone. The modem's statics (AFC, phasing,
+  correlation, filters, deviation) are members. Kept from fldigi:
+  `rx_init`/`tx_init` move the modem to `WEFAX_Center` whatever the host's
+  carrier (AFC searches around the host's carrier, `Spectrum::peak()`); the
+  APT tones are fixed audio frequencies (300/675 Hz start, 450 Hz stop)
+  heard by every WEFAX decoder. Gone with it from the shim, as WEFAX was
+  their last user: `activate_wefax_image_item`, `start_tx`,
+  `qrunner::flush`, `logbook.h`, the `picture` widget stand-in,
+  `picture_sender`/`send_picture(path)` and `Fl_Shared_Image`
+  (`compat/picture.cxx` keeps `read_pnm`); `wefax_fax_row_store` became
+  `fax_image_start`/`fax_image_row`, which the bridge calls. Checked against
+  a reference made before the change (`wefax_ref.sh`, 130 files: pictures
+  of four sizes, colour and grey, sent in both modes with each setting it
+  reads, an invalid shift, `TxOffset`, no picture; decoded in the other
+  mode, at another carrier, AFC on and off, each filter, the correlation
+  settings, `WEFAX_MaxRows`, `WEFAX_AdifLog`, lead and tail, 10 Hz off,
+  noisy, two faxes at once): every transmission, decode and picture the
+  same, also with the heap scribbled; the hook counts lose the menu item,
+  the mode status, the scope mode and one `put_freq`. Tests: `modern_alone`
+  sends an IOC 576 fax at 1100 Hz and an IOC 288 fax at 2600 Hz (shift 850)
+  side by side and two AFC decoders sharing one FFT spectrum each end its own
+  fax; an aborted transmission stops. `engine_decoders` runs a WEFAX576 and
+  a WEFAX288 decoder on one mix, each picture's line count and the last
+  picture equal to `modem_decode`; the engine and UI checks that a mode is
+  refused as a second decoder are gone (every mode is `multiDecoder`). Full
+  `ctest` (33) and the UI's `dotnet test` (39) pass; `--check-registry`
+  160 modes, 0 mismatched; `modern_guard`, `nm` clean. Not on the air:
+  the engine cannot send a fax, and a real broadcast (NMF Boston, all four
+  frequencies, `wefax_onair.sh`) could not be heard: the SunSDR2 DX gave
+  the same flat noise on every frequency, WWV and 14.074 MHz FT8 included.
+  Not run: GitHub's Linux and Windows jobs. Next: no modem derives from fldigi's `modem`
+  class any more, so the class, `active_modem` and the rest of the shim
+  that only it needed can go (a clean-up of its own), and the engine needs
+  a command to send a picture (WEFAX transmit is refused).
 
 - **S4b for IFKP is done (2026-12-03)** on branch `s4b-modernise-ifkp`
   (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. IFKP (1 mode) uses
@@ -754,6 +799,11 @@ Other things still open:
 
 - WEFAX transmit is refused by the engine: there is no command to send a
   picture yet.
+- `rig.set` `frequencyHz` does not move the SunSDR2 DX (ExpertSDR3) outside
+  its receive window: the engine sends `vfo:0,0,HZ;`, the radio ignores it
+  and the command still answers ok (found 2026-12-03). The radio keeps VFO A
+  at DDS + IF (`if:0,0,-2000;`); `dds:0,HZ;` moves the window and the VFO
+  with it (`ref-scripts/tci_tune.py`).
 - Milestone 2 leftovers: settings import from `fldigi_def.xml`, sound
   card audio.
 - The SimpleHPSDR TCI audio level: its master AF level also sets the TCI
@@ -1039,11 +1089,10 @@ picked from the Heard list.
 
 ## 4. Modernise the modems
 
-Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
+Status: done (2026-12-03). PSK is done (S4a, 2026-12-02) and sets the pattern;
 RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
-and Olivia, Contestia, MFSK, THOR, CW, Hell, FSQ and IFKP (S4b, 2026-12-03); 1 modem
-family (2 modes: WEFAX) is left (S4b).
-Open-ended.
+and Olivia, Contestia, MFSK, THOR, CW, Hell, FSQ, IFKP and WEFAX (S4b,
+2026-12-03): every modem is modernised.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
 true only for the modems in the table of `docs/MODERNISING.md`, and the
@@ -1068,7 +1117,7 @@ work is finished when that table says "yes" in every row.
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
 and NAVTEX are done, which finishes group A; Olivia, Contestia, MFSK,
 THOR and CW are done, which finishes group B. Of group C (Hell, FSQ, IFKP,
-WEFAX), Hell, FSQ and IFKP are done; WEFAX is next.
+WEFAX), all four are done, which finishes group C and the section.
 
 What S4a built, and where:
 

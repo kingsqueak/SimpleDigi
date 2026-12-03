@@ -148,17 +148,20 @@ struct ShimEvents : EventSink {
 		if (kind == IMAGE_HELL) hell_image_end(rows_received);
 		else put_image_end(rows_received, height);
 	}
-	// Hell's received columns: rows of an open-ended grey picture (compat/shim_c.cxx).
+	// Hell's received columns and WEFAX's fax lines: rows of an open-ended
+	// grey picture (compat/shim_c.cxx).
 	int kind = IMAGE_PICTURE;   // of the picture open now
 	void image_start_kind(int k, int width, int height) override
 	{
 		kind = k;
 		if (k == IMAGE_HELL) hell_image_start(width);
+		else if (k == IMAGE_FAX) fax_image_start(width);
 		else image_start(width, height);
 	}
 	void image_row_grey(int row, int width, const unsigned char *grey) override
 	{
 		if (kind == IMAGE_HELL) hell_image_row(row, width, grey);
+		else if (kind == IMAGE_FAX) fax_image_row(row, width, grey);
 		else EventSink::image_row_grey(row, width, grey);
 	}
 	bool image_active() override { return kind == IMAGE_HELL ? hell_image_active() : true; }

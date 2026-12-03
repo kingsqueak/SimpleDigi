@@ -26,6 +26,10 @@ void hell_image_start(int width);
 void hell_image_row(int row, int width, const unsigned char *col);
 void hell_image_end(int rows);
 bool hell_image_active();
+// WEFAX's fax lines, the same way: to the engine's hook sink when there is
+// one, else into the last picture (compat/shim_c.cxx); the end is put_image_end.
+void fax_image_start(int width);
+void fax_image_row(int row, int width, const unsigned char *grey);
 // Receive text in the control or alert style (FSQ's monitor markers), from
 // a modernised modem through the bridge: to the engine's hook sink when there
 // is one, else printed with -v, a line at a time (compat/shim_c.cxx). The

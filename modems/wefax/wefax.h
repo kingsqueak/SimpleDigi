@@ -22,46 +22,103 @@
 #ifndef _WEFAX_H
 #define _WEFAX_H
 
-#include "globals.h"
-#include "modem.h"
-#include "filters.h"
-#include "mbuffer.h"
-#include "logbook.h"
+#include <string>
+#include <vector>
 
-/// Forward definition.
+#include "globals.h"
+#include "modem_base.h"
+#include "wefax_settings.h"
+
 class fax_implementation ;
 
-class wefax : public modem {
-
+class wefax : public simpledigi::ModemBase {
+	// The demodulator and modulator; it reaches the context through this class.
+	friend class fax_implementation ;
 	fax_implementation * m_impl ;
-	
+
+	WefaxSettings cfg;
+
+	/// Half the shift (fldigi: the file's fm_deviation, one for every fax modem).
+	int m_fm_deviation = 400;
+	void set_shift(void);
+
+	// The carrier the host set with set_freq(). AFC searches around it: it
+	// was the waterfall's carrier, which the modem's own moves (to
+	// WEFAX_Center when receiving starts, and AFC's) left where it was.
+	double m_tuned_hz = 1900;
+	void own_set_freq(double);
+
 	bool	m_abortxmt;
 
-	/// For updating the logbook when loading/saving an image file.
-	cQsoRec m_qso_rec ;
+	// The record of a received fax (fldigi: a cQsoRec for its logbook): it is
+	// a wefax.log message when WEFAX_AdifLog is on.
+	std::string m_qso_notes;
+	double      m_qso_freq = 0;
+
+	// A received fax, line by line (wefax-pic.cxx).
+	int m_rx_width = 0;           // pixels a line
+	int m_rx_row = -1;            // line being filled; -1: no fax open
+	int m_rx_rows = 0;            // lines handed on in this fax
+	std::vector<unsigned char> m_rx_line;
+	void fax_rx_start(void);
+	void fax_rx_flush(void);
+	void fax_rx_end(void);
+
+	// The picture being sent, RGB (send_picture).
+	std::vector<unsigned char> m_xmtimg;
+
+	// rx_process: the estimate of samples lost (fldigi: statics).
+	static const int avg_buf_size = 256 ;
+	int    m_idx = 0 ;
+	double m_buf_tim[avg_buf_size];
+	int    m_buf_len[avg_buf_size];
 
 	/// Non-copiable object.
 	wefax ();
 	wefax ( const wefax & );
 	wefax & operator=( const wefax & );
 
+	/// True when Abort (or anything else) ended the transmission.
+	bool tx_aborted() const { return ctx.tx_audio && ctx.tx_audio->aborted(); }
+	/// fldigi's log name of the mode (the registry row's).
+	const char * log_name(void) const ;
+	/// fldigi's LOG_INFO and the rest: a line for the modem's log.
+	void logf(int level, const char * func, const char * fmt, ...)
+#if defined(__GNUC__)
+		__attribute__((format(printf, 4, 5)))
+#endif
+		;
+
+	// fldigi's wefax_pic class (its fax windows), what is left of it (wefax-pic.cxx).
+	void update_rx_pic_bw(unsigned char data, int pos);
+	void resize_rx_viewer(int width_img);
+	void abort_rx_viewer(void);
+	void save_image(const std::string & fil_name, const std::string & extra_comments);
+
+protected:
+	void own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+
 public:
-	wefax (trx_mode md);
+	wefax (trx_mode md, const simpledigi::ModemContext &context);
 	virtual ~wefax ();
-	void init();
-	void rx_init();
-	void tx_init();
-	void restart() {};
-	int  rx_process(const double *buf, int len);
-	int  tx_process();
-	void shutdown();
+	void init() override;
+	void rx_init() override;
+	void tx_init() override;
+	void restart() override {};
+	void settings_changed() override;
+	int  rx_process(const double *buf, int len) override;
+	int  tx_process() override;
+	void shutdown() override;
 	int  tx_time( int nb_bytes ) const ;
-	bool is_tx_finished( int ix_sample, int nb_sample, const char * msg ) const;
+	bool is_tx_finished( int ix_sample, int nb_sample, const char * msg );
+
+	/// A picture to send, RGB: sent in grey at the fax width, as fldigi's
+	/// send window and XML-RPC did with a file (reading files is the host's).
+	bool send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
 
 	void skip_apt(void);
 	void skip_phasing(bool auto_center);
 	void end_reception(void);
-	void lpm_set();
 
 	void set_tx_parameters(
 		int the_lpm,
@@ -78,25 +135,10 @@ public:
 	/// Whether reading without end, or apt/phasing/stop.
 	void set_rx_manual_mode( bool manual_flag );
 
-	/// There are several possible input filter designated
-	/// by a name, for displaying, and an index.
-	static const char ** rx_filters(void);
-
-	/// Set by the GUI.
-	void set_rx_filter( int idx_filter );
-
 	void set_lpm();
-
-	/// Restores the window label by taking into account wefax state mode.
-	void update_rx_label(void) const ;
 
 	/// Returns a filename matching current image properties.
 	std::string suggested_filename(void) const ;
-
-	cQsoRec & qso_rec(void)
-	{
-		return m_qso_rec ;
-	}
 
 	/// Called before loading/sending an image.
 	void qso_rec_init(void);
@@ -104,28 +146,14 @@ public:
 	/// Called when transmitting/receiving is finished.
 	void qso_rec_save(void);
 
-	void set_freq(double);
+	void set_freq(double) override;
 
 	/// Helper string indicating the internal state of the wefax engine.
 	std::string state_string(void) const;
 
-	/// Maximum wait time when getting information about received and sent files.
-	static const int max_delay = 3600 * 24 * 365 ;
-
-	/// Called by the engine when a file is received.
-	void put_received_file(const std::string & filnam);
-
-	/// Used by XML-RPC to get the list of received files.
-	std::string get_received_file(int max_seconds=max_delay);
-
-	/// Called by XML-RPC to send a file which resides on the machine where fldigi runs.
-	std::string send_file( const std::string & filnam, double max_seconds=max_delay);
-
-	/// Called before sending a file. Transmitting is an exclusive process.
-	bool transmit_lock_acquire( const std::string & filnam, double max_seconds=max_delay);
-
-	/// Called after sending a file so another sending can take place.
-	void transmit_lock_release( const std::string & err_msg );
+	// fldigi's XML-RPC file queue (put_received_file, get_received_file,
+	// send_file) and its transmit lock are gone: there is no XML-RPC here,
+	// files are the host's, and the host transmits.
 };
 
 #endif

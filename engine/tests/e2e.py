@@ -834,9 +834,10 @@ TX_KNOWN_POOR = {
 }
 
 
-def mix_wavs(out, paths, lead_s=0.5, tail_s=1.0):
+def mix_wavs(out, paths, lead_s=0.5, tail_s=1.0, starts=None):
     """16-bit mono recordings of one rate added up, each at half scale, with
-    very quiet noise before and after (a receiver never delivers exact zeros)."""
+    very quiet noise before and after (a receiver never delivers exact zeros).
+    starts: where each begins, in samples (default: all at once)."""
     import wave
     parts, rate = [], 0
     for path in paths:
@@ -849,12 +850,13 @@ def mix_wavs(out, paths, lead_s=0.5, tail_s=1.0):
                 a.byteswap()
             parts.append(a)
     rnd = random.Random(7)
-    n = max(len(a) for a in parts)
+    starts = starts or [0] * len(parts)
+    n = max(at + len(a) for at, a in zip(starts, parts))
     lead, tail = int(lead_s * rate), int(tail_s * rate)
     mixed = array.array("h", (rnd.randint(-2, 2) for _ in range(lead + n + tail)))
-    for a in parts:
+    for at, a in zip(starts, parts):
         for i, v in enumerate(a):
-            mixed[lead + i] += v // 2
+            mixed[lead + at + i] += v // 2
     if sys.byteorder != "little":
         mixed.byteswap()
     with wave.open(out, "wb") as w:
@@ -877,8 +879,10 @@ def test_decoders():
     two MT63 signals of a short and a long interleave, a NAVTEX and a
     SITOR-B signal (11025 Hz), an Olivia and a Contestia signal, two
     MFSK signals and two THOR signals, each with a picture, two CW
-    signals at two speeds, each decoder measuring its own, and two Hell
-    signals, each decoder's columns the ones modem_decode receives alone."""
+    signals at two speeds, each decoder measuring its own, two Hell
+    signals, each decoder's columns the ones modem_decode receives alone,
+    two FSQ and two IFKP signals with their messages, and two faxes, one
+    for an IOC 576 decoder and one for an IOC 288 decoder."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -901,7 +905,6 @@ def test_decoders():
         c.must("rx.set", carrierHz=1000)
 
         # what is refused, and how
-        check(err_of(c, "decoder.create", mode="WEFAX576", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
         check(err_of(c, "decoder.create", mode="NOPE", carrierHz=1500) == "unknown_mode", "an unknown mode -> unknown_mode")
         check(err_of(c, "decoder.create", mode="BPSK63") == "bad_request", "neither carrierHz nor rfHz -> bad_request")
         check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, rfHz=14070000) == "bad_request", "both carrierHz and rfHz -> bad_request")
@@ -937,8 +940,8 @@ def test_decoders():
         check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
               "decoder.list (a monitor may ask) has both")
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
-        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is True and modes["THOR22"]["multiDecoder"] is True and modes["FELDHELL"]["multiDecoder"] is True and modes["WEFAX576"]["multiDecoder"] is False,
-              "mode.list says which modes can run beside decoder 0")
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is True and modes["THOR22"]["multiDecoder"] is True and modes["FELDHELL"]["multiDecoder"] is True and modes["WEFAX576"]["multiDecoder"] is True
+              and all(m["multiDecoder"] for m in modes.values()), "mode.list says every mode can run beside decoder 0")
 
         # both decode the same recording at once, each as modem_decode does alone
         n = len(c.events)
@@ -987,7 +990,6 @@ def test_decoders():
         e = wait_for(c, lambda j: j.get("event") == "mode", 5, "mode of decoder 1", n)
         check(e["decoder"] == 1 and e["mode"] == "QPSK31" and c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31",
               "mode.set with decoder 1 changes decoder 1 only")
-        check(err_of(c, "mode.set", decoder=1, mode="WEFAX576") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
         check(err_of(c, "tx.start", decoder=1) == "tx_locked", "the transmit lock comes first, whichever decoder is named")
         c.must("tx.unlock")
         check(err_of(c, "tx.start", decoder=1) == "not_implemented" and err_of(c, "tx.tune", decoder=1, on=True) == "not_implemented",
@@ -1558,6 +1560,76 @@ def test_decoders():
             same = sum(1 for y in range(120) if got.get(y) == kpix[y * 160 * 3:(y + 1) * 160 * 3])
             check(same == 120, "IFKP decoder 1: %d of the 120 rows equal to modem_decode's" % same)
         log("ok: two IFKP decoders at once (1000 Hz, 2000 Hz): each the same text as modem_decode alone, its own station heard, and the picture on decoder 1")
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # WEFAX (S4b): an IOC 576 fax, then an IOC 288 fax that begins as the
+    # first one's APT stop does (fldigi sends the APT tones at fixed audio
+    # frequencies, so a stop heard during a fax ends it: two faxes cannot
+    # overlap there). Both are centred on WEFAX_Center (1900 Hz), where every
+    # WEFAX decoder receives: decoder 0 in IOC 576, decoder 1 in IOC 288 (so
+    # each reads both faxes, the other one its own way). Each decoder must
+    # open the pictures modem_decode opens alone in its mode, with as many
+    # lines each, end as many faxes (rx.message, protocol wefax, kind image,
+    # with its decoder), and its last picture must be line for line
+    # modem_decode's (which keeps only the last).
+    f576, f288, fboth, fcard = (os.path.join(work, n) for n in ("wefax_576.wav", "wefax_288.wav", "wefax_both.wav", "wefax_card.ppm"))
+    with open(fcard, "wb") as f:
+        f.write(b"P6\n300 60\n255\n" + bytes((((x // 25) % 2) * 120 + y * 2) if c == 0 else (x * 255) // 300
+                                               for y in range(60) for x in range(300) for c in range(3)))
+    for mode, path in (("WEFAX576", f576), ("WEFAX288", f288)):
+        r = run_limited([A.decoder, "tx", mode, "1900", path, "-image", fcard, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    import wave
+    with wave.open(f576, "rb") as w:
+        b_at = w.getnframes() - 15 * w.getframerate()   # the 576 fax's APT stop (5 s) and black (10 s)
+    mix_wavs(fboth, [f576, f288], starts=[0, b_at])
+    fwant = []
+    for mode in ("WEFAX576", "WEFAX288"):
+        ref = os.path.join(work, "wefax_%s.ppm" % mode)
+        r = subprocess.run([A.decoder, "rx", mode, "1900", fboth, "-v", "-image", ref], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        err = r.stderr.decode("utf-8", "replace")
+        fw, fh, pix = ic.read_ppm(ref)
+        lines = [int(x) for x in re.findall(r"^image: end, (\d+) of", err, re.M)]
+        if err.count("image: start") > len(lines):
+            lines.append(fh)   # the last picture, still open when the recording ended
+        fwant.append((err.count("message wefax.image:"), lines, fw, fh, pix))
+    check(fwant[0][2] == 1809 and fwant[1][2] == 904 and max(fwant[0][1]) >= 60 and max(fwant[1][1]) >= 60 and fwant[0][0] >= 1 and fwant[1][0] >= 1,
+          "modem_decode receives the faxes in the recording in each mode: lines %s, %s" % (fwant[0][1], fwant[1][1]))
+    eng = Engine("decoders-wefax")
+    try:
+        c = make_client(sd, eng.url)
+        rows = {0: [], 1: []}
+        plain = c.handle
+
+        def handle(kind, payload):
+            j = plain(kind, payload)
+            if j is None and kind == "binary":
+                b = sd.parse_binary(payload)
+                if b and b["type"] == 3 and b["decoder"] in rows:
+                    rows[b["decoder"]].append(b)
+            return j
+        c.handle = handle
+        c.must("stream.set", images={"enabled": True})
+        c.must("mode.set", mode="WEFAX576")
+        c.must("rx.set", carrierHz=1900)
+        check(c.must("decoder.create", mode="WEFAX288", carrierHz=1900).get("decoder") == 1, "a WEFAX288 decoder beside WEFAX576 decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=fboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 180, "the WEFAX recording to end", n)
+        for d, (ends, lines, fw, fh, ref) in enumerate(fwant):
+            st = [j for j in c.events[n:] if j.get("event") == "image.start" and j.get("decoder") == d]
+            msgs = [j for j in c.events[n:] if j.get("event") == "rx.message" and j.get("decoder") == d
+                    and j.get("protocol") == "wefax" and j.get("kind") == "image"]
+            got = [sum(1 for x in rows[d] if x["imageId"] == s0["imageId"]) for s0 in st]
+            check(st and all(x["kind"] == "fax" and x["width"] == fw and x["height"] == 0 for x in st) and len(msgs) == ends and got == lines,
+                  "WEFAX decoder %d: pictures %d pixels wide of %s lines, %d faxes ended (modem_decode: %s, %d)" % (d, fw, got, len(msgs), lines, ends))
+            last = [x for x in rows[d] if x["imageId"] == st[-1]["imageId"]]
+            same = sum(1 for y in range(min(len(last), fh)) if last[y]["data"] == ref[y * fw * 3:(y + 1) * fw * 3:3])
+            check(len(last) == fh and same == fh, "WEFAX decoder %d: %d of its last fax's %d lines equal to modem_decode's (%d)" % (d, same, len(last), fh))
+        log("ok: two WEFAX decoders at once (IOC 576 and IOC 288 at 1900 Hz): each fax the same as modem_decode receives alone")
         c.ws.close()
     finally:
         eng.stop()

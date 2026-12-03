@@ -32,7 +32,6 @@
 #include "rtty.h"
 #include "soundconf.h"
 #include "serial.h"
-#include "field_def.h"
 #include "picture.h"
 #include "confdialog.h"
 #include "ptt.h"
@@ -62,10 +61,7 @@ bool bHistory = false;
 bool mailclient = false, mailserver = false;
 bool PERFORM_CPS_TEST = false;
 qrunner *cbq[NUM_QRUNNER_THREADS];
-// REQ_FLUSH (WEFAX's transmit) waits for queued UI calls. Everything runs on
-// the "UI thread" here and nothing is queued, so there is nothing to wait for.
-// cbq[] holds no queues: this must not touch the object.
-void qrunner::flush() {}
+// (qrunner::flush, for WEFAX's REQ_FLUSH, went with S4b.)
 // mode_info[] is built from the mode registry: modems/base/registry.cxx
 
 static PocWidget hidden;
@@ -187,7 +183,7 @@ namespace poc {
 		"put_status", "put_Status1", "put_Status2", "put_MODEstatus", "put_freq",
 		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
 		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
-		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx",
+		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "-",
 	// 22-25, 29, 30: RTTY's keying of a rig's FSK input, which left with S4b
 	"-", "-", "-", "-",
 	// 28, 32-35: CW's nanoIO and serial key line, which left with S4b
@@ -279,7 +275,7 @@ void center_rxfilt_at_track() { HOOK(14); }
 void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
 void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char c) { HOOK(18); SINK->text(2, (unsigned char)c, 0); }   // DominoEX secondary channel text
-void start_tx() { HOOK(21); }   // asks the UI to switch to transmit (THOR, MFSK, IFKP, WEFAX pictures)
+// 21: start_tx, a picture asking the UI to switch to transmit (THOR, MFSK, IFKP, WEFAX), which left with S4b
 // 31: QsoHelper, NAVTEX's logbook records, which left with S4b
 // 28, 32-35: CW's keying through nanoIO and a serial port's DTR/RTS, which left with S4b
 bool bHighSpeed = false;   // set by the history/high-speed receive loop, which is not here

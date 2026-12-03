@@ -17,6 +17,11 @@
 // Then a NAVTEX and a SITOR-B signal, the SITOR-B pair with ITA2 figures, and
 // a NAVTEX transmission aborted part way; each NAVTEX decoder sends the
 // transmission as one bulletin (navtex.bulletin) with the header's fields.
+// Then an OLIVIA-8/250 signal sent without start tones and a 16-tone, 1 kHz
+// signal from the variable mode (OLIVIA) set by its settings; a receiver
+// that stood on another carrier first gives the same text as one that did not.
+// Then a Cont-8/250 and a Cont-16/1K signal, one decoder printing in lower
+// case.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -31,6 +36,8 @@
 #include "dominoex.h"
 #include "mt63.h"
 #include "navtex.h"
+#include "olivia.h"
+#include "contestia.h"
 
 namespace {
 
@@ -317,6 +324,140 @@ bool two_dominoex()
 	return ok;
 }
 
+// Quiet noise (about -100 dBFS) from a fixed seed: Olivia's decoder divides
+// 0 by 0 on digital silence (compat/HOOKS.md).
+void add_quiet(std::vector<double> &v)
+{
+	unsigned long x = 12345;
+	for (double &d : v) { x = x * 1103515245 + 12345; d += 1e-5 * ((double)((x >> 8) & 0xffff) / 32768.0 - 1.0); }
+}
+
+// Two Olivia modems, one stream of audio. The OLIVIA-8/250 transmitter sends
+// no start and stop tones (shorter by their 2 x 1 s than one that does); the
+// other signal is the variable mode, OLIVIA, made 16 tones and 1 kHz by its
+// settings, with a Latin-1 letter (8-bit), sent 180 Hz above where its
+// decoders listen: inside the tune margin (8 tone spacings, 250 Hz). A third
+// decoder has no spectrum. A fourth, like the second, first stands at 600 Hz
+// and receives a block there before it is moved to 2000 Hz: it must print
+// what the second prints. (Jalocha's receiver narrows the margin to fit below
+// a low carrier, there to 125 Hz; fldigi kept it narrowed after a move.)
+bool two_olivia()
+{
+	const std::string text1 = "CQ DE FIRST alpha 12345";
+	const std::string text2 = "SECOND zulu 67890 caf\xe9 end";
+	Settings notones, var;
+	notones.bools = { { "olivia_start_tones", false } };
+	var.ints = { { "oliviatones", 3 }, { "oliviabw", 3 } };
+	var.bools = { { "olivia_reset_fec", true } };
+	std::vector<double> a = transmit<olivia>(MODE_OLIVIA_8_250, 800, text1, &notones),
+		a_tones = transmit<olivia>(MODE_OLIVIA_8_250, 800, text1),
+		b = transmit<olivia>(MODE_OLIVIA, 2180, text2, &var);   // 180 Hz above the decoders
+	if (a.empty() || b.empty()) { fprintf(stderr, "an Olivia modem transmitted nothing\n"); return false; }
+	bool ok = a_tones.size() >= a.size() + 8000;
+	if (!ok) fprintf(stderr, "olivia_start_tones made no difference (%zu and %zu samples)\n", a.size(), a_tones.size());
+	std::vector<double> mix((std::max(a.size(), b.size()) + 12 * 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+	add_quiet(mix);
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3, sink4;
+	simpledigi::ModemContext c1, c2, c3, c4;
+	c1.rx = c2.rx = c3.rx = c4.rx = &rxc;
+	c1.spectrum = c2.spectrum = c4.spectrum = &spectrum;   // c3: no spectrum service at all
+	c2.settings = c4.settings = &var;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	c4.events = &sink4;
+	olivia m1(MODE_OLIVIA_8_250, c1), m2(MODE_OLIVIA, c2), m3(MODE_OLIVIA_8_250, c3), m4(MODE_OLIVIA, c4);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	m4.init(); m4.set_freq(600); m4.rx_init();
+	std::vector<double> quiet(512, 0.0);
+	add_quiet(quiet);
+	m4.rx_process(&quiet[0], 512);
+	m4.set_freq(2000); m4.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+		m4.rx_process(&mix[i], 512);
+	}
+	printf("OLIVIA-8/250 decoder 1 at 800 Hz: [%s]\n", sink1.rx.c_str());
+	printf("OLIVIA (16/1K by its settings) decoder 2 at 2000 Hz, signal at 2180 Hz: [%s]\n", sink2.rx.c_str());
+	printf("OLIVIA-8/250 decoder 3, no spectrum, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	printf("OLIVIA decoder 4, first at 600 Hz, at 2000 Hz: [%s]\n", sink4.rx.c_str());
+	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find("SECOND zulu 67890 caf. end") != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("zulu") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
+		fprintf(stderr, "the Olivia decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	if (sink4.rx != sink2.rx) {
+		fprintf(stderr, "an Olivia receiver that stood at 600 Hz first printed something else\n");
+		ok = false;
+	}
+	return ok;
+}
+
+// Two Contestia modems, one stream of audio: a Cont-8/250 signal sent without
+// start tones and a Cont-16/1K signal 180 Hz above its decoder (inside the
+// tune margin). The second decoder reads rx_lowercase; a third has no
+// spectrum. Contestia's alphabet has no lower case: it sends capitals.
+bool two_contestia()
+{
+	const std::string text1 = "CQ DE FIRST ALPHA 12345";
+	const std::string text2 = "SECOND ZULU 67890";
+	Settings notones, lower;
+	notones.bools = { { "contestia_start_tones", false } };
+	lower.bools = { { "rx_lowercase", true } };
+	std::string echo;
+	std::vector<double> a = transmit<contestia>(MODE_CONTESTIA_8_250, 800, text1, &notones),
+		a_tones = transmit<contestia>(MODE_CONTESTIA_8_250, 800, text1),
+		b = transmit<contestia>(MODE_CONTESTIA_16_1000, 2180, "second zulu 67890", 0, 0, 0, &echo);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a Contestia modem transmitted nothing\n"); return false; }
+	bool ok = a_tones.size() >= a.size() + 8000;
+	if (!ok) fprintf(stderr, "contestia_start_tones made no difference (%zu and %zu samples)\n", a.size(), a_tones.size());
+	if (echo.find(text2) == std::string::npos) { fprintf(stderr, "the Contestia echo is not in capitals: [%s]\n", echo.c_str()); ok = false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 12 * 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+	add_quiet(mix);
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c2.settings = &lower;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	contestia m1(MODE_CONTESTIA_8_250, c1), m2(MODE_CONTESTIA_16_1000, c2), m3(MODE_CONTESTIA_8_250, c3);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("Cont-8/250 decoder 1 at 800 Hz: [%s]\n", sink1.rx.c_str());
+	printf("Cont-16/1K decoder 2 at 2000 Hz (lower case), signal at 2180 Hz: [%s]\n", sink2.rx.c_str());
+	printf("Cont-8/250 decoder 3, no spectrum, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find("second zulu 67890") != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("ZULU") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
+		fprintf(stderr, "the Contestia decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	return ok;
+}
+
 // An MT63-500S and an MT63-1KL modem, one stream of audio. The 500S
 // transmitter sends no start tones, so its signal is shorter by their 4 s;
 // the 1KL decoder reads long integration. A third decoder has no spectrum
@@ -508,6 +649,8 @@ int main()
 	if (!two_dominoex()) ok = false;
 	if (!two_mt63()) ok = false;
 	if (!two_navtex()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63 and two NAVTEX modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_olivia()) ok = false;
+	if (!two_contestia()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia and two Contestia modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

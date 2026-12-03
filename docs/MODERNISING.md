@@ -235,7 +235,9 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | dominoex | 9 | yes (S4b, 2026-12-02) |
 | mt63 | 6 | yes (S4b, 2026-12-02) |
 | navtex | 2 | yes (S4b, 2026-12-02) |
-| contestia, cw, feld, fsq, ifkp, mfsk, olivia, thor, wefax | 77 | no |
+| olivia | 19 | yes (S4b, 2026-12-03) |
+| contestia | 20 | yes (S4b, 2026-12-03) |
+| cw, feld, fsq, ifkp, mfsk, thor, wefax | 38 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -423,3 +425,51 @@ mode: it listens beside decoder 0 and is the host's.
 - Settings a modem reads at construction and at each use (`ITA2`, for the
   receive and the send tables) read the struct member at each use; both
   send tables are built, and the setting chooses.
+
+## Things Olivia taught
+
+Olivia and Contestia share Pawel Jalocha's MFSK core and were done together
+(S4b, one change). Their reference (1730 files: all 39 modes, each sent with
+each setting it reads, with `TxOffset`, at 900 Hz and with Latin-1 letters;
+decoded on frequency, 3 and 20 Hz off, without squelch, at squelch 30 and
+80, with lead and tail, with a narrow tune margin on and 30 Hz off, with
+long and short integration, with "reset FEC", 7- and 8-bit crossed; the
+variable modes, OLIVIA and CONTESTIA, sent and received with five
+tone/bandwidth settings and received with the defaults; the corpus clips of
+five channels on and 5 Hz off; an Olivia + Contestia recording) is
+`olivia_ref.sh` in the project's notes.
+
+- **What the old host did before `set_freq()` counts too.** fldigi's
+  modem class started at the waterfall's carrier (in `modem_decode`, the one
+  on the command line); `ModemBase` starts at 1000 Hz until the host sets
+  one. Jalocha's `Preset()` narrows the tune margin so the search window
+  stays above 0 Hz, and writes the narrowed value back into `SyncMargin`;
+  the next preset, for the carrier the host set, narrowed from there and
+  never widened it again. So the margin was whatever fitted wherever the
+  modem first stood. With the old start at the final carrier this did not
+  show; with the new start at 1000 Hz 31 of the Olivia reference files changed (wide modes
+  high in the band: noise characters after the text). Each preset for a new
+  carrier now begins from the setting's margin (`Rx->SyncMargin = smargin`),
+  and the reference is the same again. In the engine this was a real fault:
+  a decoder moved from a low carrier to a high one kept the low one's
+  margin. `modern_alone` checks it: a receiver that stood at 600 Hz first,
+  given a signal 180 Hz off, prints what one that did not prints (without
+  the fix it printed nothing).
+- **A modem that wrote settings for fldigi's settings tab** (the fixed modes
+  wrote their tones and bandwidth into `oliviatones`/`oliviabw`, and a hook
+  then set `oliviasinteg` when "reset FEC" was on) reads instead: the fixed
+  modes keep their own tones and bandwidth, only the variable mode reads the
+  two settings, and with "reset FEC" on the modem uses the mode's own depth
+  (`olivia_fec_depth()`) in place of the setting. RSID still writes these
+  settings and calls the hook when it switches to a mode it heard; the shim
+  keeps that for it.
+- **A test that a fault is fixed must be one the fault fails.** The first
+  check for the margin (a receiver moved from 600 Hz, decoding a signal on
+  frequency) passed with and without the fix: the margin only matters to a
+  signal off frequency by more than the narrowed margin. Take the fix out
+  and run the test before trusting it.
+- **Jalocha's helpers are templates in headers** (`jalocha/*.h`): no object
+  file of their own, so `nm` on `olivia.cxx.o` covers them. The one function
+  static in them (`PrintParameters`'s buffer) is in a function only
+  `LOG_DEBUG` called, which is a comment now; nothing instantiates it.
+  `modern_guard` reads `modems/olivia/jalocha` too.

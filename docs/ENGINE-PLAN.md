@@ -25,11 +25,55 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-02, after S4b NAVTEX)
+## Resume here (state on 2026-12-03, after S4b Olivia and Contestia)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for Olivia and Contestia is done (2026-12-03)** (branch
+  `s4b-modernise-olivia` in the worktree `~/src/SimpleDigi-s4b`; one
+  change, since they share Jalocha's MFSK core). Olivia (19 modes) and
+  Contestia (20) use no global: settings in
+  `modems/olivia/olivia_settings.h` (`olivia*`) and
+  `modems/contestia/contestia_settings.h` (`contestia*`, `rx_lowercase`);
+  `rx_process`'s three statics are members; fldigi's mutex is gone. The
+  fixed modes no longer write their tones and bandwidth into the
+  settings: only the variable modes (OLIVIA, CONTESTIA) read them, and
+  "reset FEC" makes the modem use the mode's own integration depth
+  (`olivia_fec_depth()`) instead of writing it into the setting (RSID
+  still writes these and calls the shim's hook). A latent fault fixed:
+  Jalocha's `Preset()` narrows the receive tune margin to fit below the
+  first carrier and kept it narrowed, so the margin depended on where the
+  modem stood at its first preset (fldigi: the waterfall's carrier; the
+  new base class: 1000 Hz, which changed 31 Olivia reference files); each
+  preset for a new carrier now starts from the setting
+  (`docs/MODERNISING.md`, "Things Olivia taught"). Checked against a
+  reference made before the change (1730 files: all 39 modes sent with
+  each setting they read, with `TxOffset`, at 900 Hz and with Latin-1
+  letters; decoded on and off frequency, with and without squelch, with
+  each receive setting, 7- and 8-bit crossed; the variable modes with five
+  tone/bandwidth settings; the corpus clips of five channels on and 5 Hz
+  off; an Olivia + Contestia recording): every transmission bit for bit
+  the same, every decode, S/N and offset line the same, also with the
+  heap scribbled. Only hook counts differ (no mode label or scope mode
+  from the modem, one starting frequency report fewer, no settings-tab
+  hook). Settings pages unchanged. Tests: `modern_alone` runs an
+  OLIVIA-8/250 without start tones, an OLIVIA set to 16/1K by its
+  settings 180 Hz off, a receiver moved from 600 Hz (fails without the
+  margin fix), and two Contestia modes, one printing in lower case;
+  `engine_decoders` runs OLIVIA-8/250 on decoder 0 and Cont-16/500 on
+  decoder 1, each equal to `modem_decode` alone. RSID chose the code it
+  sends for a fixed Olivia or Contestia mode from those two settings (which
+  fldigi's modes had written); a fixed mode now sends its own code from
+  RSID's table, and only the variable modes read the settings (all 39
+  transmissions with RSID bit for bit as before). On the Mac Studio:
+  `ctest` 33 of 33 (with `corpus_full` and `sigid_full`), `dotnet test`
+  39 of 39, `--check-registry` 160 modes, 0 mismatched. On air (14.067 MHz,
+  the Anan into the dummy load at -12 dB, the SunSDR2 DX receiving):
+  OLIVIA-8/500 at 1000 Hz (with an "é") and Cont-8/500 at 2000 Hz, each
+  copied exactly on its own decoder of one engine. Not run: GitHub's Linux
+  and Windows jobs. Not yet merged into `main` or pushed.
 
 - **S4b for NAVTEX is done (2026-12-02) and in `main`** (`1e414fd`,
   pushed; branch `s4b-modernise-navtex` in the worktree
@@ -246,9 +290,8 @@ Where things stand:
   wanted.
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
   SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
-  finished. Next is group B: Olivia and Contestia (which share the
-  Jalocha MFSK code, 2 and 1 hooks) look easiest, then MFSK and THOR
-  (pictures), CW last (93 settings).
+  finished. Group B: Olivia and Contestia done (above); next MFSK and
+  THOR (pictures), CW last (93 settings).
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -750,8 +793,9 @@ picked from the Heard list.
 ## 4. Modernise the modems
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
-RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02);
-9 modem families (77 modes) are left, one session each (S4b).
+RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
+and Olivia and Contestia (S4b, 2026-12-03); 7 modem families (38 modes)
+are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -775,8 +819,8 @@ work is finished when that table says "yes" in every row.
       `decoder.list`.)
 
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
-and NAVTEX are done, which finishes group A; group B is next (Olivia and
-Contestia look easiest).
+and NAVTEX are done, which finishes group A; of group B, Olivia and
+Contestia are done, MFSK and THOR (pictures) are next.
 
 What S4a built, and where:
 

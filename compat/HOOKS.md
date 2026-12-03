@@ -19,8 +19,8 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
 | RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
 | MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
-| Olivia | 2 | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)` |
-| Contestia | 1 | `set_contestia_tab_widgets` (same) |
+| Olivia | 2 (0 since S4b) | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)`. Modernised in S4b: none (RSID still calls the tab hook) |
+| Contestia | 1 (0 since S4b) | `set_contestia_tab_widgets` (same). Modernised in S4b: none (RSID still calls the tab hook) |
 | THOR | 2 + image-row | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks |
 | CW | 22 | hardware keying no-ops (WinKeyer, nanoIO, KY/ICOM/Yaesu CAT, FLRIG), settings-tab widgets, `set_CWwpm`, `put_cwRcvWPM`, `set_scope_xaxis_1`, `zmsec`, `push2talk`, `configuration::BaudRate` |
 | RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
@@ -39,6 +39,7 @@ is marked `SimpleDigi:` in a comment at the change.
 | File | Change | Why |
 |---|---|---|
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Demodulator`) | spectrum bins outside `0..SpectraLen-1` read as zero energy (`BinEnergy`) | the decode window plus sync margin runs past the last FFT bin when the signal sits high in the band (OLIVIA-8/2K at 2125 Hz): fldigi reads past the array, and the text printed varied from run to run |
+| `modems/rsid/rsid.cxx` (`cRsId::assigned`) | a fixed Olivia or Contestia mode sends its own code, from the tables; only OLIVIA and CONTESTIA read `oliviatones`/`oliviabw` (`contestia...`) | fldigi's fixed modes wrote their tones and bandwidth into those settings when made, so the settings always named the mode; the modernised modems (S4b) do not write settings, and RSID sent Cont-8/500's code for Cont-16/500 |
 | `modems/mt63/dsp.h` (`dspSeq::EnsureSpace`) | the new buffer is zeroed (`new type[n]()`) | fldigi leaves it uninitialised and the MT63 receiver reads part of it before writing it. A fresh process gets zeroed memory, so `modem_decode` never showed it; in the engine, after another modem had run, MT63 decoded nothing (Windows CI). To check a modem for this: make `malloc` return memory filled with 0xFF and compare the decode |
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
 | `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
@@ -407,6 +408,19 @@ Needs from the shim: `note_sigid(long, std::string, double, int)`, `debug::*`,
 
 ## Olivia
 
+**Since S4b (2026-12-03) Olivia uses none of these.** It is a modernised
+modem (`docs/MODERNISING.md`), and `modern_alone` links it with `ModemBase`
+and the DSP library alone. Its settings are `OliviaSettings`
+(`modems/olivia/olivia_settings.h`); fldigi's mutex is gone (a host calls a
+modem from one thread). The fixed modes no longer write their tones and
+bandwidth into the settings, and the integration depth rule below is the
+modem's own now (`olivia_fec_depth()`, read in place of `oliviasinteg` when
+`olivia_reset_fec` is on); the shim's copy of the rule stays for RSID, which
+still writes those settings and calls the hook when it switches mode. The
+receiver's tune margin is the setting's again at each new carrier (see
+`docs/MODERNISING.md`, "Things Olivia taught"). The trailing silence below
+still holds. The rest of this section is what Olivia needed before.
+
 `olivia.cxx`, `olivia.h` and Pawel Jalocha's MFSK core (`jalocha/*.h`, also used by
 Contestia) are unmodified. Two things to know:
 
@@ -415,7 +429,7 @@ Contestia) are unmodified. Two things to know:
   `oliviabw` and calls `set_olivia_tab_widgets()` to update the settings tab.
   fldigi's version of that function (in `fl_digi.cxx`) also sets
   `progdefaults.oliviasinteg`, the FEC integration depth the decoder uses,
-  when `olivia_reset_fec` is on (the default). The shim keeps that rule
+  when `olivia_reset_fec` is on (off by default). The shim keeps that rule
   (`set_olivia_default_integ`): in the engine it belongs to the settings
   service, not the UI. Without it the decoder runs with whatever depth was
   saved last.
@@ -445,6 +459,10 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.StartAtSweetSpot`, `progdefaults.olivia8bit`, `progdefaults.olivia_start_tones`, `progdefaults.oliviabw`, `progdefaults.oliviasinteg`, `progdefaults.oliviasmargin`, `progdefaults.oliviatones`; written: `oliviatones`, `oliviabw` (and `oliviasinteg` through the hook).
 
 ## Contestia
+
+**Since S4b (2026-12-03) Contestia uses none of these**, as Olivia (above):
+`ContestiaSettings` (`modems/contestia/contestia_settings.h`, with
+`rx_lowercase`), the depth rule and the tune margin the same.
 
 `contestia.cxx`, `contestia.h` unmodified; Olivia's sibling (same Jalocha core,
 6-bit upper-case alphabet; the test compares without regard to case). Same

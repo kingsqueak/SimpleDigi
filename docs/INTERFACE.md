@@ -16,7 +16,7 @@ Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/context.h` (the six things, as `ModemContext`),
 `modems/base/modem_api.h` (what a host calls) and
 `modems/base/modem_base.h` (the base class of a modernised modem). PSK,
-RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX (S4b) are written against it; the other
+RTTY, SCAMP, Throb, DominoEX, MT63, NAVTEX, Olivia and Contestia (S4b) are written against it; the other
 modems still go through the adapter. Section 6 and `docs/MODERNISING.md`
 say how a modem moves from one to the other.
 
@@ -153,7 +153,7 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `debug::log()` | engine log |
 | `start_tx()` | dropped: NAVTEX asks fldigi's UI to switch to transmit when it has queued a message. In the engine only a client starts a transmission. |
 | `put_MODEstatus(mode)` | dropped: it only repeats the mode number, which the host announces itself |
-| `put_MODEstatus("text", ...)` (Olivia, Contestia) | `status`, slot `mode` |
+| `put_MODEstatus("text", ...)` (CW, FSQ, IFKP) | `status`, slot `mode` (Olivia and Contestia sent the mode's name this way; modernised, they leave the mode label to the host) |
 | `set_scope_mode`, `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `redraw_marker`, `Fl::awake` | dropped: these told the UI how to draw |
 | `QsoHelper` (NAVTEX log records), KML output | `message` (`navtex.bulletin`: the bulletin's text, with its header's parts as fields; docs/PROTOCOL.md, "NAVTEX bulletins"). No log file or KML file: a client that wants one writes it. |
 | `start_deadman`, `stop_deadman` | dropped: fldigi's own transmit time-out. The host has its own (section 4), which a modem cannot switch off. |
@@ -487,7 +487,7 @@ different modes, chosen by signal identification. The interface allows it
 as it stands: a modem gets everything through its context and emits
 through its sink, and the host adds the decoder number (`Event::decoder`
 in `engine/events.h`). Built since S4a for the modernised modems (PSK,
-and RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX since S4b):
+and RTTY, SCAMP, Throb, DominoEX, MT63, NAVTEX, Olivia and Contestia since S4b):
 a client makes decoders with `decoder.create`, all on decoder 0's audio
 (section 6). Still to come: signal identification as a module on this
 interface, which reads the spectrum service and emits `message` events

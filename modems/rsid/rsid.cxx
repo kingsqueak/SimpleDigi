@@ -793,6 +793,11 @@ bool cRsId::assigned(trx_mode mode) {
 	case MODE_OLIVIA_16_1000:
 	case MODE_OLIVIA_32_1000:
 	case MODE_OLIVIA_64_2000:
+		// SimpleDigi: a fixed mode's code is its own, from the tables below;
+		// only the variable mode reads the tones and bandwidth settings.
+		// fldigi's fixed modes wrote theirs into those settings when made;
+		// the modernised modems do not (S4b).
+		if (mode != MODE_OLIVIA) break;
 		if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 0)
 			rmode = RSID_OLIVIA_4_125;
 		else if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 1)
@@ -846,6 +851,11 @@ bool cRsId::assigned(trx_mode mode) {
 	case MODE_CONTESTIA_16_1000:
 	case MODE_CONTESTIA_32_1000:
 	case MODE_CONTESTIA_64_2000:
+		// SimpleDigi: a fixed mode's code is its own, from the tables below;
+		// only the variable mode reads the tones and bandwidth settings.
+		// fldigi's fixed modes wrote theirs into those settings when made;
+		// the modernised modems do not (S4b).
+		if (mode != MODE_CONTESTIA) break;
 		if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 0)
 			rmode = RSID_CONTESTIA_4_125;
 		else if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 1)

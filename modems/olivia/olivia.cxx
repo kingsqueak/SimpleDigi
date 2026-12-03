@@ -27,27 +27,13 @@
 
 #include <config.h>
 
-#include <sstream>
-
-#include <FL/Fl.H>
-
 #include "olivia.h"
-#include "modem.h"
-#include "fl_digi.h"
-
 #include "misc.h"
-#include "confdialog.h"
-#include "status.h"
-#include "debug.h"
-#include "qrunner.h"
 
-//------------------------------------------------------------------------------
-#include "threads.h"
-
-static pthread_mutex_t olivia_mutex = PTHREAD_MUTEX_INITIALIZER;
-//------------------------------------------------------------------------------
-
-LOG_FILE_SOURCE(debug::LOG_MODEM);
+// fldigi held a mutex (olivia_mutex, one for every Olivia in the program)
+// around the DSP, because its UI thread called restart() while the receive
+// thread ran. A host calls a modem from one thread only (docs/INTERFACE.md),
+// so it is gone; the "critical section" comments mark where it was.
 
 double olivia::nco(double freq)
 {
@@ -72,9 +58,7 @@ void olivia::tx_init()
 
 	rx_flush();
 
-{ // critical section
-	guard_lock dsp_lock(&olivia_mutex);
-
+{ // fldigi: critical section
 	double fc_offset = Tx->Bandwidth*(1.0 - 0.5/Tx->Tones)/2.0;
 	if (reverse) { 
 		Tx->FirstCarrierMultiplier = (txbasefreq + fc_offset)/500.0; 
@@ -85,17 +69,15 @@ void olivia::tx_init()
 	}
 	Tx->Preset();
 	Tx->Start();
-} // end critical section
+} // fldigi: end critical section
 
-	videoText();
+	// fldigi: videoText(). The video ID is the host's (host/txout.h).
 
 	escape = 0;
 }
 
 void olivia::rx_flush()
 {
-	guard_lock dsp_lock(&olivia_mutex);
-
 	unsigned char c;
 	Rx->Flush();
 	while (Rx->GetChar(c) > 0)
@@ -104,7 +86,7 @@ void olivia::rx_flush()
 
 void olivia::send_tones()
 {
-	if (!progdefaults.olivia_start_tones) return;
+	if (!cfg.olivia_start_tones) return;
 
 	double freqa, freqb;
 	tone_bw = bandwidth;
@@ -133,15 +115,13 @@ void olivia::send_tones()
 
 void olivia::rx_init()
 {
-	guard_lock dsp_lock(&olivia_mutex);
-
 	Rx->Reset();
 	escape = 0;
 }
 
 int olivia::unescape(int c)
 {
-	if (progdefaults.olivia8bit == 0)
+	if (cfg.olivia8bit == 0)
 		return c;
 
 	if (escape) {
@@ -159,20 +139,18 @@ int olivia::unescape(int c)
 
 int olivia::tx_process()
 {
-	modem::tx_process();
+	// fldigi: modem::tx_process(), which sent a video ID asked for by a
+	// macro. The video ID is the host's.
 
 	int c = 0, len = 0;
 
-	if ((mode == MODE_OLIVIA && 
-		(tones	!= progdefaults.oliviatones ||
-		bw 		!= progdefaults.oliviabw)) ||
-		smargin != progdefaults.oliviasmargin ||
-		sinteg	!= progdefaults.oliviasinteg )
+	if (tones	!= wanted_tones() ||
+		bw 		!= wanted_bw() ||
+		smargin != cfg.oliviasmargin ||
+		sinteg	!= wanted_sinteg() )
 			restart();
 
-{ // critical section
-	guard_lock dsp_lock(&olivia_mutex);
-
+{ // fldigi: critical section
 	if (preamblesent != 1) { 
 		send_tones(); 
 		preamblesent = 1;
@@ -185,15 +163,15 @@ int olivia::tx_process()
 // to read any more. If stopflag is set, we will always read 
 // whatever there is.
 	if (stopflag || (Tx->GetReadReady() < Tx->BitsPerSymbol)) {
-		if (!stopflag && (c = get_tx_char()) == GET_TX_CHAR_ETX)
+		if (!stopflag && (c = get_tx_char()) == simpledigi::TxText::ETX)
 			stopflag = true;
 		if (stopflag)
 			Tx->Stop();
 		else {
-			if (c == GET_TX_CHAR_NODATA)
+			if (c == simpledigi::TxText::NODATA)
 		                c = 0;
 			if (c > 127) {
-				if (progdefaults.olivia8bit && c <= 255) {
+				if (cfg.olivia8bit && c <= 255) {
 					Tx->PutChar(127);
 					Tx->PutChar(c & 127);
 				}
@@ -224,7 +202,7 @@ int olivia::tx_process()
 		stopflag = false;
 		return -1;
 	}
-} // end critical section 
+} // fldigi: end critical section
 	return 0;
 }
 
@@ -233,9 +211,6 @@ int olivia::rx_process(const double *buf, int len)
 {
 	int c;
 	unsigned char ch = 0;
-	static double snr = 1e-3;
-	static char msg1[20];
-	static char msg2[20];
 	double rxf_offset = 0;
 	double rx_bw = 0;
 	double rx_tones = 0;
@@ -243,33 +218,37 @@ int olivia::rx_process(const double *buf, int len)
 	int fc_offset = 0;
 	bool gotchar = false;
 
-	if ((mode == MODE_OLIVIA && 
-		(tones	!= progdefaults.oliviatones ||
-		bw 		!= progdefaults.oliviabw)) ||
-		smargin != progdefaults.oliviasmargin ||
-		sinteg	!= progdefaults.oliviasinteg )
+	if (tones	!= wanted_tones() ||
+		bw 		!= wanted_bw() ||
+		smargin != cfg.oliviasmargin ||
+		sinteg	!= wanted_sinteg() )
 			restart();
 
-{ // critical section
-	guard_lock dsp_lock(&olivia_mutex);
-
+{ // fldigi: critical section
 	fc_offset = Tx->Bandwidth*(1.0 - 0.5/Tx->Tones)/2.0;
 
+	// SimpleDigi: Preset() narrows SyncMargin to fit below the first carrier
+	// and keeps it narrowed; each preset for a new carrier starts again from
+	// the setting. fldigi did not, so the margin was the one that fitted
+	// wherever the modem stood at its first preset (in init(), before the host
+	// set the carrier).
 	if ((lastfreq != frequency || Rx->Reverse) && !reverse) {
 		Rx->FirstCarrierMultiplier = (frequency - fc_offset)/500.0; 
 		Rx->Reverse = 0;
 		lastfreq = frequency;
+		Rx->SyncMargin = smargin;
 		Rx->Preset();
 	}
 	else if ((lastfreq != frequency || !Rx->Reverse) && reverse) {
 		Rx->FirstCarrierMultiplier = (frequency + fc_offset)/500.0; 
 		Rx->Reverse = 1;
 		lastfreq = frequency;
+		Rx->SyncMargin = smargin;
 		Rx->Preset();
 	}
 
-	Rx->SyncThreshold = progStatus.sqlonoff ? 
-		clamp(progStatus.sldrSquelchValue / 5.0 + 3.0, 0, 90.0) : 0.0;
+	Rx->SyncThreshold = rx().squelch ? 
+		clamp(rx().squelch_level / 5.0 + 3.0, 0, 90.0) : 0.0;
 
 	Rx->Process(buf, len);
 
@@ -284,14 +263,15 @@ int olivia::rx_process(const double *buf, int len)
 	rx_bw = Rx->Bandwidth;
 	rx_tones = Rx->Tones;
 	rx_snr = Rx->SignalToNoiseRatio();
-} // end critical section
+} // fldigi: end critical section
 
+	const simpledigi::Spectrum *spec = ctx.spectrum;
 	sp = 0;
 	for (int i = frequency - fc_offset; i < frequency + fc_offset; i++)
-		if (wf->Pwr(i) > sp)
-			sp = wf->Pwr(i);
+		if (spec && spec->power(i) > sp)
+			sp = spec->power(i);
 
-	np = wf->Pwr(static_cast<int>(frequency + rx_bw/2 + 2*rx_bw/rx_tones));
+	np = spec ? spec->power(static_cast<int>(frequency + rx_bw/2 + 2*rx_bw/rx_tones)) : 0;
 
 	if (np == 0) np = sp + 1e-8;
 
@@ -304,9 +284,11 @@ int olivia::rx_process(const double *buf, int len)
 
 	if (gotchar) {
 		snprintf(msg1, sizeof(msg1), "s/n: %4.1f dB", 10*log10(snr) - 20);
-		put_Status1(msg1, 5, STATUS_CLEAR);
+		// fldigi: put_Status1(msg1, 5, STATUS_CLEAR): 5 s, then cleared,
+		// whatever StatusTimeout and StatusDim say; the same for Status2
+		if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_1, msg1, 5.0, false);
 		snprintf(msg2, sizeof(msg2), "f/o %+4.1f Hz", rxf_offset);
-		put_Status2(msg2, 5, STATUS_CLEAR);
+		if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_2, msg2, 5.0, false);
 	}
 
 	return 0;
@@ -314,12 +296,10 @@ int olivia::rx_process(const double *buf, int len)
 
 void olivia::restart()
 {
-	if (mode == MODE_OLIVIA) {
-		tones	= progdefaults.oliviatones;
-		bw 		= progdefaults.oliviabw;
-	}
-	smargin = progdefaults.oliviasmargin;
-	sinteg	= progdefaults.oliviasinteg;
+	tones	= wanted_tones();
+	bw 		= wanted_bw();
+	smargin = cfg.oliviasmargin;
+	sinteg	= wanted_sinteg();
 	
 	samplerate = 8000;
 	bandwidth = 125 * (1 << bw);
@@ -330,9 +310,7 @@ void olivia::restart()
 	Tx->OutputSampleRate = samplerate;
 	txbasefreq = get_txfreq_woffset();
 
-{ // critical section
-	guard_lock dsp_lock(&olivia_mutex);
-
+{ // fldigi: critical section
 	int fc_offset = Tx->Bandwidth * (1.0 - 0.5/Tx->Tones) / 2.0;
 	if (reverse) { 
 		Tx->FirstCarrierMultiplier = (txbasefreq + fc_offset)/500.0; 
@@ -343,7 +321,7 @@ void olivia::restart()
 	}
 
 	if (Tx->Preset() < 0) {
-		LOG_ERROR("olivia: transmitter preset failed!");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "olivia: transmitter preset failed!");
 		return;
 	}
 		
@@ -356,8 +334,8 @@ void olivia::restart()
 	Rx->Bandwidth = bandwidth;
 	Rx->SyncMargin = smargin;
 	Rx->SyncIntegLen = sinteg;
-	Rx->SyncThreshold = progStatus.sqlonoff ? 
-		clamp(progStatus.sldrSquelchValue / 5.0 + 3.0, 0, 90.0) : 0.0;
+	Rx->SyncThreshold = rx().squelch ? 
+		clamp(rx().squelch_level / 5.0 + 3.0, 0, 90.0) : 0.0;
 
 	Rx->SampleRate = samplerate;
 	Rx->InputSampleRate = samplerate;
@@ -372,44 +350,53 @@ void olivia::restart()
 	}
 
 	if (Rx->Preset() < 0) {
-		LOG_ERROR("olivia: receiver preset failed!");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "olivia: receiver preset failed!");
 		return;
 	}
 	fragmentsize = 1024;
 	set_bandwidth(Tx->Bandwidth - Tx->Bandwidth / Tx->Tones);
 
-	std::stringstream info;
-	info << mode_info[mode].sname;
-	put_MODEstatus("%s", info.str().c_str());
+	// fldigi: put_MODEstatus with the mode's name. The mode label is the host's.
 
 	metric = 0;
 
 	sigpwr = 1e-10; noisepwr = 1e-8;
-	LOG_DEBUG("\nOlivia Rx parameters:\n%s", Rx->PrintParameters());
-} // end critical section
+	// fldigi: LOG_DEBUG("\nOlivia Rx parameters:\n%s", Rx->PrintParameters()),
+	// below the log level fldigi ran at (docs/MODERNISING.md, NAVTEX)
+} // fldigi: end critical section
 }
 
 void olivia::init()
 {
 	restart();
-	modem::init();
-	set_scope_mode(Digiscope::BLANK);
+	// the operator's reverse, on the sideband received (fldigi: the
+	// waterfall's Reverse() and USB()), and stopflag = false
+	ModemBase::init();
+	// fldigi: set_scope_mode(Digiscope::BLANK). Drawing only.
 
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
-
+	// fldigi chose where to start here (the sweet spot, the carrier saved in
+	// progStatus, else the waterfall's): a host always sets the carrier with
+	// set_freq() right after init().
 }
 
-olivia::olivia(trx_mode omode)
+int olivia::wanted_sinteg() const
 {
-	mode = omode;
+	// fldigi set the integration setting to the mode's own depth when the
+	// mode was chosen with "reset FEC" on (set_olivia_tab_widgets)
+	return cfg.olivia_reset_fec ? olivia_fec_depth(wanted_tones(), wanted_bw()) : cfg.oliviasinteg;
+}
+
+void olivia::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
+{
+	decls = olivia_setting_decls;
+	n = OLIVIA_SETTING_COUNT;
+	obj = &cfg;
+}
+
+olivia::olivia(trx_mode omode, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(omode, context)
+{
+	settings_changed();		// reads cfg: before anything uses a setting
 	cap |= CAP_REV;
 
 	txfbuffer = 0;
@@ -417,100 +404,81 @@ olivia::olivia(trx_mode omode)
 
 	switch (mode) {
 		case MODE_OLIVIA_4_125:
-			progdefaults.oliviatones = tones = 1;
-			progdefaults.oliviabw = bw = 0;
-			REQ(set_olivia_tab_widgets);
+			tones = 1;
+			bw = 0;
 			break;
 		case MODE_OLIVIA_4_250:
-			progdefaults.oliviatones = tones = 1;
-			progdefaults.oliviabw = bw = 1;
-			REQ(set_olivia_tab_widgets);
+			tones = 1;
+			bw = 1;
 			break;
 		case MODE_OLIVIA_4_500:
-			progdefaults.oliviatones = tones = 1;
-			progdefaults.oliviabw = bw = 2;
-			REQ(set_olivia_tab_widgets);
+			tones = 1;
+			bw = 2;
 			break;
 		case MODE_OLIVIA_4_1000:
-			progdefaults.oliviatones = tones = 1;
-			progdefaults.oliviabw = bw = 3;
-			REQ(set_olivia_tab_widgets);
+			tones = 1;
+			bw = 3;
 			break;
 		case MODE_OLIVIA_4_2000:
-			progdefaults.oliviatones = tones = 1;
-			progdefaults.oliviabw = bw = 4;
-			REQ(set_olivia_tab_widgets);
+			tones = 1;
+			bw = 4;
 			break;
 		case MODE_OLIVIA_8_125:
-			progdefaults.oliviatones = tones = 2;
-			progdefaults.oliviabw = bw = 0;
-			REQ(set_olivia_tab_widgets);
+			tones = 2;
+			bw = 0;
 			break;
 		case MODE_OLIVIA_8_250:
-			progdefaults.oliviatones = tones = 2;
-			progdefaults.oliviabw = bw = 1;
-			REQ(set_olivia_tab_widgets);
+			tones = 2;
+			bw = 1;
 			break;
 		case MODE_OLIVIA_8_500:
-			progdefaults.oliviatones = tones = 2;
-			progdefaults.oliviabw = bw = 2;
-			REQ(set_olivia_tab_widgets);
+			tones = 2;
+			bw = 2;
 			break;
 		case MODE_OLIVIA_8_1000:
-			progdefaults.oliviatones = tones = 2;
-			progdefaults.oliviabw = bw = 3;
-			REQ(set_olivia_tab_widgets);
+			tones = 2;
+			bw = 3;
 			break;
 		case MODE_OLIVIA_8_2000:
-			progdefaults.oliviatones = tones = 2;
-			progdefaults.oliviabw = bw = 4;
-			REQ(set_olivia_tab_widgets);
+			tones = 2;
+			bw = 4;
 			break;
 		case MODE_OLIVIA_16_500:
-			progdefaults.oliviatones = tones = 3;
-			progdefaults.oliviabw = bw = 2;
-			REQ(set_olivia_tab_widgets);
+			tones = 3;
+			bw = 2;
 			break;
 		case MODE_OLIVIA_16_1000:
-			progdefaults.oliviatones = tones = 3;
-			progdefaults.oliviabw = bw = 3;
-			REQ(set_olivia_tab_widgets);
+			tones = 3;
+			bw = 3;
 			break;
 		case MODE_OLIVIA_16_2000:
-			progdefaults.oliviatones = tones = 3;
-			progdefaults.oliviabw = bw = 4;
-			REQ(set_olivia_tab_widgets);
+			tones = 3;
+			bw = 4;
 			break;
 		case MODE_OLIVIA_32_1000:
-			progdefaults.oliviatones = tones = 4;
-			progdefaults.oliviabw = bw = 3;
-			REQ(set_olivia_tab_widgets);
+			tones = 4;
+			bw = 3;
 			break;
 		case MODE_OLIVIA_32_2000:
-			progdefaults.oliviatones = tones = 4;
-			progdefaults.oliviabw = bw = 4;
-			REQ(set_olivia_tab_widgets);
+			tones = 4;
+			bw = 4;
 			break;
 		case MODE_OLIVIA_64_500:
-			progdefaults.oliviatones = tones = 5;
-			progdefaults.oliviabw = bw = 2;
-			REQ(set_olivia_tab_widgets);
+			tones = 5;
+			bw = 2;
 			break;
 		case MODE_OLIVIA_64_1000:
-			progdefaults.oliviatones = tones = 5;
-			progdefaults.oliviabw = bw = 3;
-			REQ(set_olivia_tab_widgets);
+			tones = 5;
+			bw = 3;
 			break;
 		case MODE_OLIVIA_64_2000:
-			progdefaults.oliviatones = tones = 5;
-			progdefaults.oliviabw = bw = 4;
-			REQ(set_olivia_tab_widgets);
+			tones = 5;
+			bw = 4;
 			break;
 		case MODE_OLIVIA:
 		default:
-			tones = progdefaults.oliviatones;
-			bw    = progdefaults.oliviabw;
-			REQ(set_olivia_tab_widgets);
+			tones = cfg.oliviatones;
+			bw    = cfg.oliviabw;
 			break;
 	}
 
@@ -527,12 +495,30 @@ olivia::olivia(trx_mode omode)
 
 	tone_bw = -1;
 	tone_midfreq = -1;
+
+	// fldigi: the function statics of rx_process, and members first set
+	// later (or never); a host that makes and deletes modems must not hand a
+	// new one an old one's memory (docs/MODERNISING.md, Statics)
+	snr = 1e-3;
+	msg1[0] = msg2[0] = 0;
+	txbufferlen = 0;
+	phaseacc = 0;
+	preamble = 0;
+	shreg = 0;
+	np = sp = 0;
+	sigpwr = noisepwr = 0;
+	escape = 0;
+	smargin = sinteg = 0;
+	preamblesent = postamblesent = 0;
+	preamblephase = 0;
+	txbasefreq = 0;
+	// fldigi: the switch above also set the settings tab's tones and
+	// bandwidth (progdefaults, set_olivia_tab_widgets) and with them, with
+	// "reset FEC" on, the integration setting: wanted_sinteg() now
 }
 
 olivia::~olivia()
 {
-	guard_lock dsp_lock(&olivia_mutex);
-
 	if (Tx) delete Tx;
 	if (Rx) delete Rx;
 	if (txfbuffer) delete [] txfbuffer;

@@ -874,8 +874,8 @@ def test_decoders():
     as modem_decode decodes it alone; then two RTTY signals the same way,
     two SCAMP signals of two SCAMP modes, a Throb and a ThrobX signal,
     two DominoEX signals of modes that run at different sample rates,
-    two MT63 signals of a short and a long interleave, and a NAVTEX and a
-    SITOR-B signal (11025 Hz)."""
+    two MT63 signals of a short and a long interleave, a NAVTEX and a
+    SITOR-B signal (11025 Hz), and an Olivia and a Contestia signal."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -1228,6 +1228,38 @@ def test_decoders():
     finally:
         eng.stop()
 
+
+    # Olivia and Contestia (S4b): OLIVIA-8/250 at 1000 Hz on decoder 0,
+    # Cont-16/500 at 2000 Hz on decoder 1; each as modem_decode decodes it
+    # alone. The Olivia text has a character above 127 (the escape); the
+    # Contestia text is in capitals, its only letters.
+    o1, o2, oboth = (os.path.join(work, n) for n in ("olivia_1.wav", "contestia_2.wav", "olivia_both.wav"))
+    otext1 = "CQ DE SD1TEST olivia 8/250 café 12345 K"
+    otext2 = "DE SD2TEST CONTESTIA 16/500 67890 SK"
+    for mode, hz, path, text in (("OLIVIA-8/250", 1000, o1, otext1), ("Cont-16/500", 2000, o2, otext2)):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-maxtx", "300"])
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(oboth, [o1, o2])
+    owant1, owant2 = reference("OLIVIA-8/250", 1000, oboth), reference("Cont-16/500", 2000, oboth)
+    check(otext1 in owant1 and otext2 in owant2, "modem_decode decodes each of the Olivia and Contestia signals in the mixed recording")
+    eng = Engine("decoders-olivia")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="OLIVIA-8/250")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="Cont-16/500", carrierHz=2000).get("decoder") == 1, "a Cont-16/500 decoder beside an OLIVIA-8/250 decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=oboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the Olivia recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != owant1 or got2 != owant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, owant1, got2, owant2))
+            fail("the Olivia and Contestia decoders did not decode as modem_decode does")
+        log("ok: Olivia and Contestia decoders at once (OLIVIA-8/250 at 1000 Hz, Cont-16/500 at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
 
 
 def start_fake(pace="realtime", rcvbuf=None):

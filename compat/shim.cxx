@@ -332,10 +332,12 @@ void put_image_row(int row, int width, const unsigned char *rgb)
 void activate_mfsk_image_item(bool) { HOOK(41); }   // the "send picture" menu item
 void activate_thor_image_item(bool) { HOOK(44); }
 
-// Olivia and Contestia call these when a mode is chosen, to show its tones and
-// bandwidth on the settings tab. fldigi's versions (fl_digi.cxx) also set the
-// FEC integration depth the decoder uses, when "reset FEC" is on (default);
-// that part is kept, same arithmetic. Not UI: a settings rule.
+// RSID calls these when it switches to an Olivia or Contestia mode it heard,
+// to show the mode's tones and bandwidth on the settings tab (the modems
+// themselves called them too until S4b). fldigi's versions (fl_digi.cxx) also
+// set the FEC integration depth the decoder uses, when "reset FEC" is on (off
+// by default); that part is kept, same arithmetic as the modems'
+// olivia_fec_depth() (modems/olivia/olivia_settings.h). Not UI: a settings rule.
 static int default_integ(int tones, int bw)
 {
 	if (tones < 1) tones = 1;

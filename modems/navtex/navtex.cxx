@@ -181,6 +181,7 @@
 #include <memory.h>
 #include <assert.h>
 #include <stdarg.h>
+#include <climits>
 
 #include <list>
 #include <vector>

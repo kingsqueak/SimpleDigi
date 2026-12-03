@@ -32,6 +32,7 @@
 #include <string>
 #include <stdio.h>
 #include <cstdlib>
+#include <cmath>
 
 #include "fftfilt.h"
 #include "cw.h"
@@ -676,7 +677,7 @@ void cw::rx_FFTprocess(const double *buf, int len)
 		n = cw_filter->Irun(fil_in, fil_out);
 		smpl_ctr++;
 		if (n) {
-			bit_value = bitfilter->run(abs(fil_out));
+			bit_value = bitfilter->run(std::fabs(fil_out));   // abs() is int abs(int) under libstdc++
 			decode_stream(bit_value);
 		}
 	}

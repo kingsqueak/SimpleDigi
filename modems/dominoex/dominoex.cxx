@@ -29,6 +29,7 @@
 #include "tcidigi_version.h"
 
 #include <stdlib.h>
+#include <cstring>
 
 #include <map>
 

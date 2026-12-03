@@ -10,46 +10,47 @@
 #include <string>
 #include <vector>
 
-// configuration.h's list of defaults names constants from these headers
-#include <samplerate.h>
-#include "configuration.h"
-#include "soundconf.h"
-#include "arq_io.h"
-#include "macros.h"
-#include "main.h"
-#include "rtty.h"
 #include "settings.h"
+#include "settings_store.h"
 
 namespace {
 
-enum Kind { K_BOOL, K_INT, K_DOUBLE, K_STRING, K_OTHER };
-struct Entry { const char *name; const char *doc; Kind kind; void *ptr; void *dflt; };
+using simpledigi::SettingsStore;
+using simpledigi::SettingDecl;
 
-// The defaults: a second copy of the struct, filled from the same list.
-#undef ELEM_
-#define ELEM_(type_, var_, tag_, doc_, ...) __VA_ARGS__,
-configuration defaults = { CONFIG_LIST };
-#undef ELEM_
+enum Kind { K_BOOL, K_INT, K_DOUBLE, K_STRING };
 
-Entry entry(const char *n, const char *d, bool *p, bool *q) { return { n, d, K_BOOL, p, q }; }
-Entry entry(const char *n, const char *d, int *p, int *q) { return { n, d, K_INT, p, q }; }
-Entry entry(const char *n, const char *d, double *p, double *q) { return { n, d, K_DOUBLE, p, q }; }
-Entry entry(const char *n, const char *d, std::string *p, std::string *q) { return { n, d, K_STRING, p, q }; }
-template <class T> Entry entry(const char *n, const char *d, T *p, T *q) { return { n, d, K_OTHER, p, q }; }
-
-const std::vector<Entry> &table()
+// The modem settings (host/settings_table.inc): what fldigi's progdefaults
+// was. Made on first use, so that it is there for any static initialiser.
+SettingsStore &store_()
 {
-#define ELEM_(type_, var_, tag_, doc_, ...) entry(#var_, doc_, &progdefaults.var_, &defaults.var_),
-	static const std::vector<Entry> t = { CONFIG_LIST };
-#undef ELEM_
-	return t;
+	static SettingsStore s;
+	return s;
 }
 
-const Entry *find(const std::string &name)
+Kind kind_of(SettingDecl::Type t)
 {
-	for (const Entry &e : table())
-		if (e.kind != K_OTHER && name == e.name) return &e;
-	return 0;
+	return t == SettingDecl::BOOL ? K_BOOL : t == SettingDecl::INT ? K_INT : t == SettingDecl::DOUBLE ? K_DOUBLE : K_STRING;
+}
+
+Json now_of(const SettingsStore::Entry &e)
+{
+	switch (e.type) {
+	case SettingDecl::BOOL: return Json(e.b);
+	case SettingDecl::INT: return Json(e.i);
+	case SettingDecl::DOUBLE: return Json(e.d);
+	default: return Json(e.s);
+	}
+}
+
+Json default_of(const SettingsStore::Entry &e)
+{
+	switch (e.type) {
+	case SettingDecl::BOOL: return Json(e.b0);
+	case SettingDecl::INT: return Json(e.i0);
+	case SettingDecl::DOUBLE: return Json(e.d0);
+	default: return Json(e.s0);
+	}
 }
 
 Json read(Kind k, const void *p)
@@ -58,22 +59,32 @@ Json read(Kind k, const void *p)
 	case K_BOOL: return Json(*(const bool *)p);
 	case K_INT: return Json(*(const int *)p);
 	case K_DOUBLE: return Json(*(const double *)p);
-	case K_STRING: return Json(*(const std::string *)p);
-	default: return Json();
+	default: return Json(*(const std::string *)p);
 	}
 }
 
-bool write(const Entry &e, const Json &v)
+// The engine's own settings, as a table.
+struct EngEntry { const char *name; const char *doc; Kind kind; void *ptr; void *dflt; };
+
+bool is_int(const Json &v) { return v.is_num() && v.num() == std::floor(v.num()) && std::fabs(v.num()) <= 2147483647.0; }
+
+bool write(const EngEntry &e, const Json &v)
 {
 	switch (e.kind) {
 	case K_BOOL: if (!v.is_bool()) return false; *(bool *)e.ptr = v.boolean(); return true;
-	case K_INT:
-		if (!v.is_num() || v.num() != std::floor(v.num()) || std::fabs(v.num()) > 2147483647.0) return false;
-		*(int *)e.ptr = (int)v.num();
-		return true;
+	case K_INT: if (!is_int(v)) return false; *(int *)e.ptr = (int)v.num(); return true;
 	case K_DOUBLE: if (!v.is_num()) return false; *(double *)e.ptr = v.num(); return true;
-	case K_STRING: if (!v.is_str()) return false; *(std::string *)e.ptr = v.str(); return true;
-	default: return false;
+	default: if (!v.is_str()) return false; *(std::string *)e.ptr = v.str(); return true;
+	}
+}
+
+bool write(const SettingsStore::Entry &e, const Json &v)
+{
+	switch (e.type) {
+	case SettingDecl::BOOL: return v.is_bool() && store_().set(e.name, v.boolean());
+	case SettingDecl::INT: return is_int(v) && store_().set(e.name, (int)v.num());
+	case SettingDecl::DOUBLE: return v.is_num() && store_().set(e.name, v.num());
+	default: return v.is_str() && store_().set(e.name, v.str());
 	}
 }
 
@@ -140,8 +151,6 @@ const char *kind_name(Kind k)
 	return k == K_BOOL ? "bool" : k == K_INT ? "int" : k == K_DOUBLE ? "double" : "string";
 }
 
-// The engine's own settings, as a table of the same shape.
-struct EngEntry { const char *name; const char *doc; Kind kind; void *ptr; void *dflt; };
 EngineSettings engine_defaults;
 const std::vector<EngEntry> &engine_table()
 {
@@ -178,6 +187,8 @@ const std::vector<EngEntry> &engine_table()
 namespace settings {
 
 EngineSettings engine;
+
+simpledigi::SettingsStore &modem() { return store_(); }
 
 std::string default_path()
 {
@@ -224,11 +235,8 @@ bool save(const std::string &path, std::string &err)
 	for (const EngEntry &e : engine_table()) eng[e.name] = read(e.kind, e.ptr);
 	j["engine"] = eng;
 	Json mod = Json::object();
-	for (const Entry &e : table()) {
-		if (e.kind == K_OTHER) continue;
-		Json now = read(e.kind, e.ptr), was = read(e.kind, e.dflt);
-		if (now.dump() != was.dump()) mod[e.name] = now;
-	}
+	for (const SettingsStore::Entry &e : store_().entries())
+		if (now_of(e).dump() != default_of(e).dump()) mod[e.name] = now_of(e);
 	j["modem"] = mod;
 
 	std::error_code ec;
@@ -255,9 +263,9 @@ bool get(const std::string &key, Json &value)
 		return false;
 	}
 	if (key.compare(0, 6, "modem.") == 0) {
-		const Entry *e = find(key.substr(6));
+		const SettingsStore::Entry *e = store_().find(key.substr(6).c_str());
 		if (!e) return false;
-		value = read(e->kind, e->ptr);
+		value = now_of(*e);
 		return true;
 	}
 	return false;
@@ -268,14 +276,13 @@ bool set(const std::string &key, const Json &value, std::string &err)
 	if (key.compare(0, 7, "engine.") == 0) {
 		for (const EngEntry &e : engine_table()) {
 			if (key.substr(7) != e.name) continue;
-			Entry x = { e.name, e.doc, e.kind, e.ptr, e.dflt };
-			if (!write(x, value)) { err = "wrong type: " + key + " is " + kind_name(e.kind); return false; }
+			if (!write(e, value)) { err = "wrong type: " + key + " is " + kind_name(e.kind); return false; }
 			return true;
 		}
 	} else if (key.compare(0, 6, "modem.") == 0) {
-		const Entry *e = find(key.substr(6));
+		const SettingsStore::Entry *e = store_().find(key.substr(6).c_str());
 		if (e) {
-			if (!write(*e, value)) { err = "wrong type: " + key + " is " + kind_name(e->kind); return false; }
+			if (!write(*e, value)) { err = "wrong type: " + key + " is " + kind_name(kind_of(e->type)); return false; }
 			return true;
 		}
 	}
@@ -286,21 +293,21 @@ bool set(const std::string &key, const Json &value, std::string &err)
 Json list(const std::string &prefix)
 {
 	Json out = Json::array();
-	auto add = [&](const std::string &key, Kind k, const void *p, const void *d, const char *doc, const char *group, const Json &choices) {
+	auto add = [&](const std::string &key, Kind k, const Json &value, const Json &dflt, const char *doc, const char *group, const Json &choices) {
 		if (key.compare(0, prefix.size(), prefix) != 0) return;
 		Json e = Json::object();
 		e["key"] = key;
 		e["type"] = kind_name(k);
-		e["value"] = read(k, p);
-		e["default"] = read(k, d);
+		e["value"] = value;
+		e["default"] = dflt;
 		e["doc"] = doc;
 		e["group"] = group;
 		if (!choices.is_null()) e["choices"] = choices;
 		out.push(e);
 	};
-	for (const EngEntry &e : engine_table()) add(std::string("engine.") + e.name, e.kind, e.ptr, e.dflt, e.doc, "engine", Json());
-	for (const Entry &e : table())
-		if (e.kind != K_OTHER) add(std::string("modem.") + e.name, e.kind, e.ptr, e.dflt, e.doc, group_of(e.name), choices_of(e.name));
+	for (const EngEntry &e : engine_table()) add(std::string("engine.") + e.name, e.kind, read(e.kind, e.ptr), read(e.kind, e.dflt), e.doc, "engine", Json());
+	for (const SettingsStore::Entry &e : store_().entries())
+		add(std::string("modem.") + e.name, kind_of(e.type), now_of(e), default_of(e), e.doc, group_of(e.name), choices_of(e.name));
 	return out;
 }
 

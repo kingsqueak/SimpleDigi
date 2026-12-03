@@ -102,7 +102,7 @@ that the TCI thread unkeys without it.
 | `host.cxx` | the modem thread: receive loop, transmit loop, hook sink (fldigi UI calls to events, transmit text source and audio sink), WAV source, level meter |
 | `tx.h` | transmit state shared by the three threads: the lock, the holder, abort, the text queue, the audio ring; every limit |
 | `tci.cxx` | TCI client thread: audio and rig state in; frequency and mode out; PTT and transmit audio; the PTT watchdog; the crash unkey |
-| `settings.cxx` | the settings file; the `modem.` keys come from fldigi's `CONFIG_LIST` |
+| `settings.cxx` | the settings file; the `modem.` keys are the rows of the host's store (`host/settings_table.inc`) |
 | `events.h` | the typed events and the queue between threads |
 | `ws.cxx`, `net.cxx` | WebSocket framing, sockets for three systems |
 | `json.h` | a small JSON value |

@@ -542,8 +542,12 @@ settings appear without the client knowing the modem.
 - `group` names the page a setting goes on: `engine` for the engine's own,
   a modem's name (`rtty`, `psk`, `cw`) for a setting only that modem reads
   or that is named after it, `general` for one several modems share, and
-  `unused` for a fldigi setting that no code in the engine reads. A client
-  does not show `unused` settings: setting one changes nothing.
+  `unused` for a setting that no code in the engine reads. Since S4d
+  (2026-12-03) the engine keeps only settings some code reads,
+  so no setting is `unused`; a client still does not show one. fldigi's
+  other settings (about 700, `modem.confirmExit` for one) are gone:
+  `settings.set` answers `unknown_setting`, and the settings file's values
+  for them are skipped when it is read.
 - `pages` lists the pages in the order to show them, each with the `id`
   that `group` uses and a `title`. It is always the whole list, whatever
   the `prefix`. A page may have no settings.

@@ -2,13 +2,12 @@
 //
 // Two groups of keys:
 //   engine.NAME  the engine's own (EngineSettings below)
-//   modem.NAME   every bool, int, double and string in fldigi's progdefaults,
-//                by its variable name; the list, the defaults and the
-//                descriptions come from the CONFIG_LIST macro in
-//                configuration.h, so nothing is listed by hand.
+//   modem.NAME   the modem settings: every setting of the store modem()
+//                (host/settings_table.inc, names as fldigi had them)
 // The file is JSON and holds only the modem values that differ from their
-// defaults. All calls must come from the modem thread (or before it starts):
-// progdefaults is what the modems read.
+// defaults; a key it has that the engine does not know is skipped. All calls
+// must come from the modem thread (or before it starts): the store is what
+// the modems, RSID and SigID read.
 #ifndef SIMPLEDIGI_SETTINGS_H
 #define SIMPLEDIGI_SETTINGS_H
 #include <string>
@@ -45,9 +44,13 @@ struct EngineSettings {
 	int         tciFilterHz = 9000;
 };
 
+namespace simpledigi { class SettingsStore; }
+
 namespace settings {
 
 extern EngineSettings engine;
+// The modem settings; what a modem gets as its SettingsSource.
+simpledigi::SettingsStore &modem();
 
 std::string default_path();
 // A missing file is not an error (first run). False + err on a file that cannot be read or parsed.
@@ -59,7 +62,7 @@ bool get(const std::string &key, Json &value);
 bool set(const std::string &key, const Json &value, std::string &err);
 // [{key, type, value, default, doc, group, choices?}], keys starting with prefix.
 // group: the settings page ("engine", a modem's, "general"), or "unused" for a
-// fldigi setting no code in the engine reads.
+// setting no code in the engine reads (tools/settings_groups.py; none should be).
 Json list(const std::string &prefix);
 // [{id, title}]: the pages, in the order to show them
 Json pages();

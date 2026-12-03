@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Which settings page each fldigi setting belongs on, found from the source.
+"""Which settings page each modem setting belongs on, found from the source.
 
-fldigi's settings are one flat list (CONFIG_LIST in configuration.h) of about
-900, most of them for parts of fldigi that are not in the engine. This script
-reads the engine's source and writes, for every setting some engine code
-reads, the page it goes on:
+The settings are the rows of host/settings_table.inc (once fldigi's
+CONFIG_LIST, cut to the settings the engine reads). This script reads the
+engine's source and writes, for every setting some engine code reads, the
+page it goes on:
 
   the modem's directory name   read by that modem only (modems/rtty -> "rtty"),
                                or named after it (rtty_shift, which RSID and
@@ -15,9 +15,9 @@ reads, the page it goes on:
                                (myCall: FSQ's protocol and the host's CW ID)
 
 A setting nothing reads is left out; the engine reports it as "unused" and a
-client does not show it. So a new modem's settings get a page of their own by
-being read in modems/<name>/, with nothing listed by hand. This lasts until
-the modems hold their own settings (milestone 4).
+client does not show it (the script says so on stderr: such a row can go from
+the table). So a new modem's settings get a page of their own by being read
+in modems/<name>/, with nothing listed by hand.
 
 Usage: settings_groups.py REPOSITORY OUTPUT.inc
 Run by CMake; the output is included by engine/settings.cxx.
@@ -45,19 +45,19 @@ TITLES = {
 # Other beginnings of a setting's name that mean a modem.
 ALIASES = {"feld": ["hell"], "navtex": ["nvtx"], "dominoex": ["dom"]}
 SOURCE = (".cxx", ".cpp", ".c", ".h")
-SKIP = ("configuration.h", os.path.join("engine", "settings.cxx"))
+SKIP = ("settings_table.inc", os.path.join("engine", "settings.cxx"))
 
 
 def settings(repo):
-    """{name: tag} of CONFIG_LIST. An empty tag marks fldigi's own bookkeeping."""
-    text = open(os.path.join(repo, "compat", "fldigi", "configuration.h"), encoding="utf-8", errors="replace").read()
-    return dict(re.findall(r'ELEM_\(\s*[\w:<> ]+?\s*,\s*(\w+)\s*,\s*"([^"]*)"', text))
+    """The names of the rows of host/settings_table.inc."""
+    text = open(os.path.join(repo, "host", "settings_table.inc"), encoding="utf-8", errors="replace").read()
+    return set(re.findall(r'^SD_ROW\(\s*\w+\s*,\s*(\w+)\s*,', text, re.M))
 
 
 def readers(repo, names):
     """{setting: set of the modem directories whose code reads it ('' for shared code)}"""
     use = {}
-    for top in ("modems", "sigid", "dsp", "compat", "engine"):
+    for top in ("modems", "sigid", "dsp", "compat", "engine", "host"):
         for d, _, files in os.walk(os.path.join(repo, top)):
             for f in sorted(files):
                 path = os.path.join(d, f)
@@ -66,13 +66,14 @@ def readers(repo, names):
                     continue
                 parts = rel.split(os.sep)
                 who = parts[1] if parts[0] == "modems" and len(parts) > 2 and parts[1] != "base" else \
-                    "sigid" if parts[0] == "sigid" else "@host" if parts[0] == "engine" else ""
+                    "sigid" if parts[0] == "sigid" else "@host" if parts[0] in ("engine", "host") else ""
                 text = open(path, encoding="utf-8", errors="replace").read()
-                # fldigi's code reads progdefaults.NAME. A modernised modem
-                # (docs/MODERNISING.md) declares its settings with
-                # SD_SETTING(Struct, NAME, ...) and reads the ones every modem
-                # has as base.NAME.
-                found = set(re.findall(r"\bprogdefaults\s*\.\s*(\w+)", text))
+                # A modernised modem (docs/MODERNISING.md) declares its
+                # settings with SD_SETTING(Struct, NAME, ...) and reads the ones
+                # every modem has as base.NAME; the host, RSID and SigID read
+                # the store by name: get_int("NAME"), set("NAME", ...).
+                found = set(re.findall(r"\bget_(?:bool|int|double|string)\s*\(\s*\"(\w+)\"", text))
+                found |= set(re.findall(r"\bset\s*\(\s*\"(\w+)\"", text))
                 found |= set(re.findall(r"\bSD_SETTING\s*\(\s*\w+\s*,\s*(\w+)", text))
                 found |= set(re.findall(r"\bbase\s*\.\s*(\w+)", text))
                 for v in found:
@@ -113,7 +114,9 @@ def main():
     modems = sorted(d for d in os.listdir(os.path.join(repo, "modems"))
                     if d != "base" and os.path.isdir(os.path.join(repo, "modems", d))) + ["sigid"]
     use = readers(repo, names)
-    rows = sorted((n, group(n, who, modems)) for n, who in use.items() if names[n])
+    rows = sorted((n, group(n, who, modems)) for n, who in use.items())
+    for n in sorted(names - set(use)):
+        print("settings_groups.py: %s: nothing reads it (unused)" % n, file=sys.stderr)
     groups = sorted({g for _, g in rows} - {"general"})
     lines = ["// Written by tools/settings_groups.py from the source. Do not edit.",
              "// SETTING_GROUP(setting, page): sorted by setting.  SETTING_PAGE(page, title)."]

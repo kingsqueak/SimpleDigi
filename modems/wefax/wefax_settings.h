@@ -1,8 +1,8 @@
 // wefax_settings.h -- every setting the WEFAX modems (IOC 576, IOC 288) read.
 //
 // The name is fldigi's (it is the key of the settings file), and the type
-// and default are those of compat/fldigi/configuration.h: modem_decode
-// --check-registry compares them with the store.
+// and default are those of the store (host/settings_table.inc): modem_decode
+// --check-registry compares them.
 //
 // The settings every modem has (LowFreqCutoff, HighFreqCutoff, TxOffset,
 // StatusTimeout, StatusDim) are simpledigi::BaseSettings (modem_base.h) and

@@ -68,7 +68,6 @@
 #include <ctype.h>
 #include <math.h>
 
-#include "configuration.h"
 #include "locator.h"
 
 namespace QRB {

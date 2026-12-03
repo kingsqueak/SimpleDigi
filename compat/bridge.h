@@ -2,10 +2,10 @@
 // globals the shim still has, for as long as modems that use those globals
 // run beside modernised ones.
 //
-// A host that runs both kinds (the engine, modem_decode) takes what it needs
-// from here to fill a ModemContext. When the last modem is modernised the
-// settings and the spectrum get their own homes and this file goes, with the
-// shim.
+// A host (the engine, modem_decode) takes what it needs from here to fill a
+// ModemContext. The settings have their own home since S4d (the host's
+// SettingsStore, host/settings_store.h); when the spectrum has one too, this
+// file goes, with the shim.
 #ifndef SIMPLEDIGI_BRIDGE_H
 #define SIMPLEDIGI_BRIDGE_H
 #include "context.h"
@@ -13,8 +13,6 @@
 
 namespace simpledigi {
 
-// fldigi's settings (progdefaults), by the names in configuration.h.
-SettingsSource &global_settings();
 // The shim's spectrum service: the waterfall stand-in `wf`, looked up at
 // each call, so this may be taken before wf is made.
 Spectrum &global_spectrum();

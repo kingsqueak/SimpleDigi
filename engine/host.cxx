@@ -12,8 +12,6 @@
 
 #include "globals.h"
 #include "trx.h"
-#include "status.h"
-#include "configuration.h"
 #include "waterfall.h"
 #include "threads.h"
 #include "fl_digi.h"
@@ -28,10 +26,17 @@
 
 #include "host.h"
 #include "settings.h"
+#include "settings_store.h"
 #include "iq.h"
 
 // RSID detector (fldigi: trx.cxx owns it; modem code refers to it by this name)
 cRsId *ReedSolomon = 0;
+
+// The modem settings, which the host reads too (the IDs, RSID, SigID).
+static const simpledigi::SettingsStore &S() { return settings::modem(); }
+// fldigi's videoid_modes as it set it when it started: every mode but CW,
+// BPSK31 and RTTY send the video ID when the setting sendid asks for it.
+static bool video_id_mode(trx_mode m) { return m != MODE_CW && m != MODE_PSK31 && m != MODE_RTTY; }
 
 double now_ms()
 {
@@ -156,7 +161,7 @@ struct Dec : simpledigi::HookSink {
 
 	Dec(Shared &s, int n) : o(s), number(n)
 	{
-		ctx.settings = &simpledigi::global_settings();
+		ctx.settings = &settings::modem();
 		ctx.rx = &rx;
 		ctx.spectrum = &simpledigi::global_spectrum();
 		ctx.events = this;
@@ -193,7 +198,7 @@ struct Dec : simpledigi::HookSink {
 		const int rate = modem->get_samplerate();
 		if (rate != BASE_RATE) {
 			int e = 0;
-			modem_src = src_new(progdefaults.sample_converter, 1, &e);
+			modem_src = src_new(S().get_int("sample_converter"), 1, &e);
 			modem_ratio = (double)rate / BASE_RATE;
 		}
 	}
@@ -684,17 +689,17 @@ struct Host::Impl : Shared {
 		const char *vid = mi->vid_name ? mi->vid_name : mi->name;
 		switch (mi->mode) {
 		case MODE_CONTESTIA:
-			snprintf(t, sizeof t, "%s%d/%d", vid, 2 * (1 << progdefaults.contestiatones), 125 * (1 << progdefaults.contestiabw));
+			snprintf(t, sizeof t, "%s%d/%d", vid, 2 * (1 << S().get_int("contestiatones")), 125 * (1 << S().get_int("contestiabw")));
 			return t;
 		case MODE_OLIVIA:
-			snprintf(t, sizeof t, "%s%d/%d", vid, 2 * (1 << progdefaults.oliviatones), 125 * (1 << progdefaults.oliviabw));
+			snprintf(t, sizeof t, "%s%d/%d", vid, 2 * (1 << S().get_int("oliviatones")), 125 * (1 << S().get_int("oliviabw")));
 			return t;
 		case MODE_RTTY:
-			snprintf(t, sizeof t, "%s%d/%d", vid, (int)rtty::BAUD[progdefaults.rtty_baud], rtty::BITS[progdefaults.rtty_bits]);
+			snprintf(t, sizeof t, "%s%d/%d", vid, (int)rtty::BAUD[S().get_int("rtty_baud")], rtty::BITS[S().get_int("rtty_bits")]);
 			return t;
 		case MODE_DOMINOEX4: case MODE_DOMINOEX5: case MODE_DOMINOEX8:
 		case MODE_DOMINOEX11: case MODE_DOMINOEX16: case MODE_DOMINOEX22:
-			return progdefaults.DOMINOEX_FEC ? std::string(vid) + "/FEC" : std::string(vid);
+			return S().get_bool("DOMINOEX_FEC") ? std::string(vid) + "/FEC" : std::string(vid);
 		default:
 			return vid;
 		}
@@ -702,24 +707,24 @@ struct Host::Impl : Shared {
 	void ids_before()
 	{
 		const double tone = mm()->get_txfreq_woffset();
-		if (progdefaults.pretone > 0.2) txo.pretone(progdefaults.pretone, tone);
+		if (S().get_double("pretone") > 0.2) txo.pretone(S().get_double("pretone"), tone);
 		simpledigi::TxOutput::Video v;
-		v.small_font = progdefaults.ID_SMALL;
-		v.chars_per_row = progdefaults.videowidth;
-		v.limit_500 = progdefaults.vidlimit;
-		v.limit_mode = progdefaults.vidmodelimit;
+		v.small_font = S().get_bool("ID_SMALL");
+		v.chars_per_row = S().get_int("videowidth");
+		v.limit_500 = S().get_bool("vidlimit");
+		v.limit_mode = S().get_bool("vidmodelimit");
 		v.mode_bandwidth = mm()->get_bandwidth();
-		if (progdefaults.sendtextid && !progdefaults.strTextid.empty()) txo.video_text(progdefaults.strTextid, tone, v);
-		if (progdefaults.sendid && progdefaults.videoid_modes.test(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
+		if (S().get_bool("sendtextid") && !S().get_string("strTextid").empty()) txo.video_text(S().get_string("strTextid"), tone, v);
+		if (S().get_bool("sendid") && video_id_mode(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
 	}
 	// After the modem's ending: " DE " and the call in Morse, at the tone the
 	// transmission was sent on. (fldigi's sat one transmit offset lower.)
 	void cw_id_after()
 	{
-		if (!progdefaults.CWid || !progdefaults.cwid_modes.test(main->cur->mode) || progdefaults.myCall.empty()) return;
-		const std::string text = " DE " + progdefaults.myCall;
+		if (!S().get_bool("CWid") || main->cur->mode == MODE_CW || S().get_string("myCall").empty()) return;   // fldigi's cwid_modes: every mode but CW
+		const std::string text = " DE " + S().get_string("myCall");
 		for (unsigned char c : text) main->text(simpledigi::EventSink::TEXT_ECHO, c, simpledigi::EventSink::STYLE_XMIT);
-		txo.cw_id(text, mm()->get_txfreq_woffset(), progdefaults.CWIDwpm);
+		txo.cw_id(text, mm()->get_txfreq_woffset(), S().get_int("CWIDwpm"));
 	}
 
 	// To the audio ring at the radio's rate, in pieces of 512 samples, each
@@ -1042,19 +1047,13 @@ void Host::run()
 	simpledigi::hook_sink = d->main;
 
 	EngineSettings &es = settings::engine;
-	progStatus.sqlonoff = es.squelch;
-	progStatus.sldrSquelchValue = es.squelchLevel;
-	progStatus.afconoff = es.afc;
-	progStatus.txlevel = tx.level_db;
-	progStatus.VIEWER_psksquelch = 3.0;
-	progStatus.carrier = es.carrierHz;
-	fldigi_startup_defaults();   // what fldigi sets when it starts, not in the settings defaults (shim)
 	// The shim's own guards (poc::max_text, max_tx_samples) stop the process;
 	// they are for modem_decode. The engine collects no text and no transmit
 	// audio there (the sink takes both), so they are not reached; transmit
 	// has its own limits (tx.h). If one is reached all the same, the sink's
 	// fatal() unkeys the radio before the process stops.
-	ReedSolomon = new cRsId;     // listens only while the setting modem.rsid is on
+	ReedSolomon = new cRsId(settings::modem());   // listens only while the setting modem.rsid is on
+	sigid_use_settings(&settings::modem());
 	wf = new waterfall;
 	wf->Carrier(es.carrierHz);
 	wf->Reverse(es.reverse);
@@ -1308,12 +1307,12 @@ void Host::push_batch()
 // gives it to them, when their settings (modem.rsid, modem.sigid) are on.
 void Host::listen(const double *buf, int n)
 {
-	if (!progdefaults.rsid && !progdefaults.sigid) return;
+	if (!S().get_bool("rsid") && !S().get_bool("sigid")) return;
 	float f[4096];
 	if (n > 4096) n = 4096;
 	for (int i = 0; i < n; i++) f[i] = (float)buf[i];
-	if (ReedSolomon && progdefaults.rsid) ReedSolomon->receive(f, n);
-	if (progdefaults.sigid) {
+	if (ReedSolomon && S().get_bool("rsid")) ReedSolomon->receive(f, n);
+	if (S().get_bool("sigid")) {
 		if (!d->sigid_on) { sigid_start(); d->sigid_on = true; }
 		sigid_receive(f, n, d->mm()->get_samplerate());
 	}
@@ -1496,9 +1495,9 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 		}
 	}
 
-	if (f.has("afc")) { dc->rx.afc = f["afc"].boolean(); if (is_main) progStatus.afconoff = es.afc = dc->rx.afc; }
-	if (f.has("squelch")) { dc->rx.squelch = f["squelch"].boolean(); if (is_main) progStatus.sqlonoff = es.squelch = dc->rx.squelch; }
-	if (f.has("squelchLevel")) { dc->rx.squelch_level = f["squelchLevel"].num(); if (is_main) progStatus.sldrSquelchValue = es.squelchLevel = dc->rx.squelch_level; }
+	if (f.has("afc")) { dc->rx.afc = f["afc"].boolean(); if (is_main) es.afc = dc->rx.afc; }
+	if (f.has("squelch")) { dc->rx.squelch = f["squelch"].boolean(); if (is_main) es.squelch = dc->rx.squelch; }
+	if (f.has("squelchLevel")) { dc->rx.squelch_level = f["squelchLevel"].num(); if (is_main) es.squelchLevel = dc->rx.squelch_level; }
 	if (f.has("reverse")) {
 		dc->rx.reverse = f["reverse"].boolean();
 		if (is_main) {
@@ -1513,7 +1512,6 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 		dc->carrier = (int)lround(hz);
 		if (is_main) {
 			es.carrierHz = dc->carrier;
-			progStatus.carrier = es.carrierHz;
 			wf->Carrier(es.carrierHz);
 		}
 		if (dc->modem) {
@@ -1743,17 +1741,16 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	if (!tx_begin(tx_id, limit, err)) return false;
 	// As fldigi's transmit loop (trx.cxx): tx_init, an RSID first if the setting asks for one.
 	trx_state = STATE_TX;
-	progStatus.txlevel = tx.level_db;
 	// The level, the soft start and the identifications are the host's
 	// (host/txout.h): all of the modem's audio goes through txo.
 	d->txo.level_db = tx.level_db;
-	d->txo.soft_start_ms = progdefaults.SoftStart;
+	d->txo.soft_start_ms = S().get_int("SoftStart");
 	d->txo.stopped = [this] { return (bool)tx.abort; };
 	d->txo.begin(d->mm()->get_samplerate());
 	d->ids_before();
 	d->mm()->set_stopflag(false);
 	d->mm()->tx_init();
-	if (ReedSolomon && progdefaults.TransmitRSid && ReedSolomon->assigned(d->mm()->get_mode()))
+	if (ReedSolomon && S().get_bool("TransmitRSid") && ReedSolomon->assigned(d->mm()->get_mode()))
 		ReedSolomon->send(true);
 	return true;
 }
@@ -1824,7 +1821,7 @@ void Host::tx_step()
 		// The modem has sent its ending. As fldigi: CW ID and a closing RSID if
 		// the settings ask for them; then wait until the radio has played it all.
 		d->cw_id_after();
-		if (ReedSolomon && progdefaults.TransmitRSid && progdefaults.rsid_post && ReedSolomon->assigned(d->mm()->get_mode()))
+		if (ReedSolomon && S().get_bool("TransmitRSid") && S().get_bool("rsid_post") && ReedSolomon->assigned(d->mm()->get_mode()))
 			ReedSolomon->send(false);
 		std::vector<double> tail((size_t)d->mm()->get_samplerate() / 20, 0.0);   // pushes the last samples out of the resampler
 		d->write_tx(tail.data(), tail.size(), d->mm()->get_samplerate());
@@ -1923,7 +1920,7 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	const double old = d->mm()->get_freq();
 	long long vfo = llround(usb ? rf - want : rf + want);
 	const double goal = usb ? rf - (double)vfo : (double)vfo - rf;
-	d->mm()->set_freq(goal + progdefaults.TxOffset);
+	d->mm()->set_freq(goal + S().get_int("TxOffset"));
 	const double tone = d->mm()->get_txfreq_woffset();
 	d->mm()->set_freq(old);
 	if (fabs(tone - goal) > 0.01) vfo = llround(usb ? rf - tone : rf + tone);
@@ -1938,7 +1935,7 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	// Set again at the start, this gives the same tone: the one asked for, or
 	// the one a modem with a fixed tone or a clamped carrier sends instead
 	// (the VFO above was placed for that one).
-	d->pend_set_freq = goal + progdefaults.TxOffset;
+	d->pend_set_freq = goal + S().get_int("TxOffset");
 	d->pend_tone = tone;
 	if (!tx.want_vfo(tx_id, (unsigned long long)vfo, sent)) { err = { "failed", "cancelled before it began" }; return false; }
 	return true;
@@ -2012,7 +2009,6 @@ bool Host::set_tx_level(double db, Err &err)
 {
 	if (!(db >= -60 && db <= 0)) { err = { "out_of_range", "levelDb must be from -60 to 0" }; return false; }
 	settings::engine.txLevelDb = db;
-	progStatus.txlevel = db;
 	d->txo.level_db = db;
 	tx.set_level(db);
 	return true;

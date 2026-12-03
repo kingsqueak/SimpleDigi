@@ -39,7 +39,7 @@
 #include "misc.h"
 #include "trx.h"
 #include "fl_digi.h"
-#include "configuration.h"
+#include "olivia_settings.h"   // olivia_fec_depth
 #include "confdialog.h"
 #include "qrunner.h"
 #include "notify.h"
@@ -79,10 +79,13 @@ const int cRsId::indices[] = {
 	2, 4, 8, 9, 11, 15, 7, 14, 5, 10, 13, 3
 };
 
-cRsId::cRsId()
+cRsId::cRsId(simpledigi::SettingsStore &settings) : cfg(settings)
 {
+	// fldigi's default (configuration::readDefaultsXML): every mode but CW,
+	// BPSK31 and RTTY sends one
+	tx_modes.set().reset(MODE_CW).reset(MODE_PSK31).reset(MODE_RTTY);
 	int error;
-	src_state = src_new(progdefaults.sample_converter, 1, &error);
+	src_state = src_new(cfg.get_int("sample_converter"), 1, &error);
 	if (error) {
 		LOG_ERROR("src_new error %d: %s", error, src_strerror(error));
 		abort();
@@ -179,7 +182,7 @@ void cRsId::reset()
 		LOG_ERROR("src_reset error %d: %s", error, src_strerror(error));
 	src_data.src_ratio = 0.0;
 	inptr = RSID_FFT_SIZE;
-	hamming_resolution = progdefaults.RsID_label_type;
+	hamming_resolution = cfg.get_int("RsID_label_type");
 }
 
 void cRsId::Encode(int code, unsigned char *rsid)
@@ -275,15 +278,15 @@ void cRsId::receive(const float* buf, size_t len)
 
 void cRsId::search(void)
 {
-	if (progdefaults.rsidWideSearch) {
+	if (cfg.get_bool("rsidWideSearch")) {
 		nBinLow = 10;
 		nBinHigh = RSID_FFT_SIZE - 32;
 	}
 	else {
 		float centerfreq = simpledigi::main_modem->get_freq();
 		float bpf = 1.0 * RSID_ARRAY_SIZE / RSID_SAMPLE_RATE;
-		nBinLow = (int)((centerfreq  - progdefaults.rsid_min_bw / 2) * bpf);
-		nBinHigh = (int)((centerfreq  + progdefaults.rsid_min_bw / 2) * bpf);
+		nBinLow = (int)((centerfreq  - cfg.get_int("rsid_min_bw") / 2) * bpf);
+		nBinHigh = (int)((centerfreq  + cfg.get_int("rsid_min_bw") / 2) * bpf);
 	}
 	if (nBinLow < 10) nBinLow = 10;
 	if (nBinHigh > RSID_FFT_SIZE - 32) nBinHigh = RSID_FFT_SIZE - 32;
@@ -366,220 +369,264 @@ void cRsId::search(void)
 
 }
 
+// With "reset FEC" on, choosing an Olivia or Contestia mode sets its
+// integration depth to the one that fits the mode (fldigi's settings tab,
+// set_olivia_tab_widgets and set_contestia_tab_widgets, did).
+void cRsId::reset_fec_depth(const char *modem)
+{
+	const std::string m = modem;
+	if (!cfg.get_bool((m + "_reset_fec").c_str())) return;
+	cfg.set((m + "sinteg").c_str(), olivia_fec_depth(cfg.get_int((m + "tones").c_str()), cfg.get_int((m + "bw").c_str())));
+}
+
 void cRsId::setup_mode(int iSymbol)
 {
 	switch (iSymbol) {
 	case RSID_RTTY_ASCII_7:
-		progdefaults.rtty_baud = 5;
-		progdefaults.rtty_bits = 1;
-		progdefaults.rtty_shift = 9;
+		cfg.set("rtty_baud", 5);
+		cfg.set("rtty_bits", 1);
+		cfg.set("rtty_shift", 9);
 		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_ASCII_8:
-		progdefaults.rtty_baud = 5;
-		progdefaults.rtty_bits = 2;
-		progdefaults.rtty_shift = 9;
+		cfg.set("rtty_baud", 5);
+		cfg.set("rtty_bits", 2);
+		cfg.set("rtty_shift", 9);
 		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_45:
-		progdefaults.rtty_baud = 1;
-		progdefaults.rtty_bits = 0;
-		progdefaults.rtty_shift = 3;
+		cfg.set("rtty_baud", 1);
+		cfg.set("rtty_bits", 0);
+		cfg.set("rtty_shift", 3);
 		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_50:
-		progdefaults.rtty_baud = 2;
-		progdefaults.rtty_bits = 0;
-		progdefaults.rtty_shift = 3;
+		cfg.set("rtty_baud", 2);
+		cfg.set("rtty_bits", 0);
+		cfg.set("rtty_shift", 3);
 		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_75:
-		progdefaults.rtty_baud = 4;
-		progdefaults.rtty_bits = 0;
-		progdefaults.rtty_shift = 9;
+		cfg.set("rtty_baud", 4);
+		cfg.set("rtty_bits", 0);
+		cfg.set("rtty_shift", 9);
 		REQ(&set_rtty_tab_widgets);
 		break;
 // DominoEX / FEC
 	case RSID_DOMINOEX_4: case RSID_DOMINOEX_5: case RSID_DOMINOEX_8:
 	case RSID_DOMINOEX_11: case RSID_DOMINOEX_16: case RSID_DOMINOEX_22:
-		progdefaults.DOMINOEX_FEC = false;
+		cfg.set("DOMINOEX_FEC", false);
 		REQ(&set_dominoex_tab_widgets);
 		break;
 	case RSID_DOMINOEX_4_FEC: case RSID_DOMINOEX_5_FEC: case RSID_DOMINOEX_8_FEC:
 	case RSID_DOMINOEX_11_FEC: case RSID_DOMINOEX_16_FEC: case RSID_DOMINOEX_22_FEC:
-		progdefaults.DOMINOEX_FEC = true;
+		cfg.set("DOMINOEX_FEC", true);
 		REQ(&set_dominoex_tab_widgets);
 		break;
 // olivia parameters
 	case RSID_OLIVIA_4_125:
-		progdefaults.oliviatones = 1;
-		progdefaults.oliviabw = 0;
+		cfg.set("oliviatones", 1);
+		cfg.set("oliviabw", 0);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_250:
-		progdefaults.oliviatones = 1;
-		progdefaults.oliviabw = 1;
+		cfg.set("oliviatones", 1);
+		cfg.set("oliviabw", 1);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_500:
-		progdefaults.oliviatones = 1;
-		progdefaults.oliviabw = 2;
+		cfg.set("oliviatones", 1);
+		cfg.set("oliviabw", 2);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_1000:
-		progdefaults.oliviatones = 1;
-		progdefaults.oliviabw = 3;
+		cfg.set("oliviatones", 1);
+		cfg.set("oliviabw", 3);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_2000:
-		progdefaults.oliviatones = 1;
-		progdefaults.oliviabw = 4;
+		cfg.set("oliviatones", 1);
+		cfg.set("oliviabw", 4);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_125:
-		progdefaults.oliviatones = 2;
-		progdefaults.oliviabw = 0;
+		cfg.set("oliviatones", 2);
+		cfg.set("oliviabw", 0);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_250:
-		progdefaults.oliviatones = 2;
-		progdefaults.oliviabw = 1;
+		cfg.set("oliviatones", 2);
+		cfg.set("oliviabw", 1);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_500:
-		progdefaults.oliviatones = 2;
-		progdefaults.oliviabw = 2;
+		cfg.set("oliviatones", 2);
+		cfg.set("oliviabw", 2);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_1000:
-		progdefaults.oliviatones = 2;
-		progdefaults.oliviabw = 3;
+		cfg.set("oliviatones", 2);
+		cfg.set("oliviabw", 3);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_2000:
-		progdefaults.oliviatones = 2;
-		progdefaults.oliviabw = 4;
+		cfg.set("oliviatones", 2);
+		cfg.set("oliviabw", 4);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_16_500:
-		progdefaults.oliviatones = 3;
-		progdefaults.oliviabw = 2;
+		cfg.set("oliviatones", 3);
+		cfg.set("oliviabw", 2);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_16_1000:
-		progdefaults.oliviatones = 3;
-		progdefaults.oliviabw = 3;
+		cfg.set("oliviatones", 3);
+		cfg.set("oliviabw", 3);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_16_2000:
-		progdefaults.oliviatones = 3;
-		progdefaults.oliviabw = 4;
+		cfg.set("oliviatones", 3);
+		cfg.set("oliviabw", 4);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_32_1000:
-		progdefaults.oliviatones = 4;
-		progdefaults.oliviabw = 3;
+		cfg.set("oliviatones", 4);
+		cfg.set("oliviabw", 3);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_32_2000:
-		progdefaults.oliviatones = 4;
-		progdefaults.oliviabw = 4;
+		cfg.set("oliviatones", 4);
+		cfg.set("oliviabw", 4);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_64_2000:
-		progdefaults.oliviatones = 5;
-		progdefaults.oliviabw = 4;
+		cfg.set("oliviatones", 5);
+		cfg.set("oliviabw", 4);
+		reset_fec_depth("olivia");
 		REQ(&set_olivia_tab_widgets);
 		break;
 // contestia parameters
 	case RSID_CONTESTIA_4_125:
-		progdefaults.contestiatones = 1;
-		progdefaults.contestiabw = 0;
+		cfg.set("contestiatones", 1);
+		cfg.set("contestiabw", 0);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_250:
-		progdefaults.contestiatones = 1;
-		progdefaults.contestiabw = 1;
+		cfg.set("contestiatones", 1);
+		cfg.set("contestiabw", 1);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_500:
-		progdefaults.contestiatones = 1;
-		progdefaults.contestiabw = 2;
+		cfg.set("contestiatones", 1);
+		cfg.set("contestiabw", 2);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_1000:
-		progdefaults.contestiatones = 1;
-		progdefaults.contestiabw = 3;
+		cfg.set("contestiatones", 1);
+		cfg.set("contestiabw", 3);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_2000:
-		progdefaults.contestiatones = 1;
-		progdefaults.contestiabw = 4;
+		cfg.set("contestiatones", 1);
+		cfg.set("contestiabw", 4);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_125:
-		progdefaults.contestiatones = 2;
-		progdefaults.contestiabw = 0;
+		cfg.set("contestiatones", 2);
+		cfg.set("contestiabw", 0);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_250:
-		progdefaults.contestiatones = 2;
-		progdefaults.contestiabw = 1;
+		cfg.set("contestiatones", 2);
+		cfg.set("contestiabw", 1);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_500:
-		progdefaults.contestiatones = 2;
-		progdefaults.contestiabw = 2;
+		cfg.set("contestiatones", 2);
+		cfg.set("contestiabw", 2);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_1000:
-		progdefaults.contestiatones = 2;
-		progdefaults.contestiabw = 3;
+		cfg.set("contestiatones", 2);
+		cfg.set("contestiabw", 3);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_2000:
-		progdefaults.contestiatones = 2;
-		progdefaults.contestiabw = 4;
+		cfg.set("contestiatones", 2);
+		cfg.set("contestiabw", 4);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_16_500:
-		progdefaults.contestiatones = 3;
-		progdefaults.contestiabw = 2;
+		cfg.set("contestiatones", 3);
+		cfg.set("contestiabw", 2);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_16_1000:
-		progdefaults.contestiatones = 3;
-		progdefaults.contestiabw = 3;
+		cfg.set("contestiatones", 3);
+		cfg.set("contestiabw", 3);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_16_2000:
-		progdefaults.contestiatones = 3;
-		progdefaults.contestiabw = 4;
+		cfg.set("contestiatones", 3);
+		cfg.set("contestiabw", 4);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_32_1000:
-		progdefaults.contestiatones = 4;
-		progdefaults.contestiabw = 3;
+		cfg.set("contestiatones", 4);
+		cfg.set("contestiabw", 3);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_32_2000:
-		progdefaults.contestiatones = 4;
-		progdefaults.contestiabw = 4;
+		cfg.set("contestiatones", 4);
+		cfg.set("contestiabw", 4);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_64_500:
-		progdefaults.contestiatones = 5;
-		progdefaults.contestiabw = 2;
+		cfg.set("contestiatones", 5);
+		cfg.set("contestiabw", 2);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_64_1000:
-		progdefaults.contestiatones = 5;
-		progdefaults.contestiabw = 3;
+		cfg.set("contestiatones", 5);
+		cfg.set("contestiabw", 3);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_64_2000:
-		progdefaults.contestiatones = 5;
-		progdefaults.contestiabw = 4;
+		cfg.set("contestiatones", 5);
+		cfg.set("contestiabw", 4);
+		reset_fec_depth("contestia");
 		REQ(&set_contestia_tab_widgets);
 		break;
 	default:
@@ -632,49 +679,46 @@ std::cout <<
   "\n---------------------------------\nRsID configuration:" <<
   "\ncurrfreq: " << currfreq <<
   "\nrsidfreq: " << rsidfreq <<
-  "\nretain tx frequency: " << progdefaults.retain_freq_lock <<
-  "\ndisable_freq_change: " << progdefaults.disable_rsid_freq_change <<
-  "\nrsid_mark: " << progdefaults.rsid_mark <<
-  "\nrsid_squelch: " << progdefaults.rsid_squelch <<
-  "\nrsid_notify_only: " << progdefaults.rsid_notify_only <<
-  "\ndisable_warning_dialog_box: " << progdefaults.disable_rsid_warning_dialog_box <<
-  "\nenable_rsid_match: " << progdefaults.ENABLE_RSID_MATCH <<
-  "\nrsid_auto_disable: " << progdefaults.rsid_auto_disable <<
-  "\nrsid_eot_squelch: " << progdefaults.rsid_eot_squelch << std::endl;
+  "\nretain tx frequency: " << cfg.get_bool("retain_freq_lock") <<
+  "\ndisable_freq_change: " << cfg.get_bool("disable_rsid_freq_change") <<
+  "\nrsid_mark: " << cfg.get_bool("rsid_mark") <<
+  "\nrsid_squelch: " << cfg.get_int("rsid_squelch") <<
+  "\nrsid_notify_only: " << cfg.get_bool("rsid_notify_only") <<
+  "\ndisable_warning_dialog_box: " << cfg.get_bool("disable_rsid_warning_dialog_box") <<
+  "\nenable_rsid_match: " << cfg.get_bool("ENABLE_RSID_MATCH") <<
+  "\nrsid_auto_disable: " << cfg.get_bool("rsid_auto_disable") <<
+  "\nrsid_eot_squelch: " << cfg.get_bool("rsid_eot_squelch") << std::endl;
 */
-	if (progdefaults.rsid_rx_modes.test(mbin)) {
+	// fldigi let the user exclude modes here (rsid_rx_modes); every mode is heard.
+	{
 		char msg[50];
 		snprintf(msg, sizeof(msg), "RSID: %s @ %0.1f Hz", p_rsid[n].name, rsidfreq);
 		LOG_VERBOSE("%s", msg);
-	}
-	else {
-		char msg[50];
-		snprintf(msg, sizeof(msg), "Ignoring RSID: %s @ %0.1f Hz", p_rsid[n].name, rsidfreq);
-		LOG_DEBUG("%s", msg);
-		return;
 	}
 
 	if (mailclient || mailserver)
 		REQ(pskmail_notify_rsid, mbin);
 
-	if (progdefaults.rsid_auto_disable)
+	if (cfg.get_bool("rsid_auto_disable")) {   // fldigi: toggleRSID
+		cfg.set("rsid", !cfg.get_bool("rsid"));
 		REQ(toggleRSID);
+	}
 
 	if (iSymbol == RSID_EOT) {
-		if (progdefaults.rsid_eot_squelch) {
+		if (cfg.get_bool("rsid_eot_squelch")) {
 			REQ(rsid_eot_squelch);
-			if (!progdefaults.disable_rsid_warning_dialog_box)
+			if (!cfg.get_bool("disable_rsid_warning_dialog_box"))
 				REQ(notify_rsid_eot, mbin, rsidfreq);
 		}
 		return;
 	}
 
-	if (!progdefaults.disable_rsid_warning_dialog_box) {
+	if (!cfg.get_bool("disable_rsid_warning_dialog_box")) {
 		LOG_INFO("REQ call of notify_ssid: %d %f", mbin, rsidfreq);
 		REQ(notify_rsid, mbin, rsidfreq);
 	}
 
-	if (progdefaults.rsid_notify_only) {
+	if (cfg.get_bool("rsid_notify_only")) {
 		if (data_io_enabled == KISS_IO) {
 			bcast_rsid_kiss_frame(rsidfreq, mbin, (int) simpledigi::main_modem->get_txfreq_woffset(),
 								  simpledigi::main_modem->get_mode(), RSID_KISS_NOTIFY);
@@ -682,7 +726,7 @@ std::cout <<
 		return;
 	}
 
-	if (progdefaults.rsid_mark) // mark current modem & freq
+	if (cfg.get_bool("rsid_mark")) // mark current modem & freq
 		REQ(note_qrg, false, "\nBefore RSID: ", "\n\n",
 			simpledigi::main_modem->get_mode(), 0LL, currfreq);
 
@@ -691,10 +735,10 @@ std::cout <<
 
 	setup_mode(iSymbol);
 
-	if (progdefaults.rsid_squelch)
-		REQ(init_modem_squelch, mbin, progdefaults.disable_rsid_freq_change ? currfreq : rsidfreq);
+	if (cfg.get_int("rsid_squelch"))
+		REQ(init_modem_squelch, mbin, cfg.get_bool("disable_rsid_freq_change") ? currfreq : rsidfreq);
 	else
-		REQ(init_modem, mbin, progdefaults.disable_rsid_freq_change ? currfreq : rsidfreq);
+		REQ(init_modem, mbin, cfg.get_bool("disable_rsid_freq_change") ? currfreq : rsidfreq);
 
 }
 
@@ -768,15 +812,15 @@ bool cRsId::assigned(trx_mode mode) {
 //std::cout << "send RSID_EOT" << std::endl;
 		return true;
 	case MODE_RTTY :
-		if (progdefaults.rtty_baud == 5 && progdefaults.rtty_bits == 1 && progdefaults.rtty_shift == 9)
+		if (cfg.get_int("rtty_baud") == 5 && cfg.get_int("rtty_bits") == 1 && cfg.get_int("rtty_shift") == 9)
 			rmode = RSID_RTTY_ASCII_7;
-		else if (progdefaults.rtty_baud == 5 && progdefaults.rtty_bits == 1 && progdefaults.rtty_shift == 9)
+		else if (cfg.get_int("rtty_baud") == 5 && cfg.get_int("rtty_bits") == 1 && cfg.get_int("rtty_shift") == 9)
 			rmode = RSID_RTTY_ASCII_8;
-		else if (progdefaults.rtty_baud == 1 && progdefaults.rtty_bits == 0 && progdefaults.rtty_shift == 3)
+		else if (cfg.get_int("rtty_baud") == 1 && cfg.get_int("rtty_bits") == 0 && cfg.get_int("rtty_shift") == 3)
 			rmode = RSID_RTTY_45;
-		else if (progdefaults.rtty_baud == 2 && progdefaults.rtty_bits == 0 && progdefaults.rtty_shift == 3)
+		else if (cfg.get_int("rtty_baud") == 2 && cfg.get_int("rtty_bits") == 0 && cfg.get_int("rtty_shift") == 3)
 			rmode = RSID_RTTY_50;
-		else if (progdefaults.rtty_baud == 4 && progdefaults.rtty_bits == 0 && progdefaults.rtty_shift == 9)
+		else if (cfg.get_int("rtty_baud") == 4 && cfg.get_int("rtty_bits") == 0 && cfg.get_int("rtty_shift") == 9)
 			rmode = RSID_RTTY_75;
 		else
 			return false;
@@ -798,41 +842,41 @@ bool cRsId::assigned(trx_mode mode) {
 		// fldigi's fixed modes wrote theirs into those settings when made;
 		// the modernised modems do not (S4b).
 		if (mode != MODE_OLIVIA) break;
-		if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 0)
+		if (cfg.get_int("oliviatones") == 1 && cfg.get_int("oliviabw") == 0)
 			rmode = RSID_OLIVIA_4_125;
-		else if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 1)
+		else if (cfg.get_int("oliviatones") == 1 && cfg.get_int("oliviabw") == 1)
 			rmode = RSID_OLIVIA_4_250;
-		else if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 2)
+		else if (cfg.get_int("oliviatones") == 1 && cfg.get_int("oliviabw") == 2)
 			rmode = RSID_OLIVIA_4_500;
-		else if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 3)
+		else if (cfg.get_int("oliviatones") == 1 && cfg.get_int("oliviabw") == 3)
 			rmode = RSID_OLIVIA_4_1000;
-		else if (progdefaults.oliviatones == 1 && progdefaults.oliviabw == 4)
+		else if (cfg.get_int("oliviatones") == 1 && cfg.get_int("oliviabw") == 4)
 			rmode = RSID_OLIVIA_4_2000;
 
-		else if (progdefaults.oliviatones == 2 && progdefaults.oliviabw == 0)
+		else if (cfg.get_int("oliviatones") == 2 && cfg.get_int("oliviabw") == 0)
 			rmode = RSID_OLIVIA_8_125;
-		else if (progdefaults.oliviatones == 2 && progdefaults.oliviabw == 1)
+		else if (cfg.get_int("oliviatones") == 2 && cfg.get_int("oliviabw") == 1)
 			rmode = RSID_OLIVIA_8_250;
-		else if (progdefaults.oliviatones == 2 && progdefaults.oliviabw == 2)
+		else if (cfg.get_int("oliviatones") == 2 && cfg.get_int("oliviabw") == 2)
 			rmode = RSID_OLIVIA_8_500;
-		else if (progdefaults.oliviatones == 2 && progdefaults.oliviabw == 3)
+		else if (cfg.get_int("oliviatones") == 2 && cfg.get_int("oliviabw") == 3)
 			rmode = RSID_OLIVIA_8_1000;
-		else if (progdefaults.oliviatones == 2 && progdefaults.oliviabw == 4)
+		else if (cfg.get_int("oliviatones") == 2 && cfg.get_int("oliviabw") == 4)
 			rmode = RSID_OLIVIA_8_2000;
 
-		else if (progdefaults.oliviatones == 3 && progdefaults.oliviabw == 2)
+		else if (cfg.get_int("oliviatones") == 3 && cfg.get_int("oliviabw") == 2)
 			rmode = RSID_OLIVIA_16_500;
-		else if (progdefaults.oliviatones == 3 && progdefaults.oliviabw == 3)
+		else if (cfg.get_int("oliviatones") == 3 && cfg.get_int("oliviabw") == 3)
 			rmode = RSID_OLIVIA_16_1000;
-		else if (progdefaults.oliviatones == 3 && progdefaults.oliviabw == 4)
+		else if (cfg.get_int("oliviatones") == 3 && cfg.get_int("oliviabw") == 4)
 			rmode = RSID_OLIVIA_16_2000;
 
-		else if (progdefaults.oliviatones == 4 && progdefaults.oliviabw == 3)
+		else if (cfg.get_int("oliviatones") == 4 && cfg.get_int("oliviabw") == 3)
 			rmode = RSID_OLIVIA_32_1000;
-		else if (progdefaults.oliviatones == 4 && progdefaults.oliviabw == 4)
+		else if (cfg.get_int("oliviatones") == 4 && cfg.get_int("oliviabw") == 4)
 			rmode = RSID_OLIVIA_32_2000;
 
-		else if (progdefaults.oliviatones == 5 && progdefaults.oliviabw == 4)
+		else if (cfg.get_int("oliviatones") == 5 && cfg.get_int("oliviabw") == 4)
 			rmode = RSID_OLIVIA_64_2000;
 
 		else
@@ -856,45 +900,45 @@ bool cRsId::assigned(trx_mode mode) {
 		// fldigi's fixed modes wrote theirs into those settings when made;
 		// the modernised modems do not (S4b).
 		if (mode != MODE_CONTESTIA) break;
-		if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 0)
+		if (cfg.get_int("contestiatones") == 1 && cfg.get_int("contestiabw") == 0)
 			rmode = RSID_CONTESTIA_4_125;
-		else if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 1)
+		else if (cfg.get_int("contestiatones") == 1 && cfg.get_int("contestiabw") == 1)
 			rmode = RSID_CONTESTIA_4_250;
-		else if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 2)
+		else if (cfg.get_int("contestiatones") == 1 && cfg.get_int("contestiabw") == 2)
 			rmode = RSID_CONTESTIA_4_500;
-		else if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 3)
+		else if (cfg.get_int("contestiatones") == 1 && cfg.get_int("contestiabw") == 3)
 			rmode = RSID_CONTESTIA_4_1000;
-		else if (progdefaults.contestiatones == 1 && progdefaults.contestiabw == 4)
+		else if (cfg.get_int("contestiatones") == 1 && cfg.get_int("contestiabw") == 4)
 			rmode = RSID_CONTESTIA_4_2000;
 
-		else if (progdefaults.contestiatones == 2 && progdefaults.contestiabw == 0)
+		else if (cfg.get_int("contestiatones") == 2 && cfg.get_int("contestiabw") == 0)
 			rmode = RSID_CONTESTIA_8_125;
-		else if (progdefaults.contestiatones == 2 && progdefaults.contestiabw == 1)
+		else if (cfg.get_int("contestiatones") == 2 && cfg.get_int("contestiabw") == 1)
 			rmode = RSID_CONTESTIA_8_250;
-		else if (progdefaults.contestiatones == 2 && progdefaults.contestiabw == 2)
+		else if (cfg.get_int("contestiatones") == 2 && cfg.get_int("contestiabw") == 2)
 			rmode = RSID_CONTESTIA_8_500;
-		else if (progdefaults.contestiatones == 2 && progdefaults.contestiabw == 3)
+		else if (cfg.get_int("contestiatones") == 2 && cfg.get_int("contestiabw") == 3)
 			rmode = RSID_CONTESTIA_8_1000;
-		else if (progdefaults.contestiatones == 2 && progdefaults.contestiabw == 4)
+		else if (cfg.get_int("contestiatones") == 2 && cfg.get_int("contestiabw") == 4)
 			rmode = RSID_CONTESTIA_8_2000;
 
-		else if (progdefaults.contestiatones == 3 && progdefaults.contestiabw == 2)
+		else if (cfg.get_int("contestiatones") == 3 && cfg.get_int("contestiabw") == 2)
 			rmode = RSID_CONTESTIA_16_500;
-		else if (progdefaults.contestiatones == 3 && progdefaults.contestiabw == 3)
+		else if (cfg.get_int("contestiatones") == 3 && cfg.get_int("contestiabw") == 3)
 			rmode = RSID_CONTESTIA_16_1000;
-		else if (progdefaults.contestiatones == 3 && progdefaults.contestiabw == 4)
+		else if (cfg.get_int("contestiatones") == 3 && cfg.get_int("contestiabw") == 4)
 			rmode = RSID_CONTESTIA_16_2000;
 
-		else if (progdefaults.contestiatones == 4 && progdefaults.contestiabw == 3)
+		else if (cfg.get_int("contestiatones") == 4 && cfg.get_int("contestiabw") == 3)
 			rmode = RSID_CONTESTIA_32_1000;
-		else if (progdefaults.contestiatones == 4 && progdefaults.contestiabw == 4)
+		else if (cfg.get_int("contestiatones") == 4 && cfg.get_int("contestiabw") == 4)
 			rmode = RSID_CONTESTIA_32_2000;
 
-		else if (progdefaults.contestiatones == 5 && progdefaults.contestiabw == 2)
+		else if (cfg.get_int("contestiatones") == 5 && cfg.get_int("contestiabw") == 2)
 			rmode = RSID_CONTESTIA_64_500;
-		else if (progdefaults.contestiatones == 5 && progdefaults.contestiabw == 3)
+		else if (cfg.get_int("contestiatones") == 5 && cfg.get_int("contestiabw") == 3)
 			rmode = RSID_CONTESTIA_64_1000;
-		else if (progdefaults.contestiatones == 5 && progdefaults.contestiabw == 4)
+		else if (cfg.get_int("contestiatones") == 5 && cfg.get_int("contestiabw") == 4)
 			rmode = RSID_CONTESTIA_64_2000;
 
 		else
@@ -903,27 +947,27 @@ bool cRsId::assigned(trx_mode mode) {
 		break;
 
 	case MODE_DOMINOEX4:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.get_bool("DOMINOEX_FEC"))
 			rmode = RSID_DOMINOEX_4_FEC;
 		break;
 	case MODE_DOMINOEX5:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.get_bool("DOMINOEX_FEC"))
 			rmode = RSID_DOMINOEX_5_FEC;
 		break;
 	case MODE_DOMINOEX8:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.get_bool("DOMINOEX_FEC"))
 			rmode = RSID_DOMINOEX_8_FEC;
 		break;
 	case MODE_DOMINOEX11:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.get_bool("DOMINOEX_FEC"))
 			rmode = RSID_DOMINOEX_11_FEC;
 		break;
 	case MODE_DOMINOEX16:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.get_bool("DOMINOEX_FEC"))
 			rmode = RSID_DOMINOEX_16_FEC;
 		break;
 	case MODE_DOMINOEX22:
-		if (progdefaults.DOMINOEX_FEC)
+		if (cfg.get_bool("DOMINOEX_FEC"))
 			rmode = RSID_DOMINOEX_22_FEC;
 		break;
 
@@ -1021,12 +1065,12 @@ void cRsId::send(bool preRSID)
 {
 	trx_mode mode = simpledigi::main_modem->get_mode();
 
-	if (!progdefaults.rsid_tx_modes.test(mode)) {
+	if (!tx_modes.test(mode)) {
 		LOG_DEBUG("Mode %s excluded, not sending RSID", mode_info[mode].sname);
 		return;
 	}
 
-	if (!progdefaults.rsid_post && !preRSID)
+	if (!cfg.get_bool("rsid_post") && !preRSID)
 		return;
 
 	if (!assigned(mode)) return;

@@ -120,14 +120,16 @@ private:
 	SigId &operator=(const SigId &);
 };
 
-// The receiver's SigID, fed from the trx loop when progdefaults.sigid is
-// on. Defined in sigid_trx.cxx, which is not part of the offline tool.
+// The receiver's SigID, fed from the host's receive loop when the setting
+// sigid is on. Defined in sigid_trx.cxx, which is not part of the offline tool.
 extern SigId *SigID;
 void sigid_start();
 void sigid_stop();
 void sigid_receive(const float *buf, size_t len, int samplerate);
-// Switches SigID on or off from the GUI; on starts it from a clean slate.
-void sigid_enable(bool on);
+// The settings SigID reads (sigid_marks, sigid_min_conf, ...): the host's
+// store, which must outlive SigID's use of it; null: the defaults.
+namespace simpledigi { class SettingsStore; }
+void sigid_use_settings(const simpledigi::SettingsStore *s);
 // A label for the waterfall: a signal SigID has named, where it is, and
 // the short text to show.
 struct sigid_label {

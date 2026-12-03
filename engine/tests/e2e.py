@@ -408,18 +408,20 @@ def test_protocol():
         lst = c.must("settings.list", prefix="modem.rtty_")["settings"]
         check(len(lst) > 10 and all(set(e) >= {"key", "type", "value", "default", "doc"} for e in lst),
               "settings.list modem.rtty_: %d settings with type, default and description" % len(lst))
-        check({e["group"] for e in lst} <= {"rtty", "unused"} and sum(e["group"] == "rtty" for e in lst) >= 5,
-              "the modem.rtty_ settings are on the page rtty, or unused")
+        check({e["group"] for e in lst} == {"rtty"},
+              "the modem.rtty_ settings are on the page rtty")
         shift = [e for e in lst if e["key"] == "modem.rtty_shift"][0]
         check(shift["choices"][3] == {"value": 3, "label": "170 Hz"}, "modem.rtty_shift names its positions (3 is 170 Hz)")
         full = c.must("settings.list")
         groups = {e["group"] for e in full["settings"]}
         pages = [p["id"] for p in full["pages"]]
-        check(pages[:2] == ["engine", "general"] and groups - {"unused"} <= set(pages) and {"psk", "rtty", "cw", "unused"} <= groups,
-              "settings.list: %d pages, every setting on one of them or unused" % len(pages))
-        check(all(e["group"] == "engine" for e in full["settings"] if e["key"].startswith("engine."))
-              and [e["group"] for e in full["settings"] if e["key"] == "modem.confirmExit"] == ["unused"],
-              "engine. settings are on the page engine; a setting nothing reads is unused")
+        check(pages[:2] == ["engine", "general"] and groups <= set(pages) and {"psk", "rtty", "cw"} <= groups,
+              "settings.list: %d pages, every setting on one of them, none unused" % len(pages))
+        check(all(e["group"] == "engine" for e in full["settings"] if e["key"].startswith("engine.")),
+              "engine. settings are on the page engine")
+        r = c.command("settings.set", key="modem.confirmExit", value=False)
+        check(not r.get("ok") and r.get("error") == "unknown_setting",
+              "a fldigi setting the engine does not keep (confirmExit) -> unknown_setting")
         c.must("settings.save")
         saved = json.load(open(eng.config))
         check(saved["modem"] == {"rtty_shift": 5}, "the settings file holds only the value that differs from its default")

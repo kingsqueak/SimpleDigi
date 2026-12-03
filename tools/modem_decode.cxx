@@ -22,7 +22,7 @@
 //   -maxtext N  stop with status 3 past N characters of received text (default 4 MB)
 //   -lead S  feed S seconds of quiet input before the recording (default 0)
 //   -sql N  squelch level (default 5; a fresh fldigi uses 30 for most modes)
-//   -set NAME=VALUE  set one of fldigi's settings (configuration.h CONFIG_LIST), e.g.
+//   -set NAME=VALUE  set one of the modem settings (host/settings_table.inc), e.g.
 //            -set myCall=KC2RGW -set fsq_directed=1; may be repeated
 //   -ocr     Hell: print the received columns read back as text (tools/hell_ocr.cxx)
 //            instead of the (empty) text stream; -image F writes the raster as a picture
@@ -47,8 +47,7 @@
 #include "registry.h"
 #include "globals.h"
 #include "trx.h"
-#include "status.h"
-#include "configuration.h"
+#include "settings_store.h"
 #include "waterfall.h"
 #include "threads.h"
 #include "picture.h"
@@ -73,13 +72,14 @@ static const mode_entry *find_mode(const char *s)
 // (compat/bridge.h), which leads to the shim, so that its text and its
 // transmit audio are collected where RSID's and SigID's results are.
 static simpledigi::Modem *M = 0;          // the modem this run is about
+static simpledigi::SettingsStore settings;   // the modem settings, at their defaults but for -set
 static simpledigi::RxControls rx_controls;
 static simpledigi::TxOutput tx_output([](const double *s, size_t n) { TXscard->Write(const_cast<double *>(s), n); });
 
 static simpledigi::ModemContext shim_context(bool with_settings = true)
 {
 	simpledigi::ModemContext c;
-	c.settings = with_settings ? &simpledigi::global_settings() : 0;
+	c.settings = with_settings ? &settings : 0;
 	c.rx = &rx_controls;
 	c.spectrum = &simpledigi::global_spectrum();
 	c.events = &simpledigi::shim_events();
@@ -112,7 +112,7 @@ static int check_settings(const mode_entry *m)
 	if (!bare) { printf("%-14s is not a ModemBase\n", m->name); return 1; }
 	simpledigi::ModemBase::SettingRef refs[256];
 	int n = bare->settings_table(refs, 256), bad = 0;
-	const simpledigi::SettingsSource &store = simpledigi::global_settings();
+	const simpledigi::SettingsSource &store = settings;
 	for (int i = 0; i < n; i++) {
 		const SettingDecl &d = *refs[i].decl;
 		bool found = false, same = false;
@@ -154,27 +154,15 @@ static int check_registry()
 	return bad ? 1 : 0;
 }
 
-// ---- -set NAME=VALUE: any setting in fldigi's CONFIG_LIST (configuration.h) --------
-// Numbers, booleans (0/1/true/false) and strings; other types are refused.
-static bool set_value(int *p, const char *v) { *p = atoi(v); return true; }
-static bool set_value(bool *p, const char *v) { *p = !strcmp(v, "1") || !strcasecmp(v, "true"); return true; }
-static bool set_value(double *p, const char *v) { *p = atof(v); return true; }
-static bool set_value(float *p, const char *v) { *p = atof(v); return true; }
-static bool set_value(std::string *p, const char *v) { *p = v; return true; }
-template <class T> static bool set_value(T *, const char *) { return false; }
+// ---- -set NAME=VALUE: any setting of the store (host/settings_table.inc) --------
+// Booleans 0/1/true/false, numbers, strings.
 static void set_setting(const char *arg)
 {
 	const char *eq = strchr(arg, '=');
-	std::string name = eq ? std::string(arg, eq - arg) : arg;
 	if (!eq) { fprintf(stderr, "-set %s: need NAME=VALUE\n", arg); exit(2); }
-	bool found = false, ok = false;
-#undef ELEM_
-#define ELEM_(type_, var_, tag_, doc_, ...) \
-	if (!found && name == #var_) { found = true; ok = set_value(&progdefaults.var_, eq + 1); }
-	CONFIG_LIST
-#undef ELEM_
-	if (!found) { fprintf(stderr, "-set: no setting %s\n", name.c_str()); exit(2); }
-	if (!ok) { fprintf(stderr, "-set: %s is not a number, boolean or string\n", name.c_str()); exit(2); }
+	std::string name(arg, eq - arg);
+	if (!settings.find(name.c_str())) { fprintf(stderr, "-set: no setting %s\n", name.c_str()); exit(2); }
+	if (!settings.set_text(name.c_str(), eq + 1)) { fprintf(stderr, "-set: %s is not a value of %s's type\n", eq + 1, name.c_str()); exit(2); }
 }
 
 // ---- writing a received picture ----------------------------------------------
@@ -259,11 +247,11 @@ cRsId *ReedSolomon = 0;   // RSID detector and generator, with -rsid (fldigi: tr
 // fldigi's receive loop gives RSID and SigID the same audio as the modem, as floats
 static void rsid_feed(const double *buf, int n)
 {
-	if (!(ReedSolomon && progdefaults.rsid) && !progdefaults.sigid) return;
+	if (!(ReedSolomon && settings.get_bool("rsid")) && !settings.get_bool("sigid")) return;
 	static float f[4096];
 	for (int i = 0; i < n; i++) f[i] = buf[i];
-	if (ReedSolomon && progdefaults.rsid) ReedSolomon->receive(f, n);
-	if (progdefaults.sigid) sigid_receive(f, n, M->get_samplerate());
+	if (ReedSolomon && settings.get_bool("rsid")) ReedSolomon->receive(f, n);
+	if (settings.get_bool("sigid")) sigid_receive(f, n, M->get_samplerate());
 }
 static double resample_ratio = 1.0;
 
@@ -332,12 +320,12 @@ int main(int argc, char **argv)
 	int carrier = atoi(argv[3]);
 	const char *path = argv[4];
 
-	progStatus.sqlonoff = true;  progStatus.sldrSquelchValue = 5.0;
-	progStatus.afconoff = true;  progStatus.txlevel = -6.0;
+	rx_controls.afc = true;
+	rx_controls.squelch = true;
+	rx_controls.squelch_level = 5.0;
 	const char *cwid_call = 0, *video_text = 0;
 	double pretone_s = 0;
 	tx_output.level_db = -6.0;
-	progStatus.VIEWER_psksquelch = 3.0;
 	const char *image_path = 0;
 	bool image_grey = false;
 	bool use_rsid = false, use_sigid = false, use_ocr = false;
@@ -351,9 +339,9 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-maxtx") && i + 1 < argc) max_tx_s = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-maxtext") && i + 1 < argc) poc::max_text = (size_t)atof(argv[++i]);
 		else if (!strcmp(argv[i], "-v")) poc::verbose = true;
-		else if (!strcmp(argv[i], "-nosql")) progStatus.sqlonoff = false;
-		else if (!strcmp(argv[i], "-sql") && i + 1 < argc) progStatus.sldrSquelchValue = atof(argv[++i]);
-		else if (!strcmp(argv[i], "-noafc")) progStatus.afconoff = false;
+		else if (!strcmp(argv[i], "-nosql")) rx_controls.squelch = false;
+		else if (!strcmp(argv[i], "-sql") && i + 1 < argc) rx_controls.squelch_level = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-noafc")) rx_controls.afc = false;
 		else if (!strcmp(argv[i], "-image") && i + 1 < argc) image_path = argv[++i];
 		else if (!strcmp(argv[i], "-grey")) image_grey = true;
 		else if (!strcmp(argv[i], "-rsid")) use_rsid = true;
@@ -366,13 +354,8 @@ int main(int argc, char **argv)
 		else if (tx) poc::tx_text = argv[i];
 	}
 
-	fldigi_startup_defaults();
 	for (const char *x : sets) set_setting(x);   // before the modem is made: it reads them then
-	// a modernised modem's receive controls and transmit output, from the same options
-	rx_controls.afc = progStatus.afconoff;
-	rx_controls.squelch = progStatus.sqlonoff;
-	rx_controls.squelch_level = progStatus.sldrSquelchValue;
-	tx_output.soft_start_ms = progdefaults.SoftStart;
+	tx_output.soft_start_ms = settings.get_int("SoftStart");
 
 	// Run as "the UI thread": REQ() then calls hooks directly, no queue.
 	CREATE_THREAD_ID();
@@ -388,21 +371,22 @@ int main(int argc, char **argv)
 	poc::max_tx_samples = (size_t)(max_tx_s * rate);
 	if (tail > 600 || lead > 600) { fprintf(stderr, "-tail and -lead: at most 600 s\n"); return 2; }
 	if (use_sigid && !tx) {   // as fldigi's trx loop: sigid_start(), then sigid_receive() per block
-		progdefaults.sigid = true;
+		settings.set("sigid", true);
+		sigid_use_settings(&settings);
 		sigid_start();
 	}
 	if (use_rsid) {
-		ReedSolomon = new cRsId;
-		progdefaults.rsid = true;          // receive: listen for RSIDs
-		progdefaults.TransmitRSid = true;  // transmit: send one before the text,
-		progdefaults.rsid_tx_modes.set();  // for every mode (fldigi's default skips CW, BPSK31, RTTY)
+		ReedSolomon = new cRsId(settings);
+		settings.set("rsid", true);          // receive: listen for RSIDs
+		settings.set("TransmitRSid", true);  // transmit: send one before the text,
+		ReedSolomon->tx_modes.set();         // for every mode (fldigi's default skips CW, BPSK31, RTTY)
 	}
 	// fldigi's receive loop (trx.cxx) calls rx_init() each time it starts
 	// receiving; some modems set state only there (Olivia's escape flag).
 	if (!tx) M->rx_init();
 	if (!tx && rate != 8000) {
 		int err = 0;
-		resampler = src_new(progdefaults.sample_converter, 1, &err);
+		resampler = src_new(settings.get_int("sample_converter"), 1, &err);
 		if (!resampler) { fprintf(stderr, "cannot create resampler: %s\n", src_strerror(err)); return 1; }
 		resample_ratio = rate / 8000.0;
 	}
@@ -415,10 +399,10 @@ int main(int argc, char **argv)
 		if (pretone_s > 0.2) tx_output.pretone(pretone_s, M->get_txfreq_woffset());
 		if (video_text) {
 			simpledigi::TxOutput::Video v;
-			v.small_font = progdefaults.ID_SMALL;
-			v.chars_per_row = progdefaults.videowidth;
-			v.limit_500 = progdefaults.vidlimit;
-			v.limit_mode = progdefaults.vidmodelimit;
+			v.small_font = settings.get_bool("ID_SMALL");
+			v.chars_per_row = settings.get_int("videowidth");
+			v.limit_500 = settings.get_bool("vidlimit");
+			v.limit_mode = settings.get_bool("vidmodelimit");
 			v.mode_bandwidth = M->get_bandwidth();
 			tx_output.video_text(video_text, M->get_txfreq_woffset(), v);
 		}
@@ -434,7 +418,7 @@ int main(int argc, char **argv)
 			if (!sent) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
 		while (M->tx_process() >= 0) ;   // ends, or the -maxtx limit stops it (shim)
-		if (cwid_call) tx_output.cw_id(std::string(" DE ") + cwid_call, M->get_txfreq_woffset(), progdefaults.CWIDwpm);
+		if (cwid_call) tx_output.cw_id(std::string(" DE ") + cwid_call, M->get_txfreq_woffset(), settings.get_int("CWIDwpm"));
 		// written at 8 kHz, like the recordings, whatever rate the modem runs at
 		std::vector<double> &a = poc::tx_audio;
 		std::vector<float> out8;
@@ -445,7 +429,7 @@ int main(int argc, char **argv)
 			d.data_in = in.data(); d.input_frames = in.size();
 			d.data_out = out8.data(); d.output_frames = out8.size();
 			d.src_ratio = 8000.0 / rate;
-			int err = src_simple(&d, progdefaults.sample_converter, 1);
+			int err = src_simple(&d, settings.get_int("sample_converter"), 1);
 			if (err) { fprintf(stderr, "resampler error: %s\n", src_strerror(err)); return 1; }
 			out8.resize(d.output_frames_gen);
 			a.assign(out8.begin(), out8.end());

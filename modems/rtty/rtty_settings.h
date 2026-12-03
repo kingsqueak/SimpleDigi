@@ -2,8 +2,8 @@
 // (view_rtty) read.
 //
 // The names are fldigi's (they are the keys of the settings file), and the
-// type and default of each are those of compat/fldigi/configuration.h:
-// modem_decode --check-registry compares them with the store.
+// type and default of each are those of the store (host/settings_table.inc):
+// modem_decode --check-registry compares them.
 //
 // The settings every modem has (LowFreqCutoff, HighFreqCutoff, TxOffset,
 // StatusTimeout, StatusDim) are simpledigi::BaseSettings (modem_base.h) and

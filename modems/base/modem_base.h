@@ -13,7 +13,7 @@
 // set_phase, get_tx_char, ModulateXmtr, ...) are members here and go to the
 // context. A modem's source can keep calling them by those names; it must
 // not include the fldigi headers that declare the global ones (fl_digi.h,
-// configuration.h, status.h, waterfall.h, trx.h, main.h, modem.h), so that
+// waterfall.h, trx.h, main.h, modem.h), so that
 // a call the base class does not have fails to compile instead of quietly
 // reaching a global. docs/MODERNISING.md has the steps.
 #ifndef SIMPLEDIGI_MODEM_BASE_H

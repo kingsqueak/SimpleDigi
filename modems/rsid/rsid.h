@@ -41,6 +41,7 @@
 #ifndef RSID_H
 #define RSID_H
 
+#include <bitset>
 #include <string>
 
 #include <samplerate.h>
@@ -48,6 +49,7 @@
 #include "ringbuffer.h"
 #include "globals.h"
 #include "gfft.h"
+#include "settings_store.h"
 
 #define RSID_SAMPLE_RATE 11025.0
 
@@ -138,6 +140,11 @@ private:
 	void	Encode(int code, unsigned char *rsid);
 	void	search(void);
 	void	setup_mode(int m);
+	void	reset_fec_depth(const char *modem);
+
+	// The host's settings: read, and written when an RSID names an RTTY,
+	// DominoEX, Olivia or Contestia variant (as fldigi's progdefaults was).
+	simpledigi::SettingsStore &cfg;
 
 	void	CalculateBuckets(const rs_fft_type *pSpectrum, int iBegin, int iEnd);
 	inline int		HammingDistance(int iBucket, unsigned char *p2);
@@ -145,8 +152,12 @@ private:
 	void	apply ( int iBin, int iSymbol, int extended );
 
 public:
-	cRsId();
+	explicit cRsId(simpledigi::SettingsStore &settings);
 	~cRsId();
+	// The modes that send an RSID: fldigi's default, every mode but CW,
+	// BPSK31 and RTTY (fldigi's setting rsid_tx_modes, not in the engine's
+	// settings).
+	std::bitset<NUM_MODES> tx_modes;
 	void	reset();
 	void	receive(const float* buf, size_t len);
 	void	send(bool postidle);

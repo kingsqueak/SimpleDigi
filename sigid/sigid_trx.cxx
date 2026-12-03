@@ -39,7 +39,7 @@
 #include <string>
 #include <vector>
 
-#include "configuration.h"
+#include "settings_store.h"
 #include "bridge.h"   // main_modem
 #include "debug.h"
 #include "qrunner.h"
@@ -50,9 +50,14 @@ LOG_FILE_SOURCE(debug::LOG_MODEM);
 
 SigId *SigID = 0;
 
-// Set by the GUI when SigID is switched on, acted on by the trx thread,
-// which owns SigID: start from a clean slate.
-static std::atomic<bool> reset_pending(false);
+// The host's settings (sigid_use_settings); their defaults until it says.
+static const simpledigi::SettingsStore *settings_in_use = 0;
+static const simpledigi::SettingsStore &cfg()
+{
+	static const simpledigi::SettingsStore defaults;
+	return settings_in_use ? *settings_in_use : defaults;
+}
+void sigid_use_settings(const simpledigi::SettingsStore *s) { settings_in_use = s; }
 
 // Log at most this often, and only when the list has changed.
 static const double LOG_EVERY_S = 5.0;
@@ -89,7 +94,7 @@ static void publish_labels(const std::vector<sigid_label> &now)
 
 size_t sigid_labels(sigid_label *out, size_t max)
 {
-	if (!progdefaults.sigid || !progdefaults.sigid_wf_labels)
+	if (!cfg().get_bool("sigid") || !cfg().get_bool("sigid_wf_labels"))
 		return 0;
 	std::lock_guard<std::mutex> lock(labels_mutex);
 	std::chrono::duration<double> age = std::chrono::steady_clock::now() - labels_time;
@@ -124,14 +129,6 @@ void sigid_stop()
 	SigID = 0;
 }
 
-void sigid_enable(bool on)
-{
-	progdefaults.sigid = on;
-	if (on)
-		reset_pending = true;
-	progdefaults.changed = true;
-}
-
 // The label a mark shows: the mode, or both look-alikes while undecided.
 static std::string label_of(const sigid_candidate &c)
 {
@@ -149,9 +146,9 @@ static bool worth_showing(const sigid_candidate &c)
 {
 	if (!*c.name || c.mode >= NUM_MODES || !c.stable)
 		return false;
-	if (100 * c.confidence < progdefaults.sigid_min_conf)
+	if (100 * c.confidence < cfg().get_int("sigid_min_conf"))
 		return false;
-	if (c.ambiguous && !progdefaults.sigid_ambiguous)
+	if (c.ambiguous && !cfg().get_bool("sigid_ambiguous"))
 		return false;
 	double nearby = std::max(25.0, (c.hi - c.lo) / 2);
 	if (simpledigi::main_modem && fabs(simpledigi::main_modem->get_freq() - c.center) < nearby) {
@@ -165,7 +162,7 @@ static bool worth_showing(const sigid_candidate &c)
 static void update_labels(const sigid_candidate *c, size_t n)
 {
 	std::vector<sigid_label> now;
-	if (progdefaults.sigid_wf_labels) {
+	if (cfg().get_bool("sigid_wf_labels")) {
 		for (size_t i = 0; i < n; i++) {
 			if (!worth_showing(c[i]))
 				continue;
@@ -189,7 +186,7 @@ static void mark_new_signals(const sigid_candidate *c, size_t n, double now)
 {
 	// Forget marks old enough to be repeated.
 	for (size_t i = marks.size(); i-- > 0;)
-		if (now - marks[i].when > progdefaults.sigid_repeat_s)
+		if (now - marks[i].when > cfg().get_int("sigid_repeat_s"))
 			marks.erase(marks.begin() + i);
 
 	for (size_t i = 0; i < n; i++) {
@@ -248,11 +245,6 @@ void sigid_receive(const float *buf, size_t len, int samplerate)
 {
 	if (!SigID)
 		return;
-	if (reset_pending) {
-		reset_pending = false;
-		SigID->reset();
-		forget();
-	}
 	SigID->receive(buf, len, samplerate);
 
 	double now = (double)SigID->samples_seen() / SigId::analysis_rate;
@@ -261,7 +253,7 @@ void sigid_receive(const float *buf, size_t len, int samplerate)
 		sigid_candidate c[32];
 		size_t n = std::min(SigID->candidates(c, 32), (size_t)32);
 		update_labels(c, n);
-		if (progdefaults.sigid_marks)
+		if (cfg().get_bool("sigid_marks"))
 			mark_new_signals(c, n, now);
 	}
 	if (now - last_log_s >= LOG_EVERY_S) {

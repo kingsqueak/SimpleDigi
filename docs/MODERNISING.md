@@ -83,11 +83,12 @@ static const simpledigi::SettingDecl psk_setting_decls[] = {
 };
 ```
 
-- The **name** is fldigi's name in `compat/fldigi/configuration.h`: it is the
-  key in the settings file and in the protocol (`modem.ACQsn`). The **type
-  and default** are those of `configuration.h`; `modem_decode
+- The **name** is a row of the settings store's table,
+  `host/settings_table.inc` (fldigi's names, so the keys of fldigi's
+  settings): it is the key in the settings file and in the protocol
+  (`modem.ACQsn`). The **type and default** are the row's; `modem_decode
   --check-registry` compares each declared setting with the store and fails
-  on a difference.
+  on a difference. A new setting is a new row there.
 - The modem holds one (`PskSettings cfg;`), overrides `own_settings()` to
   name the table and the struct, and calls `settings_changed()` first thing
   in its constructor. The base class fills the struct then, and again each

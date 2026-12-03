@@ -4,7 +4,8 @@
 // which are not modems, still use it.
 //
 // Three kinds of thing live here:
-//   1. global state: the settings (progdefaults) and the receive status
+//   1. global state: the transmit/receive state and the qrunner queues
+//      (the settings left in S4d for the host's SettingsStore)
 //   2. the spectrum service the bridge builds on the waterfall stand-in
 //   3. the UI hooks, which here just collect text (in an engine: events)
 #include <config.h>
@@ -15,8 +16,6 @@
 #include <string>
 #include <vector>
 
-#include "configuration.h"
-#include "status.h"
 #include "trx.h"
 #include "main.h"
 #include "fl_digi.h"
@@ -43,14 +42,8 @@ simpledigi::HookSink *simpledigi::hook_sink = 0;
 #define SINK if (simpledigi::hook_sink) simpledigi::hook_sink
 
 // ---- 1. global state ------------------------------------------------------
-// The settings struct and its defaults come from the same macro list fldigi
-// uses, so every default is the real one.
-#undef ELEM_
-#define ELEM_(type_, var_, tag_, doc_, ...) __VA_ARGS__,
-configuration progdefaults = { CONFIG_LIST };
-#undef ELEM_
-
-status progStatus = {};
+// (The settings, fldigi's progdefaults, have their own home since S4d: the
+// host's SettingsStore, host/settings_store.h. progStatus went with them.)
 
 state_t trx_state = STATE_RX;
 bool mailclient = false, mailserver = false;
@@ -277,25 +270,10 @@ void put_image_row(int row, int width, const unsigned char *rgb)
 // themselves called them too until S4b). fldigi's versions (fl_digi.cxx) also
 // set the FEC integration depth the decoder uses, when "reset FEC" is on (off
 // by default); that part is kept, same arithmetic as the modems'
-// olivia_fec_depth() (modems/olivia/olivia_settings.h). Not UI: a settings rule.
-static int default_integ(int tones, int bw)
-{
-	if (tones < 1) tones = 1;
-	int depth = (8 * (1 << bw)) / (1 << tones), lo = 4, hi = 4 * (1 << bw);
-	return depth < lo ? lo : depth > hi ? hi : depth;
-}
-void set_olivia_default_integ()
-{
-	if (!progdefaults.olivia_reset_fec) return;
-	progdefaults.oliviasinteg = default_integ(progdefaults.oliviatones, progdefaults.oliviabw);
-}
-void set_olivia_tab_widgets() { HOOK(42); set_olivia_default_integ(); }
-void set_contestia_default_integ()
-{
-	if (!progdefaults.contestia_reset_fec) return;
-	progdefaults.contestiasinteg = default_integ(progdefaults.contestiatones, progdefaults.contestiabw);
-}
-void set_contestia_tab_widgets() { HOOK(43); set_contestia_default_integ(); }
+// RSID chose an Olivia or Contestia mode; it sets the integration depth itself
+// when "reset FEC" is on (cRsId::reset_fec_depth). Display only.
+void set_olivia_tab_widgets() { HOOK(42); }
+void set_contestia_tab_widgets() { HOOK(43); }
 void put_image_end(int rows_received, int height)
 {
 	HOOK(40);
@@ -344,7 +322,7 @@ void notify_rsid_eot(trx_mode mode, int afreq) { HOOK(52); rsid_record(mode, afr
 void init_modem(trx_mode mode, int freq) { HOOK(53); rsid_record(mode, freq, false, true); }
 void init_modem_squelch(trx_mode mode, int freq) { HOOK(53); rsid_record(mode, freq, false, true); }
 // rsid_auto_disable: RSID receive switches itself off after one RSID (a setting)
-void toggleRSID() { HOOK(54); progdefaults.rsid = !progdefaults.rsid; }
+void toggleRSID() { HOOK(54); }   // RSID switched itself off (its rsid_auto_disable): it changed the setting
 void note_qrg(bool, const char *, const char *, trx_mode, unsigned long long, int) { HOOK(55); }   // log "before RSID" frequency
 void set_rtty_tab_widgets() { HOOK(56); }        // RTTY/DominoEX settings tabs: display only
 void set_dominoex_tab_widgets() { HOOK(56); }
@@ -352,17 +330,6 @@ void rsid_eot_squelch() { HOOK(57); }
 void pskmail_notify_rsid(trx_mode) { HOOK(57); }
 bool bcast_rsid_kiss_frame(int, int, int, int, int) { HOOK(57); return false; }
 int data_io_enabled = DISABLED_IO;   // ARQ/KISS data interfaces (kiss_io.cxx): none here
-
-// fldigi sets these when it starts (configuration::readDefaultsXML), not in the
-// settings defaults: which modes RSID listens for and sends, video ID, CW ID.
-void fldigi_startup_defaults()
-{
-	progdefaults.rsid_rx_modes.set();
-	progdefaults.rsid_tx_modes.set().reset(MODE_CW).reset(MODE_PSK31).reset(MODE_RTTY);
-	progdefaults.videoid_modes = progdefaults.rsid_tx_modes;
-	progdefaults.cwid_modes.set().reset(MODE_CW);
-	progdefaults.visible_modes.set();
-}
 
 // ---- SigID ------------------------------------------------------------------------
 // sigid_trx.cxx reports each newly identified signal here (fldigi: a clickable

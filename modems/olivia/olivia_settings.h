@@ -1,8 +1,8 @@
 // olivia_settings.h -- every setting the Olivia modem reads.
 //
 // The name is fldigi's (it is the key of the settings file), and the type
-// and default are those of compat/fldigi/configuration.h: modem_decode
-// --check-registry compares them with the store.
+// and default are those of the store (host/settings_table.inc): modem_decode
+// --check-registry compares them.
 //
 // The settings every modem has (LowFreqCutoff, HighFreqCutoff, TxOffset,
 // StatusTimeout, StatusDim) are simpledigi::BaseSettings (modem_base.h) and
@@ -46,8 +46,8 @@ enum { OLIVIA_SETTING_COUNT = sizeof olivia_setting_decls / sizeof *olivia_setti
 // The integration period (FEC blocks) that fits a mode of 2 << tones tones
 // and 125 << bw Hz: what fldigi set the integration setting to when a mode was
 // chosen and "reset FEC" was on (its set_olivia_tab_widgets and
-// set_contestia_tab_widgets; compat/shim.cxx keeps the same arithmetic for
-// RSID). Olivia and Contestia read it in place of the setting then.
+// set_contestia_tab_widgets; RSID applies it when it chooses a mode,
+// cRsId::reset_fec_depth). Olivia and Contestia read it in place of the setting then.
 static inline int olivia_fec_depth(int tones, int bw)
 {
 	if (tones < 1) tones = 1;

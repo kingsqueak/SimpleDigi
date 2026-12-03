@@ -5,15 +5,6 @@
 #include <string>
 #include <vector>
 
-// configuration.h's list of defaults names constants from these headers
-#include <samplerate.h>
-#include "configuration.h"
-#include "soundconf.h"
-#include "arq_io.h"
-#include "macros.h"
-#include "main.h"
-#include "rtty.h"
-#include "status.h"
 #include "trx.h"
 #include "fl_digi.h"
 #include "Viewer.h"
@@ -36,32 +27,6 @@ void main_tx_write(double *buf, int len)
 }
 
 namespace {
-
-// ---- settings: progdefaults by name ------------------------------------------
-// A setting of another type than the one asked for is "not there": the
-// caller keeps its default. modem_decode --check-registry makes sure no
-// modernised modem declares a setting with the wrong type.
-template <class S, class T> bool fetch(const S &, T &) { return false; }
-bool fetch(const bool &s, bool &v) { v = s; return true; }
-bool fetch(const int &s, int &v) { v = s; return true; }
-bool fetch(const double &s, double &v) { v = s; return true; }
-bool fetch(const std::string &s, std::string &v) { v = s; return true; }
-
-template <class T> bool lookup(const char *name, T &v)
-{
-#undef ELEM_
-#define ELEM_(type_, var_, tag_, doc_, ...) if (!strcmp(name, #var_)) return fetch(progdefaults.var_, v);
-	CONFIG_LIST
-#undef ELEM_
-	return false;
-}
-
-struct GlobalSettings : SettingsSource {
-	bool get(const char *name, bool &v) const override { return lookup(name, v); }
-	bool get(const char *name, int &v) const override { return lookup(name, v); }
-	bool get(const char *name, double &v) const override { return lookup(name, v); }
-	bool get(const char *name, std::string &v) const override { return lookup(name, v); }
-};
 
 // ---- spectrum: the waterfall stand-in ----------------------------------------
 struct GlobalSpectrum : Spectrum {
@@ -180,7 +145,6 @@ struct ShimTxText : TxText {
 
 } // namespace
 
-SettingsSource &global_settings() { static GlobalSettings s; return s; }
 Spectrum &global_spectrum() { static GlobalSpectrum s; return s; }
 EventSink &shim_events() { static ShimEvents s; return s; }
 TxText &shim_tx_text() { static ShimTxText s; return s; }

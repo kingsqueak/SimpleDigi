@@ -87,7 +87,7 @@ hitting a cap exits with status 3 and says which. Every ctest has a TIMEOUT.
 - **Receive loop order**: `rx_process(modem rate)`, then the spectrum.
 - **`rx_init()` each time receiving starts**, after `init()` and `set_freq()`, as fldigi's receive loop (`trx.cxx`) does. Olivia sets its escape flag only there; without it the first characters depended on leftover memory.
 - **A few seconds of trailing input** after the end of a recording, for long interleavers (MT63, MFSK64L/128L, Olivia, Contestia; the registry's `flush_s`). It must be quiet noise, not digital zero: on exact zeros Olivia's decoder divides 0 by 0. `modem_decode` feeds noise at about -100 dBFS from a fixed seed.
-- **Settings**: `progdefaults` (the real defaults come from `configuration.h`'s `CONFIG_LIST`) and `progStatus`; the fields each modem reads are listed below.
+- **Settings**: `progdefaults` (the real defaults come from `configuration.h`'s `CONFIG_LIST`) and `progStatus`; the fields each modem reads are listed below. Since S4d (2026-12-03) neither exists: the host's `SettingsStore` (`host/settings_store.h`, the rows of `host/settings_table.inc`) holds the settings, and `configuration.h`, `status.h` and `squelch_status.h` are gone.
 - **Transmit**: `get_tx_char()` supplies text, `TXscard->Write` takes audio; `put_echo_char` reports sent characters. In the engine both go through the sink (`HookSink::tx_char`, `HookSink::tx_audio`): the host supplies the text and takes the audio, and the shim keeps none (`docs/INTERFACE.md` section 4).
 
 ## Pictures: the image-row hooks
@@ -499,7 +499,9 @@ figures (`SIGID-PLAN.md`) in every set:
 Needs from the shim: `note_sigid(long, std::string, double, int)`, `debug::*`,
 `_active_modem`, `_cbq`, `_progdefaults`. Settings read: `progdefaults.sigid`,
 `sigid_ambiguous`, `sigid_marks`, `sigid_min_conf`, `sigid_repeat_s`,
-`sigid_wf_labels` (and it writes `progdefaults.changed`).
+`sigid_wf_labels` (and it writes `progdefaults.changed`). Since S4d SigID
+reads them from the host's store (`sigid_use_settings()`), and
+`sigid_enable()`, which wrote them, is gone (nothing called it).
 
 ## Olivia
 
@@ -510,8 +512,9 @@ and the DSP library alone. Its settings are `OliviaSettings`
 modem from one thread). The fixed modes no longer write their tones and
 bandwidth into the settings, and the integration depth rule below is the
 modem's own now (`olivia_fec_depth()`, read in place of `oliviasinteg` when
-`olivia_reset_fec` is on); the shim's copy of the rule stays for RSID, which
-still writes those settings and calls the hook when it switches mode. The
+`olivia_reset_fec` is on); RSID, which still writes those settings when it
+switches mode, applies the rule itself since S4d (`cRsId::reset_fec_depth`)
+and calls the hook only for its count. The
 receiver's tune margin is the setting's again at each new carrier (see
 `docs/MODERNISING.md`, "Things Olivia taught"). The trailing silence below
 still holds. The rest of this section is what Olivia needed before.

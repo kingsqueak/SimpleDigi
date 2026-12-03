@@ -26,5 +26,4 @@ namespace poc {
 	struct sigid_mark { long mode; std::string label; double freq; int conf; };
 	extern std::vector<sigid_mark> sigid_marks;
 }
-void fldigi_startup_defaults();   // compat/shim.cxx
 #endif

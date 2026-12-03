@@ -12,7 +12,6 @@
 #include <string>
 #include <vector>
 
-#include "configuration.h"
 #include "fl_digi.h"
 #include "confdialog.h"
 #include "poc.h"

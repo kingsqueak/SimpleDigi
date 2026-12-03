@@ -241,14 +241,15 @@ calls the function directly, the function is a shim hook, the hook calls the
 sink, and the sink queues an event. The queue between threads is the event
 queue; nothing of fldigi's `qrunner` runs.
 
-**Settings.** `progdefaults` is still the struct the modems read. Its fields
-come from the macro list in `configuration.h`, which names each one and
-gives its type, default and a line of description; the engine builds its
-settings table from that same list (`engine/settings.cxx`), so every fldigi
-setting of type bool, int, double or string can be read and set by its
-fldigi name with no table written by hand. The receive controls in
-`progStatus` (squelch, AFC, reverse) are set by the host from client
-commands.
+**Settings.** The host owns a `SettingsStore` (`host/settings_store.h`),
+the rows of `host/settings_table.inc`: each setting's type, fldigi name,
+default and a line of description. The modems read it as their
+`SettingsSource`; the host, RSID and SigID read it by name. Since S4d
+(2026-12-03) it replaces fldigi's global `progdefaults`: the table was made
+from fldigi's `CONFIG_LIST`, keeping the 190 settings some code here reads,
+with their defaults. The receive controls (squelch, AFC, reverse) are each
+decoder's `RxControls`, set by the host from client commands; fldigi's
+`progStatus` is gone.
 
 **Modes.** The host takes the list of modes, and a new modem object for
 one, from the mode registry (`modems/base/registry.h`), which each modem

@@ -31,10 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for MFSK and THOR is done (2026-12-03), on branch
-  `s4b-modernise-mfsk`** (`9a13b8f`, in the worktree `~/src/SimpleDigi-s4b`;
-  not yet in `main` or pushed: that waits for the user's word; one change,
-  since both send pictures). MFSK (11 modes) and THOR (15) use no global:
+- **S4b for MFSK and THOR is done (2026-12-03) and in `main`**
+  (`9a13b8f`, pushed; branch `s4b-modernise-mfsk` in the worktree
+  `~/src/SimpleDigi-s4b`; one change, since both send pictures). MFSK (11 modes) and THOR (15) use no global:
   settings in `modems/mfsk/mfsk_settings.h` and
   `modems/thor/thor_settings.h`; the pictures, S/N history, CW
   interference counters and THOR's secondary-channel and Doppler state are

@@ -445,6 +445,15 @@ struct Dec : simpledigi::EventSink {
 		if (o.rf_of(freq) > 0) j["rfHz"] = o.rf_of(freq);
 		add(Event::state("rx.rsid", j));
 	}
+	void setting_changed(const char *name) override
+	{
+		Json j = Json::object(), v;
+		j["key"] = std::string("modem.") + name;
+		if (!settings::get(j["key"].str(), v)) return;
+		j["value"] = v;
+		Event e = Event::state("settings", j);
+		o.add(std::move(e));   // the engine's, not this decoder's: as settings.set's
+	}
 	void sigid(int mode, const char *label, double freq, int confidence) override
 	{
 		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
@@ -992,7 +1001,7 @@ void Host::remember_swap(const std::string &server, bool on)
 		swap_list = out;
 		list = out;
 	}
-	post([list] { settings::engine.iqSwapServers = list; });
+	post([this, list] { settings::engine.iqSwapServers = list; engine_setting_changed("iqSwapServers"); });
 }
 
 // ---- WAV source ------------------------------------------------------------
@@ -1397,7 +1406,7 @@ bool Host::set_mode(int n, const std::string &name, Err &err)
 		// RSID and SigID listen beside decoder 0's modem.
 		d->listener.modem = dc->modem;
 		d->tx_ended = false;
-		settings::engine.mode = mi->name;
+		if (settings::engine.mode != mi->name) { settings::engine.mode = mi->name; engine_setting_changed("mode"); }
 	}
 	dc->begin();
 	emit_mode(n);
@@ -1460,7 +1469,7 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	if (f.has("squelchLevel") && (!f["squelchLevel"].is_num() || f["squelchLevel"].num() < 0 || f["squelchLevel"].num() > 100)) {
 		err = { f["squelchLevel"].is_num() ? "out_of_range" : "bad_request", "squelchLevel must be a number from 0 to 100" }; return false;
 	}
-	for (const char *k : { "afc", "squelch", "reverse" })
+	for (const char *k : { "afc", "squelch", "reverse", "snap" })
 		if (f.has(k) && !f[k].is_bool()) { err = { "bad_request", std::string(k) + " must be true or false" }; return false; }
 	if (f.has("rfHz") && !f["rfHz"].is_num()) { err = { "bad_request", "rfHz must be a number" }; return false; }
 	// Decoder 0's modem is the one that transmits; the others only listen.
@@ -1492,13 +1501,14 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 		}
 	}
 
-	if (f.has("afc")) { dc->rx.afc = f["afc"].boolean(); if (is_main) es.afc = dc->rx.afc; }
-	if (f.has("squelch")) { dc->rx.squelch = f["squelch"].boolean(); if (is_main) es.squelch = dc->rx.squelch; }
-	if (f.has("squelchLevel")) { dc->rx.squelch_level = f["squelchLevel"].num(); if (is_main) es.squelchLevel = dc->rx.squelch_level; }
+	if (f.has("afc")) { dc->rx.afc = f["afc"].boolean(); if (is_main) { es.afc = dc->rx.afc; engine_setting_changed("afc"); } }
+	if (f.has("squelch")) { dc->rx.squelch = f["squelch"].boolean(); if (is_main) { es.squelch = dc->rx.squelch; engine_setting_changed("squelch"); } }
+	if (f.has("squelchLevel")) { dc->rx.squelch_level = f["squelchLevel"].num(); if (is_main) { es.squelchLevel = dc->rx.squelch_level; engine_setting_changed("squelchLevel"); } }
 	if (f.has("reverse")) {
 		dc->rx.reverse = f["reverse"].boolean();
 		if (is_main) {
 			es.reverse = dc->rx.reverse;
+			engine_setting_changed("reverse");
 		}
 		if (dc->modem) dc->modem->set_reverse(dc->rx.reverse);
 	}
@@ -1506,8 +1516,9 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	// the frequency as asked.
 	auto tune = [&](double hz) {
 		dc->carrier = (int)lround(hz);
-		if (is_main) {
+		if (is_main && es.carrierHz != dc->carrier) {
 			es.carrierHz = dc->carrier;
+			engine_setting_changed("carrierHz");
 		}
 		if (dc->modem) {
 			dc->modem->set_freq(hz);
@@ -1516,6 +1527,9 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	};
 	if (rf_carrier >= 0) tune(rf_carrier);
 	if (f.has("carrierHz")) tune((int)lround(f["carrierHz"].num()));
+	// snap: the modem looks near the carrier for a signal and moves onto it
+	// as it decodes (the rx events show where it went).
+	if (f.has("snap") && f["snap"].boolean() && dc->modem) dc->modem->snap_to_signal();
 	if (rf > 0 && move_channel) {
 		// The channel moves so that the carrier (as set, AFC starting again
 		// from it) is at rf. The other decoders hear the same channel: they
@@ -1610,10 +1624,33 @@ Json Host::decoder_list()
 	return out;
 }
 
+// rx.search: the next signal above or below the decoder's carrier, as
+// fldigi's waterfall wheel in search mode. The carrier moves to it; a modem
+// with no search (most) stays where it is, and the reply says so.
+bool Host::search(int n, bool up, bool &moved, Err &err)
+{
+	Dec *dc = d->dec(n);
+	if (!dc) { err = no_decoder(n); return false; }
+	if (!dc->modem) { err = { "busy", "the decoder has no modem yet" }; return false; }
+	if (n == 0 && (d->tx_active || d->pending)) { err = { "busy", "not while transmitting" }; return false; }
+	const int before = dc->modem->get_freq();
+	if (up) dc->modem->searchUp(); else dc->modem->searchDown();
+	dc->freq = dc->modem->get_freq();
+	moved = dc->freq != before;
+	if (moved) {
+		dc->carrier = dc->freq;
+		if (n == 0) { settings::engine.carrierHz = dc->carrier; engine_setting_changed("carrierHz"); }
+		emit_rx(n);
+		dc->report(true);
+	}
+	return true;
+}
+
 bool Host::set_gain(double db, Err &err)
 {
 	if (!(db >= -60 && db <= 60)) { err = { "out_of_range", "gainDb must be from -60 to 60" }; return false; }
 	settings::engine.gainDb = db;
+	engine_setting_changed("gainDb");
 	gain_db = db;
 	audio_status(0, 0, "", 0);
 	return true;
@@ -1636,8 +1673,33 @@ void Host::set_source_kind(bool iq_source)
 	emit_rx_all();
 }
 
+// An engine setting the engine changed itself (rx.set, mode.set, audio.open,
+// ...): its clients hear of it as of a settings.set, so a settings window
+// shows what is in force.
+void Host::engine_setting_changed(const char *name)
+{
+	Json j = Json::object(), v;
+	j["key"] = std::string("engine.") + name;
+	if (!settings::get(j["key"].str(), v)) return;
+	j["value"] = v;
+	emit(Event::state("settings", j));
+}
+
 bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 {
+	// Decoder 0's receive controls and the receive gain work at once, as
+	// rx.set and audio.set do (which keep these settings up to date and tell
+	// the clients); the other engine settings are read at the next start.
+	for (const char *k : { "afc", "squelch", "squelchLevel", "reverse" }) {
+		if (key != std::string("engine.") + k) continue;
+		Json f = Json::object();
+		f[k] = value;
+		return set_rx(0, f, err);
+	}
+	if (key == "engine.gainDb") {
+		if (!value.is_num()) { err = { "bad_request", "wrong type: engine.gainDb is double" }; return false; }
+		return set_gain(value.num(), err);
+	}
 	std::string msg;
 	if ((d->tx_active || d->pending) && key.compare(0, 6, "modem.") == 0) { err = { "busy", "modem settings cannot change while transmitting" }; return false; }
 	if (!settings::set(key, value, msg)) {
@@ -2058,6 +2120,7 @@ bool Host::set_tx_level(double db, Err &err)
 {
 	if (!(db >= -60 && db <= 0)) { err = { "out_of_range", "levelDb must be from -60 to 0" }; return false; }
 	settings::engine.txLevelDb = db;
+	engine_setting_changed("txLevelDb");
 	d->txo.level_db = db;
 	tx.set_level(db);
 	return true;

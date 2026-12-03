@@ -68,6 +68,7 @@ public:
 	bool get_reverse() const override { return reverse; }
 	void searchDown() override {}
 	void searchUp() override {}
+	void snap_to_signal() override { set_sigsearch(SIGSEARCH); }
 	trx_mode get_mode() const override { return mode; }
 	int  get_samplerate() const override { return samplerate; }
 	double get_bandwidth() const override { return bandwidth; }

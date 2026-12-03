@@ -35,7 +35,7 @@ server any of these engines is told about is the fake one, which this file
 starts itself on 127.0.0.1 (tci_fake.py refuses any other address), and
 every settings file is a new one under --work.
 """
-import argparse, array, base64, difflib, importlib.util, json, os, random, re, signal, socket, struct, subprocess, sys, tempfile, threading, time, wave
+import argparse, array, base64, difflib, importlib.util, json, math, os, random, re, signal, socket, struct, subprocess, sys, tempfile, threading, time, wave
 
 A = None
 
@@ -883,6 +883,33 @@ def mix_wavs(out, paths, lead_s=0.5, tail_s=1.0, starts=None):
         w.writeframes(mixed.tobytes())
 
 
+def add_noise(inp, out, snr_db, seed=11):
+    """A 16-bit mono recording with white noise added, the whole signal's
+    power snr_db above the noise's over the whole band (0 to rate/2): a band
+    has a noise floor, and fldigi's signal search compares a frequency's
+    power with its neighbour's, so on a recording with none it stops on the
+    first faint skirt of a signal."""
+    import wave
+    with wave.open(inp, "rb") as w:
+        if w.getnchannels() != 1 or w.getsampwidth() != 2:
+            fail(inp + " is not 16-bit mono")
+        rate = w.getframerate()
+        a = array.array("h", w.readframes(w.getnframes()))
+    if sys.byteorder != "little":
+        a.byteswap()
+    rms = math.sqrt(sum(v * v for v in a) / max(1, len(a)))
+    sigma = rms / (10 ** (snr_db / 20.0))
+    rnd = random.Random(seed)
+    b = array.array("h", (max(-32768, min(32767, int(round(v * 0.5 + rnd.gauss(0, sigma * 0.5))))) for v in a))
+    if sys.byteorder != "little":
+        b.byteswap()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b.tobytes())
+
+
 def text_of(c, decoder, since=0):
     return "".join(j["text"] for j in c.events[since:] if j.get("event") == "rx.text" and j.get("channel") == "rx" and j.get("decoder") == decoder)
 
@@ -1649,6 +1676,106 @@ def test_decoders():
             check(len(last) == fh and same == fh, "WEFAX decoder %d: %d of its last fax's %d lines equal to modem_decode's (%d)" % (d, same, len(last), fh))
         log("ok: two WEFAX decoders at once (IOC 576 and IOC 288 at 1900 Hz): each fax the same as modem_decode receives alone")
         c.ws.close()
+    finally:
+        eng.stop()
+
+
+def test_search():
+    """S4j: finding signals and the engine's own settings at work.
+    rx.search moves decoder 0 to the next signal above or below (PSK, from the
+    spectrum), and answers moved false where there is none; rx.set with snap
+    lets PSK move onto a signal near the carrier it was given, and without
+    snap it stays put. settings.set of decoder 0's receive controls (engine.afc,
+    squelch, squelchLevel, reverse) and engine.gainDb works at once, as rx.set
+    and audio.set do; and the engine's own changes of its settings (rx.set,
+    mode.set, audio.set) reach the clients as settings events."""
+    sd = load_client_module()
+    work = os.path.join(A.work, "e2e-search")
+    os.makedirs(work, exist_ok=True)
+    clean, wav = os.path.join(work, "psk1500-clean.wav"), os.path.join(work, "psk1500.wav")
+    text = "search test: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike " * 3
+    r = run_limited([A.decoder, "tx", "BPSK31", "1500", clean, text, "-maxtx", "120"])
+    if r.returncode != 0:
+        fail("modem_decode tx failed: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    add_noise(clean, wav, 0.0)   # 0 dB over 4 kHz: about 18 dB in the signal's 60 Hz, a good signal on a quiet band
+    eng = Engine("search")
+    try:
+        c = make_client(sd, eng.url)
+        mon = make_client(sd, eng.url, monitor=True)
+        check(err_of(mon, "rx.search", direction="up") == "not_authorized", "a monitor cannot search")
+        check(err_of(c, "rx.search") == "bad_request" and err_of(c, "rx.search", direction="left") == "bad_request"
+              and err_of(c, "rx.search", direction="up", decoder=7) == "out_of_range",
+              "rx.search without a direction, with one that is not up or down, or for no decoder -> refused")
+        check(err_of(c, "rx.set", carrierHz=1000, snap=1) == "bad_request", "rx.set snap must be true or false")
+
+        # the engine's own settings at work, and its changes heard as settings events
+        def setting_event(key, since):
+            return wait_for(c, lambda j: j.get("event") == "settings" and j.get("key") == key, 5, "a settings event for " + key, since)
+        n = len(c.events)
+        c.must("settings.set", key="engine.afc", value=False)
+        e = wait_for(c, lambda j: j.get("event") == "rx" and j.get("decoder", 0) == 0, 5, "decoder 0's rx", n)
+        check(e["afc"] is False and setting_event("engine.afc", n)["value"] is False and c.must("state.get")["state"]["decoders"][0]["rx"]["afc"] is False,
+              "settings.set engine.afc false turns decoder 0's AFC off now (rx event, settings event)")
+        n = len(c.events)
+        c.must("rx.set", squelch=False, squelchLevel=12.5)
+        check(setting_event("engine.squelch", n)["value"] is False and setting_event("engine.squelchLevel", n)["value"] == 12.5,
+              "rx.set squelch and squelchLevel: settings events for engine.squelch and engine.squelchLevel")
+        check(c.must("settings.get", key="engine.squelchLevel")["value"] == 12.5, "and settings.get has them")
+        check(err_of(c, "settings.set", key="engine.squelchLevel", value=101) == "out_of_range"
+              and err_of(c, "settings.set", key="engine.reverse", value="yes") == "bad_request"
+              and err_of(c, "settings.set", key="engine.gainDb", value=99) == "out_of_range",
+              "engine.squelchLevel 101 -> out_of_range, engine.reverse \"yes\" -> bad_request, engine.gainDb 99 -> out_of_range")
+        n = len(c.events)
+        c.must("settings.set", key="engine.reverse", value=True)
+        check(c.must("state.get")["state"]["decoders"][0]["rx"]["reverse"] is True and setting_event("engine.reverse", n)["value"] is True,
+              "settings.set engine.reverse true reverses decoder 0 now")
+        c.must("settings.set", key="engine.reverse", value=False)
+        n = len(c.events)
+        c.must("settings.set", key="engine.gainDb", value=-6)
+        check(c.must("state.get")["state"]["audio"]["gainDb"] == -6 and setting_event("engine.gainDb", n)["value"] == -6,
+              "settings.set engine.gainDb -6 sets the receive gain now")
+        c.must("audio.set", gainDb=0)
+        n = len(c.events)
+        c.must("mode.set", mode="RTTY")
+        check(setting_event("engine.mode", n)["value"] == "RTTY", "mode.set: a settings event for engine.mode")
+
+        # rx.search and snap on a BPSK31 signal at 1500 Hz, playing in real time
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1000)
+        c.must("audio.open", source="wav", path=wav, pace="realtime")
+        wait_for(c, lambda j: j.get("event") == "rx.text", 20, "some text", len(c.events))   # the spectrum has the signal by now
+        time.sleep(2)
+        n = len(c.events)
+        r = c.must("rx.search", direction="up")
+        car = c.must("state.get")["state"]["decoders"][0]["rx"]["carrierHz"]
+        log("search up from 1000 Hz: moved %s, carrier %s" % (r.get("moved"), car))
+        check(r.get("moved") is True and abs(car - 1500) <= 16 and setting_event("engine.carrierHz", n)["value"] == car,
+              "rx.search up from 1000 Hz finds the signal at 1500 Hz (carrier %s), with a settings event" % car)
+        r = c.must("rx.search", direction="up")
+        check(r.get("moved") is False and c.must("state.get")["state"]["decoders"][0]["rx"]["carrierHz"] == car,
+              "rx.search up again: nothing above, moved false, the carrier stays")
+        c.must("rx.set", carrierHz=2500)
+        r = c.must("rx.search", direction="down")
+        car = c.must("state.get")["state"]["decoders"][0]["rx"]["carrierHz"]
+        check(r.get("moved") is True and abs(car - 1500) <= 16, "rx.search down from 2500 Hz finds it too (carrier %s)" % car)
+
+        def audio_hz():
+            return [x for x in c.must("decoder.list")["decoders"] if x["decoder"] == 0][0]["audioHz"]
+        c.must("rx.set", carrierHz=1520)
+        time.sleep(2)
+        stay = audio_hz()
+        c.must("rx.set", carrierHz=1520, snap=True)
+        end, got = time.time() + 5, None
+        while time.time() < end:
+            got = audio_hz()
+            if abs(got - 1500) <= 3:
+                break
+            time.sleep(0.2)
+        log("tuned to 1520 Hz, AFC off: %s Hz without snap, %s Hz with" % (stay, got))
+        check(abs(stay - 1520) <= 1 and abs(got - 1500) <= 3,
+              "with AFC off, rx.set 1520 Hz stays at 1520 (%s); with snap it moves onto the signal at 1500 (%s)" % (stay, got))
+        c.must("audio.close")
+        mon.ws.close()
     finally:
         eng.stop()
 
@@ -3682,11 +3809,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture}[A.test]()
+     "txpicture": test_txpicture, "search": test_search}[A.test]()
     log("PASS")
 
 

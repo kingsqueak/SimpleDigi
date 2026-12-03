@@ -67,7 +67,9 @@ public sealed class WaterfallView : Control
     private bool Iq => WindowCenterRfHz > 0;
 
     /// <summary>The user clicked or scrolled to a frequency (audio Hz, or Hz from the window's centre).</summary>
-    public event Action<double>? TuneRequested;
+    /// <summary>A frequency to tune to, and whether the decoder should snap
+    /// onto a signal near it (a click without Shift; never the wheel).</summary>
+    public event Action<double, bool>? TuneRequested;
     /// <summary>IQ source: the user dragged the scale; the new centre on the air, Hz.</summary>
     public event Action<double>? CenterRequested;
     public event Action<SignalTag>? TagClicked;
@@ -395,7 +397,7 @@ public sealed class WaterfallView : Control
         }
         foreach (var (r, t) in _tagHits)
             if (r.Contains(p)) { TagClicked?.Invoke(t); e.Handled = true; return; }
-        TuneRequested?.Invoke(XToHz(p.X));
+        TuneRequested?.Invoke(XToHz(p.X), !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         e.Handled = true;
     }
 
@@ -442,7 +444,7 @@ public sealed class WaterfallView : Control
         double step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 1 : 10;
         double d = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
         if (d == 0) return;
-        TuneRequested?.Invoke(CarrierHz + Math.Sign(d) * step);
+        TuneRequested?.Invoke(CarrierHz + Math.Sign(d) * step, false);
         e.Handled = true;
     }
 

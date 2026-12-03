@@ -75,8 +75,12 @@ int mt63::tx_process()
 					phi1 += w1;
 					phi2 += w2;
 					if (i == 0) buff[j] *= (1.0 - exp(-1.0 * j / 40.0));
-					if (i == cfg.mt63_tone_duration - 1)
-						buff[j] *= (1.0 - exp(-1.0 * (samplerate - j) / 40.0));
+					// The fade out, in the last block. fldigi compared the
+					// block number with the duration in seconds (block 3 of
+					// 62 for 4 s) and faded over the sample rate, not the
+					// block: no fade at all, so the tone stopped with a click.
+					if (i == numsmpls - 1)
+						buff[j] *= (1.0 - exp(-1.0 * (512 - j) / 40.0));
 				}
 				ModulateXmtr(buff, 512);
 			}

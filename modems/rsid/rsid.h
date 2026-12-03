@@ -140,7 +140,8 @@ private:
 	void	Encode(int code, unsigned char *rsid);
 	void	search(void);
 	void	setup_mode(int m);
-	void	reset_fec_depth(const char *modem);
+	void	set_setting(const char *name, int value);
+	void	set_setting(const char *name, bool value);
 
 	// The host's settings: read, and written when an RSID names an RTTY,
 	// DominoEX, Olivia or Contestia variant (as fldigi's progdefaults was).

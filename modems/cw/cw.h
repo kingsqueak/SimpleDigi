@@ -153,10 +153,12 @@ protected:
 	bool scope_clear;
 	
 // user configurable data - local copy passed in from gui
-	int cw_speed;
+	double cw_speed;				// CWspeed as last seen: a double, as the setting (it was an int,
+					// so 18.5 WPM never matched: the filters were rebuilt and the speed
+					// tracking reset at every block)
 	int cw_bandwidth;
 	int cw_squelch;
-	int cw_send_speed;				// Initially 18 WPM 
+	double cw_send_speed;				// Initially 18 WPM 
 	int cw_receive_speed;				// Initially 18 WPM 
 	bool usedefaultWPM;				// use default WPM
 	
@@ -223,7 +225,7 @@ protected:
 	int		nusymbollen;
 	int		nufsymlen;
 	int		kpre;
-	int		kpost;
+	void	send_tail();
 
 	double	wpm;
 	double	fwpm;

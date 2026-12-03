@@ -738,7 +738,9 @@ int thor::harddecode()
 		for (int j = 1; j <= numtests; j++) {
 			int p = pipeptr - j;
 			if (p < 0) p += twosym;
-			cwmag = abs(pipe[j].vector[i])/numtests;
+			// the last ten symbols (fldigi read slots 1 to 10 of the pipe,
+			// whatever was in them: p was worked out and not used)
+			cwmag = abs(pipe[p].vector[i])/numtests;
 			if (cwmag >= 50.0 * (1.0 - cfg.ThorCWI) * avg) count++;
 		}
 		cwi[i] = (count == numtests);

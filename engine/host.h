@@ -84,6 +84,11 @@ public:
 	bool decoder_destroy(int decoder, Err &err);
 	Json decoder_list();
 	bool set_gain(double db, Err &err);
+	// Tells the clients (a settings event) that the engine changed its own
+	// setting engine.NAME.
+	void engine_setting_changed(const char *name);
+	// rx.search: the next signal up or down; moved: whether one was found.
+	bool search(int decoder, bool up, bool &moved, Err &err);
 	// The radio as it reports itself (TCI thread, through post).
 	struct RigInfo {
 		unsigned long long vfo_hz = 0;   // 0: not known (no radio)

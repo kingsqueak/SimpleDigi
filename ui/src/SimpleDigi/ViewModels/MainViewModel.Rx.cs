@@ -109,11 +109,31 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Click to tune (the waterfall), the browser and the carrier box.</summary>
-    public void TuneTo(double hz)
+    public void TuneTo(double hz, bool snap = false)
     {
         OperatorMoved();
         hz = Math.Clamp(Math.Round(hz), 0, 4000);
-        Send("rx.set", new JsonObject { ["carrierHz"] = hz });
+        var f = new JsonObject { ["carrierHz"] = hz };
+        if (snap) f["snap"] = true;
+        Send("rx.set", f);
+    }
+
+    /// <summary>The next signal below or above the carrier (rx.search): PSK,
+    /// RTTY and SCAMP look for one; the other modes stay where they are.</summary>
+    [RelayCommand]
+    private Task SearchDown() => Search("down");
+
+    [RelayCommand]
+    private Task SearchUp() => Search("up");
+
+    private async Task Search(string direction)
+    {
+        OperatorMoved();
+        var r = await Ask("rx.search", new JsonObject { ["direction"] = direction });
+        if (r == null) return;
+        if (!r.Ok) Notify($"rx.search: {r.Message ?? r.Error}", error: true);
+        else if (r.Json["moved"]?.GetValue<bool>() != true)
+            Notify(direction == "up" ? "No signal found above" : "No signal found below");
     }
 
     [RelayCommand]

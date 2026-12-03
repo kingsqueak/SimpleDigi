@@ -101,19 +101,23 @@ public sealed partial class MainViewModel
         Send("audio.set", new JsonObject { ["iqSwap"] = value });
     }
 
-    /// <summary>A click or the wheel on the waterfall, in view frequencies.</summary>
-    public void TuneView(double viewHz)
+    /// <summary>A click or the wheel on the waterfall, in view frequencies.
+    /// snap: the decoder looks near there for a signal and moves onto it
+    /// (PSK; a click without Shift).</summary>
+    public void TuneView(double viewHz, bool snap)
     {
-        if (!IsIq) { TuneTo(viewHz); return; }
+        if (!IsIq) { TuneTo(viewHz, snap); return; }
         if (CenterRfHz is not { } c) { Notify("The window's centre is not known yet", error: true); return; }
-        TuneRf(c + viewHz);
+        TuneRf(c + viewHz, snap);
     }
 
     /// <summary>Tune the decoder to an RF frequency inside the window.</summary>
-    public void TuneRf(double rfHz)
+    public void TuneRf(double rfHz, bool snap = false)
     {
         OperatorMoved();
-        Send("rx.set", new JsonObject { ["rfHz"] = Math.Round(rfHz, 1) });
+        var f = new JsonObject { ["rfHz"] = Math.Round(rfHz, 1) };
+        if (snap) f["snap"] = true;
+        Send("rx.set", f);
     }
 
     /// <summary>An audio frequency of the decoder's channel (the signal

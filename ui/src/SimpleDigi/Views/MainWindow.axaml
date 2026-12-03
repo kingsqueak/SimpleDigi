@@ -188,7 +188,7 @@
         <StackPanel Orientation="Horizontal" Spacing="8">
           <TextBlock Text="Carrier" Classes="label" IsVisible="{Binding IsAudioView}" />
           <TextBox Text="{Binding CarrierText}" Width="70" HorizontalContentAlignment="Right" IsVisible="{Binding IsAudioView}"
-                   ToolTip.Tip="Audio frequency of the decoder. Or click the waterfall; the wheel moves it 10 Hz (Shift: 1 Hz).">
+                   ToolTip.Tip="Audio frequency of the decoder. Or click the waterfall (PSK moves onto a signal near the click; Shift+click tunes exactly); the wheel moves it 10 Hz (Shift: 1 Hz).">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitCarrierCommand}" />
             </TextBox.KeyBindings>
@@ -196,12 +196,16 @@
           <TextBlock Text="Hz" Classes="label" IsVisible="{Binding IsAudioView}" />
           <TextBlock Text="Frequency" Classes="label" IsVisible="{Binding IsIq}" />
           <TextBox Text="{Binding RxRfText}" Width="110" HorizontalContentAlignment="Right" IsVisible="{Binding IsIq}"
-                   ToolTip.Tip="The decoder's frequency on the air, MHz: it receives and transmits there. Or click the waterfall; the wheel moves it 10 Hz (Shift: 1 Hz).">
+                   ToolTip.Tip="The decoder's frequency on the air, MHz: it receives and transmits there. Or click the waterfall (PSK moves onto a signal near the click; Shift+click tunes exactly); the wheel moves it 10 Hz (Shift: 1 Hz).">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitRxRfCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
           <TextBlock Text="MHz" Classes="label" IsVisible="{Binding IsIq}" />
+          <Button Content="◀" Command="{Binding SearchDownCommand}" Padding="6,2"
+                  ToolTip.Tip="Find the next signal below (PSK, RTTY and SCAMP)" />
+          <Button Content="▶" Command="{Binding SearchUpCommand}" Padding="6,2"
+                  ToolTip.Tip="Find the next signal above (PSK, RTTY and SCAMP)" />
           <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="Follow the signal's drift" />
           <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="Reverse sideband (mark and space swapped)" />
           <ToggleButton Classes="seg" Content="SQL" IsChecked="{Binding Squelch}" ToolTip.Tip="Squelch: print only while a signal is there" />

@@ -1535,9 +1535,11 @@ struct IdSink : Sink {
 	std::vector<Mark> marks;
 	void rsid(int mode, int freq, bool eot, bool sw) override { rsids.push_back({ mode, freq, eot, sw }); }
 	void sigid(int mode, const char *label, double freq, int conf) override { marks.push_back({ mode, label, freq, conf }); }
+	std::vector<std::string> changed;   // settings a listener changed itself
+	void setting_changed(const char *name) override { changed.push_back(name); }
 };
 
-static std::vector<double> send_with_rsid(trx_mode mode, double hz, const std::string &text)
+static std::vector<double> send_with_rsid(trx_mode mode, double hz, const std::string &text, bool reverse = false)
 {
 	NoSpectrum spectrum;
 	simpledigi::RxControls rxc;
@@ -1550,6 +1552,7 @@ static std::vector<double> send_with_rsid(trx_mode mode, double hz, const std::s
 	mfsk m(mode, c);
 	m.init();
 	m.set_freq(hz);
+	m.set_reverse(reverse);   // the RSID's tones too (it reads the modem's reverse)
 	m.tx_init();
 	simpledigi::SettingsStore store;
 	simpledigi::ListenerContext lc;
@@ -1630,6 +1633,54 @@ bool two_listeners()
 		fprintf(stderr, "the MFSK decoders beside the listeners did not decode their signals\n");
 		ok = false;
 	}
+	return ok;
+}
+
+// RSID with reverse (or on LSB, where the modem's reverse is swapped again):
+// the spectrum is searched mirrored. The narrow search's window was mirrored
+// wrongly (fldigi), empty unless it reached above about 2.7 kHz, so a
+// reversed RSID at 1000 Hz was never heard. Sent and received reversed at
+// 1000 Hz with the narrow search: heard at 1000 Hz, and the decoder decodes.
+// With rsid_auto_disable on, RSID turns itself off when it hears one, and
+// tells its sink (the engine sends a settings event).
+bool reversed_rsid()
+{
+	const std::string t = "reversed: alpha bravo charlie delta echo foxtrot golf hotel 33333 ";
+	std::vector<double> a = send_with_rsid(MODE_MFSK16, 1000, t + t, true);
+	if (a.empty()) { fprintf(stderr, "the reversed transmitter sent nothing\n"); return false; }
+	a.resize((a.size() + 2 * 8000 + 511) / 512 * 512, 0.0);
+	add_quiet(a);
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	IdSink s;
+	simpledigi::ModemContext c;
+	c.rx = &rxc; c.spectrum = &spectrum; c.events = &s;
+	mfsk m(MODE_MFSK16, c);
+	m.init(); m.set_freq(1000); m.set_reverse(true); m.rx_init();
+	simpledigi::SettingsStore store;
+	store.set("rsid", true);
+	store.set("rsid_auto_disable", true);
+	simpledigi::ListenerContext l;
+	l.modem = &m; l.events = &s;
+	cRsId r(store, l);
+	float f[512];
+	for (size_t i = 0; i + 512 <= a.size(); i += 512) {
+		for (int k = 0; k < 512; k++) f[k] = (float)a[i + k];
+		if (store.get_bool("rsid")) r.receive(f, 512);   // as the host: only while modem.rsid is on
+		m.rx_process(&a[i], 512);
+	}
+	bool ok = true, heard = false;
+	for (const IdSink::Heard &h : s.rsids) {
+		printf("reversed: RSID %d at %d Hz%s\n", h.mode, h.freq, h.sw ? ", switch" : "");
+		if (h.mode == MODE_MFSK16 && std::abs(h.freq - 1000) < 10) heard = true;
+	}
+	if (!heard) { fprintf(stderr, "the reversed RSID at 1000 Hz was not heard with the narrow search\n"); ok = false; }
+	if (store.get_bool("rsid") || s.changed.size() != 1 || s.changed[0] != "rsid") {
+		fprintf(stderr, "rsid_auto_disable: rsid is %s, %d settings reported changed\n", store.get_bool("rsid") ? "on" : "off", (int)s.changed.size());
+		ok = false;
+	}
+	printf("reversed MFSK16 at 1000 Hz: [%.40s...]\n", s.rx.c_str());
+	if (s.rx.find("alpha bravo") == std::string::npos) { fprintf(stderr, "the reversed MFSK16 was not decoded\n"); ok = false; }
 	return ok;
 }
 
@@ -1759,6 +1810,7 @@ int main()
 	if (!two_ifkp()) ok = false;
 	if (!two_wefax()) ok = false;
 	if (!two_listeners()) ok = false;
+	if (!reversed_rsid()) ok = false;
 	puts(ok ? "PASS: the host's spectrum, two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal, and two RSIDs and two SigIDs, each beside its own decoder" : "FAIL");
 	return ok ? 0 : 1;
 }

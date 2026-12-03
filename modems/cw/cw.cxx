@@ -450,7 +450,7 @@ void cw::sync_parameters()
 	if (cwTrack)
 		cw_receive_speed = KWPM / (two_dots / 2);
 	else {
-		cw_receive_speed = cw_send_speed;
+		cw_receive_speed = (int)cw_send_speed;
 		two_dots = 2 * cw_send_dot_length;
 	}
 
@@ -961,7 +961,7 @@ void cw::send_ch(int ch)
 	float tc = 1200.0 / cfg.CWspeed;
 	float ta = 0.0;
 	float tch = 3 * tc, twd = 4 * tc;
-	int   stdwpm = cfg.CWspeed;
+	double stdwpm = cfg.CWspeed;   // fldigi: an int, so 15.5 WPM with Farnsworth at 15 was not slowed
 
 	if (cfg.CWusefarnsworth && (stdwpm > cfg.CWfarnsworth)) {
 		ta = 60000.0 / cfg.CWfarnsworth - 37200.0 / cfg.CWspeed;
@@ -984,11 +984,6 @@ void cw::send_ch(int ch)
 	else
 		kpre = cfg.CWpre * kfactor;
 
-	if (cfg.CWpost < cfg.QSKrisetime)
-		kpost = cfg.QSKrisetime * kfactor;
-	else
-		kpost = cfg.CWpost * kfactor;
-
 	if ((ch == ' ') || (ch == '\n')) {
 		while (twd > 0) {
 			send_symbol(0, (twd < 4096 ? twd : 4096), SPACE);
@@ -1009,12 +1004,16 @@ void cw::send_ch(int ch)
 
 	int elements = code.length();
 
+	// The pause before a character comes out of the letter gap before it, so
+	// the gap stays tch whatever CWpre is. (fldigi took CWpost into account
+	// here too: with the two together at 3 dots or more, the letter gaps
+	// doubled. CWpost is the silence at the end of the transmission now,
+	// send_tail(); for the defaults, a few ms each, nothing changes.)
+	const float kmid = kpre < tch ? kpre : tch;
 	if (kpre)
 		send_symbol(
 			0,
-			(first_char ? kpre :
-				(kpre < 3 * tc - kpost) ? kpre : 
-					3 * tc ),
+			(first_char ? kpre : kmid),
 			(first_char ? START : FIRST));
 
 	for (int n = 0; n < elements; n++) {
@@ -1022,9 +1021,7 @@ void cw::send_ch(int ch)
 					(code[n] == '-' ? (w + 1) : (w - 1)) * (1 + weight) * symbollen,
 					MID);
 		send_symbol(0,
-					((n < elements - 1) ? tc :
-						(kpost + kpre < 3 * tc) ? tch - kpre:
-							tch) * (1 - weight),
+					((n < elements - 1) ? tc : tch - kmid) * (1 - weight),
 					(n < elements - 1 ? MID : LAST) );
 	}
 
@@ -1035,6 +1032,18 @@ void cw::send_ch(int ch)
 				prtstr[n],
 				prtstr[0] == '<' ? simpledigi::EventSink::STYLE_CTRL : simpledigi::EventSink::STYLE_XMIT);
 	}
+}
+
+// CWpost: silence at the end of the transmission, before the host's closing
+// IDs and the unkey, so a transmitter or amplifier that is slow to switch
+// back does not cut off the last dot or dash. At least the key's rise time,
+// as fldigi's QSK timing had it. (fldigi used it only around a QSK keying
+// signal, which this program does not send, so it sent nothing.)
+void cw::send_tail()
+{
+	const double ms = cfg.CWpost < cfg.QSKrisetime ? cfg.QSKrisetime : cfg.CWpost;
+	const int n = (int)(ms * CW_SAMPLERATE / 1000.0);
+	if (n > 0) send_symbol(0, n, LAST);
 }
 
 //=====================================================================
@@ -1048,6 +1057,7 @@ int cw::tx_process()
 	if (c == simpledigi::TxText::NODATA) {
 		if (stopflag) {
 			stopflag = false;
+			send_tail();
 			put_echo_char('\n');
 			first_char = true;
 			return -1;
@@ -1060,6 +1070,7 @@ int cw::tx_process()
 
 	if (c == simpledigi::TxText::ETX || stopflag) {
 		stopflag = false;
+		send_tail();
 		put_echo_char('\n');
 		first_char = true;
 		return -1;

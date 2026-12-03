@@ -20,7 +20,9 @@
 //   CW_cal_speed and the key line settings;
 // - the QSK signal on the right audio channel (QSK, QSKamp, QSKfrequency):
 //   a host sends one channel. QSKshape and QSKrisetime are still read: they
-//   shape the keying edges and the times around each character;
+//   shape the keying edges and the shortest pause at the start and the end;
+//   CWpost is the silence at the end of the transmission (S4j; fldigi read
+//   it only beside the QSK signal);
 // - the multi-channel CW viewer (view_cw), which ran only while fldigi's
 //   viewer window or its channel list was shown, never in SimpleDigi; with it
 //   VIEWERchannels and VIEWERtimeout for CW;
@@ -96,9 +98,9 @@ static const simpledigi::SettingDecl cw_setting_decls[] = {
 	SD_SETTING(CwSettings, CWweight, "Add 'weight' to CW elements"),
 	SD_SETTING(CwSettings, CWrisetime, "Leading and trailing edge rise times (milliseconds)"),
 	SD_SETTING(CwSettings, QSKshape, "Edge shape: 0 Hanning (raised cosine), 1 Blackman"),
-	SD_SETTING(CwSettings, QSKrisetime, "Shortest time before and after each character (milliseconds)"),
+	SD_SETTING(CwSettings, QSKrisetime, "Shortest pause at the start and silence at the end (milliseconds)"),
 	SD_SETTING(CwSettings, CWpre, "Pre-keydown timing (milliseconds)"),
-	SD_SETTING(CwSettings, CWpost, "Post-keydown timing (milliseconds)"),
+	SD_SETTING(CwSettings, CWpost, "Silence at the end of the transmission (milliseconds)"),
 	SD_SETTING(CwSettings, CWbandwidth, "Filter bandwidth (Hz)"),
 	SD_SETTING(CwSettings, CW_fillen, "CW FIR receive filter length in samples; 0=128, 1=256, 2=512, 3=1024"),
 	SD_SETTING(CwSettings, CWtrack, "Automatic receive speed tracking"),

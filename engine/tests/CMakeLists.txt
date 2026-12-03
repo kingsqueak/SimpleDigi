@@ -49,6 +49,10 @@ set_tests_properties(engine_iq PROPERTIES TIMEOUT 300)
 # decoder.create, decoder.destroy, decoder.list, and what each decoder keeps to itself.
 add_test(NAME engine_decoders COMMAND ${e2e} decoders)
 set_tests_properties(engine_decoders PROPERTIES TIMEOUT 300)
+# Finding signals (S4j): rx.search, rx.set snap; settings.set of decoder 0's
+# receive controls at work at once; the engine's own setting changes as events.
+add_test(NAME engine_search COMMAND ${e2e} search)
+set_tests_properties(engine_search PROPERTIES TIMEOUT 300)
 # Sending pictures (S4g): tx.picture in MFSK, THOR, IFKP, FSQ and WEFAX through
 # the fake radio, received by a second engine; tx.stop in the middle of a fax.
 add_test(NAME engine_tx_picture COMMAND ${e2e} txpicture)

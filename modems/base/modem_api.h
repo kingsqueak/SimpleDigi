@@ -56,8 +56,15 @@ public:
 	virtual double get_txfreq_woffset() const = 0;        // the tone it transmits for that carrier
 	virtual void   set_reverse(bool on) = 0;
 	virtual bool   get_reverse() const = 0;
+	// The next signal below or above the carrier: the modem moves onto it
+	// (PSK, RTTY, SCAMP; others stay where they are). fldigi: the waterfall's
+	// wheel in search mode, the <SRCHUP>/<SRCHDN> macros.
 	virtual void   searchDown() = 0;
 	virtual void   searchUp() = 0;
+	// Look for a signal near the carrier just set and move onto it (PSK:
+	// within SearchRange, at ACQsn or better), as fldigi did after a click on
+	// the waterfall without Shift (set_sigsearch).
+	virtual void   snap_to_signal() = 0;
 
 	// ---- what it is ------------------------------------------------------
 	virtual trx_mode get_mode() const = 0;

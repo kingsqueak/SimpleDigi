@@ -72,6 +72,7 @@ const CommandInfo COMMANDS[] = {
 	{ "rx.history", false }, { "stream.set", false }, { "settings.list", false }, { "settings.get", false },
 	{ "tx.abort", false }, { "tx.lock", false },
 	{ "engine.quit", true }, { "rx.clear", true }, { "mode.set", true }, { "rx.set", true },
+	{ "rx.search", true },
 	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
 	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true },
 	{ "settings.set", true }, { "settings.save", true }, { "rig.set", true },
@@ -115,6 +116,8 @@ const FieldSpec FIELDS[] = {
 	{ "decoder.create", "fromTimeMs", F_NUM, false }, { "decoder.create", "toTimeMs", F_NUM, false },
 	{ "rx.set", "carrierHz", F_NUM, false }, { "rx.set", "afc", F_BOOL, false }, { "rx.set", "squelch", F_BOOL, false },
 	{ "rx.set", "squelchLevel", F_NUM, false }, { "rx.set", "reverse", F_BOOL, false }, { "rx.set", "rfHz", F_NUM, false },
+	{ "rx.set", "snap", F_BOOL, false },
+	{ "rx.search", "direction", F_STR, true },
 	{ "settings.list", "prefix", F_STR, false },
 	{ "settings.get", "key", F_STR, true },
 	{ "settings.set", "key", F_STR, true }, { "settings.set", "value", F_ANY, true },
@@ -935,12 +938,13 @@ private:
 			// The filter to ask the radio for, read where the settings live.
 			host.post([t = &tci] { t->set_filter_wanted(settings::engine.tciFilterHz); });
 			int p = (int)port, r = (int)rx;
-			host.post([h, p, r, kind] {
+			host.post([hst = &host, h, p, r, kind] {
 				settings::engine.audioSource = "tci";
 				settings::engine.tciHost = h;
 				settings::engine.tciPort = p;
 				settings::engine.tciReceiver = r;
 				settings::engine.tciKind = kind;
+				for (const char *k : { "audioSource", "tciHost", "tciPort", "tciReceiver", "tciKind" }) hst->engine_setting_changed(k);
 			});
 			return true;
 		}
@@ -1182,7 +1186,7 @@ private:
 			host.audio_kind(false);
 			host.post([h] { h->set_source_kind(false); });
 			host.audio_status("none", "closed", "", 0);
-			host.post([] { settings::engine.audioSource = "none"; });
+			host.post([h] { settings::engine.audioSource = "none"; h->engine_setting_changed("audioSource"); });
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "audio.set") {
 			const Json &g = j["gainDb"], &sw = j["iqSwap"];
@@ -1224,6 +1228,17 @@ private:
 			host.post([h, cid, cmd, id, f, dn] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_rx(dn, f, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "rx.search") {
+			const std::string dir = j["direction"].str("");
+			if (dir != "up" && dir != "down") { send_json(c, reply_fail(cmd, id, "bad_request", "direction is up or down")); return; }
+			host.post([h, cid, cmd, id, dir, dn] {
+				Err e;
+				bool moved = false;
+				if (!h->search(dn, dir == "up", moved, e)) { h->emit(Event::reply(cid, reply_fail(cmd, id, e.code, e.message))); return; }
+				Json r = reply_ok(cmd, id);
+				r["moved"] = moved;
+				h->emit(Event::reply(cid, r));
 			});
 		} else if (cmd == "decoder.create") {
 			// Another decoder on the audio decoder 0 hears (docs/PROTOCOL.md,

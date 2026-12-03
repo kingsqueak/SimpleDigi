@@ -266,8 +266,9 @@ A command that is refused changes nothing.
 | `mode.set` | `mode` | string | yes | a name from `mode.list` |
 | `rx.set` | `carrierHz` | number | | 0 to 4000 |
 | | `rfHz` | number | | IQ source: inside the window; audio source: 0 to 4000 Hz from the dial |
-| | `afc`, `squelch`, `reverse` | boolean | | |
+| | `afc`, `squelch`, `reverse`, `snap` | boolean | | |
 | | `squelchLevel` | number | | 0 to 100 |
+| `rx.search` | `direction` | string | yes | `up`, `down` |
 | `settings.list` | `prefix` | string | | |
 | `settings.get` | `key` | string | yes | |
 | `settings.set` | `key` | string | yes | |
@@ -308,7 +309,8 @@ A command that is refused changes nothing.
 |---|---|---|
 | `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode","multiDecoder"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). **Clients take the list of modes from here and do not hard-code it.** |
 | `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the decoder's current carrier. Event `mode`. A decoder other than 0 takes only a mode whose `multiDecoder` is true (`not_implemented` otherwise; today every mode is). |
-| `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. |
+| `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. `snap` (S4j): the modem looks near the carrier for a signal and moves onto it as it decodes, as fldigi did after a click on the waterfall without Shift; PSK looks within `modem.SearchRange` for a signal at `modem.ACQsn` or better, and the `rx` events' `audioHz` and `decoder.list` show where it went (`carrierHz` stays as given). Other modes take it as a plain tune. |
+| `rx.search` | `direction`: `up` or `down` | (S4j) Moves the decoder to the next signal above or below its carrier, found in the spectrum, as fldigi's waterfall wheel in search mode and its `<SRCHUP>`/`<SRCHDN>` macros did. PSK, RTTY and SCAMP search; the other modes stay where they are. The reply has `moved`: false when nothing was found (or the mode has no search), and the carrier is unchanged. When it moved, `carrierHz` is the signal's frequency, with an `rx` event; PSK then settles onto the signal's peak as it decodes (`audioHz`). `busy` for decoder 0 while transmitting. |
 | `rx.history` | see below | What the engine still holds of what that decoder received. |
 | `rx.clear` | | Empties the text the engine keeps for `rx.history`, of that decoder. Event `rx.cleared`. |
 
@@ -529,17 +531,32 @@ and `rfHz` on `tx.start` or `tx.tune` is `not_implemented`.
 |---|---|---|
 | `settings.list` | `prefix` (optional) | Reply has `settings`: a list of `{"key","type","value","default","label","doc","group"}`, some with `choices`, `min`, `max`, `common` and `unit`; and `pages`: a list of `{"id","title"}`. `type` is `bool`, `int`, `double` or `string`. See "Settings pages" below. |
 | `settings.get` | `key` | Reply has `value`. |
-| `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so the value takes effect. `bad_request` for a value of the wrong type; `out_of_range` for a number outside the setting's `min` and `max`, or a value that is not one of its `choices`. |
+| `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so a `modem.` value takes effect; see below for the `engine.` ones. `bad_request` for a value of the wrong type; `out_of_range` for a number outside the setting's `min` and `max`, or a value that is not one of its `choices`. |
 | `settings.save` | | Writes the settings file now. It is also written when the engine stops. |
 
 Keys are `modem.NAME` for the modems', where `NAME` is the fldigi variable
 name (`modem.rtty_shift`, `modem.CWspeed`), and `engine.NAME` for the
 engine's own (port, bind, allowed origins, start-up audio source, mode,
 carrier). The `engine.` values are what the engine starts with: `mode.set`,
-`rx.set` and `audio.open` keep them up to date, and setting one with
-`settings.set` changes the file, not the running engine. The exceptions are
-the transmit limits `engine.txMaxSeconds` and `engine.txTuneMaxSeconds`,
-which are read each time a transmission starts.
+`rx.set`, `audio.set`, `tx.set`, `audio.open` and `audio.close` keep them up
+to date, and each such change is a `settings` event too (S4j), so a settings
+window always shows what is in force. Setting one with `settings.set` changes
+the file, not the running engine, with these exceptions (S4j):
+`engine.afc`, `engine.squelch`, `engine.squelchLevel` and `engine.reverse`
+are decoder 0's receive controls and change at once, exactly as `rx.set`
+(with its checks and its `rx` event; `busy` for `reverse` while
+transmitting); `engine.gainDb` is the receive gain, as `audio.set`. The
+transmit limits `engine.txMaxSeconds` and `engine.txTuneMaxSeconds` are read
+each time a transmission starts.
+
+A `settings` event can also come from the engine itself for a `modem.`
+setting: when RSID hears an RTTY code it sets `modem.rtty_baud`,
+`rtty_bits` and `rtty_shift` to that code's (so the switch the client makes
+decodes it), for DominoEX `modem.DOMINOEX_FEC`, and with
+`modem.rsid_auto_disable` it turns `modem.rsid` off. (fldigi also wrote the
+heard Olivia or Contestia code's tones and bandwidth into the custom mode's
+settings; every such code has a fixed mode of its own, so the engine does
+not.)
 
 #### Settings pages
 
@@ -863,7 +880,7 @@ Every `rx.*` and `image.*` event also carries:
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for; `rigWarning` when the radio did not follow the last `rig.set` | Rig state as the radio reports it. |
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `picture` (the picture waiting for the modem: `width`, `height`, `grey`; null when none), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
-| `settings` | `key`, `value` | A setting changed. |
+| `settings` | `key`, `value` | A setting changed: by a `settings.set`, by a command that keeps an `engine.` setting up to date, or by the engine itself (RSID; see "Settings"). |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
 | `rx.cwSpeed` | `wpm` | CW: the receive speed the decoder measured. |
@@ -1205,7 +1222,7 @@ per-client filter.
 - Nothing in the protocol means "the current modem". Every event that
   comes from a decoder carries `decoder` (`rx.*`, `image.*`, `mode`, `rx`),
   every binary frame carries it in its header, and the snapshot is a list
-  of decoders. Commands that act on a decoder (`mode.set`, `rx.set`,
+  of decoders. Commands that act on a decoder (`mode.set`, `rx.set`, `rx.search`,
   `rx.history`, `rx.clear`, `tx.start`, `tx.tune`) take `decoder`,
   default 0.
 - Decoder 0 is the one the operator tunes by hand. It always exists, which

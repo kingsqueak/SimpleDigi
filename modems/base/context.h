@@ -175,6 +175,10 @@ struct EventSink {
 	// SigID: a signal identified in the passband (fldigi's mode number, its
 	// label, the audio frequency, confidence in percent).
 	virtual void sigid(int mode, const char *label, double freq, int confidence) {}
+	// A listener changed a setting itself (RSID: the RTTY speed and shift of
+	// a code it heard, DominoEX's FEC, "rsid" with rsid_auto_disable). The
+	// store holds the new value; the host tells its clients.
+	virtual void setting_changed(const char *name) {}
 };
 
 // ---- 4. Transmit text source ------------------------------------------------

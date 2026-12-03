@@ -40,7 +40,6 @@
 #include "misc.h"
 #include "util.h"             // unlikely()
 #include "modem_api.h"        // the modem RSID listens beside (ListenerContext)
-#include "olivia_settings.h"   // olivia_fec_depth
 
 // fldigi's LOG_ERROR and LOG_INFO, to the host's log (EventSink::log). fldigi
 // wrote its log at the INFO level, so its LOG_VERBOSE and LOG_DEBUG lines
@@ -291,8 +290,14 @@ void cRsId::search(void)
 	// the main modem works with (fldigi: the waterfall's Reverse() and USB()).
 	bool bReverse = lc.modem->get_reverse();
 	if (bReverse) {
-		nBinLow  = RSID_FFT_SIZE - nBinHigh;
-		nBinHigh = RSID_FFT_SIZE - nBinLow;
+		// The spectrum is searched mirrored (aFFTAmpl below): audio bin b is
+		// at RSID_FFT_SIZE - 1 - b, so the window [low, high] is at
+		// [1023 - high, 1023 - low]. fldigi computed the new high from the
+		// new low, which left the window empty unless it reached above about
+		// 2.7 kHz: RSID was deaf near the carrier on LSB or with reverse.
+		const int low = nBinLow, high = nBinHigh;
+		nBinLow  = RSID_FFT_SIZE - 1 - high;
+		nBinHigh = RSID_FFT_SIZE - 1 - low;
 	}
 
 	if (RSWINDOW) {
@@ -367,225 +372,48 @@ void cRsId::search(void)
 
 }
 
-// With "reset FEC" on, choosing an Olivia or Contestia mode sets its
-// integration depth to the one that fits the mode (fldigi's settings tab,
-// set_olivia_tab_widgets and set_contestia_tab_widgets, did).
-void cRsId::reset_fec_depth(const char *modem)
-{
-	const std::string m = modem;
-	if (!cfg.get_bool((m + "_reset_fec").c_str())) return;
-	cfg.set((m + "sinteg").c_str(), olivia_fec_depth(cfg.get_int((m + "tones").c_str()), cfg.get_int((m + "bw").c_str())));
-}
-
 void cRsId::setup_mode(int iSymbol)
 {
 	switch (iSymbol) {
 	case RSID_RTTY_ASCII_7:
-		cfg.set("rtty_baud", 5);
-		cfg.set("rtty_bits", 1);
-		cfg.set("rtty_shift", 9);
+		set_setting("rtty_baud", 5);
+		set_setting("rtty_bits", 1);
+		set_setting("rtty_shift", 9);
 		break;
 	case RSID_RTTY_ASCII_8:
-		cfg.set("rtty_baud", 5);
-		cfg.set("rtty_bits", 2);
-		cfg.set("rtty_shift", 9);
+		set_setting("rtty_baud", 5);
+		set_setting("rtty_bits", 2);
+		set_setting("rtty_shift", 9);
 		break;
 	case RSID_RTTY_45:
-		cfg.set("rtty_baud", 1);
-		cfg.set("rtty_bits", 0);
-		cfg.set("rtty_shift", 3);
+		set_setting("rtty_baud", 1);
+		set_setting("rtty_bits", 0);
+		set_setting("rtty_shift", 3);
 		break;
 	case RSID_RTTY_50:
-		cfg.set("rtty_baud", 2);
-		cfg.set("rtty_bits", 0);
-		cfg.set("rtty_shift", 3);
+		set_setting("rtty_baud", 2);
+		set_setting("rtty_bits", 0);
+		set_setting("rtty_shift", 3);
 		break;
 	case RSID_RTTY_75:
-		cfg.set("rtty_baud", 4);
-		cfg.set("rtty_bits", 0);
-		cfg.set("rtty_shift", 9);
+		set_setting("rtty_baud", 4);
+		set_setting("rtty_bits", 0);
+		set_setting("rtty_shift", 9);
 		break;
 // DominoEX / FEC
 	case RSID_DOMINOEX_4: case RSID_DOMINOEX_5: case RSID_DOMINOEX_8:
 	case RSID_DOMINOEX_11: case RSID_DOMINOEX_16: case RSID_DOMINOEX_22:
-		cfg.set("DOMINOEX_FEC", false);
+		set_setting("DOMINOEX_FEC", false);
 		break;
 	case RSID_DOMINOEX_4_FEC: case RSID_DOMINOEX_5_FEC: case RSID_DOMINOEX_8_FEC:
 	case RSID_DOMINOEX_11_FEC: case RSID_DOMINOEX_16_FEC: case RSID_DOMINOEX_22_FEC:
-		cfg.set("DOMINOEX_FEC", true);
+		set_setting("DOMINOEX_FEC", true);
 		break;
-// olivia parameters
-	case RSID_OLIVIA_4_125:
-		cfg.set("oliviatones", 1);
-		cfg.set("oliviabw", 0);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_4_250:
-		cfg.set("oliviatones", 1);
-		cfg.set("oliviabw", 1);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_4_500:
-		cfg.set("oliviatones", 1);
-		cfg.set("oliviabw", 2);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_4_1000:
-		cfg.set("oliviatones", 1);
-		cfg.set("oliviabw", 3);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_4_2000:
-		cfg.set("oliviatones", 1);
-		cfg.set("oliviabw", 4);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_8_125:
-		cfg.set("oliviatones", 2);
-		cfg.set("oliviabw", 0);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_8_250:
-		cfg.set("oliviatones", 2);
-		cfg.set("oliviabw", 1);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_8_500:
-		cfg.set("oliviatones", 2);
-		cfg.set("oliviabw", 2);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_8_1000:
-		cfg.set("oliviatones", 2);
-		cfg.set("oliviabw", 3);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_8_2000:
-		cfg.set("oliviatones", 2);
-		cfg.set("oliviabw", 4);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_16_500:
-		cfg.set("oliviatones", 3);
-		cfg.set("oliviabw", 2);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_16_1000:
-		cfg.set("oliviatones", 3);
-		cfg.set("oliviabw", 3);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_16_2000:
-		cfg.set("oliviatones", 3);
-		cfg.set("oliviabw", 4);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_32_1000:
-		cfg.set("oliviatones", 4);
-		cfg.set("oliviabw", 3);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_32_2000:
-		cfg.set("oliviatones", 4);
-		cfg.set("oliviabw", 4);
-		reset_fec_depth("olivia");
-		break;
-	case RSID_OLIVIA_64_2000:
-		cfg.set("oliviatones", 5);
-		cfg.set("oliviabw", 4);
-		reset_fec_depth("olivia");
-		break;
-// contestia parameters
-	case RSID_CONTESTIA_4_125:
-		cfg.set("contestiatones", 1);
-		cfg.set("contestiabw", 0);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_4_250:
-		cfg.set("contestiatones", 1);
-		cfg.set("contestiabw", 1);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_4_500:
-		cfg.set("contestiatones", 1);
-		cfg.set("contestiabw", 2);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_4_1000:
-		cfg.set("contestiatones", 1);
-		cfg.set("contestiabw", 3);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_4_2000:
-		cfg.set("contestiatones", 1);
-		cfg.set("contestiabw", 4);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_8_125:
-		cfg.set("contestiatones", 2);
-		cfg.set("contestiabw", 0);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_8_250:
-		cfg.set("contestiatones", 2);
-		cfg.set("contestiabw", 1);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_8_500:
-		cfg.set("contestiatones", 2);
-		cfg.set("contestiabw", 2);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_8_1000:
-		cfg.set("contestiatones", 2);
-		cfg.set("contestiabw", 3);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_8_2000:
-		cfg.set("contestiatones", 2);
-		cfg.set("contestiabw", 4);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_16_500:
-		cfg.set("contestiatones", 3);
-		cfg.set("contestiabw", 2);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_16_1000:
-		cfg.set("contestiatones", 3);
-		cfg.set("contestiabw", 3);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_16_2000:
-		cfg.set("contestiatones", 3);
-		cfg.set("contestiabw", 4);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_32_1000:
-		cfg.set("contestiatones", 4);
-		cfg.set("contestiabw", 3);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_32_2000:
-		cfg.set("contestiatones", 4);
-		cfg.set("contestiabw", 4);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_64_500:
-		cfg.set("contestiatones", 5);
-		cfg.set("contestiabw", 2);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_64_1000:
-		cfg.set("contestiatones", 5);
-		cfg.set("contestiabw", 3);
-		reset_fec_depth("contestia");
-		break;
-	case RSID_CONTESTIA_64_2000:
-		cfg.set("contestiatones", 5);
-		cfg.set("contestiabw", 4);
-		reset_fec_depth("contestia");
-		break;
+// Olivia and Contestia: fldigi wrote the tones and bandwidth of the code
+// heard into the custom mode's settings (oliviatones, oliviabw, contestia...;
+// and the integration depth with "reset FEC" on). Every Olivia and Contestia
+// code has a fixed mode of its own (rsid_defs.cxx), which reads none of them
+// (S4b), so those writes only overwrote the operator's custom mode: gone.
 	default:
 		break;
 	} // switch (iSymbol)
@@ -633,7 +461,7 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 	// before the RSID in its log (rsid_mark): not in this program.)
 
 	if (cfg.get_bool("rsid_auto_disable"))   // fldigi: toggleRSID
-		cfg.set("rsid", !cfg.get_bool("rsid"));
+		set_setting("rsid", !cfg.get_bool("rsid"));
 
 	if (iSymbol == RSID_EOT) {
 		// fldigi also squelched its receiver here; that is the host's to do
@@ -658,6 +486,20 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 	// fldigi now switched to the mode (init_modem, init_modem_squelch with
 	// rsid_squelch); the host decides that.
 	heard(mbin, (int)(cfg.get_bool("disable_rsid_freq_change") ? currfreq : rsidfreq), false, true);
+}
+
+// A setting RSID changes itself: the store, then the listener's sink, so
+// clients hear of it as of any other change (the engine's `settings` event).
+void cRsId::set_setting(const char *name, int value)
+{
+	cfg.set(name, value);
+	if (lc.events) lc.events->setting_changed(name);
+}
+
+void cRsId::set_setting(const char *name, bool value)
+{
+	cfg.set(name, value);
+	if (lc.events) lc.events->setting_changed(name);
 }
 
 void cRsId::heard(int mode, int freq, bool eot, bool switch_requested)
@@ -753,8 +595,8 @@ bool cRsId::assigned(trx_mode mode) {
 	case MODE_RTTY :
 		if (cfg.get_int("rtty_baud") == 5 && cfg.get_int("rtty_bits") == 1 && cfg.get_int("rtty_shift") == 9)
 			rmode = RSID_RTTY_ASCII_7;
-		else if (cfg.get_int("rtty_baud") == 5 && cfg.get_int("rtty_bits") == 1 && cfg.get_int("rtty_shift") == 9)
-			rmode = RSID_RTTY_ASCII_8;
+		else if (cfg.get_int("rtty_baud") == 5 && cfg.get_int("rtty_bits") == 2 && cfg.get_int("rtty_shift") == 9)
+			rmode = RSID_RTTY_ASCII_8;   // fldigi tested rtty_bits 1 here too, so 8-bit ASCII never sent its code
 		else if (cfg.get_int("rtty_baud") == 1 && cfg.get_int("rtty_bits") == 0 && cfg.get_int("rtty_shift") == 3)
 			rmode = RSID_RTTY_45;
 		else if (cfg.get_int("rtty_baud") == 2 && cfg.get_int("rtty_bits") == 0 && cfg.get_int("rtty_shift") == 3)

@@ -20,7 +20,7 @@ static const simpledigi::mode_entry modes[] = {
 	{ MODE_OLIVIA_8_250,   "OLIVIA-8/250",   "OL 8-250",    "OLIVIA 8/250",   "OLIVIA",  "OLIVIA 8/250",   "OL8/250",      219, 10.0, make },
 	{ MODE_OLIVIA_8_500,   "OLIVIA-8/500",   "OL 8-500",    "OLIVIA 8/500",   "OLIVIA",  "OLIVIA 8/500",   "OL8/500",      438, 10.0, make },
 	{ MODE_OLIVIA_8_1000,  "OLIVIA-8/1K",    "OL 8-1K",     "OLIVIA 8/1K",    "OLIVIA",  "OLIVIA 8/1K",    "OL8/1K",       875, 10.0, make },
-	{ MODE_OLIVIA_8_2000,  "OLIVIA-8/2K",    "OL 8-2K",     "OLIVIA 8/2K",    "OLIVIA",  "OLIVIA 8/2K",    "OL8/1K",      1750, 10.0, make },
+	{ MODE_OLIVIA_8_2000,  "OLIVIA-8/2K",    "OL 8-2K",     "OLIVIA 8/2K",    "OLIVIA",  "OLIVIA 8/2K",    "OL8/2K",      1750, 10.0, make },
 	{ MODE_OLIVIA_16_500,  "OLIVIA-16/500",  "OL 16-500",   "OLIVIA 16/500",  "OLIVIA",  "OLIVIA 16/500",  "OL16/500",      469, 10.0, make },
 	{ MODE_OLIVIA_16_1000, "OLIVIA-16/1K",   "OL 16-1K",    "OLIVIA 16/1K",   "OLIVIA",  "OLIVIA 16/1K",   "OL16/1K",      938, 10.0, make },
 	{ MODE_OLIVIA_16_2000, "OLIVIA-16/2K",   "OL 16-2K",    "OLIVIA 16/2K",   "OLIVIA",  "OLIVIA 16/2K",   "OL16/2K",     1875, 10.0, make },

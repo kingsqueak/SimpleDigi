@@ -25,11 +25,88 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4i)
+## Resume here (state on 2026-12-03, after S4j)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4j (2026-12-03): the S4h follow-ups** (branch `s4j-followups`). Every
+  fault S4h found and left is fixed:
+  - **RSID was deaf near the carrier on LSB or with reverse.** The narrow
+    search mirrors its window into the flipped spectrum; fldigi worked out
+    the new top from the new bottom, so the window was empty unless it
+    reached above about 2.7 kHz. Now `[1023 - high, 1023 - low]`.
+  - **RSID's own setting changes are announced:** a new `EventSink` call
+    `setting_changed(name)` (RSID's `set_setting`), which the engine sends
+    as a `settings` event: the RTTY speed, bits and shift of a heard RTTY
+    code, DominoEX's FEC, and `rsid` turned off by `rsid_auto_disable`.
+  - **RSID no longer overwrites the custom Olivia and Contestia mode**
+    (`oliviatones`, `oliviabw`, `contestia...`, and the integration depth):
+    every Olivia and Contestia code has a fixed mode of its own, which reads
+    none of them (S4b). `reset_fec_depth` is gone.
+  - **RSID's 8-bit ASCII RTTY code** tested `rtty_bits == 1` (7-bit), so it
+    was never sent; it tests 2.
+  - **PSK's snap to a signal and the signal search have commands:**
+    `rx.set` `snap` (true: the modem looks near the carrier for a signal and
+    moves onto it, `Modem::snap_to_signal()`, fldigi's click on the
+    waterfall without Shift) and the new command `rx.search` (`direction`
+    `up` or `down`: `searchUp()`/`searchDown()`, PSK, RTTY and SCAMP; reply
+    `moved`). The UI: a click on the waterfall snaps, Shift+click tunes
+    exactly, the wheel never snaps; two buttons ◀ ▶ beside the carrier box
+    search down and up ("No signal found above" when there is none).
+  - **Decoder 0's receive settings work at once:** `settings.set` of
+    `engine.afc`, `squelch`, `squelchLevel`, `reverse` goes through `rx.set`
+    and `engine.gainDb` through `audio.set` (they waited for the next
+    start); and every change the engine makes to its own `engine.` settings
+    (`rx.set`, `mode.set`, `rx.search`, `audio.set`, `tx.set`, `audio.open`,
+    `audio.close`, the IQ swap list) is a `settings` event
+    (`Host::engine_setting_changed`), so a settings window shows what is in
+    force. `engine.mode` and `engine.carrierHz` stay "at start" (their
+    labels say so).
+  - **CW:** `CWspeed` may be fractional: the modem kept it in ints, so 18.5
+    never matched and the receive filters were rebuilt and speed tracking
+    reset at every block, and Farnsworth was not applied at 15.5 over 15
+    (now doubles; whole speeds give the same samples as before). `CWpost`
+    is now the silence at the end of a transmission (at least
+    `QSKrisetime`), so a slow relay does not cut the last element; it no
+    longer enters the letter gap (fldigi: with `CWpre` and `CWpost`
+    together at 3 dots or more, the letter gaps doubled). Help rewritten.
+  - **MT63's start tones fade out** (fldigi compared the block number with
+    the seconds and faded over the sample rate: no fade, a click).
+  - **OLIVIA-8/2K's video ID** says "OL8/2K" (was "OL8/1K").
+  - **THOR's and DominoEX's carrier detector (`ThorCWI`, `DomCWI`) reads
+    the last ten symbols** (it read slots 1 to 10 of the pipe). Measured
+    (THOR16 and DominoEX16 with a steady carrier inside, at levels where it
+    lowers the copy to 85% and 70%, or to 0): neither setting helps at any
+    value, before or after the fix; THOR with soft symbols on (the default)
+    ignores it entirely (the soft decoder replaces the hard decoder's pick);
+    at 0.98 and above DominoEX gets worse. **Open: the user's decision
+    whether to remove the two settings** (the help still promises a cure).
+  - **`HighFreqCutoff` is on the page "All modes"**: `tools/settings_groups.py`
+    now puts a setting the modems' shared code reads on "general", and
+    ignores comments (context.h's example line named `ACQsn`).
+  Tests: `modern_alone` sends MFSK16 with RSID reversed at 1000 Hz and
+  hears it with the narrow search (it failed before the fix), with
+  `rsid_auto_disable` reporting its change; new e2e test `engine_search`
+  (rx.search up and down on a BPSK31 signal with band noise, snap, the
+  refusals, the live engine settings and their events). `allmodes_ref.sh`
+  before (main `e6f06f6`, rebuilt) and after (1433 files): only CW (the
+  tail; text the same), MT63 (the fade; the text the same, a few more
+  start-tone characters before it) and DominoEX's `ids.rx` (the junk
+  decoded during the noiseless pretone and IDs: the steady pretone is now
+  what the carrier detector sees; the message text the same) differ.
+  `ctest` 35 of 35, `dotnet test` 40 of 40.
+  **On the air** (`s4j_onair.sh`; the Anan into the dummy load at -30 dB,
+  the SunSDR2 DX receiving, 14.067 MHz; MFSK16 with RSID at 1000 Hz): both
+  DIGU (control): heard at 998 Hz, text decoded; the SunSDR2 on DIGL 2 kHz
+  higher (the signal mirrored at 1000 Hz): heard at 993 Hz, text decoded,
+  while `main`'s engine decoded the text and heard no RSID; both DIGU with
+  reverse on: heard at 1003 Hz, text decoded. BPSK31 at 1500 Hz:
+  `rx.search` up from 1000 Hz moved to 1465 Hz (fldigi's search stops on
+  the signal's skirt) and PSK settled on 1499 Hz within 2 s; up again:
+  `moved` false; at 1520 Hz with AFC off it stayed at 1520, with `snap` it
+  went to 1499. Both radios left on 14.067 MHz DIGU.
 
 - **S4i (2026-12-03): each Hell mode receives through its own filter
   width** (branch `s4i-hell-filter`). The receive filter was one width,
@@ -111,7 +188,7 @@ Where things stand:
   wall clock in IFKP's lines; `--check-registry` 160
   modes, 0 mismatched; `ctest` 34 of 34 (Clang; `engine_tx` now expects `out_of_range` for a 99999 s limit, which was accepted and cut to 1800); `dotnet test` 40 of 40 (a new test:
   labels, limits, the unusual-value line); the GCC build clean.
-  Found and not fixed (follow-ups): **Hell's receive filter is one width,
+  Found and not fixed (follow-ups; all fixed in S4j but Hell's, fixed in S4i): **Hell's receive filter is one width,
   `HELL_BW` 245 Hz, for every Hell mode** (fldigi's slider moved to each
   mode's width when the mode changed; nothing does here, so X5, X9 and Hell
   80 are received through a filter far too narrow; fixed in S4i); RSID
@@ -130,7 +207,7 @@ Where things stand:
   (`mode`, `carrierHz`, `afc`, `squelch`, `gainDb` ...) take effect only at
   the next start. The user went through the settings
   window (an engine on the radio's TCI server at port 50001): "looking good". Not done:
-  `HighFreqCutoff` sits on the PSK page but limits every mode.
+  `HighFreqCutoff` sits on the PSK page but limits every mode (moved in S4j).
 
 - **S4g (2026-12-03): the engine sends pictures** (`9206cc6`, in `main`
   and pushed; branch `s4g-tx-picture`, deleted). New command `tx.picture` (`width`, `height`,

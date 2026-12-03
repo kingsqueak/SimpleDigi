@@ -230,6 +230,7 @@ public:
 	int tx_process() override;
 	void searchDown() override;
 	void searchUp() override;
+	void snap_to_signal() override { sigsearch = SIGSEARCH; freqerr = 0.0; }   // fldigi: modem::set_sigsearch
 
 	bool viewer_mode();
 

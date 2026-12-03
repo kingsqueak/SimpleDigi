@@ -68,6 +68,10 @@ def readers(repo, names):
                 who = parts[1] if parts[0] == "modems" and len(parts) > 2 and parts[1] != "base" else \
                     "sigid" if parts[0] == "sigid" else "@host" if parts[0] in ("engine", "host") else ""
                 text = open(path, encoding="utf-8", errors="replace").read()
+                # Comments name settings without reading them (context.h's
+                # example SD_SETTING line).
+                text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+                text = re.sub(r"//[^\n]*", " ", text)
                 # A modernised modem (docs/MODERNISING.md) declares its
                 # settings with SD_SETTING(Struct, NAME, ...) and reads the ones
                 # every modem has as base.NAME; the host, RSID and SigID read
@@ -96,6 +100,8 @@ def named_after(name, modems, strict):
 
 def group(name, who, modems):
     host = "@host" in who
+    if "" in who and not named_after(name, modems, strict=True):
+        return "general"       # the modems' shared code reads it (HighFreqCutoff: every mode)
     users = who - {"", "@host"}
     if len(users) > 1:
         users = users - {"rsid"} or users      # RSID sets other modems' settings when it changes mode

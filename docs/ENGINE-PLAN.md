@@ -31,9 +31,10 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for Olivia and Contestia is done (2026-12-03)** (branch
-  `s4b-modernise-olivia` in the worktree `~/src/SimpleDigi-s4b`; one
-  change, since they share Jalocha's MFSK core). Olivia (19 modes) and
+- **S4b for Olivia and Contestia is done (2026-12-03) and in `main`**
+  (`2094411`, pushed; branch `s4b-modernise-olivia` in the worktree
+  `~/src/SimpleDigi-s4b`, which can be deleted; one change, since they
+  share Jalocha's MFSK core). Olivia (19 modes) and
   Contestia (20) use no global: settings in
   `modems/olivia/olivia_settings.h` (`olivia*`) and
   `modems/contestia/contestia_settings.h` (`contestia*`, `rx_lowercase`);
@@ -73,7 +74,7 @@ Where things stand:
   the Anan into the dummy load at -12 dB, the SunSDR2 DX receiving):
   OLIVIA-8/500 at 1000 Hz (with an "é") and Cont-8/500 at 2000 Hz, each
   copied exactly on its own decoder of one engine. Not run: GitHub's Linux
-  and Windows jobs. Not yet merged into `main` or pushed.
+  and Windows jobs.
 
 - **S4b for NAVTEX is done (2026-12-02) and in `main`** (`1e414fd`,
   pushed; branch `s4b-modernise-navtex` in the worktree

@@ -32,7 +32,7 @@ A new session should read this section first.
 Where things stand:
 
 - **S4f (2026-12-03): the bridge and the shim are gone** (branch
-  `s4f-bridge-shim`, made from `s4e-spectrum-home`). Nothing of fldigi's
+  `s4f-bridge-shim`, in main, deleted). Nothing of fldigi's
   program is left around the modems: `compat/bridge.{h,cxx}`,
   `compat/hooksink.h`, `compat/shim.cxx`, `compat/shim_c.cxx`, `poc.h`,
   `poc_c.h`, the stand-in headers in `compat/include` but

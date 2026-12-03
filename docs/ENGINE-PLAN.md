@@ -31,9 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for Hell is done (2026-12-03) on its branch** (branch
-  `s4b-modernise-feld`, worktree `~/src/SimpleDigi-s4b`; not yet in
-  `main`). Hell (`feld`, 7 modes) uses no global: settings in
+- **S4b for Hell is done (2026-12-03) and in `main`** (`5af554c`,
+  pushed; branch `s4b-modernise-feld`, worktree `~/src/SimpleDigi-s4b`,
+  fast-forwarded). Hell (`feld`, 7 modes) uses no global: settings in
   `modems/feld/feld_settings.h` (`HELL_BW`, `HellRcvHeight`,
   `HellBlackboard`, `HellXmtWidth`, `HellXmtIdle`, `HellPulseFast`,
   `hellagc`, `feldfontnbr`). A received column leaves through the modem's

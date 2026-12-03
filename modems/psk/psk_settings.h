@@ -15,26 +15,28 @@
 
 struct PskSettings {
 	// ---- declared: a host can set these (psk_setting_decls below) --------
-	double PSKsweetspot = 1500;         // PSKmail only here: where a server goes back to
 	bool   softPSK = false;
 	int    SearchRange = 50;
 	bool   pskpilot = false;
 	double pilot_power = -30.0;
 	double ACQsn = 9.0;
+	int    VIEWERchannels = 30;
+	int    VIEWERtimeout = 300;
+
+	// ---- not declared: fldigi's program state, fixed at what it is in
+	// SimpleDigi. No host can change these; the code that tests them is kept.
+	// There is no PSKmail (fldigi: the globals mailserver and mailclient),
+	// so its settings are not settings here (they changed nothing; S4h,
+	// 2026-12-03, took them out of the table): fixed at fldigi's defaults.
+	bool   mailserver = false;
+	bool   mailclient = false;
+	double PSKsweetspot = 1500;
 	bool   Pskmails2nreport = false;
 	bool   PSKmailSweetSpot = false;
 	int    ServerOffset = 50;
 	int    ServerCarrier = 1500;
 	int    ServerAFCrange = 25;
 	double ServerACQsn = 9.0;
-	int    VIEWERchannels = 30;
-	int    VIEWERtimeout = 300;
-
-	// ---- not declared: fldigi's program state, fixed at what it is in
-	// SimpleDigi. No host can change these; the code that tests them is kept.
-	// There is no PSKmail (fldigi: the globals mailserver and mailclient).
-	bool   mailserver = false;
-	bool   mailclient = false;
 	// The scanner's squelch (fldigi: progStatus.VIEWER_psksquelch, the
 	// signal browser's slider). Both hosts set it to 3.0.
 	double VIEWER_psksquelch = 3.0;
@@ -56,18 +58,11 @@ struct PskSettings {
 };
 
 static const simpledigi::SettingDecl psk_setting_decls[] = {
-	SD_SETTING(PskSettings, PSKsweetspot, "Default tracking point for all other modems (Hz)"),
 	SD_SETTING(PskSettings, softPSK, "Soft start of a PSK transmission"),
 	SD_SETTING(PskSettings, SearchRange, "PSK signal acquisition search range (Hz)"),
 	SD_SETTING(PskSettings, pskpilot, "Vestigial pilot tone on = 1, off = 0"),
 	SD_SETTING(PskSettings, pilot_power, "Pilot tone relative power level"),
 	SD_SETTING(PskSettings, ACQsn, "PSK signal acquisition S/N (dB)"),
-	SD_SETTING(PskSettings, Pskmails2nreport, "Send s2n report to pskmail client/server"),
-	SD_SETTING(PskSettings, PSKmailSweetSpot, "Reset to carrier when no signal is present"),
-	SD_SETTING(PskSettings, ServerOffset, "Listen for signals within this range (Hz)"),
-	SD_SETTING(PskSettings, ServerCarrier, "Default PSKMail listen / transmit frequency"),
-	SD_SETTING(PskSettings, ServerAFCrange, "Limit AFC movement to this range (Hz)"),
-	SD_SETTING(PskSettings, ServerACQsn, "Acquisition S/N (dB)"),
 	SD_SETTING(PskSettings, VIEWERchannels, "Number of Signal Viewer Channels"),
 	SD_SETTING(PskSettings, VIEWERtimeout, "Signal Viewer inactivity timeout (to clear text)"),
 };

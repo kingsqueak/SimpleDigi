@@ -170,7 +170,7 @@ static void set_setting(const char *arg)
 	if (!eq) { fprintf(stderr, "-set %s: need NAME=VALUE\n", arg); exit(2); }
 	std::string name(arg, eq - arg);
 	if (!settings.find(name.c_str())) { fprintf(stderr, "-set: no setting %s\n", name.c_str()); exit(2); }
-	if (!settings.set_text(name.c_str(), eq + 1)) { fprintf(stderr, "-set: %s is not a value of %s's type\n", eq + 1, name.c_str()); exit(2); }
+	if (!settings.set_text(name.c_str(), eq + 1)) { fprintf(stderr, "-set: %s is not a value %s takes (its type, limits or choices)\n", eq + 1, name.c_str()); exit(2); }
 }
 
 // ---- writing a received picture ----------------------------------------------

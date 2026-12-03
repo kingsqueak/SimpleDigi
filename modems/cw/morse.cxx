@@ -225,7 +225,6 @@ void cMorse::init()
 	if (cfg->U_circ)
 		{ enable("Û", 1); enable("û", 1); }
 
-	enable ("\\", cfg->CW_backslash);
 	enable ("\'", cfg->CW_apostrophe);
 	enable ("\"", cfg->CW_quote);
 	enable ("$", cfg->CW_dollar_sign);

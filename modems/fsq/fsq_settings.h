@@ -30,12 +30,12 @@ struct FsqSettings {
 	double fsqbaud = 4.5;           // 1.5, 2, 3, 4.5 or 6 baud ('>' and '<' from a station change it for this modem)
 	int    fsqhits = 3;             // a symbol needs this many blocks in a row on the same tone
 	int    fsq_movavg = 4;          // moving average of each tone bin (1 to 15 blocks)
-	bool   fsq_directed = false;    // send "call:crc" (directed); off: plain text with the call only
-	bool   fsq_lowercase = false;   // the station's call, as triggers are matched, in lower case
+	bool   fsq_directed = true;     // (on since S4h) send "call:crc" (directed); off: plain text with the call only
+	bool   fsq_lowercase = true;    // (on since S4h) the station's call, as triggers are matched, in lower case
 	int    fsq_heard_aging = 0;     // drop heard stations after 0 never, 1 1 min, 2 5, 3 10, 4 20, 5 30, 6 60, 7 90, 8 120 min
 	bool   add_fsq_msg_dt = true;   // a received '#' message begins with the date and time
 	bool   always_append = true;    // a '#' message is appended to its file (else it replaces it)
-	std::string fsqQTCtext = "cq cq cq de nocall";   // the answer to '&'
+	std::string fsqQTCtext;             // (empty since S4h) the answer to '&'
 	std::string myCall = "";        // this station
 	std::string myQth = "";         // the answer to '@'
 };

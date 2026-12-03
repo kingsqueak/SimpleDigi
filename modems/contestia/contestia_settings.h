@@ -28,7 +28,7 @@ struct ContestiaSettings {
 	int  contestiabw = 2;               // its bandwidth: 125 << contestiabw Hz (2 = 500 Hz)
 	int  contestiasmargin = 8;          // receive tune margin, in tone spacings
 	int  contestiasinteg = 4;           // receive sync integration period, in FEC blocks
-	bool contestia8bit = true;          // characters above 127, sent as an escape (127) and the low seven bits
+	bool contestia8bit = false;         // (off since S4h: Contestia cannot send them) characters above 127, sent as an escape (127) and the low seven bits
 	bool contestia_reset_fec = false;   // use the mode's own integration period instead (olivia_fec_depth)
 	bool contestia_start_tones = true;  // a pair of tones at either edge before and after the transmission
 	bool rx_lowercase = false;          // print received (and echoed) text in lower case

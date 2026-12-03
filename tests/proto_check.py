@@ -135,14 +135,15 @@ def fsq_text(a):
 
 def fsq_directed(a):
     out, err, msgs = loop(a, "FSQ", "fsq_directed", "kc2rgw?", FSQ_TX, FSQ_RX)
-    ok = (has(msgs, "heard", "call=K1ABC") and has(msgs, "fsq.reply", "K1ABC snr=", "to=K1ABC")
-          and has(msgs, "fsq.rx", "K1ABC:?", "style=directed"))
+    # the sender's call goes out in lower case (fsq_lowercase, on since S4h)
+    ok = (has(msgs, "heard", "call=k1abc") and has(msgs, "fsq.reply", "k1abc snr=", "to=k1abc")
+          and has(msgs, "fsq.rx", "k1abc:?", "style=directed"))
     return ok, "; ".join("%s: %s" % m for m in msgs)[:300]
 
 
 def fsq_message(a):
     out, err, msgs = loop(a, "FSQ", "fsq_message", "kc2rgw hello there, a directed message", FSQ_TX, FSQ_RX)
-    ok = has(msgs, "fsq.rx", "K1ABC: hello there, a directed message", "style=directed")
+    ok = has(msgs, "fsq.rx", "k1abc: hello there, a directed message", "style=directed")
     return ok, "; ".join("%s: %s" % m for m in msgs)[:300]
 
 

@@ -55,9 +55,6 @@ struct CwSettings {
 	bool   CWtrack = true;
 	bool   CWmfilt = false;
 	bool   CWuseSOMdecoding = false;
-	int    CWrange = 10;
-	int    CWlowerlimit = 5;
-	int    CWupperlimit = 50;
 	int    cwrx_attack = 1;
 	int    cwrx_decay = 1;
 	int    CW_noise = '*';
@@ -65,7 +62,6 @@ struct CwSettings {
 	bool   rx_lowercase = false;         // the echo of a word space only
 	// the Morse table (morse.cxx)
 	std::string CW_prosigns = "=~<>%+&{}";
-	bool   CW_backslash = true;
 	bool   CW_apostrophe = true;
 	bool   CW_quote = true;
 	bool   CW_dollar_sign = true;
@@ -108,16 +104,12 @@ static const simpledigi::SettingDecl cw_setting_decls[] = {
 	SD_SETTING(CwSettings, CWtrack, "Automatic receive speed tracking"),
 	SD_SETTING(CwSettings, CWmfilt, "Matched Filter in use"),
 	SD_SETTING(CwSettings, CWuseSOMdecoding, "Self Organizing Map decoding"),
-	SD_SETTING(CwSettings, CWrange, "Tracking range for CWTRACK (WPM)"),
-	SD_SETTING(CwSettings, CWlowerlimit, "Lower RX limit (WPM)"),
-	SD_SETTING(CwSettings, CWupperlimit, "Upper TX limit (WPM)"),
 	SD_SETTING(CwSettings, cwrx_attack, "Detector attack: 0 slow, 1 medium, 2 fast"),
 	SD_SETTING(CwSettings, cwrx_decay, "Detector decay: 0 slow, 1 medium, 2 fast"),
 	SD_SETTING(CwSettings, CW_noise, "use CW_noise character to display invalid CW decodes"),
 	SD_SETTING(CwSettings, CW_prosign_display, "Display decoded prosign as assigned short cut key"),
 	SD_SETTING(CwSettings, rx_lowercase, "Print Rx in lowercase for CW, RTTY, CONTESTIA and THROB"),
 	SD_SETTING(CwSettings, CW_prosigns, "CW prosigns BT AA AS AR SK KN INT HM VE"),
-	SD_SETTING(CwSettings, CW_backslash, "encode/decode backslash character"),
 	SD_SETTING(CwSettings, CW_apostrophe, "encode/decode apostrophe character"),
 	SD_SETTING(CwSettings, CW_quote, "encode/decode quote character"),
 	SD_SETTING(CwSettings, CW_dollar_sign, "encode/decode dollar_sign character"),

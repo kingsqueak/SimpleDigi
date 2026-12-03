@@ -17,7 +17,7 @@ struct RttySettings {
 	// ---- declared: a host can set these (rtty_setting_decls below) -------
 	int    rtty_shift = 3;              // index into rtty::SHIFT; past its end: rtty_custom_shift
 	int    rtty_custom_shift = 450;
-	int    rtty_baud = 0;               // index into rtty::BAUD
+	int    rtty_baud = 1;               // index into rtty::BAUD: 45.45 (since S4h; was 45)
 	int    rtty_bits = 0;               // index into rtty::BITS
 	int    rtty_parity = 0;             // rtty::RTTY_PARITY
 	int    rtty_stop = 1;               // 0: 1, 1: 1.5, 2: 2 stop bits

@@ -19,10 +19,20 @@ namespace simpledigi {
 
 class SettingsStore : public SettingsSource {
 public:
+	// One of the values a setting can take, with its name for a person.
+	struct Choice { double value; std::string label; };
+
 	struct Entry {
 		const char       *name;
 		SettingDecl::Type type;
-		const char       *doc;
+		const char       *label;    // a few words: what it is ("Shift (Hz)")
+		const char       *doc;      // a sentence or three: what it does and when to change it
+		// SD_LIMITS: what the program takes (a value outside is refused by
+		// allowed()) and what most operators use (a client hints outside it).
+		// NAN where there is none. A unit for a person, "Hz", or empty.
+		double      min, max, low, high;
+		std::string unit;
+		std::vector<Choice> choices;   // SD_CHOICES: the setting is one of these
 		// the value now and the default, in the member of the entry's type
 		bool        b = false, b0 = false;
 		int         i = 0, i0 = 0;
@@ -48,6 +58,12 @@ public:
 	// False: no such setting, or the text is not a value of its type.
 	bool set_text(const char *name, const char *text);
 	void reset();      // every setting back to its default
+
+	// Whether a value from outside (a client, a settings file, a command line)
+	// may be set: within min and max, and one of the choices when the setting
+	// has them. Empty when it may, else a sentence saying what is allowed.
+	// set() itself does not check: the program's own writes (RSID) are trusted.
+	static std::string refuse(const Entry &e, double v);
 
 	// For code that knows the setting is there (a host reading its own
 	// settings): the value, or a message and abort() when the name or type is

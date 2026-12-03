@@ -35,6 +35,30 @@ public class SettingsListTests
     }
 
     [Fact]
+    public void LabelHelpLimitsAndUsualRange()
+    {
+        var l = Parse("""
+            {"settings":[
+              {"key":"modem.CWspeed","type":"double","value":18,"default":18,"label":"Sending speed","doc":"How fast you send.",
+               "group":"cw","unit":"WPM","min":5,"max":100,"common":[15,30]},
+              {"key":"modem.old","type":"int","value":1,"default":1,"doc":"An older engine's one line","group":"cw"}]}
+            """);
+        var speed = l.Settings[0];
+        Assert.Equal("Sending speed", speed.Label);
+        Assert.Equal("WPM", speed.Unit);
+        Assert.Equal((5.0, 100.0, 15.0, 30.0), (speed.Min, speed.Max, speed.CommonLow, speed.CommonHigh));
+        Assert.Null(SettingsList.OutOfLimits(speed, JsonValue.Create(40)));
+        Assert.Equal("From 5 to 100 WPM", SettingsList.OutOfLimits(speed, JsonValue.Create(120)));
+        Assert.Null(SettingsList.Unusual(speed, JsonValue.Create(25)));
+        Assert.Equal("Unusual value: most stations use 15 to 30 WPM.", SettingsList.Unusual(speed, JsonValue.Create(40)));
+        // An engine before S4h: no label, and its doc line is the title.
+        var old = l.Settings[1];
+        Assert.Equal("", old.Label);
+        Assert.Null(old.Min);
+        Assert.Null(SettingsList.Unusual(old, JsonValue.Create(999)));
+    }
+
+    [Fact]
     public void AnOlderEngineWithoutGroupsStillShowsItsSettings()
     {
         var l = Parse("""{"settings":[{"key":"modem.a","type":"bool","value":true,"default":false,"doc":"A"}]}""");

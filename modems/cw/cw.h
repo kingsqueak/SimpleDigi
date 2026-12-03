@@ -160,8 +160,6 @@ protected:
 	int cw_receive_speed;				// Initially 18 WPM 
 	bool usedefaultWPM;				// use default WPM
 	
-	int cw_upper_limit;
-	int cw_lower_limit;
 	
 	long int cw_noise_spike_threshold;		// Initially ignore any tone < 10mS 
 	int cw_in_sync;					// Synchronization flag 
@@ -213,8 +211,6 @@ protected:
 	int cw_ptr;
 	int clrcount;
 
-	double lowerwpm;
-	double upperwpm;
 
 	int synchscope;
 	double noise_floor;

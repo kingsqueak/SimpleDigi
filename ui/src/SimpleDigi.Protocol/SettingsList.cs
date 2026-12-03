@@ -18,7 +18,18 @@ public sealed class SettingInfo
     public required SettingType Type { get; init; }
     public JsonNode? Value { get; init; }
     public JsonNode? Default { get; init; }
+    /// <summary>A few words: what the setting is. Empty from an engine before S4h.</summary>
+    public string Label { get; init; } = "";
+    /// <summary>What it does and when to change it (before S4h: fldigi's one line).</summary>
     public string Doc { get; init; } = "";
+    /// <summary>"Hz", "WPM" or empty.</summary>
+    public string Unit { get; init; } = "";
+    /// <summary>What the engine takes; it refuses a value outside.</summary>
+    public double? Min { get; init; }
+    public double? Max { get; init; }
+    /// <summary>What most operators use; a value outside gets a hint.</summary>
+    public double? CommonLow { get; init; }
+    public double? CommonHigh { get; init; }
     /// <summary>The page's id; <see cref="SettingsList.Unused"/> for a setting nothing reads.</summary>
     public string Group { get; init; } = SettingsList.General;
     public IReadOnlyList<SettingChoice> Choices { get; init; } = [];
@@ -70,7 +81,13 @@ public sealed class SettingsList
                 Type = t,
                 Value = e["value"]?.DeepClone(),
                 Default = e["default"]?.DeepClone(),
+                Label = Str(e["label"]).Trim(),
                 Doc = Str(e["doc"]).Trim(),
+                Unit = Str(e["unit"]).Trim(),
+                Min = Num(e["min"]),
+                Max = Num(e["max"]),
+                CommonLow = e["common"] is JsonArray c && c.Count == 2 ? Num(c[0]) : null,
+                CommonHigh = e["common"] is JsonArray c2 && c2.Count == 2 ? Num(c2[1]) : null,
                 Group = Str(e["group"]) is { Length: > 0 } g ? g : General,
                 Choices = choices,
             });
@@ -86,6 +103,40 @@ public sealed class SettingsList
     }
 
     private static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+    private static double? Num(JsonNode? n) => AsDouble(n) is { } d && double.IsFinite(d) ? d : null;
+
+    /// <summary>A number from the wire (any numeric kind) or one made here (int, double).</summary>
+    public static double? AsDouble(JsonNode? n)
+    {
+        if (n is not JsonValue v) return null;
+        if (v.TryGetValue<double>(out var d)) return d;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (v.TryGetValue<long>(out var l)) return l;
+        return null;
+    }
+
+    /// <summary>A number as a person reads it: 0.5, 1500, -30.</summary>
+    public static string Number(double v) => v.ToString("0.############", CultureInfo.InvariantCulture);
+
+    /// <summary>Why the engine would refuse this value (outside min and max), or null.</summary>
+    public static string? OutOfLimits(SettingInfo s, JsonNode? v)
+    {
+        if (s.Choices.Count > 0 || AsDouble(v) is not { } x) return null;
+        var u = s.Unit.Length > 0 ? " " + s.Unit : "";
+        if (s.Min is { } lo && s.Max is { } hi && (x < lo || x > hi)) return $"From {Number(lo)} to {Number(hi)}{u}";
+        if (s.Min is { } lo2 && x < lo2) return $"At least {Number(lo2)}{u}";
+        if (s.Max is { } hi2 && x > hi2) return $"At most {Number(hi2)}{u}";
+        return null;
+    }
+
+    /// <summary>A line for a value outside what most operators use, or null.</summary>
+    public static string? Unusual(SettingInfo s, JsonNode? v)
+    {
+        if (s.Choices.Count > 0 || s.CommonLow is not { } lo || s.CommonHigh is not { } hi) return null;
+        if (AsDouble(v) is not { } x || (x >= lo && x <= hi)) return null;
+        var u = s.Unit.Length > 0 ? " " + s.Unit : "";
+        return $"Unusual value: most stations use {Number(lo)} to {Number(hi)}{u}.";
+    }
 
     /// <summary>A value as the user types it: no quotes, a point for decimals.</summary>
     public static string Format(JsonNode? v)

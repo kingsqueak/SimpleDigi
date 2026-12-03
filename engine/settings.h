@@ -57,10 +57,13 @@ std::string default_path();
 bool load(const std::string &path, std::string &err);
 bool save(const std::string &path, std::string &err);
 
-// key is "engine.x" or "modem.x". False when there is no such key, or the value has the wrong type.
+// key is "engine.x" or "modem.x". False when there is no such key, the value has
+// the wrong type ("wrong type: ...") or is outside the setting's limits or
+// choices ("out of range: ...").
 bool get(const std::string &key, Json &value);
 bool set(const std::string &key, const Json &value, std::string &err);
-// [{key, type, value, default, doc, group, choices?}], keys starting with prefix.
+// [{key, type, value, default, label, doc, group, choices?, min?, max?, common?, unit?}],
+// keys starting with prefix.
 // group: the settings page ("engine", a modem's, "general"), or "unused" for a
 // setting no code in the engine reads (tools/settings_groups.py; none should be).
 Json list(const std::string &prefix);

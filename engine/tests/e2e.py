@@ -406,13 +406,27 @@ def test_protocol():
         c.must("settings.set", key="modem.rtty_shift", value=5)
         check(c.must("settings.get", key="modem.rtty_shift")["value"] == 5, "settings.set then get")
         lst = c.must("settings.list", prefix="modem.rtty_")["settings"]
-        check(len(lst) > 10 and all(set(e) >= {"key", "type", "value", "default", "doc"} for e in lst),
-              "settings.list modem.rtty_: %d settings with type, default and description" % len(lst))
+        check(len(lst) > 10 and all(set(e) >= {"key", "type", "value", "default", "label", "doc"} and e["label"] and e["doc"] for e in lst),
+              "settings.list modem.rtty_: %d settings with type, default, label and help" % len(lst))
         check({e["group"] for e in lst} == {"rtty"},
               "the modem.rtty_ settings are on the page rtty")
         shift = [e for e in lst if e["key"] == "modem.rtty_shift"][0]
         check(shift["choices"][3] == {"value": 3, "label": "170 Hz"}, "modem.rtty_shift names its positions (3 is 170 Hz)")
+        r = c.command("settings.set", key="modem.rtty_shift", value=4.5)
+        check(not r.get("ok") and r.get("error") == "bad_request", "modem.rtty_shift 4.5 (not a whole number) -> bad_request")
+        r = c.command("settings.set", key="modem.rtty_shift", value=99)
+        check(not r.get("ok") and r.get("error") == "out_of_range", "modem.rtty_shift 99 (not one of its choices) -> out_of_range")
         full = c.must("settings.list")
+        every = full["settings"]
+        check(all(e["label"] and e["doc"] for e in every), "every setting has a label and help (%d)" % len(every))
+        bounded = [e for e in every if "min" in e and "max" in e and "choices" not in e and e["type"] in ("int", "double")]
+        check(all(e["min"] <= e["default"] <= e["max"] for e in bounded) and
+              all(e["common"][0] <= e["common"][1] and e["min"] <= e["common"][0] and e["common"][1] <= e["max"] for e in bounded if "common" in e),
+              "%d settings with limits: the default and the usual range lie within them" % len(bounded))
+        lim = bounded[0]
+        r = c.command("settings.set", key=lim["key"], value=lim["max"] + 1)
+        check(not r.get("ok") and r.get("error") == "out_of_range", "%s above its max -> out_of_range" % lim["key"])
+        check(c.must("settings.get", key=lim["key"])["value"] == lim["value"], "and the value did not change")
         groups = {e["group"] for e in full["settings"]}
         pages = [p["id"] for p in full["pages"]]
         check(pages[:2] == ["engine", "general"] and groups <= set(pages) and {"psk", "rtty", "cw"} <= groups,
@@ -1467,7 +1481,8 @@ def test_decoders():
     rx_sets = ["-set", "myCall=KC2RGW", "-set", "fsq_directed=1", "-set", "fsq_lowercase=1"]
     r = subprocess.run([A.decoder, "rx", "FSQ", "1500", qmix] + rx_sets, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
     qwant = norm(r.stdout.decode("utf-8", "replace"))
-    check("K1ABC:" in qwant and "kc2rgw hello from k9zz" in qwant, "modem_decode decodes both FSQ frames in the recording")
+    # the senders' calls go out in lower case (fsq_lowercase, on since S4h)
+    check("k1abc:" in qwant and "kc2rgw hello from k9zz" in qwant, "modem_decode decodes both FSQ frames in the recording")
     eng = Engine("decoders-fsq")
     try:
         c = make_client(sd, eng.url)
@@ -1490,8 +1505,8 @@ def test_decoders():
             ms = [(j["kind"], j["fields"].get("call", j["fields"].get("to", "")), j["text"]) for j in c.events[n:]
                   if j.get("event") == "rx.message" and j.get("decoder") == d and j.get("protocol") == "fsq"]
             kinds = [m[0] for m in ms]
-            check(kinds == ["heard", "reply", "rx", "heard", "rx"] and ms[0][1] == "K1ABC" and ms[1][1] == "K1ABC" and ms[1][2].startswith("K1ABC snr=")
-                  and ms[3][1] == "K9ZZ" and ms[4][2] == "K9ZZ: hello from k9zz\n",
+            check(kinds == ["heard", "reply", "rx", "heard", "rx"] and ms[0][1] == "k1abc" and ms[1][1] == "k1abc" and ms[1][2].startswith("k1abc snr=")
+                  and ms[3][1] == "k9zz" and ms[4][2] == "k9zz: hello from k9zz\n",
                   "FSQ decoder %d: its own messages (heard, reply, rx; heard, rx): %s" % (d, ms))
         log("ok: two FSQ decoders at once (both at 1500 Hz): each the same text as modem_decode alone, and its own messages")
         c.ws.close()
@@ -2253,13 +2268,15 @@ def test_tx():
         wait_ptt(fake, False, 1, "PTT off")
         took = time.monotonic() - t0
         check(ev["reason"] == "timeout" and 2.2 < took < 4.5, "engine.txMaxSeconds 3: unkeyed after %.1f s, reason timeout" % took)
-        c.must("settings.set", key="engine.txMaxSeconds", value=99999)
+        check(err_of(c, "settings.set", key="engine.txMaxSeconds", value=99999) == "out_of_range",
+              "engine.txMaxSeconds 99999 -> out_of_range (the most is 1800; S4h: it was accepted and cut to 1800)")
+        c.must("settings.set", key="engine.txMaxSeconds", value=1800)
         n = len(c.events)
         c.must("tx.start", stopWhenEmpty=False)
         wait_ptt(fake, True, 3, "PTT on")
         c.must("tx.abort")
         ev = wait_tx_end(c, 5, "the end after tx.abort", n)
-        check(ev["reason"] == "aborted", "tx.abort: reason aborted (and a limit of 99999 s is accepted as a setting; the engine cuts it to 1800)")
+        check(ev["reason"] == "aborted", "tx.abort: reason aborted (with the longest limit, 1800 s)")
         n = len(c.events)
         c.must("tx.start", stopWhenEmpty=False)
         wait_ptt(fake, True, 3, "PTT on")

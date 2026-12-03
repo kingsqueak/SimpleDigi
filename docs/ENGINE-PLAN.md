@@ -25,11 +25,88 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4g)
+## Resume here (state on 2026-12-03, after S4h)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4h (2026-12-03): the settings are written for operators** (branch
+  `s4h-settings-text`). Every setting, the modems' and the engine's, has a
+  label (a few words) and help (what it does on the air and when to change
+  it), written to the note "Goals for the end user" from what the code
+  really does, not from fldigi's wording (researched setting by setting by
+  four agents reading the code, then checked and edited). The table's row is
+  `SD_ROW(TYPE, name, default, label, doc)`, with optional
+  `SD_LIMITS(name, min, max, low, high, unit)` and
+  `SD_CHOICES(name, "value=label|...")` after it (80 settings have one or
+  the other); the RTTY choice list moved from `engine/settings.cxx` into
+  the table; the engine's own 22 settings got the same (`E`, `L`, `C` in
+  `engine_table()`). `SettingsStore` checks at construction that every row
+  has a label and that every default is allowed by its own limits, and
+  `SettingsStore::refuse()` says why a value is not. `settings.list` gives
+  `label`, `min`, `max`, `common` and `unit`; `settings.set` answers
+  `out_of_range` outside `min`/`max` or for a value not among the
+  `choices` (it was accepted); a settings file's refused value is skipped;
+  `modem_decode -set` refuses one too. Limits that guard real faults the
+  research found: `CWrisetime` over 15 ms (past 120 ms it wrote beyond the
+  edge array at low speeds), `sample_converter` outside 0 to 4 (RSID
+  aborted the engine at every start), `VIEWERchannels` over 30 (the
+  scanners' arrays hold 30), `WEFAX_Shift` 0 (a divide by zero on
+  receive), `rtty_shift` negative (read before its table). Hard limits
+  follow what the code takes, not fldigi's dialog ranges (four were
+  widened so the reference scripts' test values still pass); `common` is
+  the usual range. UI: the label is the title, the help a line under it,
+  the unit beside the box, the box's tooltip the limits and usual range, a
+  value outside the usual range gets "Unusual value: most stations use ..."
+  in the warning colour, a value outside the limits is refused before it is
+  sent, and the search reads the help too.
+  **Defaults changed:** `rtty_baud` 45 to 45.45 baud (the amateur standard,
+  and the only RTTY speed RSID knows: with 45, RTTY never sent an RSID;
+  now it does); `contestia8bit` off (Contestia cannot send characters above
+  127: each went out as "?" and a stray letter; off sends a dot);
+  `fsqQTCtext` empty (every "&" query was answered "cq cq cq de nocall");
+  at the user's word, `fsq_directed` and `fsq_lowercase` on (FSQCALL
+  practice: other FSQ programs know the sender by its check code, and calls
+  are matched exactly, in lower case; three tests that expected the
+  sender's call in capitals were changed).
+  **Settings removed** (they changed nothing; S4d and S4f's rule): the
+  seven PSKmail ones (`PSKsweetspot`, `Pskmails2nreport`,
+  `PSKmailSweetSpot`, `Server*`; now constants beside `mailserver`, so the
+  dead code stays dead unchanged), `CWrange`, `CWlowerlimit`,
+  `CWupperlimit` (they fed a speed range nothing read; code gone),
+  `CW_backslash` (Morse has no backslash), `sigid_wf_labels` (always on),
+  and `slowcpu` (at the user's word: obsolete; measured first: with it off,
+  THOR and DominoEX on the corpus were 23 cases better, 17 worse, 6 below
+  baseline, 12 good characters more in 20,000, so the code keeps the path
+  it ran by default, 3 paths and 4 extra tones). 173 modem settings left.
+  Checked: `allmodes_ref.sh` before and after (1433 files) the same but
+  RTTY (45.45 baud; the ID transmission now carries RSID), FSQ (directed:
+  the check code and a lower-case call; 27.4 s where it was 25.3) and the
+  wall clock in IFKP's lines; `--check-registry` 160
+  modes, 0 mismatched; `ctest` 34 of 34 (Clang; `engine_tx` now expects `out_of_range` for a 99999 s limit, which was accepted and cut to 1800); `dotnet test` 40 of 40 (a new test:
+  labels, limits, the unusual-value line); the GCC build clean.
+  Found and not fixed (follow-ups): **Hell's receive filter is one width,
+  `HELL_BW` 245 Hz, for every Hell mode** (fldigi's slider moved to each
+  mode's width when the mode changed; nothing does here, so X5, X9 and Hell
+  80 are received through a filter far too narrow; the help says so; next:
+  S4i); RSID
+  is deaf on LSB or with reverse when it searches near the carrier (a
+  mirrored window that is empty below about 2.7 kHz, from fldigi);
+  `rsid_auto_disable` and RSID's RTTY/Olivia/Contestia writes change the
+  store without a `settings` event; RSID overwrites the custom Olivia and
+  Contestia tones and width; PSK's snap-to-signal (`SearchRange`, `ACQsn`)
+  is never started (no `searchUp`/`searchDown` caller); `CWspeed` should be
+  whole (it is compared with ints); `CWpost` never sends silence;
+  `rtty_bits` and `rtty_baud` are unchecked in `view_rtty.cxx` and
+  `host.cxx` (the limits now keep them in range); RSID tests `rtty_bits ==
+  1` for 8-bit ASCII (should be 2); MT63's start-tone fade compares blocks
+  with seconds; THOR's and DominoEX's CWI detector reads fixed slots;
+  OLIVIA-8/2K's video ID says "OL8/1K"; the engine's start-up settings
+  (`mode`, `carrierHz`, `afc`, `squelch`, `gainDb` ...) take effect only at
+  the next start. The user went through the settings
+  window (an engine on the radio's TCI server at port 50001): "looking good". Not done:
+  `HighFreqCutoff` sits on the PSK page but limits every mode.
 
 - **S4g (2026-12-03): the engine sends pictures** (`9206cc6`, in `main`
   and pushed; branch `s4g-tx-picture`, deleted). New command `tx.picture` (`width`, `height`,

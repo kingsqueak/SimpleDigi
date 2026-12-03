@@ -63,10 +63,23 @@ Json read(Kind k, const void *p)
 	}
 }
 
-// The engine's own settings, as a table.
-struct EngEntry { const char *name; const char *doc; Kind kind; void *ptr; void *dflt; };
+// The engine's own settings, as a table: as a row of settings_table.inc, with
+// the limits and choices of its SD_LIMITS and SD_CHOICES (NAN: none; choices
+// "value=label|...", a string setting's values as text).
+struct EngEntry {
+	const char *name, *label, *doc;
+	Kind kind; void *ptr; void *dflt;
+	double min = NAN, max = NAN, low = NAN, high = NAN;
+	const char *unit = "";
+	const char *choices = "";
+};
 
 bool is_int(const Json &v) { return v.is_num() && v.num() == std::floor(v.num()) && std::fabs(v.num()) <= 2147483647.0; }
+
+bool typed(Kind k, const Json &v)
+{
+	return k == K_BOOL ? v.is_bool() : k == K_STRING ? v.is_str() : k == K_INT ? is_int(v) : v.is_num();
+}
 
 bool write(const EngEntry &e, const Json &v)
 {
@@ -114,36 +127,65 @@ const char *group_of(const char *name)
 	return "unused";
 }
 
-// Settings that are a position in a list: the names of the positions, first
-// is 0. fldigi keeps these in its dialogs, not in the settings list.
-struct ChoiceRow { const char *name, *labels; };
-const ChoiceRow CHOICES[] = {
-	{ "rtty_shift", "23 Hz|85 Hz|160 Hz|170 Hz|182 Hz|200 Hz|240 Hz|350 Hz|425 Hz|850 Hz|Custom" },
-	{ "rtty_baud", "45|45.45|50|56|75|100|110|150|200|300" },
-	{ "rtty_bits", "5 (Baudot)|7 (ASCII)|8 (ASCII)" },
-	{ "rtty_parity", "None|Even|Odd|Zero|One" },
-	{ "rtty_stop", "1|1.5|2" },
-};
-
-Json choices_of(const char *name)
+// A setting's choices as settings.list gives them: [{value, label}].
+Json choices_json(Kind k, const std::vector<simpledigi::SettingsStore::Choice> &list)
 {
-	for (const ChoiceRow &c : CHOICES) {
-		if (strcmp(c.name, name) != 0) continue;
-		Json out = Json::array();
-		std::string all = c.labels;
-		size_t at = 0;
-		for (int value = 0; at <= all.size(); value++) {
-			size_t bar = all.find('|', at);
-			if (bar == std::string::npos) bar = all.size();
-			Json e = Json::object();
-			e["value"] = value;
-			e["label"] = all.substr(at, bar - at);
-			out.push(e);
-			at = bar + 1;
-		}
-		return out;
+	if (list.empty()) return Json();
+	Json out = Json::array();
+	for (const auto &c : list) {
+		Json e = Json::object();
+		e["value"] = k == K_INT ? Json((int)c.value) : Json(c.value);
+		e["label"] = c.label;
+		out.push(e);
 	}
-	return Json();
+	return out;
+}
+
+// An engine setting's "value=label|..." as settings.list gives it.
+Json choices_json(const EngEntry &e)
+{
+	if (!*e.choices) return Json();
+	Json out = Json::array();
+	std::string all = e.choices;
+	size_t at = 0;
+	while (at <= all.size()) {
+		size_t bar = all.find('|', at);
+		if (bar == std::string::npos) bar = all.size();
+		std::string one = all.substr(at, bar - at);
+		size_t eq = one.find('=');
+		Json c = Json::object();
+		std::string v = one.substr(0, eq);
+		c["value"] = e.kind == K_STRING ? Json(v) : e.kind == K_INT ? Json(atoi(v.c_str())) : Json(atof(v.c_str()));
+		c["label"] = one.substr(eq + 1);
+		out.push(c);
+		at = bar + 1;
+	}
+	return out;
+}
+
+// Empty when an engine setting may take this value, else what it may take.
+std::string refuse(const EngEntry &e, const Json &v)
+{
+	Json ch = choices_json(e);
+	if (!ch.is_null()) {
+		std::string all;
+		for (const Json &c : ch.elems()) {
+			if (c["value"].dump() == v.dump() || (v.is_num() && c["value"].is_num() && c["value"].num() == v.num())) return "";
+			all += (all.empty() ? "" : ", ") + c["value"].dump();
+		}
+		return std::string("engine.") + e.name + " is one of " + all;
+	}
+	if (!v.is_num()) return "";
+	double x = v.num();
+	if ((!std::isnan(e.min) && x < e.min) || (!std::isnan(e.max) && x > e.max)) {
+		char b[160];
+		const char *sp = *e.unit ? " " : "";
+		if (std::isnan(e.max)) snprintf(b, sizeof b, "engine.%s is at least %g%s%s", e.name, e.min, sp, e.unit);
+		else if (std::isnan(e.min)) snprintf(b, sizeof b, "engine.%s is at most %g%s%s", e.name, e.max, sp, e.unit);
+		else snprintf(b, sizeof b, "engine.%s is from %g to %g%s%s", e.name, e.min, e.max, sp, e.unit);
+		return b;
+	}
+	return "";
 }
 
 const char *kind_name(Kind k)
@@ -155,29 +197,36 @@ EngineSettings engine_defaults;
 const std::vector<EngEntry> &engine_table()
 {
 	EngineSettings &e = settings::engine, &d = engine_defaults;
+	auto E = [](const char *name, const char *label, const char *doc, Kind k, void *ptr, void *dflt) {
+		EngEntry x; x.name = name; x.label = label; x.doc = doc; x.kind = k; x.ptr = ptr; x.dflt = dflt; return x;
+	};
+	auto L = [](EngEntry x, double min, double max, double low, double high, const char *unit) {
+		x.min = min; x.max = max; x.low = low; x.high = high; x.unit = unit; return x;
+	};
+	auto C = [](EngEntry x, const char *choices) { x.choices = choices; return x; };
 	static const std::vector<EngEntry> t = {
-		{ "port", "WebSocket port clients connect to (takes effect at the next start)", K_INT, &e.port, &d.port },
-		{ "bind", "loopback: this machine only; lan: all interfaces (next start)", K_STRING, &e.bind, &d.bind },
-		{ "allowedOrigins", "Web pages that may connect, as origins (http://localhost:5173), comma separated; empty: no web page may (next start)", K_STRING, &e.allowedOrigins, &d.allowedOrigins },
-		{ "mode", "Mode the engine starts in", K_STRING, &e.mode, &d.mode },
-		{ "carrierHz", "Audio carrier frequency", K_INT, &e.carrierHz, &d.carrierHz },
-		{ "afc", "Automatic frequency control", K_BOOL, &e.afc, &d.afc },
-		{ "squelch", "Squelch on", K_BOOL, &e.squelch, &d.squelch },
-		{ "squelchLevel", "Squelch level, 0 to 100", K_DOUBLE, &e.squelchLevel, &d.squelchLevel },
-		{ "reverse", "Reverse sideband sense", K_BOOL, &e.reverse, &d.reverse },
-		{ "gainDb", "Gain applied to receive audio before the modem", K_DOUBLE, &e.gainDb, &d.gainDb },
-		{ "audioSource", "Audio source opened at start: none, tci or wav", K_STRING, &e.audioSource, &d.audioSource },
-		{ "tciHost", "TCI server host", K_STRING, &e.tciHost, &d.tciHost },
-		{ "tciPort", "TCI server port", K_INT, &e.tciPort, &d.tciPort },
-		{ "tciReceiver", "TCI receiver number", K_INT, &e.tciReceiver, &d.tciReceiver },
-		{ "tciKind", "What to take from the TCI server: audio (the receiver's audio) or iq (a 9 kHz IQ window around its DDC centre)", K_STRING, &e.tciKind, &d.tciKind },
-		{ "iqSwapServers", "TCI servers whose I/Q is swapped, host:port/device separated by ';'. Set with the I/Q swap switch while connected", K_STRING, &e.iqSwapServers, &d.iqSwapServers },
-		{ "wavPath", "Recording to play when audioSource is wav", K_STRING, &e.wavPath, &d.wavPath },
-		{ "txMaxSeconds", "Longest transmission, seconds: the engine unkeys after it (1 to 1800; read when a transmission starts)", K_INT, &e.txMaxSeconds, &d.txMaxSeconds },
-		{ "txTuneMaxSeconds", "Longest tune carrier, seconds (1 to 120; read when a tune starts)", K_INT, &e.txTuneMaxSeconds, &d.txTuneMaxSeconds },
-		{ "txLevelDb", "Level of transmit audio, dB (-60 to 0); set it with tx.set", K_DOUBLE, &e.txLevelDb, &d.txLevelDb },
-		{ "tciFilterHz", "The receive filter asked of the radio when a TCI server is opened, Hz wide (0 to N on USB, mirrored on LSB; 0 leaves the radio's filter alone). A radio that keeps a narrower one gets a warning", K_INT, &e.tciFilterHz, &d.tciFilterHz },
-		{ "txAudioHz", "IQ source: the audio frequency the transmitted tone is placed at, Hz (200 to 3500); the VFO is moved so the signal goes out on the frequency received on", K_INT, &e.txAudioHz, &d.txAudioHz },
+		L(E("port", "Network port", "The port the SimpleDigi window and other programs use to reach the engine. Change it only if another program already uses this port. Takes effect at the next start.", K_INT, &e.port, &d.port), 1, 65535, 1024, 65535, ""),
+		C(E("bind", "Who can connect", "This computer only is the safe choice. Choose the local network to run the SimpleDigi window on another computer; commands still need the engine's token. Takes effect at the next start.", K_STRING, &e.bind, &d.bind), "loopback=This computer only|lan=Local network"),
+		E("allowedOrigins", "Web pages allowed to connect", "Addresses of web pages that may control the engine from a browser, such as http://localhost:5173, separated by commas. Leave it empty unless you use a web-based client. Takes effect at the next start.", K_STRING, &e.allowedOrigins, &d.allowedOrigins),
+		E("mode", "Mode at start", "The mode the engine starts in. It follows the last mode you used, so after the settings are saved the engine starts where you left off.", K_STRING, &e.mode, &d.mode),
+		L(E("carrierHz", "Audio frequency at start", "Where on the waterfall the receiver is tuned when the engine starts. It follows where you last tuned.", K_INT, &e.carrierHz, &d.carrierHz), 0, 4000, 300, 2700, "Hz"),
+		E("afc", "Follow drifting signals (AFC)", "The receiver retunes itself to stay on a signal that drifts a little. Turn it off when signals are close together and it jumps to the wrong one.", K_BOOL, &e.afc, &d.afc),
+		E("squelch", "Squelch", "Stops random characters from noise being printed when no real signal is there. Turn it off to see everything the decoder makes of a very weak signal.", K_BOOL, &e.squelch, &d.squelch),
+		L(E("squelchLevel", "Squelch level", "How strong a signal must be before text is printed. Raise it if noise prints rubbish between transmissions; lower it if a weak station's text is cut off.", K_DOUBLE, &e.squelchLevel, &d.squelchLevel), 0, 100, 3, 30, ""),
+		E("reverse", "Swap tones (reverse)", "Turns the signal upside down. Use it when a station's tones are the other way round, for example RTTY that will not decode on USB. Usually off.", K_BOOL, &e.reverse, &d.reverse),
+		L(E("gainDb", "Receive audio gain", "Raises or lowers the radio's audio before it reaches the decoders. Adjust it so the level meter sits in the middle and never shows clipping.", K_DOUBLE, &e.gainDb, &d.gainDb), -60, 60, -20, 20, "dB"),
+		C(E("audioSource", "Audio source at start", "What the engine listens to when it starts: nothing, a radio over TCI, or a recording. Opening a TCI radio remembers it here, and closing the audio sets it back to none.", K_STRING, &e.audioSource, &d.audioSource), "none=None|tci=Radio over TCI|wav=Recording (WAV file)"),
+		E("tciHost", "TCI server address", "The computer running your radio's control program. Use 127.0.0.1 when it runs on this computer.", K_STRING, &e.tciHost, &d.tciHost),
+		L(E("tciPort", "TCI server port", "The TCI port set in your radio's control program. The two must match.", K_INT, &e.tciPort, &d.tciPort), 1, 65535, 1024, 65535, ""),
+		L(E("tciReceiver", "TCI receiver", "Which of the radio's receivers to use: 0 is the first (main) receiver, 1 the second.", K_INT, &e.tciReceiver, &d.tciReceiver), 0, 15, 0, 1, ""),
+		C(E("tciKind", "What to take from the radio", "Audio takes the radio's receiver sound, like a sound card. I/Q takes a 9 kHz slice of the radio's spectrum, so you can tune across it without moving the radio, and replies go out exactly on the frequency you receive.", K_STRING, &e.tciKind, &d.tciKind), "audio=Receiver audio|iq=I/Q (9 kHz window)"),
+		E("iqSwapServers", "Radios with swapped I/Q", "Radios whose I/Q signal arrives mirrored, kept by the I/Q swap switch while connected. There is no need to edit it here.", K_STRING, &e.iqSwapServers, &d.iqSwapServers),
+		E("wavPath", "Recording to play at start", "A WAV recording the engine plays when it starts, if the audio source is set to recording. Useful for testing and demonstrations.", K_STRING, &e.wavPath, &d.wavPath),
+		L(E("txMaxSeconds", "Longest transmission", "The engine stops transmitting after this long, in case a transmission gets stuck. Raise it for long picture or fax sends. Read at the start of each transmission; never more than 1800.", K_INT, &e.txMaxSeconds, &d.txMaxSeconds), 1, 1800, 60, 900, "s"),
+		L(E("txTuneMaxSeconds", "Longest tune carrier", "The tune carrier stops by itself after this long, to protect the radio and amplifier. 10 to 30 seconds is enough for most antenna tuners. Read at the start of each tune; never more than 120.", K_INT, &e.txTuneMaxSeconds, &d.txTuneMaxSeconds), 1, 120, 5, 30, "s"),
+		L(E("txLevelDb", "Transmit audio level", "How loud the audio sent to the radio is. Lower it until the radio's ALC barely moves: too much makes a wide, distorted signal that splatters over other stations.", K_DOUBLE, &e.txLevelDb, &d.txLevelDb), -60, 0, -40, -3, "dB"),
+		L(E("tciFilterHz", "Radio filter width to request", "When a TCI radio is opened, the engine asks it for a receive filter this wide and sets the transmit filter to match, so you can send wherever you see signals. 0 leaves the radio's filters as they are.", K_INT, &e.tciFilterHz, &d.tciFilterHz), 0, NAN, 3000, 9000, "Hz"),
+		L(E("txAudioHz", "Transmit tone with I/Q source", "With an I/Q source, the radio's dial is moved so your signal goes out exactly on the frequency you receive, with its tone at this audio frequency. Keep it in the middle of the radio's transmit filter.", K_INT, &e.txAudioHz, &d.txAudioHz), 200, 3500, 1000, 2000, "Hz"),
 	};
 	return t;
 }
@@ -276,13 +325,20 @@ bool set(const std::string &key, const Json &value, std::string &err)
 	if (key.compare(0, 7, "engine.") == 0) {
 		for (const EngEntry &e : engine_table()) {
 			if (key.substr(7) != e.name) continue;
-			if (!write(e, value)) { err = "wrong type: " + key + " is " + kind_name(e.kind); return false; }
+			if (!typed(e.kind, value)) { err = "wrong type: " + key + " is " + kind_name(e.kind); return false; }
+			std::string why = refuse(e, value);
+			if (!why.empty()) { err = "out of range: " + why; return false; }
+			write(e, value);
 			return true;
 		}
 	} else if (key.compare(0, 6, "modem.") == 0) {
 		const SettingsStore::Entry *e = store_().find(key.substr(6).c_str());
 		if (e) {
-			if (!write(*e, value)) { err = "wrong type: " + key + " is " + kind_name(kind_of(e->type)); return false; }
+			Kind k = kind_of(e->type);
+			if (!typed(k, value)) { err = "wrong type: " + key + " is " + kind_name(k); return false; }
+			std::string why = value.is_num() ? SettingsStore::refuse(*e, value.num()) : "";
+			if (!why.empty()) { err = "out of range: " + why; return false; }
+			write(*e, value);
 			return true;
 		}
 	}
@@ -293,21 +349,37 @@ bool set(const std::string &key, const Json &value, std::string &err)
 Json list(const std::string &prefix)
 {
 	Json out = Json::array();
-	auto add = [&](const std::string &key, Kind k, const Json &value, const Json &dflt, const char *doc, const char *group, const Json &choices) {
+	struct Extra { double min, max, low, high; const char *unit; };
+	auto add = [&](const std::string &key, Kind k, const Json &value, const Json &dflt, const char *label, const char *doc,
+	               const char *group, const Json &choices, const Extra &x) {
 		if (key.compare(0, prefix.size(), prefix) != 0) return;
 		Json e = Json::object();
 		e["key"] = key;
 		e["type"] = kind_name(k);
 		e["value"] = value;
 		e["default"] = dflt;
+		e["label"] = label;
 		e["doc"] = doc;
 		e["group"] = group;
 		if (!choices.is_null()) e["choices"] = choices;
+		auto num = [&](double v) { return k == K_INT ? Json((int)v) : Json(v); };
+		if (!std::isnan(x.min)) e["min"] = num(x.min);
+		if (!std::isnan(x.max)) e["max"] = num(x.max);
+		if (!std::isnan(x.low) && !std::isnan(x.high)) {
+			Json c = Json::array();
+			c.push(num(x.low));
+			c.push(num(x.high));
+			e["common"] = c;
+		}
+		if (x.unit && *x.unit) e["unit"] = x.unit;
 		out.push(e);
 	};
-	for (const EngEntry &e : engine_table()) add(std::string("engine.") + e.name, e.kind, read(e.kind, e.ptr), read(e.kind, e.dflt), e.doc, "engine", Json());
+	for (const EngEntry &e : engine_table())
+		add(std::string("engine.") + e.name, e.kind, read(e.kind, e.ptr), read(e.kind, e.dflt), e.label, e.doc, "engine",
+		    choices_json(e), { e.min, e.max, e.low, e.high, e.unit });
 	for (const SettingsStore::Entry &e : store_().entries())
-		add(std::string("modem.") + e.name, kind_of(e.type), now_of(e), default_of(e), e.doc, group_of(e.name), choices_of(e.name));
+		add(std::string("modem.") + e.name, kind_of(e.type), now_of(e), default_of(e), e.label, e.doc, group_of(e.name),
+		    choices_json(kind_of(e.type), e.choices), { e.min, e.max, e.low, e.high, e.unit.c_str() });
 	return out;
 }
 

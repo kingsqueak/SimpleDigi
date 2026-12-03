@@ -14,8 +14,8 @@
 // Nor are thor_avatar_image_file and the avatar folder: fldigi loaded the
 // avatar it sends from that file (a macro, m_thor_send_avatar); a host hands
 // the picture to thor::send_avatar() instead. THOR_PATHS is in the store but
-// fldigi never read it ("currently unused"); the number of paths follows
-// slowcpu.
+// fldigi never read it ("currently unused"); the number of paths is fixed
+// (fldigi's slowcpu went in S4h).
 #ifndef _THOR_SETTINGS_H
 #define _THOR_SETTINGS_H
 
@@ -31,16 +31,15 @@ struct ThorSettings {
 	bool        THOR_PREAMBLE = true;       // detect the preamble and flush the receive pipeline
 	bool        THOR_SOFTSYMBOLS = true;    // soft-symbol decoding
 	bool        THOR_SOFTBITS = true;       // soft-bit decoding
-	bool        slowcpu = true;             // 3 paths and 4 extra tones instead of 5 and 9
 	bool        softTHOR = true;            // soft start and stop
 	int         SoftStart = 100;            // their length (ms): THOR sends a tone for the stop
-	bool        Pskmails2nreport = false;   // PSKmail's S/N report
 
 	// Not settings: fldigi's program state, fixed at what it is in SimpleDigi.
 	// There is no PSKmail (fldigi: the globals mailserver and mailclient), and
 	// THOR's debug log is off (fldigi: progStatus.thordebug, set by no control).
 	bool        mailserver = false;
 	bool        mailclient = false;
+	bool        Pskmails2nreport = false;   // PSKmail's S/N report (not a setting since S4h)
 	bool        thordebug = false;
 };
 
@@ -53,10 +52,8 @@ static const simpledigi::SettingDecl thor_setting_decls[] = {
 	SD_SETTING(ThorSettings, THOR_PREAMBLE, "Detect THOR preamble (and flush Rx pipeline)"),
 	SD_SETTING(ThorSettings, THOR_SOFTSYMBOLS, "Enable Soft-symbol decoding"),
 	SD_SETTING(ThorSettings, THOR_SOFTBITS, "Enable Soft-bit decoding"),
-	SD_SETTING(ThorSettings, slowcpu, "Disable expensive processing in some decoders"),
 	SD_SETTING(ThorSettings, softTHOR, "Enable for THOR modems"),
 	SD_SETTING(ThorSettings, SoftStart, "(1 - cos(x)) shaping of signal start over SoftStart milliseconds"),
-	SD_SETTING(ThorSettings, Pskmails2nreport, "Send s2n report to pskmail client/server"),
 };
 enum { THOR_SETTING_COUNT = sizeof thor_setting_decls / sizeof *thor_setting_decls };
 

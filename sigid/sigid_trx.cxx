@@ -131,7 +131,7 @@ struct SigIdReceiver::impl {
 	void update_labels(const sigid_candidate *c, size_t n)
 	{
 		std::vector<sigid_label> now;
-		if (cfg.get_bool("sigid_wf_labels")) {
+		{   // (the setting sigid_wf_labels, always on, went in S4h: no client shows these labels yet)
 			for (size_t i = 0; i < n; i++) {
 				if (!worth_showing(c[i]))
 					continue;
@@ -230,7 +230,7 @@ void SigIdReceiver::start()
 
 size_t SigIdReceiver::labels(sigid_label *out, size_t max)
 {
-	if (!p->cfg.get_bool("sigid") || !p->cfg.get_bool("sigid_wf_labels"))
+	if (!p->cfg.get_bool("sigid"))
 		return 0;
 	std::lock_guard<std::mutex> lock(p->labels_mutex);
 	std::chrono::duration<double> age = std::chrono::steady_clock::now() - p->labels_time;

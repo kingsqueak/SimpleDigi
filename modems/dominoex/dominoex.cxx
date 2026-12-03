@@ -90,13 +90,11 @@ void dominoex::reset_filters()
 		binsfft[i] = 0;
 	}
 
-	if (slowcpu) {
-		extones = 4;
-		paths = 3;
-	} else {
-		extones = NUMTONES / 2;
-		paths = 5;
-	}
+	// fldigi's slowcpu setting chose 3 paths and 4 extra tones, or 5 and
+	// NUMTONES / 2. The corpus copied no better with 5 (S4h, 2026-12-03), so
+	// the setting went and these are fixed at what it gave by default.
+	extones = 4;
+	paths = 3;
 
 	lotone = basetone - extones * doublespaced;
 	hitone = basetone + NUMTONES * doublespaced + extones * doublespaced;
@@ -285,7 +283,6 @@ dominoex::dominoex(trx_mode md, const simpledigi::ModemContext &context)
 
 	basetone = (int)floor(BASEFREQ * symlen / samplerate + 0.5);
 
-	slowcpu = cfg.slowcpu;
 
 	for (int i = 0; i < MAXFFTS; i++)
 		binsfft[i] = 0;
@@ -586,11 +583,6 @@ int dominoex::rx_process(const double *buf, int len)
 	int n;
 
 	if (filter_reset) reset_filters();
-
-	if (slowcpu != cfg.slowcpu) {
-		slowcpu = cfg.slowcpu;
-		reset_filters();
-	}
 
 	while (len) {
 // create analytic signal at first IF

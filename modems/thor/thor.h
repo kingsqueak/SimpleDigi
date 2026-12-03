@@ -105,7 +105,6 @@ protected:
 	unsigned int	twosym = 0;
 	int		paths = 0;
 	int		numbins = 0;
-	bool	slowcpu = 0;
 	int		basetone = 0;
 	int		lotone = 0;
 	int		hitone = 0;

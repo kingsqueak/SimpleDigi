@@ -118,13 +118,11 @@ void thor::reset_filters()
 			binsfft[i] = 0;
 		}
 
-	if (slowcpu) {
-		extones = 4;
-		paths = THORSLOWPATHS;
-	} else {
-		extones = THORNUMTONES / 2;
-		paths = THORFASTPATHS;
-	}
+	// fldigi's slowcpu setting chose 3 paths and 4 extra tones, or 5 and
+	// THORNUMTONES / 2. The corpus copied no better with 5 (S4h, 2026-12-03),
+	// so the setting went and these are fixed at what it gave by default.
+	extones = 4;
+	paths = THORSLOWPATHS;
 
 	lotone = basetone - extones * doublespaced;
 	hitone = basetone + THORNUMTONES * doublespaced + extones * doublespaced;
@@ -352,8 +350,6 @@ thor::thor(trx_mode md, const simpledigi::ModemContext &context)
 					   1024 );
 
 	basetone = (int)floor(THORBASEFREQ * symlen / samplerate + 0.5);
-
-	slowcpu = cfg.slowcpu;
 
 	for (int i = 0; i < THORMAXFFTS; i++)
 		binsfft[i] = 0;
@@ -1107,11 +1103,6 @@ int thor::rx_process(const double *buf, int len)
 	cmplx zref, *zp;
 	cmplx zarray[1];
 	int n;
-
-	if (slowcpu != cfg.slowcpu) {
-		slowcpu = cfg.slowcpu;
-		filter_reset = true;
-	}
 
 	if (filter_reset) reset_filters();
 

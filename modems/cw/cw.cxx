@@ -444,16 +444,9 @@ void cw::sync_parameters()
 	cwTrack = cfg.CWtrack;
 	cw_send_speed = cfg.CWspeed;
 
-// Receive parameters:
-	lowerwpm = cw_send_speed - cfg.CWrange;
-	upperwpm = cw_send_speed + cfg.CWrange;
-	if (lowerwpm < cfg.CWlowerlimit)
-		lowerwpm = cfg.CWlowerlimit;
-	if (upperwpm > cfg.CWupperlimit)
-		upperwpm = cfg.CWupperlimit;
-	cw_lower_limit = 2 * KWPM / upperwpm;
-	cw_upper_limit = 2 * KWPM / lowerwpm;
-
+// Receive parameters. (fldigi also worked out a speed range here from
+// CWrange, CWlowerlimit and CWupperlimit, for its speed slider; nothing read
+// it, and S4h took them out. Speed tracking keeps to 5 to 200 WPM by itself.)
 	if (cwTrack)
 		cw_receive_speed = KWPM / (two_dots / 2);
 	else {

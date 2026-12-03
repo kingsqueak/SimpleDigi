@@ -1641,7 +1641,7 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 	std::string msg;
 	if ((d->tx_active || d->pending) && key.compare(0, 6, "modem.") == 0) { err = { "busy", "modem settings cannot change while transmitting" }; return false; }
 	if (!settings::set(key, value, msg)) {
-		err = { msg.compare(0, 10, "wrong type") == 0 ? "bad_request" : "unknown_setting", msg };
+		err = { msg.compare(0, 10, "wrong type") == 0 ? "bad_request" : msg.compare(0, 12, "out of range") == 0 ? "out_of_range" : "unknown_setting", msg };
 		return false;
 	}
 	Json j = Json::object();

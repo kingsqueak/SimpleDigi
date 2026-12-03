@@ -527,13 +527,13 @@ and `rfHz` on `tx.start` or `tx.tune` is `not_implemented`.
 
 | Command | Fields | Does |
 |---|---|---|
-| `settings.list` | `prefix` (optional) | Reply has `settings`: a list of `{"key","type","value","default","doc","group"}`, some with `choices`; and `pages`: a list of `{"id","title"}`. `type` is `bool`, `int`, `double` or `string`. See "Settings pages" below. |
+| `settings.list` | `prefix` (optional) | Reply has `settings`: a list of `{"key","type","value","default","label","doc","group"}`, some with `choices`, `min`, `max`, `common` and `unit`; and `pages`: a list of `{"id","title"}`. `type` is `bool`, `int`, `double` or `string`. See "Settings pages" below. |
 | `settings.get` | `key` | Reply has `value`. |
-| `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so the value takes effect. |
+| `settings.set` | `key`, `value` | Event `settings`. The running modem is restarted so the value takes effect. `bad_request` for a value of the wrong type; `out_of_range` for a number outside the setting's `min` and `max`, or a value that is not one of its `choices`. |
 | `settings.save` | | Writes the settings file now. It is also written when the engine stops. |
 
 Keys are `modem.NAME` for the modems', where `NAME` is the fldigi variable
-name (`modem.rtty_shift`, `modem.PSKsweetspot`), and `engine.NAME` for the
+name (`modem.rtty_shift`, `modem.CWspeed`), and `engine.NAME` for the
 engine's own (port, bind, allowed origins, start-up audio source, mode,
 carrier). The `engine.` values are what the engine starts with: `mode.set`,
 `rx.set` and `audio.open` keep them up to date, and setting one with
@@ -560,8 +560,21 @@ settings appear without the client knowing the modem.
   the `prefix`. A page may have no settings.
 - `choices`, where present, is a list of `{"value","label"}`: the setting is
   one of these values (`modem.rtty_shift` 3 is `170 Hz`). Show the labels,
-  send the value. Another value is not refused by the engine.
-- `doc` is the text to show beside the setting; it can be empty.
+  send the value. Since S4h (2026-12-03) another value is refused
+  (`out_of_range`).
+- `label` is a few words saying what the setting is ("Sending speed"); show
+  it as the setting's name. `doc` says, in a sentence or three, what it does
+  and when an operator would change it; show it under the label or as its
+  tooltip. Both are written for operators, not for programmers (the note
+  "Goals for the end user"). Before S4h there was no `label` and `doc` was
+  fldigi's one line; a client that finds no `label` shows `doc`.
+- `min` and `max`, where present, are what the engine takes: a number
+  outside is refused (`out_of_range`). `common`, where present, is
+  `[low, high]`: what most operators use. A value outside it is allowed; a
+  client says it is unusual. `unit` ("Hz", "WPM", "ms", "s", "dB") goes
+  beside the value; the label does not repeat it.
+- A settings file's value that is now refused is skipped when the file is
+  read, and the setting keeps its default.
 
 The pages of the modem settings are found from the source when the engine
 is built (`tools/settings_groups.py`): which modem's code reads which
@@ -1545,6 +1558,11 @@ version 2 client relied on changed)
   filter following it, `rig` `txFilterLoHz`, `txFilterHiHz` and
   `filterWarning`, the `tx_filter` check for audio sources too, and the
   setting `engine.tciFilterHz`.
+- Settings for operators (S4h, 2026-12-03): `settings.list` entries gain
+  `label`, `min`, `max`, `common` and `unit`, and `doc` is rewritten as
+  help; more settings have `choices`; `settings.set` answers
+  `out_of_range` for a value outside `min`/`max` or not one of the
+  `choices` (it was accepted).
 - Many decoders: `decoder.create`, `decoder.destroy` and `decoder.list`
   work (they answered `not_implemented`), capability `decoders`; events
   `decoder.created` and `decoder.destroyed`; `mode.list` entries gain

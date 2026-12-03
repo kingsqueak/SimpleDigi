@@ -20,8 +20,25 @@ public sealed partial class SettingItem : ObservableObject
     public SettingInfo Info { get; }
     public string Key => Info.Key;
     public string PageTitle { get; }
-    /// <summary>fldigi's description; the name when there is none.</summary>
-    public string Title => Info.Doc.Length > 0 ? Info.Doc : Info.Name;
+    /// <summary>The label; from an older engine its one line of text; else the name.</summary>
+    public string Title => Info.Label.Length > 0 ? Info.Label : Info.Doc.Length > 0 ? Info.Doc : Info.Name;
+    /// <summary>What it does and when to change it, under the title (and its tooltip).</summary>
+    public string Help => Info.Label.Length > 0 ? Info.Doc : "";
+    public bool HasHelp => Help.Length > 0;
+    public string Unit => Info.Unit;
+    public bool HasUnit => IsText && Unit.Length > 0;
+    /// <summary>For the editor's tooltip: what the engine takes and what is usual.</summary>
+    public string? Range
+    {
+        get
+        {
+            var u = Unit.Length > 0 ? " " + Unit : "";
+            var parts = new List<string>();
+            if (Info.Min is { } lo && Info.Max is { } hi) parts.Add($"From {SettingsList.Number(lo)} to {SettingsList.Number(hi)}{u}.");
+            if (Info.CommonLow is { } cl && Info.CommonHigh is { } ch) parts.Add($"Usual: {SettingsList.Number(cl)} to {SettingsList.Number(ch)}{u}.");
+            return parts.Count > 0 ? string.Join(" ", parts) : null;
+        }
+    }
     public JsonNode? Value { get; private set; }
 
     public bool IsBool => Info.Type == SettingType.Bool && Info.Choices.Count == 0;
@@ -34,6 +51,9 @@ public sealed partial class SettingItem : ObservableObject
     [ObservableProperty] private string _text = "";
     [ObservableProperty] private SettingChoice? _selectedChoice;
     [ObservableProperty] private string _error = "";
+    /// <summary>The value is one the engine takes but few stations use.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasHint))] private string _hint = "";
+    public bool HasHint => Hint.Length > 0;
     [ObservableProperty] private bool _canEdit = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail))] private bool _isModified;
 
@@ -63,6 +83,7 @@ public sealed partial class SettingItem : ObservableObject
             else if (IsChoice) SelectedChoice = Info.Choices.FirstOrDefault(c => SettingsList.Same(c.Value, value));
             else Text = SettingsList.Format(value);
             IsModified = !SettingsList.Same(value, Info.Default);
+            Hint = SettingsList.Unusual(Info, value) ?? "";
         }
         finally { _loading = false; }
     }
@@ -83,6 +104,7 @@ public sealed partial class SettingItem : ObservableObject
         if (!IsText || !CanEdit) return;
         var v = SettingsList.FromText(Info.Type, Text, out var error);
         if (v == null) { Error = error ?? ""; return; }
+        if (SettingsList.OutOfLimits(Info, v) is { } limits) { Error = limits; return; }
         if (SettingsList.Same(v, Value) && SettingsList.Format(v) == SettingsList.Format(Value)) { Error = ""; Show(Value); return; }
         _ = Apply(v);
     }
@@ -211,7 +233,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (Searching)
         {
             foreach (var i in Pages.SelectMany(p => p.Items))
-                if (words.All(w => i.Title.Contains(w, StringComparison.OrdinalIgnoreCase) || i.Key.Contains(w, StringComparison.OrdinalIgnoreCase)))
+                if (words.All(w => i.Title.Contains(w, StringComparison.OrdinalIgnoreCase) || i.Help.Contains(w, StringComparison.OrdinalIgnoreCase)
+                                   || i.Key.Contains(w, StringComparison.OrdinalIgnoreCase)))
                     Shown.Add(i);
             Heading = Shown.Count == 1 ? "1 setting found" : $"{Shown.Count} settings found";
             Note = "";

@@ -75,7 +75,6 @@ protected:
 	unsigned int	twosym;
 	int		paths;
 	int		numbins;
-	bool	slowcpu;
 	int		basetone;
 	int		lotone;
 	int		hitone;

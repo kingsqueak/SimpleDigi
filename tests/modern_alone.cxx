@@ -797,8 +797,9 @@ bool two_mfsk()
 // header). An avatar sent without the soft start is not received: the stop
 // tone before it is what gives the receiver time to read its header (as in
 // fldigi). The decoders, THOR8 at 800 Hz and THOR44 at 2000 Hz, each receive
-// their own picture and text; a third (THOR8, no spectrum, slowcpu off: five
-// paths) prints what the first prints. (A picture lands in place only in some THOR
+// their own picture and text; a third (THOR8, no spectrum, its own settings
+// object) prints what the first prints. (It ran with slowcpu off, five paths,
+// until S4h took that setting out.) (A picture lands in place only in some THOR
 // modes, THOR8 and THOR44 among them: compat/HOOKS.md, THOR.)
 bool two_thor()
 {
@@ -806,9 +807,8 @@ bool two_thor()
 	const std::string text2 = "second zulu 67890 caf\xe9";
 	const int W = 59, H = 74;
 	std::vector<unsigned char> card = test_card(W, H);
-	Settings nosoft, fast;
+	Settings nosoft, own;
 	nosoft.bools = { { "softTHOR", false } };
-	fast.bools = { { "slowcpu", false } };
 	Audio audio_a, audio_b;
 	std::vector<double> a = transmit_picture<thor>(MODE_THOR8, 800, text1, card, W, H, false, 0, &nosoft, audio_a), b;
 	{
@@ -844,7 +844,7 @@ bool two_thor()
 	simpledigi::ModemContext c1, c2, c3;
 	c1.rx = c2.rx = c3.rx = &rxc;
 	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
-	c3.settings = &fast;
+	c3.settings = &own;
 	c1.events = &sink1;
 	c2.events = &sink2;
 	c3.events = &sink3;
@@ -860,7 +860,7 @@ bool two_thor()
 	double d1 = picture_difference(sink1.pic, card), d2 = picture_difference(sink2.pic, card);
 	printf("THOR8 decoder 1 at 800 Hz: [%s], picture %dx%d, %d rows, difference %.1f\n", sink1.rx.c_str(), sink1.pic_w, sink1.pic_h, sink1.pic_rows, d1);
 	printf("THOR44 decoder 2 at 2000 Hz: [%s], avatar %dx%d, %d rows, difference %.1f\n", sink2.rx.c_str(), sink2.pic_w, sink2.pic_h, sink2.pic_rows, d2);
-	printf("THOR8 decoder 3, no spectrum, slowcpu off, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	printf("THOR8 decoder 3, no spectrum, at 800 Hz: [%s]\n", sink3.rx.c_str());
 	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find("second zulu 67890 caf.") != std::string::npos
 		&& sink3.rx.find(text1) != std::string::npos
 		&& sink1.rx.find("zulu") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
@@ -1099,12 +1099,13 @@ bool two_fsq()
 	printf("FSQ decoder 1 (KC2RGW): heard [%s], reply [%s], %d picture %dx%d, %d rows, %d ended\n",
 		h1.c_str(), oneline(r1).c_str(), sink1.pictures, sink1.pic_w, sink1.pic_h, sink1.pic_rows, sink1.pic_ended);
 	printf("FSQ decoder 2 (K2XYZ, from the second frame): heard [%s], reply [%s], %d picture\n", h2.c_str(), oneline(r2).c_str(), sink2.pictures);
-	if (h1 != "K1ABC K9ZZ K1ABC " || h2 != "K9ZZ K1ABC ") {
+	// the senders' calls go out in lower case (fsq_lowercase, on since S4h)
+	if (h1 != "k1abc k9zz k1abc " || h2 != "k9zz k1abc ") {
 		fprintf(stderr, "the FSQ decoders did not hear the stations they should\n");
 		ok = false;
 	}
-	if (r1.find("K1ABC: K1ABC Heard:\nK1ABC, ") != 0 || r1.find("K9ZZ") != std::string::npos
-		|| r2.find("K9ZZ: K9ZZ Heard:\nK9ZZ, ") != 0 || r2.find("K1ABC") != std::string::npos) {
+	if (r1.find("k1abc: k1abc Heard:\nk1abc, ") != 0 || r1.find("k9zz") != std::string::npos
+		|| r2.find("k9zz: k9zz Heard:\nk9zz, ") != 0 || r2.find("k1abc") != std::string::npos) {
 		fprintf(stderr, "the FSQ decoders did not each answer with their own heard list\n");
 		ok = false;
 	}

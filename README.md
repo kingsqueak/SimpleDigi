@@ -1,3 +1,7 @@
+# This is very alpha
+
+Until there are packages under Releases, realize this is extremely alpha and likely incomplete or broken.
+
 # SimpleDigi
 
 A standalone modem engine for amateur-radio digital modes, with no GUI

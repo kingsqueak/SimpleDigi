@@ -31,8 +31,8 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for CW is done (2026-12-03), on its branch** (`s4b-modernise-cw`
-  in the worktree `~/src/SimpleDigi-s4b`; not yet in `main`). CW uses no
+- **S4b for CW is done (2026-12-03) and in `main`** (branch
+  `s4b-modernise-cw`, worktree `~/src/SimpleDigi-s4b`, fast-forwarded). CW uses no
   global: settings in `modems/cw/cw_settings.h` (49 of fldigi's 84 CW
   fields; the file says what is not read and why); the file and function
   statics, the keying edge and "first character" are members; the Morse

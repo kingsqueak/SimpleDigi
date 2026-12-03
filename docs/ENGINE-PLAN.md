@@ -31,8 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for FSQ is done (2026-12-03) on branch `s4b-modernise-fsq`**
-  (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. FSQ (1 mode) uses
+- **S4b for FSQ is done (2026-12-03) and in `main`** (`d8e9a03`,
+  pushed; branch `s4b-modernise-fsq`, worktree `~/src/SimpleDigi-s4b`,
+  fast-forwarded). FSQ (1 mode) uses
   no global: settings in `modems/fsq/fsq_settings.h` (11 read; the file
   says which are not read any more and why: the sounder, the notifier's
   time-out and the two log files). The heard list is the modem's own

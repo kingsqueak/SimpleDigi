@@ -2,6 +2,21 @@
 
 Until there are packages under Releases, realize this is extremely alpha and likely incomplete or broken.
 
+# A Special Thanks
+
+For years I've used fldigi the immense body of work by Dave Freese Jr W1HKJ
+
+Without Dave's work, a massive body of work, this would not be possible and 
+I likely would not have developed my fondness for keyboard mode digital 
+operating on the bands. The contribution Dave has made to the hobby is amazing.
+
+This project is my noodling around with Dave's work to experiment with the
+impact and benefits of modern SDR transceivers. This project is specifically
+designed for SDRs and operating on their I/Q streams via TCI connections.
+
+My test equipment consists of an Anan 7000dle MkII and a SunSDR2dx using
+SimpleHPSDR and ExpertSDR3 software with SimpleDigi as the client/modem
+
 # SimpleDigi
 
 A standalone modem engine for amateur-radio digital modes, with no GUI

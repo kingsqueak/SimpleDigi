@@ -1,9 +1,11 @@
-// shim.cxx -- everything the unmodified PSK modem needs from the rest of
-// fldigi, with no FLTK and no Qt.
+// shim.cxx -- what is left of the rest of fldigi, with no FLTK and no Qt.
+// Every modem is modernised (docs/MODERNISING.md) and reaches none of this
+// directly: it comes through the bridge (compat/bridge.h), and RSID and SigID,
+// which are not modems, still use it.
 //
 // Three kinds of thing live here:
-//   1. global state the modem reads (settings, status, current modem)
-//   2. the spectrum service the modem borrows from the waterfall widget
+//   1. global state: the settings (progdefaults) and the receive status
+//   2. the spectrum service the bridge builds on the waterfall stand-in
 //   3. the UI hooks, which here just collect text (in an engine: events)
 #include <config.h>
 #include <cstdarg>
@@ -15,15 +17,10 @@
 
 #include "configuration.h"
 #include "status.h"
-#include "modem.h"
 #include "trx.h"
 #include "main.h"
 #include "fl_digi.h"
 #include "Viewer.h"
-#include "testsigs.h"
-#include "test_signal.h"
-#include "psk_browser.h"
-#include "rxmon.h"
 #include "macros.h"
 #include "arq_io.h"
 #include "debug.h"
@@ -55,21 +52,18 @@ configuration progdefaults = { CONFIG_LIST };
 
 status progStatus = {};
 
-modem *active_modem = 0;
 state_t trx_state = STATE_RX;
-bool bHistory = false;
 bool mailclient = false, mailserver = false;
-bool PERFORM_CPS_TEST = false;
 qrunner *cbq[NUM_QRUNNER_THREADS];
 // (qrunner::flush, for WEFAX's REQ_FLUSH, went with S4b.)
 // mode_info[] is built from the mode registry: modems/base/registry.cxx
 
-static PocWidget hidden;
-Fl_Double_Window *dlgViewer = &hidden;
-Fl_Double_Window *test_signal_window = 0;
-PocWidget *btn_imd_on = &hidden, *xmtimd = &hidden, *btnNoiseOn = &hidden, *noiseDB = &hidden;
+// (The test-signal, IMD and signal-browser widgets, bHistory, bHighSpeed and
+// PERFORM_CPS_TEST went with fldigi's modem class, S4c.)
 
 // ---- transmit audio sink --------------------------------------------------
+// modem_decode's: the host's TxOutput (host/txout.h) writes the transmitted
+// audio here. The engine sends its own to the radio and never comes here.
 SoundBase::SoundBase() : sample_frequency(8000) {}
 SoundBase::~SoundBase() {}
 class SoundCapture : public SoundBase {
@@ -79,8 +73,6 @@ public:
 	void   Abort(unsigned) {}
 	size_t Write(double *b, size_t n)
 	{
-		// An engine takes the audio itself, with its own limits: nothing piles up here.
-		if (simpledigi::hook_sink && simpledigi::hook_sink->tx_audio(b, n)) return n;
 		if (poc::tx_audio.size() + n > poc::max_tx_samples)
 			poc::limit_hit("transmitted audio", "-maxtx");   // a modem that never stops transmitting
 		poc::tx_audio.insert(poc::tx_audio.end(), b, b + n);
@@ -93,7 +85,6 @@ public:
 };
 static SoundCapture capture;
 SoundBase *TXscard = &capture;
-SoundBase *RXscard = 0;
 
 // ---- 2. spectrum service --------------------------------------------------
 waterfall *wf = 0;
@@ -145,29 +136,8 @@ double waterfall::powerDensity(double f0, double bw)
 	return s / (bw + 1);
 }
 
-// Frequency of the maximum power in each band, weighted by power. Used for
-// AFC. Same arithmetic as WFdisp::powerDensityMaximum (waterfall.cxx).
-double waterfall::powerDensityMaximum(int bw_nb, const int (*bw)[2]) const
-{
-	if (bw_nb < 1) return carrier;
-	std::vector<int> fmax(bw_nb, carrier);
-	std::vector<double> pnbw(bw_nb, 0.0);
-	for (int i = 0; i < bw_nb; i++) {
-		int lo = carrier + bw[i][0]; if (lo <= 0) lo = 0;
-		int hi = carrier + bw[i][1]; if (hi > IMAGE_WIDTH) hi = IMAGE_WIDTH;
-		double mx = 0;
-		for (int n = lo; n < hi; n++) {
-			if (pwr[n] > mx) { mx = pwr[n]; fmax[i] = n; }
-			pnbw[i] += pwr[n];
-		}
-		if (pnbw[i] == 0) return carrier;
-	}
-	int fmid = 0;
-	double total = 0;
-	for (int i = 0; i < bw_nb; i++) total += pnbw[i];
-	for (int i = 0; i < bw_nb; i++) fmid += fmax[i] * pnbw[i] / total;
-	return fmid;
-}
+// (powerDensityMaximum, fldigi's AFC peak search, is the bridge's
+// Spectrum::peak now: compat/bridge.cxx.)
 
 // ---- 3. UI hooks ----------------------------------------------------------
 namespace poc {
@@ -181,14 +151,17 @@ namespace poc {
 	std::string view_text[MAX_VIEW];
 	const char *hook_names[N_HOOKS] = { "put_rx_char", "put_echo_char", "get_tx_char",
 		"put_status", "put_Status1", "put_Status2", "put_MODEstatus", "put_freq",
-		"put_Bandwidth", "set_scope_mode", "set_phase", "callback_set_metric",
-		"viewaddchr", "viewclearchannel", "center_rxfilt_at_track",
-		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "-",
+		"put_Bandwidth", "-", "set_phase", "callback_set_metric",
+		"viewaddchr", "viewclearchannel", "-",
+		"-", "-", "debug::log", "put_sec_char", "set_scope", "set_video", "-",
 	// 22-25, 29, 30: RTTY's keying of a rig's FSK input, which left with S4b
 	"-", "-", "-", "-",
 	// 28, 32-35: CW's nanoIO and serial key line, which left with S4b
-	"start_deadman", "stop_deadman", "-", "-", "-", "-", "-", "-",
-	"-", "-", "MilliSleep", "set_zdata",
+	// 9, 14-16, 26, 27, 36: set_scope_mode, center_rxfilt_at_track,
+	// trx_xmit_wfall_queue, pskmail_notify_s2n, start_deadman, stop_deadman and
+	// MilliSleep, which only fldigi's modem class still called; gone with it (S4c)
+	"-", "-", "-", "-", "-", "-", "-", "-",
+	"-", "-", "-", "set_zdata",
 	// 41: MFSK's "send picture" menu item, which left with S4b
 	"put_image_start", "put_image_row", "put_image_end", "-",
 	// 44: THOR's "send picture" menu item, which left with S4b
@@ -242,7 +215,6 @@ int  get_tx_char()
 void put_status(const char *m, double t, status_timeout a) { HOOK(3); if (verbose) fprintf(stderr, "status: %s\n", m); SINK->status(0, m, t, a == STATUS_DIM); }
 void put_Status1(const char *m, double t, status_timeout a) { HOOK(4); if (verbose) fprintf(stderr, "status1: %s\n", m); SINK->status(1, m, t, a == STATUS_DIM); }
 void put_Status2(const char *m, double t, status_timeout a) { HOOK(5); if (verbose) fprintf(stderr, "status2: %s\n", m); SINK->status(2, m, t, a == STATUS_DIM); }
-void put_MODEstatus(trx_mode m) { HOOK(6); SINK->mode_status((int)m); }
 void put_MODEstatus(const char *fmt, ...)   // mode label as text (Olivia, Contestia: "OLIVIA 8/500 ...")
 {
 	HOOK(6);
@@ -258,7 +230,6 @@ void put_MODEstatus(const char *fmt, ...)   // mode label as text (Olivia, Conte
 }
 void put_freq(double f) { HOOK(7); last_freq = f; SINK->frequency(f); }
 void put_Bandwidth(int bw) { HOOK(8); SINK->bandwidth(bw); }
-void set_scope_mode(Digiscope::scope_mode) { HOOK(9); }
 void set_phase(double p, double q, bool h) { HOOK(10); SINK->phase(p, q, h); }
 void callback_set_metric(double m) { HOOK(11); last_metric = m; SINK->metric(m); }
 void viewaddchr(int ch, int freq, char c, int)
@@ -271,21 +242,13 @@ void viewaddchr(int ch, int freq, char c, int)
 	if (c >= 32 || c == '\n') view_text[ch] += (c == '\n' ? ' ' : c);
 }
 void viewclearchannel(int ch) { HOOK(13); SINK->channel_clear(ch); }
-void center_rxfilt_at_track() { HOOK(14); }
-void trx_xmit_wfall_queue(int, const double *, size_t) { HOOK(15); }
-void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char c) { HOOK(18); SINK->text(2, (unsigned char)c, 0); }   // DominoEX secondary channel text
 // 21: start_tx, a picture asking the UI to switch to transmit (THOR, MFSK, IFKP, WEFAX), which left with S4b
 // 31: QsoHelper, NAVTEX's logbook records, which left with S4b
 // 28, 32-35: CW's keying through nanoIO and a serial port's DTR/RTS, which left with S4b
-bool bHighSpeed = false;   // set by the history/high-speed receive loop, which is not here
-void MilliSleep(long) { HOOK(36); }   // modems pace themselves with this; audio time is not wall time here
 void set_zdata(cmplx *d, int n) { HOOK(37); SINK->scope_xy(d, n); }
-void start_deadman() { HOOK(26); }
-void stop_deadman() { HOOK(27); }
 void set_scope(double *d, int n, bool a) { HOOK(19); SINK->scope(2, d, n, a); }   // oscilloscope trace
 void set_video(double *d, int n, bool a) { HOOK(20); SINK->scope(3, d, n, a); }   // video (signal picture) trace
-bool psk_browser_keeps_text() { return false; }
 
 // ---- image-row: received pictures (MFSK, THOR), row by row ---------------------
 // Called by the headless picture buffer (compat/picture.cxx). In the engine

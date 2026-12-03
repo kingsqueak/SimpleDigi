@@ -15,7 +15,6 @@
 #include "configuration.h"
 #include "fl_digi.h"
 #include "confdialog.h"
-#include "testsigs.h"
 #include "poc.h"
 #include "poc_c.h"
 #include "picture.h"
@@ -137,13 +136,4 @@ void fax_image_row(int row, int width, const unsigned char *grey)
 	unsigned char *p = &im.rgb[(size_t)row * width * 3];
 	for (int i = 0; i < width; i++) p[3 * i] = p[3 * i + 1] = p[3 * i + 2] = grey[i];
 	im.rows++;
-}
-
-// fldigi's debug.cxx: LOG_PERROR (a failed system call with errno). WEFAX
-// uses it; it was missing, which only the Linux link noticed.
-#include <cerrno>
-#include "debug.h"
-void debug::elog(const char *func, const char *srcf, int line, const char *text)
-{
-	debug::log(debug::ERROR_LEVEL, func, srcf, line, "%s: %s", text, strerror(errno));
 }

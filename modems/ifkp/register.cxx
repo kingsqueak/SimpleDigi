@@ -8,6 +8,6 @@ static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { 
 
 static const simpledigi::mode_entry modes[] = {
 //	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, old factory, trailing silence, factory
-	{ MODE_IFKP, "IFKP", "IFKP", "IFKP", "IFKP", "", "IFKP", 386, 0, 0, make },
+	{ MODE_IFKP, "IFKP", "IFKP", "IFKP", "IFKP", "", "IFKP", 386, 0, make },
 };
 SIMPLEDIGI_REGISTER_MODES(modes);

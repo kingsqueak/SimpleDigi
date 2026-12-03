@@ -47,7 +47,6 @@
 
 #include "ringbuffer.h"
 #include "globals.h"
-#include "modem.h"
 #include "gfft.h"
 
 #define RSID_SAMPLE_RATE 11025.0

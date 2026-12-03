@@ -14,7 +14,6 @@
 #include "main.h"
 #include "rtty.h"
 #include "status.h"
-#include "modem.h"
 #include "trx.h"
 #include "fl_digi.h"
 #include "Viewer.h"
@@ -34,7 +33,6 @@ TxAudio *main_tx = 0;
 void main_tx_write(double *buf, int len)
 {
 	if (main_tx) main_tx->write(buf, len);
-	else if (active_modem) active_modem->ModulateXmtr(buf, len);
 }
 
 namespace {

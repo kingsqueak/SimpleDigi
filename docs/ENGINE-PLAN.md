@@ -25,11 +25,50 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b WEFAX)
+## Resume here (state on 2026-12-03, after S4c)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4c (2026-12-03): fldigi's `modem` class is gone** (branch
+  `s4c-remove-fldigi-modem`, rebased on `main` at `7f8099c`, in the first
+  checkout `~/src/SimpleDigi`; fast-forwarded into `main` and pushed). No modem derived from it
+  after WEFAX, so `modems/base/modem.{h,cxx}` (1700 lines), `active_modem`
+  and the registry's old factory went: a mode's row has one factory,
+  `make(mode, ctx)` (it was `make_modern`; `modern()` is gone and
+  `mode.list`'s `multiDecoder` is always true). The engine lost its
+  "not modernised" branches (the `not_implemented` answers of `mode.set`
+  and `decoder.create`, the transmit audio that came through the shim,
+  `legacy_tx_audio`) and now deletes decoder 0's modems too when it ends.
+  RSID's tones always go through `main_tx`. From the shim went what only
+  the class used and stand-ins nothing used: `set_scope_mode`,
+  `center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `pskmail_notify_s2n`,
+  `start/stop_deadman`, `MilliSleep`, `put_MODEstatus(trx_mode)`,
+  `psk_browser_keeps_text`, `waterfall::powerDensityMaximum`,
+  `debug::elog`, `bHistory`, `bHighSpeed`, `PERFORM_CPS_TEST`, `RXscard`,
+  the test-signal widgets, the `trx_*` declarations, the hook sink's
+  `mode_status` and `tx_audio`, six stand-in headers (`compat/HOOKS.md`
+  lists them); found with `nm` over the build's objects: what is left in
+  `compat/` is referenced. Also fixed, found by building with GCC 16
+  (`build-gcc`; they were in `main` too, so GitHub's Linux job would have
+  failed on them): `dominoex.cxx` lacked `<cstring>`, `navtex.cxx`
+  `<climits>` (`7f8099c` has the same lines). Checked: a reference of every mode before and after
+  (`allmodes_ref.sh`, 1433 files: a transmission plain and with RSID, CW
+  ID, video ID and a pretone, its decode with RSID and SigID, the clean
+  and awgn3 corpus clips, `--check-registry`) is the same except the wall
+  clock in FSQ's monitor line and IFKP's heard time; `ctest` 33 of 33
+  (Clang, full corpus and SigID), `dotnet test` 39 of 39, a fresh
+  configure and build, the GCC build. Found with GCC: CW decoded nothing
+  (in `main` too): fixed in its own session, `7f8099c` (`abs()` of a
+  double was `int abs(int)` under libstdc++; `std::fabs` now), on which
+  this branch was rebased. Not run: GitHub's Linux and Windows
+  jobs, the radios (nothing that transmits changed in a way the reference
+  does not cover). Left for later, each a step of its own: the settings
+  (`progdefaults`) and the spectrum (`wf`) get homes of their own, and
+  then the bridge, the shim and RSID's and SigID's globals go; the engine
+  needs a command to send a picture (WEFAX, MFSK, THOR, IFKP and FSQ
+  pictures cannot be sent from a client yet).
 
 - **S4b for WEFAX is done (2026-12-03) and in `main`: every modem is
   modernised.** (`743a2fb`, pushed; branch `s4b-modernise-wefax`, made from
@@ -71,10 +110,10 @@ Where things stand:
   the engine cannot send a fax, and a real broadcast (NMF Boston, all four
   frequencies, `wefax_onair.sh`) could not be heard: the SunSDR2 DX gave
   the same flat noise on every frequency, WWV and 14.074 MHz FT8 included.
-  Not run: GitHub's Linux and Windows jobs. Next: no modem derives from fldigi's `modem`
-  class any more, so the class, `active_modem` and the rest of the shim
-  that only it needed can go (a clean-up of its own), and the engine needs
-  a command to send a picture (WEFAX transmit is refused).
+  Not run: GitHub's Linux and Windows jobs. Next was: no modem derives
+  from fldigi's `modem` class any more, so the class, `active_modem` and
+  the rest of the shim that only it needed can go (done: S4c, above), and
+  the engine needs a command to send a picture (WEFAX transmit is refused).
 
 - **S4b for IFKP is done (2026-12-03) and in `main`** (`7f962e5`, pushed
   with WEFAX; branch `s4b-modernise-ifkp`, worktree `~/src/SimpleDigi-s4b`). IFKP (1 mode) uses
@@ -1110,11 +1149,11 @@ work is finished when that table says "yes" in every row.
       video ID and audio output in the host. (`simpledigi::Modem` and
       `ModemBase` in `modems/base/`; `host/txout.h` sends CW ID, video ID
       and the pretone, sample for sample as fldigi's did. fldigi's `modem`
-      class stays for the modems not yet converted.)
+      class stayed for the modems not yet converted, and went in S4c,
+      2026-12-03, with `active_modem`.)
 - [x] More than one modem at once (two decoders, or one per receiver).
-      (The engine runs up to 32 decoders: decoder 0 of any mode, the
-      others of modernised modes. `decoder.create`, `decoder.destroy`,
-      `decoder.list`.)
+      (The engine runs up to 32 decoders, of any mode since S4b.
+      `decoder.create`, `decoder.destroy`, `decoder.list`.)
 
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
 and NAVTEX are done, which finishes group A; Olivia, Contestia, MFSK,

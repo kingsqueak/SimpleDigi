@@ -230,7 +230,7 @@ A command that is refused changes nothing.
 |---|---|---|---|---|
 | any | `id` | string or whole number | | 128 bytes; 0 to 2^53 |
 | any | `decoder` | whole number | | a decoder that exists; default 0 |
-| `decoder.create` | `mode` | string | yes | a mode whose `multiDecoder` is true |
+| `decoder.create` | `mode` | string | yes | a mode whose `multiDecoder` is true (every mode) |
 | | `carrierHz` | number | one of the two | 0 to 4000 |
 | | `rfHz` | number | one of the two | within 0 to 4000 Hz of the dial |
 | | `fromTimeMs`, `toTimeMs` | number | | reserved: `not_implemented` |
@@ -300,7 +300,7 @@ A command that is refused changes nothing.
 | Command | Fields | Does |
 |---|---|---|
 | `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode","multiDecoder"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). **Clients take the list of modes from here and do not hard-code it.** |
-| `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the decoder's current carrier. Event `mode`. A decoder other than 0 takes only a mode whose `multiDecoder` is true (`not_implemented` otherwise). |
+| `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the decoder's current carrier. Event `mode`. A decoder other than 0 takes only a mode whose `multiDecoder` is true (`not_implemented` otherwise; today every mode is). |
 | `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. |
 | `rx.history` | see below | What the engine still holds of what that decoder received. |
 | `rx.clear` | | Empties the text the engine keeps for `rx.history`, of that decoder. Event `rx.cleared`. |
@@ -355,10 +355,10 @@ with its own mode, carrier, receive controls and text.
   its own record of a decoder when it hears the first and drop it at the
   second, and needs no other rule.
 - **Which modes.** Only a mode whose entry in `mode.list` has
-  `multiDecoder` true: today the PSK family (53 modes). The other modems
-  still share global variables and can run only as decoder 0;
-  `decoder.create` and `mode.set` answer `not_implemented` for them. More
-  will come without a change to the protocol.
+  `multiDecoder` true: since 2026-12-03 every mode (until then a modem not
+  yet modernised shared global variables and ran only as decoder 0, and
+  `decoder.create` and `mode.set` answered `not_implemented` for it). A
+  client still looks at the field: a mode added later may not have it.
 - **What it hears.** The same audio as decoder 0: the radio's passband, or
   with an IQ source the 4 kHz channel decoder 0 is tuned to. `rfHz` is
   worked out to a carrier in that audio, so it must be within 0 to 4000 Hz
@@ -1152,10 +1152,10 @@ per-client filter.
 - A client that wants only some decoders will say so with the per-client
   filter in point 4.
 
-What stands in the way of the rest is not the protocol: a modem that has
-not been modernised shares global variables with the others, so the
-engine can run one of those at a time, as decoder 0
-(`docs/INTERFACE.md`, `docs/MODERNISING.md`).
+What stood in the way was not the protocol: a modem that had not been
+modernised shared global variables with the others, so the engine could
+run one of those at a time, as decoder 0. Every modem is modernised since
+2026-12-03 (`docs/INTERFACE.md`, `docs/MODERNISING.md`).
 
 ### 2. A rolling audio buffer
 

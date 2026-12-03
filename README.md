@@ -230,7 +230,6 @@ Only the files the build includes were copied.
 
 | Here | From `src/` in TCIdigi |
 |---|---|
-| `modems/base/modem.cxx` | `trx/` |
 | `modems/psk/*.cxx` | `psk/` |
 | `modems/mfsk/*.cxx` | `mfsk/` |
 | `modems/{mt63,dominoex,throb,navtex,scamp,rtty}/` | the same directory names in `src/` (fldigi's `rtty/fsk.cxx`, FSK keying through a serial port, is not taken: S4b; nor `scamp/view_scamp.cxx`, a signal browser SCAMP never made) |

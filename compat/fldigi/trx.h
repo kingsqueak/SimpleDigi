@@ -27,46 +27,19 @@
 #define	TRX_H
 
 #include "threads.h"
-#include "modem.h"
 #include "sound.h"
 #include "globals.h"
 #include "rsid.h"
 
 // ----------------------------------------------------------------------------
-
-extern	void	trx_start_modem(modem* m, int f = 0);
-extern	void	trx_start(void);
-extern	void	trx_close(void);
-
-extern	void	trx_transmit_psm(void);
-extern	void	trx_transmit(void);
-extern	void	trx_tune(void);
-extern	void	trx_receive(void);
-
-extern	void	trx_reset(void);
-
-extern	void	trx_wait_state(void);
+// SimpleDigi: fldigi's transmit/receive loop is the host's (engine/host.cxx,
+// tools/modem_decode.cxx). What is left here is what RSID, SigID and the
+// hosts still share; the loop's functions and flags went with fldigi's modem
+// class (S4c).
 
 extern state_t		trx_state;
-extern modem		*active_modem;
 extern cRsId		*ReedSolomon;
 
-extern	SoundBase 	*RXscard;
-extern	SoundBase	*TXscard;
-
-extern  bool bHistory;
-extern  bool bHighSpeed;
-
-extern bool rx_only;
-
-#define TRX_WAIT(s_, code_)			\
-	do {					\
-		ENSURE_NOT_THREAD(TRX_TID);	\
-		code_;				\
-		while (trx_state != s_)		\
-			trx_wait_state();	\
-	} while (0)
-
-void trx_xmit_wfall_queue(int samplerate, const double* buf, size_t len);
+extern	SoundBase	*TXscard;   // modem_decode's transmitted audio (compat/shim.cxx)
 
 #endif

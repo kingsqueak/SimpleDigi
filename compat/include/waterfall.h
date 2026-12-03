@@ -18,7 +18,6 @@ public:
 	void   sig_data(double *sig, int len);   // 8 kHz samples in
 	double Pwr(int i) { return (i > 0 && i < IMAGE_WIDTH) ? pwr[i] : 0.0; }
 	double powerDensity(double f0, double bw);
-	double powerDensityMaximum(int bw_nb, const int (*bw)[2]) const;
 	unsigned long long rfcarrier() { return rfc; }
 	void   rfcarrier(unsigned long long f) { rfc = f; }
 	void   redraw_marker() {}   // repaint the carrier marker: nothing to paint

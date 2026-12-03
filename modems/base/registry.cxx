@@ -14,15 +14,13 @@ static std::vector<const mode_entry *> &store()
 }
 
 // ---- mode_info -------------------------------------------------------------
-// The copied modem code reads mode_info[mode].sname, .adif_name, .vid_name,
-// .mode and .iface_io. mode_info is declared const in fldigi's globals.h, so
+// RSID and modem_decode read mode_info[mode].sname. mode_info is declared const in fldigi's globals.h, so
 // it is constant-initialised here with pointers into writable text buffers,
 // which register_modes() fills in. Static storage is zeroed before any
 // initialiser runs, so registration order between files does not matter.
 namespace {
 struct mode_text { char sname[24], name[24], pskmail[2], adif[24], emode[16], esub[24], vid[16]; };
 mode_text text[NUM_MODES];
-modem *slot[NUM_MODES];
 
 void copy(char *dst, size_t n, const char *src)
 {
@@ -81,9 +79,8 @@ const mode_entry *find_mode(trx_mode mode)
 } // namespace simpledigi
 
 using simpledigi::text;
-using simpledigi::slot;
 // iface_io (ARQ/KISS availability) is not used by the engine: 0 for every mode.
-#define MI(i) { (i), &slot[i], text[i].sname, text[i].name, text[i].pskmail, text[i].adif, \
+#define MI(i) { (i), text[i].sname, text[i].name, text[i].pskmail, text[i].adif, \
 	text[i].emode, text[i].esub, text[i].vid, 0 }
 #define MI10(b) MI(b), MI(b + 1), MI(b + 2), MI(b + 3), MI(b + 4), MI(b + 5), MI(b + 6), MI(b + 7), MI(b + 8), MI(b + 9)
 static_assert(NUM_MODES == 169, "globals.h changed: adjust the mode_info initialiser below");

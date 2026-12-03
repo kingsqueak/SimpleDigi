@@ -31,6 +31,22 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | IFKP | 3 (0 since S4b) | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); kept fldigi's heard list for the program (`modems/ifkp/ifkp_station.cxx`, the code FSQ used) and `message`; `ifkp-pic.cxx` replaced; `re.h` came with the `fl_digi.h` stand-in, as in fldigi. Modernised in S4b: none; the heard list is the modem's own, pictures and avatars leave through its event sink, and the three hooks, `zdate`/`ztime`, `TempDir`, `AvatarDir`, `ifkp_station.cxx` and `re.h` in `fl_digi.h` are gone |
 | WEFAX | 2 + image rows (0 since S4b) | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins. Modernised in S4b: none; fax lines, the picture's end and the log record leave through its event sink, and the hook, `wefax-pic.h`, `logbook.h`, `start_tx`, `qrunner::flush` and the file-based picture sending are gone |
 
+Since S4c (2026-12-03) fldigi's `modem` class (`modems/base/modem.{h,cxx}`,
+from fldigi's `trx/modem.cxx`) and `active_modem` are gone: no modem derived
+from the class any more. With them went the hooks and globals only the class
+still used, and stand-ins nothing used: `set_scope_mode`,
+`center_rxfilt_at_track`, `trx_xmit_wfall_queue`, `pskmail_notify_s2n`,
+`start_deadman`/`stop_deadman`, `MilliSleep`, `put_MODEstatus(trx_mode)`,
+`psk_browser_keeps_text`, `waterfall::powerDensityMaximum` (the bridge's
+`Spectrum::peak` does it), `debug::elog`, `bHistory`, `bHighSpeed`,
+`PERFORM_CPS_TEST`, `RXscard`, the test-signal, IMD and signal-browser
+widgets, the `trx_*` loop declarations, the hook sink's `mode_status` and
+`tx_audio`, and the headers `rxmon.h`, `testsigs.h`, `test_signal.h`,
+`fileselect.h`, `plot_xy.h` and `FTextRXTX.h`. Their slots in
+`modem_decode -v`'s hook counts are "-". The table above is the record of
+what each modem needed before it was modernised; what the shim still has
+serves RSID, SigID and the bridge (`compat/bridge.h`).
+
 ## Changes to copied fldigi source
 
 Every place where a file copied from fldigi differs from the original. Each

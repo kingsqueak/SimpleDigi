@@ -42,7 +42,6 @@
 #include "configuration.h"
 #include "bridge.h"   // main_modem
 #include "debug.h"
-#include "modem.h"
 #include "qrunner.h"
 #include "sigid.h"
 #include "trx.h"

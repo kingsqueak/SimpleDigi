@@ -25,13 +25,12 @@ EventSink &shim_events();
 TxText &shim_tx_text();
 
 // The modem RSID and SigID listen beside and ask about (its carrier, mode,
-// sample rate): decoder 0's, modernised or not. Set by the host whenever it
-// changes modem. fldigi's code asked active_modem, which is only set while
-// decoder 0 runs an unmodernised modem.
+// sample rate): decoder 0's. Set by the host whenever it changes modem.
+// fldigi's code asked active_modem, which went with fldigi's modem class.
 extern Modem *main_modem;
 // Transmit audio from RSID (its tones go out with the modem's audio). A host
-// that transmits with a modernised modem sets main_tx to its transmit audio
-// sink; when it is 0 the audio goes through active_modem as in fldigi.
+// that transmits sets main_tx to its transmit audio sink; when it is 0 RSID's
+// tones go nowhere.
 extern TxAudio *main_tx;
 void main_tx_write(double *buf, int len);
 

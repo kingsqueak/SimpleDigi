@@ -44,7 +44,6 @@
 #include <io.h>
 #endif
 
-#include "modem.h"
 #include "registry.h"
 #include "globals.h"
 #include "trx.h"
@@ -69,11 +68,10 @@ static const mode_entry *find_mode(const char *s)
 	fprintf(stderr, "unknown mode %s (modem_decode --list lists them)\n", s); exit(2);
 }
 
-// ---- the modem, modernised or not ------------------------------------------------
-// A modernised modem (docs/MODERNISING.md) is made with a context: here the
-// bridge's (compat/bridge.h), which leads to the shim, so that its text and
-// its transmit audio are collected where an unmodernised modem's are. An
-// unmodernised one is fldigi's active_modem as before.
+// ---- the modem ------------------------------------------------------------------
+// A modem (docs/MODERNISING.md) is made with a context: here the bridge's
+// (compat/bridge.h), which leads to the shim, so that its text and its
+// transmit audio are collected where RSID's and SigID's results are.
 static simpledigi::Modem *M = 0;          // the modem this run is about
 static simpledigi::RxControls rx_controls;
 static simpledigi::TxOutput tx_output([](const double *s, size_t n) { TXscard->Write(const_cast<double *>(s), n); });
@@ -92,14 +90,8 @@ static simpledigi::ModemContext shim_context(bool with_settings = true)
 
 static simpledigi::Modem *make_modem(const mode_entry *row)
 {
-	if (row->modern()) {
-		active_modem = 0;
-		simpledigi::main_tx = &tx_output;
-		return simpledigi::main_modem = row->make_modern(row->mode, shim_context());
-	}
-	active_modem = row->make(row->mode);
-	simpledigi::main_tx = 0;
-	return simpledigi::main_modem = active_modem;
+	simpledigi::main_tx = &tx_output;
+	return simpledigi::main_modem = row->make(row->mode, shim_context());
 }
 
 static void list_modes()
@@ -116,7 +108,7 @@ static void list_modes()
 static int check_settings(const mode_entry *m)
 {
 	using simpledigi::SettingDecl;
-	simpledigi::ModemBase *bare = dynamic_cast<simpledigi::ModemBase *>(m->make_modern(m->mode, shim_context(false)));
+	simpledigi::ModemBase *bare = dynamic_cast<simpledigi::ModemBase *>(m->make(m->mode, shim_context(false)));
 	if (!bare) { printf("%-14s is not a ModemBase\n", m->name); return 1; }
 	simpledigi::ModemBase::SettingRef refs[256];
 	int n = bare->settings_table(refs, 256), bad = 0;
@@ -151,12 +143,11 @@ static int check_registry()
 		x->init();
 		x->set_freq(1500);
 		double bw = x->get_bandwidth();
-		const char *name = m->modern() ? m->name : active_modem->get_mode_name();
-		if (x->get_mode() != m->mode || strcmp(name, m->name) || fabs(bw - m->bandwidth) > 0.5) {
-			printf("%-14s registry %.1f Hz, modem %.1f Hz, mode %s\n", m->name, m->bandwidth, bw, name);
+		if (x->get_mode() != m->mode || fabs(bw - m->bandwidth) > 0.5) {
+			printf("%-14s registry %.1f Hz, modem %.1f Hz, mode %d\n", m->name, m->bandwidth, bw, (int)x->get_mode());
 			bad++;
 		}
-		if (m->modern()) bad += check_settings(m);
+		bad += check_settings(m);
 		n++;
 	}
 	printf("%d modes, %d mismatched\n", n, bad);

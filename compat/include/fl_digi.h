@@ -25,24 +25,16 @@ extern void put_status(const char *msg, double timeout = 0.0, status_timeout act
 extern void put_Status1(const char *msg, double timeout = 0.0, status_timeout action = STATUS_CLEAR);
 extern void put_Status2(const char *msg, double timeout = 0.0, status_timeout action = STATUS_CLEAR);
 extern void put_MODEstatus(const char *fmt, ...);
-extern void put_MODEstatus(trx_mode mode);
 extern void put_cwRcvWPM(double wpm);
 
 // scope and meters
-extern void set_scope_mode(Digiscope::scope_mode md);
 extern void set_scope(double *data, int len, bool autoscale = true);
 extern void set_phase(double phase, double quality, bool highlight);
-extern void set_rtty(double, double, double);
 extern void set_video(double *, int, bool = true);
 extern void set_zdata(cmplx *, int);
-extern void set_scope_clear_axis();
-extern void global_display_metric(double);
 extern void put_freq(double frequency);
 extern void put_Bandwidth(int bandwidth);
 
-// The transmit watchdog: no-ops that count as hooks.
-extern void start_deadman();
-extern void stop_deadman();
 // Olivia, Contestia: show the mode's tones and bandwidth on the settings tab.
 // Not only UI: they also set the FEC integration depth (see compat/shim.cxx).
 extern void set_olivia_tab_widgets();

@@ -9,8 +9,8 @@
 static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { return new navtex(m, c); }
 
 static const simpledigi::mode_entry modes[] = {
-//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, 0 (no old factory), trailing silence s, factory
-	{ MODE_NAVTEX, "NAVTEX",         "NAVTEX",      "TOR",            "NAVTEX",  "",               "NAVTEX",       170, 0, 0, make },
-	{ MODE_SITORB, "SITORB",         "SITORB",      "TOR",            "SITORB",  "",               "SITORB",       170, 0, 0, make },
+//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, trailing silence s, factory
+	{ MODE_NAVTEX, "NAVTEX",         "NAVTEX",      "TOR",            "NAVTEX",  "",               "NAVTEX",       170, 0, make },
+	{ MODE_SITORB, "SITORB",         "SITORB",      "TOR",            "SITORB",  "",               "SITORB",       170, 0, make },
 };
 SIMPLEDIGI_REGISTER_MODES(modes);

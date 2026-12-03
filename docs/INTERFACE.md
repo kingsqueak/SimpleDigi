@@ -15,10 +15,13 @@ There are two halves to this document:
 Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/context.h` (the six things, as `ModemContext`),
 `modems/base/modem_api.h` (what a host calls) and
-`modems/base/modem_base.h` (the base class of a modernised modem). PSK,
-RTTY, SCAMP, Throb, DominoEX, MT63, NAVTEX, Olivia and Contestia (S4b) are written against it; the other
-modems still go through the adapter. Section 6 and `docs/MODERNISING.md`
-say how a modem moves from one to the other.
+`modems/base/modem_base.h` (the base class of a modernised modem). Since
+S4b (2026-12-03) every modem is written against it, and since S4c fldigi's
+`modem` class, which the unmodified modems derived from, is gone. Section 3
+describes the adapter as it was built for those modems; what is left of it
+(the shim, `compat/bridge.h`) now serves RSID and SigID and holds the
+settings and the spectrum. Section 6 and `docs/MODERNISING.md` say how a
+modem moved from one to the other.
 
 Terms: the **host** is the part of the engine that owns the modem, the audio
 and the receive loop (`engine/host.cxx`). A **client** is anything on the
@@ -119,6 +122,10 @@ A modem may also write a log line (level, text). Log lines go to the
 engine's own log and are not events.
 
 ## 3. How today's modems are adapted
+
+(Kept as the record of how the unmodified modems ran. Since S4b every modem
+is modernised, and since S4c fldigi's `modem` class and `active_modem` are
+gone; the shim and the hook sink remain for RSID, SigID and the bridge.)
 
 The modem sources are unmodified. They still read `progdefaults`, call
 `put_rx_char()` and so on. Three pieces sit between them and the interface:
@@ -494,10 +501,10 @@ a client makes decoders with `decoder.create`, all on decoder 0's audio
 interface, which reads the spectrum service and emits `message` events
 ("a signal of mode X at frequency F"), with the host answering by creating
 a decoder. What cannot do it is the adapter of section 3: the unmodified
-modems share `progdefaults`, `active_modem`, `wf` and `trx_state`, so one
-process runs one of them at a time, as decoder 0. That is a limit of the
-shim, being removed modem by modem in milestone 4
-(`docs/MODERNISING.md`), and not a property of the interface. Settings are
+modems shared `progdefaults`, `active_modem`, `wf` and `trx_state`, so one
+process ran one of them at a time, as decoder 0. That was a limit of the
+shim, removed modem by modem in milestone 4 (`docs/MODERNISING.md`;
+finished 2026-12-03), and not a property of the interface. Settings are
 part of the same limit: a setting is one value for the whole engine today;
 with a settings view per decoder, two RTTY decoders can have two shifts.
 
@@ -582,9 +589,9 @@ each with its own context and its own decoder number on its events. The
 engine does: `decoder.create` (`docs/PROTOCOL.md`, "Decoders")
 makes a decoder beside decoder 0 on the same audio. In `engine/host.cxx`
 each decoder is a `Dec`: the modem, its receive controls, its carrier, and
-the making of its events. Decoder 0 is the one that transmits and the only
-one that can run a modem that has not been modernised, because those reach
-for globals there is one of; the shim's hooks go to decoder 0. The event
+the making of its events. Decoder 0 is the one that transmits and the one
+RSID and SigID listen beside; the shim's hooks go to decoder 0. (Until S4b
+it was also the only one that could run a modem not yet modernised.) The event
 types and the queue are as they were.
 
 Two tests hold a modernised modem to it: `modern_alone` links the modernised

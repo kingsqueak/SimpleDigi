@@ -280,7 +280,6 @@ typedef intptr_t trx_mode;
 
 struct mode_info_t {
 	trx_mode mode;
-	class modem **modem;
 	const char *sname;
 	const char *name;
 	const char *pskmail_name;

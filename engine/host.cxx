@@ -10,7 +10,6 @@
 #include <sndfile.h>
 #include <samplerate.h>
 
-#include "modem.h"
 #include "globals.h"
 #include "trx.h"
 #include "status.h"
@@ -123,17 +122,15 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 	// The RF frequency of an audio frequency, 0 when the dial is not known.
 	double rf_of(double audio_hz) const { return rig_hz > 0 ? rig_hz + (usb ? audio_hz : -audio_hz) : 0; }
 
-	// AudioClock, for modernised modems
+	// AudioClock, for the modems
 	double block_ms() const override { return clock_ms; }
 	long gaps() const override { return gap_count; }
-	// Transmit audio written by an unmodified modem (TXscard->Write).
-	virtual bool legacy_tx_audio(const double *s, size_t n) = 0;
 };
 
 // One decoder: a modem at a carrier, with its receive controls, and the
-// making of its events. It is the event sink of its modem: a modernised one
-// is handed it in its context; the unmodified ones run only as decoder 0,
-// which is also where the shim's hooks go (hook_sink).
+// making of its events. It is the event sink of its modem, handed it in its
+// context. Decoder 0 is also where the shim's hooks go (hook_sink): RSID's
+// and SigID's.
 struct Dec : simpledigi::HookSink {
 	Shared &o;
 	const int number;
@@ -167,10 +164,7 @@ struct Dec : simpledigi::HookSink {
 	}
 	~Dec()
 	{
-		// Decoder 0's modems are fldigi's, most of them, and stay as fldigi
-		// keeps them. A decoder that was made is made of modernised modems,
-		// which can be taken apart.
-		if (number != 0) for (auto &kv : made) delete kv.second;
+		for (auto &kv : made) delete kv.second;
 		if (modem_src) src_delete(modem_src);
 	}
 	void add(Event &&e) { e.decoder = number; o.add(std::move(e)); }
@@ -182,7 +176,7 @@ struct Dec : simpledigi::HookSink {
 		if (modem) modem->shutdown();
 		close_image(img_rows, img_height);   // a picture the old modem was in the middle of ends here
 		simpledigi::Modem *&slot = made[(int)mi->mode];
-		if (!slot) slot = mi->modern() ? mi->make_modern(mi->mode, ctx) : mi->make(mi->mode);
+		if (!slot) slot = mi->make(mi->mode, ctx);
 		modem = slot;
 		cur = mi;
 	}
@@ -529,9 +523,8 @@ struct Dec : simpledigi::HookSink {
 		j["lastMessageId"] = (double)messages;
 		add(Event::state("rx.slot", j));
 	}
-	// Decoder 0 only: the shim's transmit text and audio, and its last word.
+	// Decoder 0 only: the shim's transmit text, and its last word.
 	int tx_char() override { return o.next(); }
-	bool tx_audio(const double *s, size_t n) override { return o.legacy_tx_audio(s, n); }
 	// The shim is about to stop the process: unkey first.
 	void fatal(const char *) override { tci_emergency_unkey(); }
 };
@@ -541,8 +534,7 @@ struct Dec : simpledigi::HookSink {
 struct Host::Impl : Shared {
 	Host &h;
 	// The decoders, by number. main is decoder 0: the one the operator tunes
-	// by hand, the one that transmits, and the only one that can run a modem
-	// that has not been modernised (those reach for globals there is one of).
+	// by hand, the one that transmits, and the one RSID and SigID listen beside.
 	std::map<int, Dec *> decs;
 	Dec *main = 0;
 	int next_number = 1;                // numbers are not used twice in a session
@@ -658,7 +650,7 @@ struct Host::Impl : Shared {
 	std::vector<float> tx_out;
 	double tune_phase = 0, tune_gain = 0;
 
-	// Where a modernised modem's samples go: the level, the limiter and the
+	// Where the modem's samples go: the level, the limiter and the
 	// soft start are the host's now, and so are CW ID and video ID (host/txout.h).
 	simpledigi::TxOutput txo;
 	bool tx_ended = false;              // the text of this transmission has ended
@@ -679,15 +671,6 @@ struct Host::Impl : Shared {
 		if (c >= 0) return c;
 		if (t.stop_when_empty || t.stop == TxControl::STOP_AFTER_QUEUE) { tx_ended = true; t.set_ending(); return GET_TX_CHAR_ETX; }
 		return GET_TX_CHAR_NODATA;   // the modem idles until text arrives or tx.stop
-	}
-
-	// Transmit audio sink: everything an unmodified modem writes (TXscard->Write)
-	// comes here, already at its level. A modernised one writes to txo.
-	bool legacy_tx_audio(const double *s, size_t n) override
-	{
-		// A modem writing while the host is not transmitting: never to the radio, and not kept.
-		if (tx_active && !tuning && main->modem) write_tx(s, n, main->modem->get_samplerate());
-		return true;
 	}
 
 	// ---- identification: the host's, for every modem (docs/INTERFACE.md section 4)
@@ -1394,7 +1377,7 @@ Json Host::mode_list()
 		j["bandwidthHz"] = mi->bandwidth;
 		j["adifMode"] = mi->adif_mode;
 		j["adifSubmode"] = mi->adif_submode;
-		j["multiDecoder"] = mi->modern();   // can run as a decoder beside decoder 0 (decoder.create)
+		j["multiDecoder"] = true;   // can run as a decoder beside decoder 0 (decoder.create): every mode can
 		auto it = d->main->made.find((int)mi->mode);
 		if (it != d->main->made.end()) j["sampleRate"] = it->second->get_samplerate();   // known once the modem has run
 		out.push(j);
@@ -1411,14 +1394,11 @@ bool Host::set_mode(int n, const std::string &name, Err &err)
 	const simpledigi::mode_entry *mi = simpledigi::find_mode(name.c_str());
 	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
 	if (n == 0 && (d->tx_active || d->pending)) { err = { "busy", "not while transmitting" }; return false; }
-	if (n != 0 && !mi->modern()) { err = { "not_implemented", name + " runs as decoder 0 only: its modem has not been modernised yet" }; return false; }
 	dc->pick(mi);
 	if (n == 0) {
 		// What still asks "the modem" (RSID, SigID, the shim) asks decoder 0's.
-		// active_modem is fldigi's own and is set only for one of fldigi's.
-		active_modem = mi->modern() ? 0 : static_cast<modem *>(dc->modem);
 		simpledigi::main_modem = dc->modem;
-		simpledigi::main_tx = mi->modern() ? &d->txo : 0;
+		simpledigi::main_tx = &d->txo;
 		trx_state = STATE_RX;
 		d->tx_ended = false;
 		settings::engine.mode = mi->name;
@@ -1566,7 +1546,6 @@ bool Host::decoder_create(const std::string &name, const Json &f, int &number, E
 {
 	const simpledigi::mode_entry *mi = simpledigi::find_mode(name.c_str());
 	if (!mi) { err = { "unknown_mode", "no mode named " + name }; return false; }
-	if (!mi->modern()) { err = { "not_implemented", name + " runs as decoder 0 only: its modem has not been modernised yet" }; return false; }
 	if (f.has("fromTimeMs") || f.has("toTimeMs")) { err = { "not_implemented", "the engine keeps no audio to start a decoder in the past yet" }; return false; }
 	const bool hc = f.has("carrierHz"), hr = f.has("rfHz");
 	if (hc == hr || !f[hc ? "carrierHz" : "rfHz"].is_num()) { err = { "bad_request", "give carrierHz or rfHz, a number" }; return false; }
@@ -1681,7 +1660,7 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 		for (auto &kv : d->decs) {
 			Dec *dc = kv.second;
 			if (!dc->modem) continue;
-			dc->modem->settings_changed();   // a modernised modem holds its own copy of its settings
+			dc->modem->settings_changed();   // a modem holds its own copy of its settings
 			dc->modem->restart();
 			dc->modem->set_freq(dc->carrier);
 		}
@@ -1766,8 +1745,7 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	trx_state = STATE_TX;
 	progStatus.txlevel = tx.level_db;
 	// The level, the soft start and the identifications are the host's
-	// (host/txout.h): for a modernised modem all of its audio goes through
-	// txo, for one of fldigi's only what the host itself sends.
+	// (host/txout.h): all of the modem's audio goes through txo.
 	d->txo.level_db = tx.level_db;
 	d->txo.soft_start_ms = progdefaults.SoftStart;
 	d->txo.stopped = [this] { return (bool)tx.abort; };

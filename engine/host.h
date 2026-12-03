@@ -79,8 +79,7 @@ public:
 	bool set_mode(int decoder, const std::string &name, Err &err);
 	bool set_rx(int decoder, const Json &fields, Err &err);
 	// Another decoder on the audio decoder 0 hears, at its own carrier
-	// (fields: carrierHz or rfHz). Receive only, and only modes whose modem
-	// has been modernised (docs/MODERNISING.md).
+	// (fields: carrierHz or rfHz). Receive only.
 	bool decoder_create(const std::string &mode, const Json &fields, int &number, Err &err);
 	bool decoder_destroy(int decoder, Err &err);
 	Json decoder_list();

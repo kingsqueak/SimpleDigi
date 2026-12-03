@@ -3,15 +3,13 @@
 // Each modem directory has a register.cxx that lists the modes its modem
 // class runs and adds them here with SIMPLEDIGI_REGISTER_MODES. Nothing else
 // lists modes: adding a modem needs no edit to a central table. fldigi's
-// global mode_info[] table, which the copied modem code still reads, is
-// filled from these entries (registry.cxx).
+// global mode_info[] table, which RSID and modem_decode still read for a
+// mode's short name, is filled from these entries (registry.cxx).
 #ifndef SIMPLEDIGI_REGISTRY_H
 #define SIMPLEDIGI_REGISTRY_H
 
 #include <vector>
 #include "globals.h"
-
-class modem;
 
 namespace simpledigi {
 
@@ -27,14 +25,11 @@ struct mode_entry {
 	const char *adif_submode;  // ADIF SUBMODE, e.g. "PSK31"; may be ""
 	const char *vid_name;      // short id used in the video (waterfall text) ID
 	double      bandwidth;     // Hz, as the modem reports it at default settings
-	modem    *(*make)(trx_mode);
 	double      flush_s;       // seconds of silence a recording needs after its end
 	                           // before the decoder has printed everything (long interleavers)
-	// A modernised modem (docs/MODERNISING.md) has this factory and no make:
-	// it is made with the context it will live in, and a host may make
-	// several at once. make is then 0.
-	Modem    *(*make_modern)(trx_mode, const ModemContext &);
-	bool        modern() const { return make_modern != 0; }
+	// The factory: a modem (docs/MODERNISING.md) is made with the context it
+	// will live in, and a host may make several at once.
+	Modem    *(*make)(trx_mode, const ModemContext &);
 };
 
 // Adds n entries; called from static initialisers (SIMPLEDIGI_REGISTER_MODES).

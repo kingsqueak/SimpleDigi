@@ -16,16 +16,15 @@ character for character.
 | File | What |
 |---|---|
 | `modems/base/context.h` | The six things a host hands a modem (`docs/INTERFACE.md` section 1) as C++ interfaces: `SettingsSource`, `Spectrum`, `EventSink`, `TxText`, `TxAudio`, `AudioClock`, plus the receive controls (`RxControls`) and the struct that holds them all, `ModemContext`. |
-| `modems/base/modem_api.h` | `simpledigi::Modem`: what a host calls (`init`, `rx_process`, `tx_process`, `set_freq`, ...). fldigi's `modem` class implements it too, so a host calls both kinds the same way. |
+| `modems/base/modem_api.h` | `simpledigi::Modem`: what a host calls (`init`, `rx_process`, `tx_process`, `set_freq`, ...). fldigi's `modem` class implemented it too while it lived, so a host called both kinds the same way. |
 | `modems/base/modem_base.h` | `simpledigi::ModemBase`: the base class of a modernised modem. The carrier, the metric, reverse, and members named after fldigi's hooks (`put_rx_char`, `put_status`, `set_phase`, `get_tx_char`, `ModulateXmtr`, ...) that go to the context. |
-| `modems/base/modem.h` | fldigi's `modem` class, for the modems not yet modernised. It goes when the last one is done. |
 | `host/txout.h` | `simpledigi::TxOutput`: the host's end of transmit audio. The level, the limiter, the soft start, CW ID, video ID and the pretone, which fldigi's modem class did, are the host's. |
-| `compat/bridge.h` | The context built on the shim's globals, for a host that runs both kinds of modem (the engine, `modem_decode`). It goes with the shim. |
-| `modems/base/registry.h` | A mode's row has `make_modern`, the factory that takes a context. A row with it set is a modernised mode. |
+| `compat/bridge.h` | The context built on the shim's globals (settings, spectrum, the hooks), for the engine and `modem_decode`. It goes with the shim. |
+| `modems/base/registry.h` | A mode's row has `make`, the factory that takes a context. (Until S4c a row also had fldigi's factory, and `make_modern` was the new one.) |
 
 Three layers, then: the host talks to `Modem`; a modernised modem derives
-from `ModemBase`; the others still derive from fldigi's `modem`. Nothing has
-to be done to the others while one is modernised.
+from `ModemBase`. Until S4c the others derived from fldigi's `modem`
+(`modems/base/modem.{h,cxx}`), which went when the last modem was done.
 
 ## Before you start
 
@@ -183,8 +182,8 @@ static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { 
 ### 8. What else names the modem
 
 `grep` the rest of the tree for the modem's class and headers. RSID and
-SigID ask `simpledigi::main_modem` (decoder 0's modem, either kind), not
-`active_modem`, which is set only while decoder 0 runs one of fldigi's.
+SigID ask `simpledigi::main_modem` (decoder 0's modem), not `active_modem`,
+which went with fldigi's modem class (S4c).
 
 ## How to know it is done
 
@@ -218,8 +217,7 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
   may be shared, the receive controls, the event sink and the audio clock
   are the decoder's own. Only a decoder that transmits needs `tx_text` and
   `tx_audio`.
-- Make the modem with the row's `make_modern(mode, ctx)`. Then, as for any
-  modem: `settings_changed()`, `init()`, `set_freq(carrier)`, `rx_init()`,
+- Make the modem with the row's `make(mode, ctx)`. Then: `settings_changed()`, `init()`, `set_freq(carrier)`, `rx_init()`,
   and `rx_process()` per block, at the modem's own sample rate.
 - When a setting changes: `settings_changed()`, `restart()`,
   `set_freq(carrier)` on every modem that is running.
@@ -228,8 +226,7 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
   `tx_process()` until it returns a negative number.
 - Several decoders are several modems, each with its own context, fed the
   same blocks one after the other from one thread. The engine's limits
-  today: only decoder 0 transmits, only decoder 0 can be a modem that is not
-  modernised, and all decoders hear decoder 0's audio (`docs/PROTOCOL.md`,
+  today: only decoder 0 transmits, and all decoders hear decoder 0's audio (`docs/PROTOCOL.md`,
   "Decoders").
 
 ## Where the modems stand

@@ -31,8 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4d (2026-12-03): the settings have a home of their own** (branch
-  `s4d-settings-home`, in the first checkout `~/src/SimpleDigi`). fldigi's
+- **S4d (2026-12-03): the settings have a home of their own** (`2357110`,
+  and the tx.start fix `444a32e`; made on the branch `s4d-settings-home`,
+  rebased onto the README commit `9862524`, in `main` and pushed). fldigi's
   global `progdefaults` (`compat/fldigi/configuration.h`, 2,900 lines, 885
   settings) and `progStatus` (`status.h`, `squelch_status.h`) are gone. In
   their place: `simpledigi::SettingsStore` (`host/settings_store.{h,cxx}`),

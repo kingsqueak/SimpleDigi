@@ -31,8 +31,8 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4e (2026-12-03): the spectrum has a home of its own** (branch
-  `s4e-spectrum-home`). fldigi's waterfall stand-in is gone: the global
+- **S4e (2026-12-03): the spectrum has a home of its own** (`b11c0f1`, in `main` and pushed; branch
+  `s4e-spectrum-home`, deleted). fldigi's waterfall stand-in is gone: the global
   `wf`, `compat/include/waterfall.h`, the shim's FFT and the bridge's
   `global_spectrum()`. In their place: `simpledigi::AudioSpectrum`
   (`host/audio_spectrum.{h,cxx}`), the same arithmetic (8192-point

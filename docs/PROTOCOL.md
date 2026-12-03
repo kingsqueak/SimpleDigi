@@ -560,7 +560,7 @@ setting. Nothing is listed by hand.
 
 | Command | Fields | Does |
 |---|---|---|
-| `rig.set` | either or both of `frequencyHz` and `modulation` (a name the radio knows, such as `DIGU`) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`. A frequency outside the radio's receive window (its `if_limits` around its DDC centre) moves the DDC centre too, keeping the VFO's offset from it (ExpertSDR3 does not take a VFO outside the window). The reply says only that the request was accepted; the change arrives as a `rig` event when the radio reports it. `no_radio` without a connected TCI server, `busy` from the moment a `tx.start` or `tx.tune` is accepted until the transmission is over. |
+| `rig.set` | either or both of `frequencyHz` and `modulation` (a name the radio knows, such as `DIGU`) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`. The reply says only that the request was accepted; the change arrives as a `rig` event when the radio reports it. `no_radio` without a connected TCI server, `busy` from the moment a `tx.start` or `tx.tune` is accepted until the transmission is over. |
 
 `rig.set` does not need the transmit lock opened: changing frequency does
 not key the radio. **A rig command never reaches a keyed radio.** One that

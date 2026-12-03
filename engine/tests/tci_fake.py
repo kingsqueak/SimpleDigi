@@ -33,10 +33,6 @@ frequency), a little noise, and nothing else. iq_swapped = True sends Q
 before I, as a source off the usual convention does. key_vfo records the
 VFO at every key, so a test can work out the frequency a transmission went
 out on; ignore_vfo = True acts as a radio that does not take VFO changes.
-By default a VFO beyond IF_LIMIT of the DDC centre pulls the centre after it
-(as Thetis and Zeus do); vfo_in_window = True acts as ExpertSDR3 instead: such
-a VFO is ignored (answered with the VFO unchanged), and a new DDC centre takes
-the VFO with it at the same offset, the IF ("if:0,0,HZ"), which it reports.
 
 Audio on the wire is 48 kHz float32 stereo, 2048 frames per block, one
 block every 42.67 ms in real time. TX_CHRONO asks for the same block size.
@@ -222,7 +218,6 @@ class FakeTci:
         self.signals = []               # what the IQ stream holds, by RF frequency (add_tone, add_audio)
         self.dds = 14071000             # the receiver's DDC centre: the middle of the IQ stream
         self.ignore_vfo = False         # True: a radio that does not take VFO changes (and does not answer them)
-        self.vfo_in_window = False      # True: as ExpertSDR3, a VFO beyond IF_LIMIT of the DDC centre is ignored; dds moves the VFO with it
         self.key_vfo = []               # (time.monotonic(), vfo Hz) at every key
         self._rng = __import__("random").Random(1)
 
@@ -443,24 +438,15 @@ class FakeTci:
             elif name == "vfo":
                 if len(av) >= 3 and self.ignore_vfo:
                     continue                    # neither taken nor answered
-                if len(av) >= 3 and self.vfo_in_window and abs(int(float(av[2])) - self.dds) > IF_LIMIT:
-                    self.log("vfo %s ignored: outside the window" % av[2])
-                elif len(av) >= 3:
+                if len(av) >= 3:
                     self.state["vfo"] = ",".join(av[:3])
                     hz = self.vfo_hz()
-                    if self.vfo_in_window:
-                        replies.append("if:0,0,%d;" % (hz - self.dds))
-                    elif abs(hz - self.dds) > IF_LIMIT:   # out of the DDC's reach: the centre follows
+                    if abs(hz - self.dds) > IF_LIMIT:   # out of the DDC's reach: the centre follows
                         self.dds = hz
                         replies.append("dds:0,%d;" % self.dds)
                 replies.append("vfo:%s;" % self.state["vfo"])
             elif name == "dds":
-                if len(av) >= 2 and self.vfo_in_window:   # the VFO moves with the centre, the IF kept
-                    ifo = self.vfo_hz() - self.dds
-                    self.dds = int(float(av[1]))
-                    self.state["vfo"] = "0,0,%d" % (self.dds + ifo)
-                    replies.append("vfo:%s;" % self.state["vfo"])
-                elif len(av) >= 2:
+                if len(av) >= 2:
                     self.dds = int(float(av[1]))
                     if abs(self.vfo_hz() - self.dds) > IF_LIMIT:
                         self.state["vfo"] = "0,0,%d" % self.dds

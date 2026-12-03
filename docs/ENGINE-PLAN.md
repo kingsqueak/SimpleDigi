@@ -799,10 +799,12 @@ Other things still open:
 
 - WEFAX transmit is refused by the engine: there is no command to send a
   picture yet.
-- (Fixed 2026-12-03: `rig.set` `frequencyHz` outside the radio's receive
-  window, which ExpertSDR3 ignored as a bare `vfo`, now sends
-  `dds:R,HZ-IF;` first (`Session::retune_dds` in `engine/tci.cxx`). Checked
-  on the SunSDR2 DX, receive only, with `ref-scripts/tci_retune_check.py`.)
+- (Answered 2026-12-03: `rig.set` `frequencyHz` "not moving the SunSDR2"
+  was the radio's VFO lock, which was on. Unlocked, ExpertSDR3 takes
+  `vfo:R,0,HZ` anywhere and moves its DDS itself; `dds` gets through the
+  lock, so the engine does not send it (a fix that did was reverted).
+  Still open: `rig.set` answers ok and says nothing when the radio does not
+  follow, as with its VFO locked.)
 - Milestone 2 leftovers: settings import from `fldigi_def.xml`, sound
   card audio.
 - The SimpleHPSDR TCI audio level: its master AF level also sets the TCI

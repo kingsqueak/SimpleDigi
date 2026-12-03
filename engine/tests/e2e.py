@@ -2103,21 +2103,6 @@ def test_tx():
         c.must("rig.set", frequencyHz=14070000, modulation="DIGU")
         check("trx" not in fake.commands, "rig.set sent the radio no trx command")
 
-        # A radio that ignores a VFO outside its window (ExpertSDR3): rig.set
-        # moves the DDC centre first, keeping the IF (VFO 14070000, centre 14071000)
-        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000, 5, "the rig event after rig.set 14070000", n)
-        time.sleep(0.3)   # and the radio's other reports (its DDC centre)
-        check(fake.dds == 14071000, "the radio is back at VFO 14070000, DDC centre 14071000")
-        fake.vfo_in_window = True
-        for hz, centre, moved in ((9108100, 9109100, True), (9110000, 9109100, False), (9108100, 9109100, False), (14070000, 14071000, True)):
-            n, mark = len(c.events), len(fake.commands)
-            c.must("rig.set", frequencyHz=hz)
-            wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == hz, 5, "the rig event after rig.set %d" % hz, n)
-            cmds = [x for x in fake.commands[mark:] if x in ("dds", "vfo")]
-            check(fake.vfo_hz() == hz and fake.dds == centre and cmds == (["dds", "vfo"] if moved else ["vfo"]),
-                  "rig.set %d: VFO %d, DDC centre %d, %s" % (hz, fake.vfo_hz(), fake.dds, "dds then vfo (outside the window)" if moved else "vfo alone (inside the window)"))
-        fake.vfo_in_window = False
-
         # ---- unlock: one holder ---------------------------------------------
         n = len(c.events)
         c.must("tx.unlock")

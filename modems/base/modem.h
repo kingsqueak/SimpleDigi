@@ -179,10 +179,6 @@ public:
 	virtual void		send_color_image(std::string) {}
 	virtual void		send_Grey_image(std::string) {}
 
-	virtual void		ifkp_send_image(std::string s = "", bool grey = false){}
-	virtual void		ifkp_send_avatar(){}
-	virtual void		m_ifkp_send_avatar(){}
-
 	virtual void		thor_send_image(std::string s = "", bool grey = false){}
 	virtual void		thor_send_avatar(){}
 	virtual void		m_thor_send_avatar(){}
@@ -521,7 +517,5 @@ extern modem *wwv_modem;
 extern modem *anal_modem;
 extern modem *fmt_modem;
 extern modem *ssb_modem;
-
-extern modem *ifkp_modem;
 
 #endif

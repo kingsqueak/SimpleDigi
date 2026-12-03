@@ -53,6 +53,7 @@
 #include "cw.h"
 #include "feld.h"
 #include "fsq.h"
+#include "ifkp.h"
 #include "poc_c.h"
 
 namespace {
@@ -1115,6 +1116,179 @@ bool two_fsq()
 	return ok;
 }
 
+// Two IFKP modems. With the frequency lock off, K1ABC at 800 Hz and K9ZZ at
+// 2400 Hz, twice as fast, send text at the same time (fldigi's call search
+// kept the characters of every IFKP in one buffer, and its heard list was one
+// for the program); then the two send a picture at the same time, K1ABC's in
+// colour and K9ZZ's in grey, both handed over before either sends (fldigi's
+// colour or grey choice was a file static, so the last picture staged chose
+// it for both): K1ABC's must be exactly what it sends alone; then K9ZZ sends
+// its avatar. Two decoders hear the mixed audio; each must find its own text,
+// its own station's call, and its own pictures, whole and ended.
+template <class F>
+static std::vector<double> ifkp_send(const Settings *settings, double hz, const std::string &text, F stage)
+{
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink;
+	Text src;
+	Audio audio;
+	src.s = text;
+	simpledigi::ModemContext c;
+	c.settings = settings; c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio;
+	ifkp m(MODE_IFKP, c);
+	m.init(); m.set_freq(hz); m.tx_init();
+	stage(m);
+	for (long k = 0; k < 20000000 && m.tx_process() >= 0; k++) ;
+	return audio.out;
+}
+
+bool two_ifkp()
+{
+	Settings txa, txb, rxa, rxb;
+	txa.bools = { { "ifkp_freqlock", false } };
+	txb.bools = { { "ifkp_freqlock", false } };
+	txb.ints = { { "ifkp_baud", 2 } };
+	rxa.bools = { { "ifkp_freqlock", false } };
+	rxb.bools = { { "ifkp_freqlock", false } };
+	rxb.ints = { { "ifkp_baud", 2 } };
+	const std::string text1 = "  cq cq de k1abc k1abc first signal alpha bravo  ";
+	const std::string text2 = "  cq cq de k9zz k9zz second signal zulu yankee xray whiskey  ";
+
+	std::vector<unsigned char> card((size_t)160 * 120 * 3), grey((size_t)160 * 120 * 3), face((size_t)59 * 74 * 3);
+	for (int y = 0; y < 120; y++)
+		for (int x = 0; x < 160; x++) {
+			unsigned char *px = &card[((size_t)y * 160 + x) * 3];
+			px[0] = x * 255 / 160; px[1] = y * 255 / 120; px[2] = (x + y) * 3 % 256;
+			unsigned char *g = &grey[((size_t)y * 160 + x) * 3];
+			g[0] = g[1] = g[2] = (x * 7 + y * 3) % 256;
+		}
+	for (int y = 0; y < 74; y++)
+		for (int x = 0; x < 59; x++) {
+			unsigned char *px = &face[((size_t)y * 59 + x) * 3];
+			px[0] = 255 - x * 4; px[1] = y * 3; px[2] = (x * y) % 256;
+		}
+
+	auto none = [](ifkp &) {};
+	std::vector<double> text_a = ifkp_send(&txa, 800, text1, none), text_b = ifkp_send(&txb, 2400, text2, none);
+
+	// the two picture transmitters, made and given their pictures before either sends
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink tsink1, tsink2;
+	Text src1, src2;
+	Audio audio1, audio2;
+	src1.s = src2.s = "  ";
+	simpledigi::ModemContext t1c, t2c;
+	t1c.settings = &txa; t2c.settings = &txb;
+	t1c.rx = t2c.rx = &rxc;
+	t1c.spectrum = t2c.spectrum = &spectrum;
+	t1c.events = &tsink1; t2c.events = &tsink2;
+	t1c.tx_text = &src1; t2c.tx_text = &src2;
+	t1c.tx_audio = &audio1; t2c.tx_audio = &audio2;
+	ifkp t1(MODE_IFKP, t1c), t2(MODE_IFKP, t2c);
+	t1.init(); t1.set_freq(800); t1.tx_init();
+	t2.init(); t2.set_freq(2400); t2.tx_init();
+	if (!t1.send_picture(card.data(), 160, 120, false) || !t2.send_picture(grey.data(), 160, 120, true)) {
+		fprintf(stderr, "IFKP refused a picture\n");
+		return false;
+	}
+	for (long k = 0; k < 20000000 && t1.tx_process() >= 0; k++) ;
+	for (long k = 0; k < 20000000 && t2.tx_process() >= 0; k++) ;
+	std::vector<double> avatar = ifkp_send(&txb, 2400, "  ", [&](ifkp &m) { m.send_picture(face.data(), 59, 74, false); });
+	std::vector<double> alone = ifkp_send(&txa, 800, "  ", [&](ifkp &m) { m.send_picture(card.data(), 160, 120, false); });
+	if (text_a.empty() || text_b.empty() || audio1.out.empty() || audio2.out.empty() || avatar.empty()) {
+		fprintf(stderr, "an IFKP modem transmitted nothing\n");
+		return false;
+	}
+	bool ok = true;
+	printf("IFKP colour picture transmitter (made beside one sending grey): %zu samples, %s alone\n",
+		audio1.out.size(), audio1.out == alone ? "the same as" : "NOT the same as");
+	if (audio1.out != alone) {
+		fprintf(stderr, "the IFKP transmitter did not send what it sends alone\n");
+		ok = false;
+	}
+	// text, pictures, avatar, each pair at the same time, half scale, a second of silence after
+	std::vector<double> mix;
+	auto add = [&mix](const std::vector<double> &a, const std::vector<double> &b) {
+		size_t at = mix.size();
+		mix.resize(at + (std::max(a.size(), b.size()) + 16000 + 511) / 512 * 512, 0.0);
+		for (size_t i = 0; i < a.size(); i++) mix[at + i] += 0.5 * a[i];
+		for (size_t i = 0; i < b.size(); i++) mix[at + i] += 0.5 * b[i];
+	};
+	add(text_a, text_b);
+	add(audio1.out, audio2.out);
+	add({}, avatar);
+
+	Sink sink1, sink2;
+	simpledigi::ModemContext c1, c2;
+	c1.settings = &rxa; c2.settings = &rxb;
+	c1.rx = c2.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;
+	c1.events = &sink1; c2.events = &sink2;
+	ifkp m1(MODE_IFKP, c1), m2(MODE_IFKP, c2);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2400); m2.rx_init();
+	std::vector<unsigned char> pic2;   // decoder 2's first picture (the sink keeps the last)
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		if (sink2.pictures == 1 && sink2.pic_ended == 1 && pic2.empty()) pic2 = sink2.pic;
+	}
+	auto heard = [](const Sink &s) {
+		std::string h;
+		for (const Sink::Message &m : s.messages) if (m.kind == "heard") h += m.fields.at("call") + " ";
+		return h;
+	};
+	std::string h1 = heard(sink1), h2 = heard(sink2);
+	printf("IFKP decoder 1 at 800 Hz: [%s], heard [%s], %d picture %dx%d, %d rows, %d ended\n",
+		sink1.rx.c_str(), h1.c_str(), sink1.pictures, sink1.pic_w, sink1.pic_h, sink1.pic_rows, sink1.pic_ended);
+	printf("IFKP decoder 2 at 2400 Hz (2x): [%s], heard [%s], %d pictures, the last %dx%d, %d rows, %d ended\n",
+		sink2.rx.c_str(), h2.c_str(), sink2.pictures, sink2.pic_w, sink2.pic_h, sink2.pic_rows, sink2.pic_ended);
+	if (sink1.rx.find(text1.substr(2, text1.size() - 4)) == std::string::npos || sink2.rx.find(text2.substr(2, text2.size() - 4)) == std::string::npos
+		|| sink1.rx.find("zulu") != std::string::npos || sink2.rx.find("alpha") != std::string::npos) {
+		fprintf(stderr, "the IFKP decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	if (h1 != "k1abc " || h2 != "k9zz ") {
+		fprintf(stderr, "the IFKP decoders did not each hear their own station\n");
+		ok = false;
+	}
+	// Compared in the order the bytes are sent (colour: each row as its red,
+	// green and blue line; grey: one line a row), at the best shift of up to
+	// three lines.
+	auto diff = [](const std::vector<unsigned char> &sent, const std::vector<unsigned char> &got, int w, int h, int planes, int &best_shift) {
+		auto stream = [w, h, planes](const std::vector<unsigned char> &p) {
+			std::vector<int> v;
+			for (int y = 0; y < h; y++)
+				for (int c = 0; c < planes; c++)
+					for (int x = 0; x < w; x++) v.push_back(p[((size_t)y * w + x) * 3 + c]);
+			return v;
+		};
+		double best = 1e9;
+		best_shift = 0;
+		if (got.size() != sent.size()) return best;
+		std::vector<int> s = stream(sent), g = stream(got);
+		for (int sh = 0; sh <= 3 * w; sh++) {
+			double d = 0;
+			size_t n = s.size() - sh;
+			for (size_t i = 0; i < n; i++) d += abs(g[i + sh] - s[i]);
+			if (d / n < best) { best = d / n; best_shift = sh; }
+		}
+		return best;
+	};
+	int sh1 = 0, sh2 = 0, sh3 = 0;
+	double d1 = diff(card, sink1.pic, 160, 120, 3, sh1), d2 = diff(grey, pic2, 160, 120, 1, sh2), d3 = diff(face, sink2.pic, 59, 74, 3, sh3);
+	printf("IFKP pictures, the bytes as sent: colour %d later, %.1f apart on average; grey %d later, %.1f; avatar %d later, %.1f\n",
+		sh1, d1, sh2, d2, sh3, d3);
+	if (sink1.pictures != 1 || sink1.pic_w != 160 || sink1.pic_h != 120 || sink1.pic_rows != 120 || sink1.pic_ended != 1 || d1 > 8
+		|| sink2.pictures != 2 || sink2.pic_w != 59 || sink2.pic_h != 74 || sink2.pic_rows != 74 || sink2.pic_ended != 2 || d2 > 8 || d3 > 8) {
+		fprintf(stderr, "the IFKP pictures did not each arrive whole\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -1177,6 +1351,7 @@ int main()
 	if (!two_cw()) ok = false;
 	if (!two_hell()) ok = false;
 	if (!two_fsq()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell and two FSQ modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_ifkp()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ and two IFKP modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

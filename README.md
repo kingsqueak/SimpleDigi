@@ -246,9 +246,8 @@ copied fldigi source") says otherwise: three bug fixes in
 `modems/mt63/dsp.h` and Olivia's `pj_mfsk.h`, and the Group C modems, which
 own dialogs or draw pictures and were split into DSP and display
 (`feld.cxx`, `fsq.cxx`, `ifkp.cxx`, `wefax.cxx`, `wefax-pic.h`). The files
-named `*-pic.cxx` in `modems/`, `modems/fsq/heard_list.h` and
-`modems/ifkp/ifkp_station.cxx` are new headless code in place of fldigi's
-FLTK windows. `engine/`, `clients/` and
+named `*-pic.cxx` in `modems/` and `modems/base/heard_list.h` (FSQ's and
+IFKP's heard list) are new headless code in place of fldigi's FLTK windows. `engine/`, `clients/` and
 `docs/` are new code, not from fldigi; `engine/tci.cxx` follows TCIdigi's
 `src/rigcontrol/tci.cxx` and `engine/tests/tci_fake.py` is TCIdigi's
 `scripts/sigid/tci_fake.py`, unmodified. `compat/shim.cxx`, `compat/poc.h`,

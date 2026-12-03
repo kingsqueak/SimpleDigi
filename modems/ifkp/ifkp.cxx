@@ -29,28 +29,12 @@
 #include <sstream>
 #include <iomanip>
 #include <cmath>
-#include <libgen.h>
+#include <cstring>
+#include <string_view>
 
-#include <FL/filename.H>
-#include "ifkp_heard.h"   // SimpleDigi: the heard list (ifkp_station.cxx)
 #include "ifkp.h"
 #include "complex.h"
-#include "fl_digi.h"
-#include "ascii.h"
 #include "misc.h"
-#include "fileselect.h"
-#include "threads.h"
-#include "debug.h"
-
-#include "configuration.h"
-#include "qrunner.h"
-#include "fl_digi.h"
-#include "status.h"
-#include "main.h"
-
-#include "confdialog.h"
-
-#include "test_signal.h"
 
 #include "ifkp_varicode.cxx"
 
@@ -58,17 +42,17 @@
 
 #include "ifkp-pic.cxx"
 
-static fre_t call("([[:alnum:]]?[[:alpha:]/]+[[:digit:]]+[[:alnum:]/]+)", REG_EXTENDED);
-static std::string teststr = "";
-static std::string allowed = " 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/";
-static char sz[21];
+static constexpr std::string_view allowed = " 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/";
 
-static bool enable_audit_log = false;
-static bool enable_heard_log = false;
+// SimpleDigi: the time a station was heard: the audio's, when the host keeps
+// a clock (fldigi: the computer's).
+time_t ifkp::now_utc() const
+{
+	double ms = ctx.clock ? ctx.clock->block_ms() : 0;
+	return ms > 0 ? (time_t)(ms / 1000) : time(0);
+}
 
-int ifkp::IMAGEspp = IMAGESPP;
-
-static std::string valid_callsign(char ch)
+std::string ifkp::valid_callsign(char ch)
 {
 	if (allowed.find(ch) == std::string::npos) ch = ' ';
 	teststr += tolower(ch);
@@ -85,7 +69,7 @@ static std::string valid_callsign(char ch)
 			memset(sz, 0, 21);
 			strcpy(sz, teststr.substr(p1, p2-p1).c_str());
 			teststr.erase(0, p2);
-			if (call.match(sz)) {
+			if (std::regex_search(sz, call_re)) {
 				return sz;
 			}
 			return "";
@@ -110,20 +94,49 @@ void ifkp::init_nibbles()
 	}
 }
 
-ifkp::ifkp(trx_mode md) : modem()
+void ifkp::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
 {
+	decls = ifkp_setting_decls;
+	n = sizeof ifkp_setting_decls / sizeof ifkp_setting_decls[0];
+	obj = &cfg;
+}
+
+ifkp::ifkp(trx_mode md, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(md, context), heard(context.events, "IFKP"),
+	  picRx(context.events), avatarRx(context.events)
+{
+	settings_changed();		// reads cfg: before anything uses a setting
+
 	samplerate = IFKP_SR;
 	symlen = IFKP_SYMLEN;
 
 	cap |= CAP_IMG;
 
-	if (progdefaults.StartAtSweetSpot) {
-		frequency = progdefaults.PSKsweetspot;
-	} else
-		frequency = wf->Carrier();
-	REQ(put_freq, frequency);
+	// SimpleDigi: fldigi started at the sweet spot or the waterfall's carrier
+	// and reported it; the host sets the carrier after init().
 
-	mode = md;
+	// SimpleDigi: read before anything set them in fldigi, on its zeroed heap
+	bandwidth = 0;
+	prev_peak = prev_symbol = symbol = 0;
+	ch_sqlch_open = false;
+	no_signal = 0;
+	tone = prevtone = 0;
+	send_bot = false;
+	image_mode = 0; b_ava = false; send_color = true;
+	picW = picH = row = col = rgb = pixelnbr = 0;
+	byte = 0; picf = picpeak = 0;
+	tx_pixel = 0; tx_pixelnbr = 0;
+	pixel = sync = 0;
+	image_counter = 0;
+	TXspp = 0;
+	val = noise = noisepower = 0;
+	memset(sz, 0, sizeof sz);
+	memset(szestimate, 0, sizeof szestimate);
+	memset(fft_data, 0, sizeof fft_data);
+	memset(tones, 0, sizeof tones);
+	memset(avatar, 0, sizeof avatar);
+	prevz = currz = cmplx(0, 0);
+
 	fft = new g_fft<double>(IFKP_FFTSIZE);
 	snfilt = new Cmovavg(32);
 	movavg_size = 4;
@@ -168,11 +181,6 @@ ifkp::ifkp(trx_mode md) : modem()
 	TX_IMAGE = TX_AVATAR = false;
 
 	restart();
-
-	toggle_logs();
-
-	activate_ifkp_image_item(true);
-
 }
 
 ifkp::~ifkp()
@@ -183,13 +191,9 @@ ifkp::~ifkp()
 	delete picfilter;
 	for (int i = 0; i < IFKP_NUMBINS; i++)
 		delete binfilt[i];
-	ifkp_deleteTxViewer();
-	ifkp_deleteRxViewer();
-	heard_log.close();
-	audit_log.close();
-
-	activate_ifkp_image_item(false);
-
+	delete pixfilter;		// SimpleDigi: fldigi made one modem and never deleted these
+	delete ampfilter;
+	delete syncfilter;
 }
 
 void  ifkp::tx_init()
@@ -197,10 +201,8 @@ void  ifkp::tx_init()
 	tone = prevtone = 0;
 	txphase = 0;
 	send_bot = true;
-	mycall = progdefaults.myCall;
-	if (progdefaults.ifkp_lowercase)
-		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
-	videoText();
+	// SimpleDigi: the video ID is the host's (host/txout.h); fldigi's copy of
+	// the station's call here was never read.
 }
 
 void  ifkp::rx_init()
@@ -241,10 +243,6 @@ void ifkp::init()
 {
 	peak_hits = 4;
 
-	mycall = progdefaults.myCall;
-	if (progdefaults.ifkp_lowercase)
-		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
-
 	movavg_size = 3;
 
 	for (int i = 0; i < IFKP_NUMBINS; i++) binfilt[i]->setLength(movavg_size);
@@ -254,7 +252,7 @@ void ifkp::init()
 
 void ifkp::set_freq(double f)
 {
-	if (progdefaults.ifkp_freqlock)
+	if (cfg.ifkp_freqlock)
 		frequency = 1500;
 	else
 		frequency = f;
@@ -264,7 +262,7 @@ void ifkp::set_freq(double f)
 
 	tx_frequency = frequency;
 
-	REQ(put_freq, frequency);
+	if (ctx.events) ctx.events->frequency(frequency);
 
 	set_bandwidth(33 * IFKP_SPACING * samplerate / symlen);
 
@@ -288,73 +286,31 @@ void ifkp::set_freq(double f)
 	it << "\nSymbol length.. " << symlen    << "\nBlock size..... " << IFKP_SHIFT_SIZE;
 	it << "\nMinimum Hits... " << peak_hits << "\nBasetone....... " << basetone << "\n";
 
-	LOG_VERBOSE("%s", it.str().c_str());
+	// SimpleDigi: LOG_VERBOSE, which never reached the log at fldigi's level
+	// (as NAVTEX's LOG_DEBUG lines)
 }
 
 void ifkp::show_mode()
 {
-	if (progdefaults.ifkp_baud == 0)
+	if (cfg.ifkp_baud == 0)
 		put_MODEstatus("IFKP 0.5");
-	else if (progdefaults.ifkp_baud == 1)
+	else if (cfg.ifkp_baud == 1)
 		put_MODEstatus("IFKP 1.0");
 	else
 		put_MODEstatus("IFKP 2.0");
 	return;
 }
 
-void ifkp::toggle_logs()
-{
-	if (enable_audit_log != progdefaults.ifkp_enable_audit_log){
-		enable_audit_log = progdefaults.ifkp_enable_audit_log;
-		if (audit_log.is_open()) audit_log.close();
-	}
-	if (enable_heard_log != progdefaults.ifkp_enable_heard_log) {
-		enable_heard_log = progdefaults.ifkp_enable_heard_log;
-		if (heard_log.is_open()) heard_log.close();
-	}
-
-	// SimpleDigi: log files only where the host has given a folder (TempDir);
-	// fldigi's default is on, and an empty folder meant the current one.
-	if (TempDir.empty()) return;
-
-	if (enable_heard_log) {
-		heard_log_fname = progdefaults.ifkp_heard_log;
-		std::string sheard = TempDir;
-		sheard.append(heard_log_fname);
-		heard_log.open(sheard.c_str(), std::ios::app);
-
-		heard_log << "==================================================\n";
-		heard_log << "Heard log: " << zdate() << ", " << ztime() << "\n";
-		heard_log << "==================================================\n";
-		heard_log.flush();
-	}
-
-	if (enable_audit_log) {
-		audit_log_fname = progdefaults.ifkp_audit_log;
-		std::string saudit = TempDir;
-		saudit.append(audit_log_fname);
-		audit_log.close();
-		audit_log.open(saudit.c_str(), std::ios::app);
-
-		audit_log << "==================================================\n";
-		audit_log << "Audit log: " << zdate() << ", " << ztime() << "\n";
-		audit_log << "==================================================\n";
-		audit_log.flush();
-	}
-
-}
+// SimpleDigi: fldigi's toggle_logs() opened a heard log and an audit log in
+// its temp folder (ifkp_settings.h says why they are gone).
 
 void ifkp::restart()
 {
-	set_freq(wf->Carrier());
+	set_freq(frequency);	// SimpleDigi: fldigi's was the waterfall's carrier; the host sets it after
 
 	peak_hits = 4;
 
-	mycall = progdefaults.myCall;
-	if (progdefaults.ifkp_lowercase)
-		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
-
-	movavg_size = progdefaults.ifkp_baud == 2 ? 3 : 4;
+	movavg_size = cfg.ifkp_baud == 2 ? 3 : 4;
 
 	for (int i = 0; i < IFKP_NUMBINS; i++) binfilt[i]->setLength(movavg_size);
 
@@ -411,9 +367,9 @@ void ifkp::parse_pic(int ch)
 		return;
 
 	if (!b_ava)
-		REQ( ifkp_showRxViewer, pic_str[4]);
+		ifkp_showRxViewer(pic_str[4]);
 	else
-		REQ( ifkp_clear_avatar );
+		ifkp_clear_avatar();
 
 	image_counter = -symlen / 2;
 	col = row = rgb = 0;
@@ -451,27 +407,14 @@ void ifkp::process_symbol(int sym)
 			curr_ch = ifkp_varidecode[prev_nibble * 32 + curr_nibble];
 		}
 		if (curr_ch > 0) {
-			if (ch_sqlch_open || metric >= progStatus.sldrSquelchValue) {
-//			if (metric >= progStatus.sldrSquelchValue) {
-				put_rx_char(curr_ch, FTextBase::RECV);
-				if (enable_audit_log) {
-					audit_log << ifkp_ascii[curr_ch];
-					if (curr_ch == '\n') audit_log << '\n';
-				}
+			if (ch_sqlch_open || metric >= rx().squelch_level) {
+				put_rx_char(curr_ch);
 				parse_pic(curr_ch);
 				if (state != IMAGE_START) {
 				station_calling = valid_callsign(curr_ch);
 				if (!station_calling.empty()) {
 					snprintf(szestimate, sizeof(szestimate), "%.0f db", s2n );
-					REQ(add_to_heard_list, station_calling.c_str(), szestimate);
-					if (enable_heard_log) {
-						std::string sheard = zdate();
-						sheard.append(":").append(ztime());
-						sheard.append(",").append(station_calling);
-						sheard.append(",").append(szestimate).append("\n");
-						heard_log << sheard;
-						heard_log.flush();
-					}
+					heard.add(station_calling, szestimate, now_utc());
 				}
 			}
 			}
@@ -481,8 +424,6 @@ void ifkp::process_symbol(int sym)
 
 	prev_symbol = symbol;
 }
-
-int no_signal = 0;
 
 void ifkp::process_tones()
 {
@@ -538,8 +479,8 @@ void ifkp::process_tones()
 
 		display_metric(metric);
 
-		if (metric >= progStatus.sldrSquelchValue ||
-			progStatus.sqlonoff == false) { //) {
+		if (metric >= rx().squelch_level ||
+			rx().squelch == false) { //) {
 			process_symbol(peak);
 		}
 		peak_counter = 0;
@@ -590,28 +531,28 @@ void ifkp::recvpic(double smpl)
 		if (image_mode == 1) { // bw transmission
 			pixelnbr = 3 * (col + row * picW);
 			if (b_ava) {
-				REQ(ifkp_update_avatar, byte, pixelnbr);
-				REQ(ifkp_update_avatar, byte, pixelnbr + 1);
-				REQ(ifkp_update_avatar, byte, pixelnbr + 2);
+				ifkp_update_avatar(byte, pixelnbr);
+				ifkp_update_avatar(byte, pixelnbr + 1);
+				ifkp_update_avatar(byte, pixelnbr + 2);
 			} else {
-				REQ(ifkp_updateRxPic, byte, pixelnbr);
-				REQ(ifkp_updateRxPic, byte, pixelnbr + 1);
-				REQ(ifkp_updateRxPic, byte, pixelnbr + 2);
+				ifkp_updateRxPic(byte, pixelnbr);
+				ifkp_updateRxPic(byte, pixelnbr + 1);
+				ifkp_updateRxPic(byte, pixelnbr + 2);
 			}
 			if (++ col == picW) {
 				col = 0;
 				row++;
 				if (row >= picH) {
+					ifkp_enableshift();	// SimpleDigi: before rx_reset (fldigi queued it to the UI thread)
 					rx_reset();
-					REQ(ifkp_enableshift);
 				}
 			}
 		} else { // color transmission
 			pixelnbr = rgb + 3 * (col + row * picW);
 			if (b_ava)
-				REQ(ifkp_update_avatar, byte, pixelnbr);
+				ifkp_update_avatar(byte, pixelnbr);
 			else
-				REQ(ifkp_updateRxPic, byte, pixelnbr);
+				ifkp_updateRxPic(byte, pixelnbr);
 			if (++col == picW) {
 				col = 0;
 				if (++rgb == 3) {
@@ -620,8 +561,8 @@ void ifkp::recvpic(double smpl)
 				}
 			}
 			if (row >= picH) {
+				ifkp_enableshift();
 				rx_reset();
-				REQ(ifkp_enableshift);
 			}
 		}
 	}
@@ -632,17 +573,13 @@ int ifkp::rx_process(const double *buf, int len)
 	double val;
 	cmplx zin, z;
 
-	if (enable_audit_log != progdefaults.ifkp_enable_audit_log ||
-		enable_heard_log != progdefaults.ifkp_enable_heard_log)
-		toggle_logs();
-
 	if (bkptr < 0) bkptr = 0;
 	if (bkptr >= IFKP_SHIFT_SIZE) bkptr = 0;
 
-	if (progStatus.ifkp_rx_abort) {
+	if (ifkp_rx_abort) {
 		state = TEXT;
-		progStatus.ifkp_rx_abort = false;
-		REQ(ifkp_clear_rximage);
+		ifkp_rx_abort = false;
+		ifkp_clear_rximage();
 	}
 
 	while (len) {
@@ -682,7 +619,7 @@ int ifkp::rx_process(const double *buf, int len)
 
 void ifkp::transmit(double *buf, int len)
 {
-//	if (xmtfilt && progdefaults.ifkp_xmtfilter)
+//	if (xmtfilt && <the transmit filter setting>)
 //		for (int i = 0; i < len; i++) xmtfilt->Irun(buf[i], buf[i]);
 	ModulateXmtr(buf, len);
 }
@@ -693,15 +630,15 @@ void ifkp::send_tone(int tone)
 	double frequency;
 
 	frequency = (basetone + tone * IFKP_SPACING) * samplerate / symlen;
-	if (test_signal_window && test_signal_window->visible() && btnOffsetOn->value())
-		frequency += ctrl_freq_offset->value();
+	// SimpleDigi: fldigi added its test-signal window's offset here when that
+	// window was open: there is none.
 
 	phaseincr = 2.0 * M_PI * frequency / samplerate;
 	prevtone = tone;
 
 	int send_symlen = symlen * (
-			progdefaults.ifkp_baud == 2 ? 0.5 :
-			progdefaults.ifkp_baud == 0 ? 2.0 : 1.0);
+			cfg.ifkp_baud == 2 ? 0.5 :
+			cfg.ifkp_baud == 0 ? 2.0 : 1.0);
 
 	for (int i = 0; i < send_symlen; i++) {
 		outbuf[i] = cos(txphase);
@@ -767,12 +704,9 @@ void ifkp::send_avatar()
 				}
 				transmit(outbuf, IMAGEspp);
 			}
-			Fl::awake();
 		}
 	}
 }
-
-static bool send_color = true;
 
 void ifkp::send_image()
 {
@@ -780,11 +714,11 @@ void ifkp::send_image()
 	float freq, phaseincr;
 	float radians = 2.0 * M_PI / samplerate;
 
-	if (!ifkppicTxWin || !ifkppicTxWin->visible()) {
+	if (!txpic_staged) {
 		return;
 	}
 
-	switch (selifkppicSize->value()) {
+	switch (txpic_size) {
 		case 0 : W = 59; H = 74; break;
 		case 1 : W = 120; H = 150; break;
 		case 2 : W = 240; H = 300; break;
@@ -792,10 +726,6 @@ void ifkp::send_image()
 		case 4 : W = 320; H = 240; break;
 		case 5 : W = 640; H = 480; break;
 	}
-
-	REQ(ifkp_clear_tximage);
-
-	stop_deadman();
 
 	for (size_t n = 0; n < imageheader.length(); n++)
 		send_char(imageheader[n]);
@@ -823,9 +753,6 @@ void ifkp::send_image()
 				tx_pixel =	0.3 * ifkppic_TxGetPixel(tx_pixelnbr, 0) +   // red
 							0.6 * ifkppic_TxGetPixel(tx_pixelnbr, 1) +   // green
 							0.1 * ifkppic_TxGetPixel(tx_pixelnbr, 2);    // blue
-				REQ(ifkp_updateTxPic, tx_pixel, tx_pixelnbr*3 + 0);
-				REQ(ifkp_updateTxPic, tx_pixel, tx_pixelnbr*3 + 1);
-				REQ(ifkp_updateTxPic, tx_pixel, tx_pixelnbr*3 + 2);
 				freq = frequency + (tx_pixel - 128) * bandwidth / 256.0;
 				phaseincr = radians * freq;
 				for (int n = 0; n < IMAGEspp; n++) {
@@ -834,7 +761,6 @@ void ifkp::send_image()
 					if (txphase < 0) txphase += TWOPI;
 				}
 				transmit(outbuf, IMAGEspp);
-				Fl::awake();
 			}
 		}
 	} else {
@@ -846,7 +772,6 @@ void ifkp::send_image()
 						goto end_image;
 					tx_pixelnbr = col + row * W;
 					tx_pixel = ifkppic_TxGetPixel(tx_pixelnbr, color);
-					REQ(ifkp_updateTxPic, tx_pixel, tx_pixelnbr*3 + color);
 					freq = frequency + (tx_pixel - 128) * bandwidth / 256.0;
 					phaseincr = radians * freq;
 					for (int n = 0; n < IMAGEspp; n++) {
@@ -856,101 +781,35 @@ void ifkp::send_image()
 					}
 					transmit(outbuf, IMAGEspp);
 				}
-				Fl::awake();
 				if (stopflag) goto end_image;
 			}
 		}
 	}
 end_image:
-	start_deadman();
+	;
 }
 
-std::string img_str;
-
+// SimpleDigi: fldigi's two also started a transmission (start_tx); here they
+// are called after tx_init(), from send_picture() and send_avatar().
 void ifkp::ifkp_send_image(std::string image_str, bool gray) {
 	send_color = !gray;
 	imageheader = image_str;
 	TX_IMAGE = true;
-	start_tx();
 }
 
 void ifkp::ifkp_send_avatar() {
 	img_str = "\npic%A";
 	TX_AVATAR = true;
-	start_tx();
 }
 
 // SimpleDigi: the avatar picker (load_default_ifkp_image, select_ifkp_avatar,
-// init_def_ifkp_avatar: an FLTK picture with a file dialog) is not brought in.
-// The avatar sent is the file progdefaults.ifkp_avatar_image_file, else
-// <AvatarDir><call>.png, else Tux (tux.cxx), as fldigi chose it.
-
-void ifkp::m_ifkp_send_avatar()
-{
-	std::string image_fname = progdefaults.ifkp_avatar_image_file;
-
-	if (image_fname.empty()) {
-		image_fname = progdefaults.operCall;
-		if (image_fname.empty()) {
-			image_fname = progdefaults.myCall;
-			if (image_fname.empty()) {   // SimpleDigi: send Tux (fldigi showed Tux and sent nothing)
-				memcpy(avatar, tux_img, sizeof(avatar));
-				ifkp_send_avatar();
-				return;
-			}
-		}
-	}
-
-	if (image_fname.find(".gif") == std::string::npos &&
-		image_fname.find(".png") == std::string::npos &&
-		image_fname.find(".PNG") == std::string::npos &&
-		image_fname.find(".jp") == std::string::npos &&  // jpg, jpeg
-		image_fname.find(".JP") == std::string::npos ) { // JPG, JPEG
-
-		for (size_t n = 0; n < image_fname.length(); n++)
-			image_fname[n] = tolower(image_fname[n]);
-		std::string fname = AvatarDir;
-		fname.append(image_fname).append(".png");
-		image_fname = fname;   // SimpleDigi: fldigi built this name and then did not use it
-	}
-
-	my_avatar_img = Fl_Shared_Image::get(image_fname.c_str(), 59, 74);
-	if (!my_avatar_img) {   // SimpleDigi: no such file: send Tux
-		memcpy(avatar, tux_img, sizeof(avatar));
-		ifkp_send_avatar();
-		return;
-	}
-	unsigned char *img_data = (unsigned char *)my_avatar_img->data()[0];
-	memset(avatar, 0, sizeof(avatar));
-	int D = my_avatar_img->d();
-
-	if (D == 3)
-		memcpy(avatar, img_data, 59 * 74 * 3);
-	else if (D == 4) {
-		int i, j, k;
-		for (i = 0; i < 59 * 74; i++) {
-			j = i * 3; k = i * 4;
-			avatar[j] = img_data[k];
-			avatar[j+1] = img_data[k+1];
-			avatar[j+2] = img_data[k+2];
-		}
-	} else if (D == 1) {
-		int i, j;
-		for (i = 0; i < 59 * 74; i++) {
-			j = i * 3;
-			avatar[j] = avatar[j+1] = avatar[j+2] = img_data[i];
-		}
-	} else {
-		return;
-	}
-
-	ifkp_send_avatar();
-}
+// init_def_ifkp_avatar: an FLTK picture with a file dialog) is not brought in,
+// and neither is m_ifkp_send_avatar(), which loaded the avatar from the file
+// of the avatar setting, else <avatar folder><call>.png: a host hands the
+// picture to send_avatar() (ifkp-pic.cxx).
 
 int ifkp::tx_process()
 {
-	modem::tx_process();
-
 	if (send_bot) {
 		send_bot = false;
 		send_char(0);
@@ -970,7 +829,7 @@ int ifkp::tx_process()
 		if (TX_IMAGE) {
 			stopflag = false;
 			send_image();
-			ifkppicTxWin->hide();
+			txpic_staged = false;	// fldigi: hid the send window
 		}
 		if (TX_AVATAR) {
 			stopflag = false;
@@ -981,12 +840,12 @@ int ifkp::tx_process()
 
 		TX_IMAGE = false;
 		TX_AVATAR = false;
-		ifkppicTxWin->hide();
+		txpic_staged = false;
 
 		return 0;
 
 	}
-	if ( stopflag || c == GET_TX_CHAR_ETX) { // aborts transmission
+	if ( stopflag || c == simpledigi::TxText::ETX) { // aborts transmission
 		send_char(0);
 //		TX_IMAGE = false;
 //		TX_AVATAR = false;

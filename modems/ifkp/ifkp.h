@@ -23,16 +23,26 @@
 #ifndef _IFKP_H
 #define _IFKP_H
 
+#include <ctime>
 #include <string>
+#include <vector>
+#include <regex>
 
-#include "trx.h"
-#include "modem.h"
+#include "modem_base.h"
+#include "globals.h"
 #include "complex.h"
 #include "filters.h"
-#include "picture.h"
-#include <FL/Fl_Shared_Image.H>
+#include "gfft.h"
+#include "rx_picture.h"
+#include "heard_list.h"
+#include "ifkp_settings.h"
 
-class ifkp : public modem {
+// SimpleDigi: a modernised modem (docs/MODERNISING.md). It reaches the world
+// through its context only: settings in cfg (ifkp_settings.h), the heard list
+// as message events, received pictures and avatars through its RxPictures.
+// A picture or an avatar to send comes through send_picture() or
+// send_avatar() after tx_init() (compat/HOOKS.md, IFKP).
+class ifkp : public simpledigi::ModemBase {
 
 #define IFKP_FFTSIZE		4096
 #define IFKP_SYMLEN			4096
@@ -49,10 +59,16 @@ class ifkp : public modem {
 
 enum IFKP_STATE {TEXT, IMAGE_START, IMAGE_SYNC, IMAGE};
 
-public:
-	int			symlen;
-
 protected:
+// Settings
+	IfkpSettings	cfg;
+	void			own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override;
+	// fldigi's progStatus.ifkp_rx_abort, set by its picture window's abort
+	// button, which is not here: never set.
+	bool			ifkp_rx_abort = false;
+	// The time now (UTC seconds): the audio clock's, else the computer's.
+	time_t			now_utc() const;
+
 // Rx
 	double			rx_stream[IFKP_BLOCK_SIZE + IFKP_SHIFT_SIZE];
 	cmplx			fft_data[2*IFKP_FFTSIZE];
@@ -82,6 +98,15 @@ protected:
 	void			parse_pic(int);
 	double			s2n;
 	char			szestimate[40];
+	int				no_signal;		// SimpleDigi: was a global
+	// SimpleDigi: the call sign search (fldigi: file statics, and one fre_t
+	// for the program). std::regex, not POSIX regcomp: the program links
+	// fldigi's own regex.c, whose regcomp takes another regex_t (FSQ).
+	const std::regex call_re{ "([[:alnum:]]?[[:alpha:]/]+[[:digit:]]+[[:alnum:]/]+)", std::regex::extended };
+	std::string		teststr;
+	char			sz[21];
+	std::string		valid_callsign(char ch);
+	simpledigi::HeardList heard;
 	std::string		station_calling;
 	std::string		rx_text;
 	std::string		toprint;
@@ -106,40 +131,30 @@ protected:
 
 // RxTx
 	int				basetone;
-	double			metric;
-	bool			ch_sqlch_open;
-	std::string		mycall;
+	bool			ch_sqlch_open;	// never set: fldigi's was false (its zeroed heap)
 
 	void			show_mode();
 	void			process_tones();
 
 	bool			valid_char(int);
 
-	std::string		heard_log_fname;
-	std::string		audit_log_fname;
-	std::ofstream	heard_log;
-	std::ofstream	audit_log;
-
-	static std::string		imageheader;
-	static std::string		avatarheader;
+	std::string		imageheader;	// SimpleDigi: were static members
+	std::string		img_str;		// SimpleDigi: was a global
 
 public:
-//----
-// virtual in base class
-	ifkp (trx_mode md);
+	ifkp (trx_mode md, const simpledigi::ModemContext &context);
 	~ifkp ();
-	void	init ();
-	void	rx_init ();
+	void	init () override;
+	void	rx_init () override;
 	void	rx_reset ();
-	void	restart ();
-	void	tx_init ();
-	int		rx_process (const double *buf, int len);
-	int		tx_process ();
+	void	restart () override;
+	void	tx_init () override;
+	int		rx_process (const double *buf, int len) override;
+	int		tx_process () override;
 
-	void	set_freq(double);
+	void	set_freq(double) override;
 
 	void	init_nibbles();
-//----
 
 // support for ifkp image transfers
 private:
@@ -151,6 +166,23 @@ private:
 	int tx_pixelnbr;
 	int image_mode;
 	bool b_ava;
+	bool send_color;	// SimpleDigi: was a file static
+
+	// SimpleDigi: fldigi's picture windows (ifkp-pic.cxx), as members
+	simpledigi::RxPicture picRx;		// a received picture
+	simpledigi::RxPicture avatarRx;		// a received avatar
+	std::vector<unsigned char> xmtimg;	// the picture to send, RGB
+	unsigned char avatar[59 * 74 * 3];	// the avatar to send, RGB
+	int		txpic_size = 3;				// the send window's size menu
+	bool	txpic_staged = false;		// the send window is open
+	void	ifkp_showRxViewer(char itype);
+	void	ifkp_updateRxPic(unsigned char data, int pos);
+	void	ifkp_enableshift();
+	void	ifkp_clear_rximage();
+	void	ifkp_clear_avatar();
+	void	ifkp_update_avatar(unsigned char data, int pos);
+	int		ifkppic_TxGetPixel(int pos, int color);
+	int		ifkp_get_avatar_pixel(int pos, int color);
 public:
 	int		byte;
 	double	picf;
@@ -171,18 +203,20 @@ public:
 	int		col;
 	int		rgb;
 	int		pixelnbr;
-	static int		IMAGEspp;
+	int		IMAGEspp;	// SimpleDigi: was a static member
 	int		TXspp;
 	void	recvpic(double smpl);
 	void	send_image();
 	void	send_avatar();
 	void	ifkp_send_avatar();
-	void	m_ifkp_send_avatar();
 	void	ifkp_send_image(std::string s = "", bool grey = false);
 
-	void	toggle_logs();
+	// A picture to send, after tx_init(): 59 x 74 goes as this station's
+	// avatar, any other size is scaled to 160 x 120 and sent as a picture.
+	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	// The 59 x 74 avatar (RGB) to send; null sends Tux, fldigi's default.
+	// fldigi loaded it from a file (a macro, m_ifkp_send_avatar).
+	void	send_avatar(const unsigned char *rgb);
 };
-
-extern void init_def_ifkp_avatar(Fl_Group *w);
 
 #endif

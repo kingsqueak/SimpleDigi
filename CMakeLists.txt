@@ -103,7 +103,6 @@ add_library(simpledigi_modems OBJECT
   modems/fsq/fsq.cxx
   modems/fsq/register.cxx
   modems/ifkp/ifkp.cxx
-  modems/ifkp/ifkp_station.cxx
   modems/ifkp/register.cxx
   modems/ifkp/tux.cxx
   modems/wefax/register.cxx

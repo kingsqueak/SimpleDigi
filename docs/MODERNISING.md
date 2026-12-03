@@ -250,7 +250,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | cw | 1 | yes (S4b, 2026-12-03) |
 | feld (Hell) | 7 | yes (S4b, 2026-12-03) |
 | fsq | 1 | yes (S4b, 2026-12-03) |
-| ifkp, wefax | 3 | no |
+| ifkp | 1 | yes (S4b, 2026-12-03) |
+| wefax | 2 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -512,7 +513,7 @@ decode and received picture; the hook counts lost `put_MODEstatus`,
   `grep` the tests for the modem's modes before you start.
 - **A hook can have other callers.** MFSK's `REQ_FLUSH` (`qrunner::flush`)
   is also WEFAX's: taking it out of the shim broke the link. THOR's
-  `AvatarDir` is also IFKP's, and stays. Take a hook out of the shim only when
+  `AvatarDir` was also IFKP's, and stayed until IFKP's turn. Take a hook out of the shim only when
   nothing else names it.
 - **Pictures come in memory.** fldigi loaded a file in its send window and
   started the transmission. `Modem::send_picture()` takes the pixels after
@@ -661,8 +662,7 @@ picture came back the same, also with the heap scribbled.
   header crashed in `regexec`. Use `std::regex`.
 - **A widget can hold state for the program.** The heard list lived in an
   FLTK browser, one for FSQ and IFKP together. It is a class a modem owns
-  (`modems/fsq/heard_list.h`); IFKP, not yet modernised, keeps one instance
-  for the program (`modems/ifkp/ifkp_station.cxx`). `modern_alone` runs two
+  (`modems/base/heard_list.h` since IFKP, which owns one too). `modern_alone` runs two
   decoders that must not hear each other's stations in their '$' answers
   (fails with the list shared: tried).
 - **Find out what a setting changes before testing it.** The receiver does
@@ -681,3 +681,42 @@ picture came back the same, also with the heap scribbled.
 - **Protocol state belongs to the modem, not a dialog.** The SELCAL button
   is a member that starts active, and nothing here puts it to sleep; the
   picture window's abort flag is a member never set.
+
+## Things IFKP taught
+
+IFKP (one mode) is FSQ's smaller sibling: plain text, "de CALL" for the heard
+list, pictures and avatars. Its reference is `ifkp_ref.sh` in the project's
+notes (185 files: sent at each speed, with the frequency lock off at four
+carriers, with `TxOffset`, Latin-1 letters and the settings it no longer
+reads; colour, grey and scaled pictures and the avatar, sent and received;
+decoded on and off frequency, without squelch, at squelch 30 and 80, at each
+receive speed, with lead and tail; "de CALL" with good and bad calls; every
+picture header sent as text, so the receiver opens each size it knows; the
+corpus clips; a two-signal recording). Every transmission, decode, heard
+event and received picture came back the same, also with the heap
+scribbled; a picture now ends (`image_end`), and the hook counts lost the
+menu item and the constructor's `put_freq`.
+
+- **A test of shared state must overlap in time.** The first `modern_alone`
+  test sent text and a picture from each station, and passed with the call
+  search's buffer made shared again: IFKP sends a picture before the text,
+  so the two texts never arrived at once. It also passed with the colour
+  choice shared, because the second station sent an avatar, which does not
+  touch it. The test now sends both texts at once and two pictures (colour
+  and grey) at once; each fault fails it (tried).
+- **A setting copied into a member nothing reads is not read.** IFKP copied
+  `myCall` (in lower case if asked) into `mycall` in three places and never
+  used it; the settings struct leaves both out, and they leave the IFKP page.
+- **Look at the settings pages after a change.** With IFKP no longer
+  reading `myCall`, FSQ was its only modem reader, and
+  `tools/settings_groups.py`, which did not count the engine host's reads,
+  put the station's call on the FSQ page. A setting the host also reads and
+  that is not named after the modem now stays on "All modes" (which put
+  `TxOffset` and `sample_converter` back there too). Compare
+  `build/generated/settings_groups.inc` with `main`'s.
+- **A shared helper moves to the base.** The heard list FSQ's turn made is
+  used by two modems now: `modems/base/heard_list.h`.
+- **Mind the disk when naming reference files.** macOS's file system does
+  not tell `hdr.M` from `hdr.m`; the first run of the reference wrote one
+  picture header's files over the other's. Names that differ only in case
+  need a suffix.

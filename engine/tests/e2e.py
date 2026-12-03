@@ -70,8 +70,8 @@ def norm(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def reference(mode, carrier, wav):
-    r = subprocess.run([A.decoder, "rx", mode, str(carrier), wav], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+def reference(mode, carrier, wav, extra=()):
+    r = subprocess.run([A.decoder, "rx", mode, str(carrier), wav] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
     if r.returncode != 0:
         fail("modem_decode failed for " + mode)
     return norm(as_engine_text(r.stdout))
@@ -1489,6 +1489,75 @@ def test_decoders():
                   and ms[3][1] == "K9ZZ" and ms[4][2] == "K9ZZ: hello from k9zz\n",
                   "FSQ decoder %d: its own messages (heard, reply, rx; heard, rx): %s" % (d, ms))
         log("ok: two FSQ decoders at once (both at 1500 Hz): each the same text as modem_decode alone, and its own messages")
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # IFKP (S4b): with the frequency lock off (settings are one value for all
+    # decoders), K1ABC sends text at 1000 Hz and K9ZZ a 160x120 colour
+    # picture and then text at 2000 Hz, at the same time. Two IFKP decoders:
+    # each the same text as modem_decode alone, the station it heard
+    # (rx.message heard, protocol ifkp, with its decoder), and only decoder 1
+    # a picture, start to end, row for row the same as modem_decode's.
+    k1, k2, kboth, kcard = (os.path.join(work, n) for n in ("ifkp_1.wav", "ifkp_2.wav", "ifkp_both.wav", "ifkp_card.ppm"))
+    with open(kcard, "wb") as f:
+        f.write(b"P6\n160 120\n255\n" + bytes((x * 255) // 160 if c == 0 else (y * 255) // 120 if c == 1 else ((x + y) * 3) % 256
+                                                for y in range(120) for x in range(160) for c in range(3)))
+    unlocked = ["-set", "ifkp_freqlock=0"]
+    for hz, path, text, extra in ((1000, k1, "  cq cq de K1ABC K1ABC first signal 12345 k  ", []),
+                                  (2000, k2, "  de K9ZZ K9ZZ second signal 67890 sk  ", ["-image", kcard])):
+        r = run_limited([A.decoder, "tx", "IFKP", str(hz), path, text, "-maxtx", "300"] + unlocked + extra)
+        if r.returncode != 0:
+            fail("modem_decode tx IFKP failed: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    mix_wavs(kboth, [k1, k2])
+    kwant = [reference("IFKP", 1000, kboth, unlocked), reference("IFKP", 2000, kboth, unlocked)]
+    kref = os.path.join(work, "ifkp_ref.ppm")
+    run_limited([A.decoder, "rx", "IFKP", "2000", kboth, "-image", kref] + unlocked)
+    kw, kh, kpix = ic.read_ppm(kref)
+    check("first signal 12345" in kwant[0] and "second signal 67890" in kwant[1] and (kw, kh) == (160, 120),
+          "modem_decode decodes each of the two IFKP signals in the mixed recording, and the picture")
+    eng = Engine("decoders-ifkp")
+    try:
+        c = make_client(sd, eng.url)
+        rows = {0: [], 1: []}
+        plain = c.handle
+
+        def handle(kind, payload):
+            j = plain(kind, payload)
+            if j is None and kind == "binary":
+                b = sd.parse_binary(payload)
+                if b and b["type"] == 3 and b["decoder"] in rows:
+                    rows[b["decoder"]].append(b)
+            return j
+        c.handle = handle
+        c.must("stream.set", images={"enabled": True})
+        c.must("settings.set", key="modem.ifkp_freqlock", value=False)
+        c.must("mode.set", mode="IFKP")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="IFKP", carrierHz=2000).get("decoder") == 1, "a second IFKP decoder beside IFKP decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=kboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the IFKP recording to end", n)
+        for d, call in ((0, "k1abc"), (1, "k9zz")):
+            got = norm(text_of(c, d, n))
+            if got != kwant[d]:
+                log("decoder %d: %r\nwanted:    %r" % (d, got, kwant[d]))
+                fail("IFKP decoder %d did not decode as modem_decode does" % d)
+            heard = [j["fields"].get("call") for j in c.events[n:] if j.get("event") == "rx.message" and j.get("decoder") == d
+                     and j.get("protocol") == "ifkp" and j.get("kind") == "heard"]
+            check(heard == [call], "IFKP decoder %d hears its own station: %s" % (d, heard))
+            st = [j for j in c.events[n:] if j.get("event") == "image.start" and j.get("decoder") == d]
+            en = [j for j in c.events[n:] if j.get("event") == "image.end" and j.get("decoder") == d]
+            if d == 0:
+                check(not st and not en and not rows[0], "IFKP decoder 0 receives no picture")
+                continue
+            check(len(st) == 1 and st[0]["width"] == 160 and st[0]["height"] == 120 and len(en) == 1
+                  and en[0]["imageId"] == st[0]["imageId"] and en[0]["rows"] == 120,
+                  "IFKP decoder 1 receives the picture: image.start 160x120, image.end with 120 rows")
+            got = {x["row"]: x["data"] for x in rows[1] if x["imageId"] == st[0]["imageId"]}
+            same = sum(1 for y in range(120) if got.get(y) == kpix[y * 160 * 3:(y + 1) * 160 * 3])
+            check(same == 120, "IFKP decoder 1: %d of the 120 rows equal to modem_decode's" % same)
+        log("ok: two IFKP decoders at once (1000 Hz, 2000 Hz): each the same text as modem_decode alone, its own station heard, and the picture on decoder 1")
         c.ws.close()
     finally:
         eng.stop()

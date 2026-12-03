@@ -8,7 +8,6 @@
 #include "complex.h"
 #include "digiscope.h"
 #include "waterfall.h"
-#include "re.h"   // as fldigi's fl_digi.h (IFKP relies on it)
 
 struct FTextBase { enum { RECV, XMIT, CTRL, SKIP, ALTR, FSQ_TX, FSQ_DIR, FSQ_UND, NATTR }; };
 enum status_timeout { STATUS_CLEAR, STATUS_DIM, STATUS_NUM };
@@ -61,12 +60,9 @@ extern void note_qrg(bool no_dup = true, const char* prefix = " ", const char* s
 	      trx_mode mode = NUM_MODES, unsigned long long rfc = 0ULL, int afreq = 0);
 extern void set_rtty_tab_widgets();
 extern void set_dominoex_tab_widgets();
-// IFKP: fldigi's clock (compat/shim_c.cxx). (FSQ's panes, queue line and
-// SELCAL button went when FSQ was modernised, S4b.)
-extern const char *zdate(void);   // UTC "YYYYMMDD"
-extern const char *ztime(void);   // UTC "HHMMSS"
-extern void activate_ifkp_image_item(bool b);   // IFKP: the "send picture" menu item
-// A message from a modem's own protocol or bookkeeping (FSQ, IFKP, WEFAX):
+// (FSQ's panes, queue line and SELCAL button, and IFKP's clock and picture
+// menu item, went when those modems were modernised, S4b.)
+// A message from a modem's own protocol or bookkeeping (WEFAX):
 // kind, text, then key/value pairs (compat/shim_c.cxx, HookSink::message).
 #include <vector>
 void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields);

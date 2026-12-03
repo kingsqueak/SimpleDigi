@@ -25,11 +25,56 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b FSQ)
+## Resume here (state on 2026-12-03, after S4b IFKP)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for IFKP is done (2026-12-03)** on branch `s4b-modernise-ifkp`
+  (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. IFKP (1 mode) uses
+  no global: settings in `modems/ifkp/ifkp_settings.h` (2 read: `ifkp_baud`,
+  `ifkp_freqlock`; the file says which are not read any more and why:
+  `myCall` and `ifkp_lowercase` went into a member nothing read, the two log
+  files, the avatar file, the sweet spot). The heard list is the modem's own
+  (`HeardList`, moved to `modems/base/heard_list.h`, shared with FSQ;
+  `ifkp_station.cxx` and `ifkp_heard.h` are gone), and so is the call search
+  (fldigi: a file static, one buffer for every IFKP). Received pictures and
+  avatars go through two `RxPicture`s and now end (`image_end`); a picture to
+  send comes through `send_picture` (59x74: the avatar, `pic%A`; any other
+  scaled to 160x120, `pic%S`/`pic%s`), an avatar through `send_avatar(rgb)`
+  (null: Tux). The colour/grey choice, the avatar header and the picture
+  headers are members. Gone: the shim hooks `activate_ifkp_image_item`,
+  `btnOffsetOn`, `ctrl_freq_offset`, `zdate`, `ztime`, `TempDir`, `AvatarDir`;
+  `ifkp_modem` and the IFKP members of fldigi's `modem` class; `re.h` in the
+  `fl_digi.h` stand-in. `tools/settings_groups.py`: a modem's setting the
+  engine host also reads, not named after the modem, stays on "All modes"
+  (`myCall` would have moved to FSQ's page; `TxOffset`, there since FSQ, and
+  `sample_converter`, on RSID's, go back to "All modes"). Checked against a
+  reference made before the change (`ifkp_ref.sh`, 185 files: every speed,
+  the frequency lock off at four carriers, `TxOffset`, Latin-1; colour, grey,
+  scaled pictures and the avatar sent and received; decoded on and off
+  frequency, with each squelch, at each receive speed, lead and tail; "de
+  CALL" with good and bad calls; every picture header sent as text; the
+  corpus clips; a two-signal recording): every transmission, decode, heard
+  event and received picture the same, also with the heap scribbled (the old
+  binary's output changed in 74 files with the heap scribbled: uninitialised
+  members, now zeroed). Differences: a picture ends (`image_end`); the hook
+  counts lose the menu item and one `put_freq`. Tests: `modern_alone` runs
+  two IFKP stations at once (text, then a colour and a grey picture, then an
+  avatar) and two decoders, each with its own call search, heard list and
+  pictures (fails with the call buffer or the colour choice shared: tried);
+  `engine_decoders` runs two IFKP decoders (1000 and 2000 Hz, lock off), each
+  text equal to `modem_decode`, its own `heard`, the picture on decoder 1 row
+  for row. Full `ctest` (33) and the UI's `dotnet test` (39) pass;
+  `--check-registry` 160 modes, 0 mismatched; `modern_guard`, `nm` clean. On
+  the air (`ifkp_onair.sh`, 14.067 MHz DIGU, the Anan into the dummy load at
+  -12 dB sending from KC2RGW; the SunSDR2 DX receiving with two IFKP decoders
+  at 1500 Hz in one engine): "cq cq de kc2rgw kc2rgw s4b ifkp test 12345 k"
+  and, at 2x, "de kc2rgw second frame at double speed 67890 sk" came out the
+  same on both decoders, each with its own `heard` kc2rgw (48 dB); noise
+  characters between frames at the engine's squelch level 5, as in fldigi.
+  Not run: GitHub's Linux and Windows jobs.
 
 - **S4b for FSQ is done (2026-12-03) and in `main`** (`d8e9a03`,
   pushed; branch `s4b-modernise-fsq`, worktree `~/src/SimpleDigi-s4b`,
@@ -205,7 +250,7 @@ Where things stand:
   (`thor_avatar_image_file` is no longer read). THOR's turning off of the
   soft start is `TxAudio::soft_start_cancel()`/`soft_stop_cancel()`. Shim
   hooks 41 and 44 (the "send picture" menu items) are gone; `qrunner::flush`
-  (WEFAX) and `AvatarDir` (IFKP) stay. Checked against references made
+  (WEFAX) and `AvatarDir` (IFKP, gone with IFKP's S4b) stay. Checked against references made
   before the change (MFSK 475 files, THOR 1068: every mode sent with each
   setting, decoded on and off frequency, with and without squelch, a
   colour and a grey picture in each mode, the corpus clips, a two-signal
@@ -492,8 +537,8 @@ Where things stand:
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
   SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
   finished. Group B: Olivia, Contestia, MFSK, THOR and CW done (above):
-  group B is finished. Group C: Hell (`feld`) and FSQ done (above); next IFKP, then
-  WEFAX, the modems that draw pictures or own dialogs.
+  group B is finished. Group C: Hell (`feld`), FSQ and IFKP done (above);
+  WEFAX is the last, a modem that draws pictures and owns dialogs.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -996,8 +1041,8 @@ picked from the Heard list.
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
 RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
-and Olivia, Contestia, MFSK, THOR, CW, Hell and FSQ (S4b, 2026-12-03); 2 modem
-families (3 modes: IFKP, WEFAX) are left, one session each (S4b).
+and Olivia, Contestia, MFSK, THOR, CW, Hell, FSQ and IFKP (S4b, 2026-12-03); 1 modem
+family (2 modes: WEFAX) is left (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -1023,7 +1068,7 @@ work is finished when that table says "yes" in every row.
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
 and NAVTEX are done, which finishes group A; Olivia, Contestia, MFSK,
 THOR and CW are done, which finishes group B. Of group C (Hell, FSQ, IFKP,
-WEFAX), Hell and FSQ are done; IFKP is next.
+WEFAX), Hell, FSQ and IFKP are done; WEFAX is next.
 
 What S4a built, and where:
 

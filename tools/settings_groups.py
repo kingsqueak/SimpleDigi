@@ -9,7 +9,10 @@ reads, the page it goes on:
   the modem's directory name   read by that modem only (modems/rtty -> "rtty"),
                                or named after it (rtty_shift, which RSID and
                                SCAMP read as well)
-  "general"                    read by several modems, or by the code they share
+  "general"                    read by several modems, or by the code they share;
+                               also one modem's setting the engine host reads
+                               too and that is not named after the modem
+                               (myCall: FSQ's protocol and the host's CW ID)
 
 A setting nothing reads is left out; the engine reports it as "unused" and a
 client does not show it. So a new modem's settings get a page of their own by
@@ -63,7 +66,7 @@ def readers(repo, names):
                     continue
                 parts = rel.split(os.sep)
                 who = parts[1] if parts[0] == "modems" and len(parts) > 2 and parts[1] != "base" else \
-                    "sigid" if parts[0] == "sigid" else ""
+                    "sigid" if parts[0] == "sigid" else "@host" if parts[0] == "engine" else ""
                 text = open(path, encoding="utf-8", errors="replace").read()
                 # fldigi's code reads progdefaults.NAME. A modernised modem
                 # (docs/MODERNISING.md) declares its settings with
@@ -91,10 +94,13 @@ def named_after(name, modems, strict):
 
 
 def group(name, who, modems):
-    users = who - {""}
+    host = "@host" in who
+    users = who - {"", "@host"}
     if len(users) > 1:
         users = users - {"rsid"} or users      # RSID sets other modems' settings when it changes mode
     if len(users) == 1:
+        if host and not named_after(name, users, strict=False):
+            return "general"   # the host reads it for every mode (myCall: the CW ID)
         return next(iter(users))
     if users:
         return named_after(name, sorted(users), strict=False) or "general"

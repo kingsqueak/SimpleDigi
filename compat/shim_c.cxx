@@ -1,4 +1,5 @@
-// shim_c.cxx -- the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX).
+// shim_c.cxx -- the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX):
+// since S4b only what WEFAX and the bridge still use.
 //
 // Kept apart from compat/shim.cxx so that work on the engine host and on
 // these modems does not touch the same file. Same rules as there: each hook
@@ -24,8 +25,9 @@ namespace poc {
 	size_t max_hell_columns = 200000;   // about 3 hours of Feld Hell, 20 minutes of Hell X9
 	std::vector<proto_msg> proto_msgs;
 	int calls_c[N_HOOKS_C];
-	// 3-6: FSQ's panes, queue line and SELCAL button, which left with S4b
-	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "-", "-", "-", "-", "activate_ifkp_image_item", "activate_wefax_image_item" };
+	// 3-6: FSQ's panes, queue line and SELCAL button, 7: IFKP's picture menu
+	// item, which left with S4b
+	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "-", "-", "-", "-", "-", "activate_wefax_image_item" };
 }
 using namespace poc;
 #define HOOK_C(n) calls_c[n]++
@@ -62,7 +64,7 @@ bool hell_image_active()
 	return simpledigi::hook_sink ? simpledigi::hook_sink->image_active() : true;
 }
 
-// ---- protocol messages (FSQ, IFKP) ---------------------------------------------
+// ---- protocol messages (WEFAX; the bridge for modernised modems) -----------------
 // The modem's protocol logic (who called, which trigger) stays in the modem;
 // what it wants shown or done arrives here as a message (hooksink.h).
 void proto_message(const char *kind, const std::string &text, const std::vector<std::string> &fields)
@@ -108,28 +110,6 @@ void rx_styled_char(unsigned int c, int style)
 	if (c == '\n') { rx_styled_flush(); return; }
 	if (styled_line.size() < 4096) styled_line += (char)c;   // bounded
 }
-
-// UTC date and time strings (fldigi's tod_clock.cxx), for IFKP
-static char ztbuf[32];
-static void zfill()
-{
-	time_t t = time(0);
-	strftime(ztbuf, sizeof ztbuf, "%Y%m%d %H%M%S", gmtime(&t));
-}
-const char *zdate(void) { zfill(); ztbuf[8] = 0; return ztbuf; }
-const char *ztime(void) { zfill(); return ztbuf + 9; }
-
-// fldigi's temp folder: IFKP writes its heard and audit logs there when they
-// are switched on (settings ifkp_enable_heard_log, ifkp_enable_audit_log) and
-// this is set, which no host does.
-std::string TempDir;
-
-// ---- IFKP ------------------------------------------------------------------------
-void activate_ifkp_image_item(bool) { HOOK_C(7); }   // the "send picture" menu item
-static PocWidget w_btnOffsetOn;
-PocWidget *btnOffsetOn = &w_btnOffsetOn;
-static PocOffset w_ctrl_freq_offset;
-PocOffset *ctrl_freq_offset = &w_ctrl_freq_offset;
 
 // ---- WEFAX -----------------------------------------------------------------------
 void activate_wefax_image_item(bool) { HOOK_C(8); }   // the picture menu items

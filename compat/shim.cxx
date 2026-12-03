@@ -66,7 +66,6 @@ qrunner *cbq[NUM_QRUNNER_THREADS];
 // the "UI thread" here and nothing is queued, so there is nothing to wait for.
 // cbq[] holds no queues: this must not touch the object.
 void qrunner::flush() {}
-std::string AvatarDir;   // IFKP: folder of avatar pictures (m_ifkp_send_avatar)
 // mode_info[] is built from the mode registry: modems/base/registry.cxx
 
 static PocWidget hidden;

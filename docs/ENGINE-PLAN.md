@@ -31,9 +31,9 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4b for WEFAX is done (2026-12-03): every modem is modernised.** On
-  branch `s4b-modernise-wefax` (made from `s4b-modernise-ifkp`, worktree
-  `~/src/SimpleDigi-s4b`), not yet in `main`. WEFAX (IOC 576, IOC 288) uses
+- **S4b for WEFAX is done (2026-12-03) and in `main`: every modem is
+  modernised.** (`743a2fb`, pushed; branch `s4b-modernise-wefax`, made from
+  `s4b-modernise-ifkp`, worktree `~/src/SimpleDigi-s4b`, fast-forwarded.) WEFAX (IOC 576, IOC 288) uses
   no global: settings in `modems/wefax/wefax_settings.h` (9 read; the file
   says which are not read any more: the picture windows' slant, centring,
   noise and alignment settings and the two folders). The static class
@@ -76,8 +76,8 @@ Where things stand:
   that only it needed can go (a clean-up of its own), and the engine needs
   a command to send a picture (WEFAX transmit is refused).
 
-- **S4b for IFKP is done (2026-12-03)** on branch `s4b-modernise-ifkp`
-  (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. IFKP (1 mode) uses
+- **S4b for IFKP is done (2026-12-03) and in `main`** (`7f962e5`, pushed
+  with WEFAX; branch `s4b-modernise-ifkp`, worktree `~/src/SimpleDigi-s4b`). IFKP (1 mode) uses
   no global: settings in `modems/ifkp/ifkp_settings.h` (2 read: `ifkp_baud`,
   `ifkp_freqlock`; the file says which are not read any more and why:
   `myCall` and `ifkp_lowercase` went into a member nothing read, the two log

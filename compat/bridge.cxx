@@ -104,6 +104,13 @@ struct GlobalSpectrum : Spectrum {
 struct ShimEvents : EventSink {
 	void text(int channel, unsigned int c, int style) override
 	{
+		// FSQ's monitor text: not the decoded text (compat/shim_c.cxx). Only
+		// FSQ sends alert text (its settings, from its constructor, before it is
+		// the main modem); control text only while FSQ runs, since CW's
+		// prosigns (<BT>, <SK>) are decoded text in the control style.
+		if (channel == TEXT_RX && (style == STYLE_ALTR
+		    || (style == STYLE_CTRL && main_modem && main_modem->get_mode() == MODE_FSQ))) { rx_styled_char(c, style); return; }
+		rx_styled_flush();
 		if (channel == TEXT_RX) put_rx_char(c, style);
 		else if (channel == TEXT_ECHO) put_echo_char(c, style);
 		else if (channel == TEXT_SECONDARY) put_sec_char((char)c);
@@ -130,10 +137,11 @@ struct ShimEvents : EventSink {
 	void channel_clear(int channel) override { viewclearchannel(channel); }
 	void log(int level, const char *func, const char *msg) override
 	{
+		rx_styled_flush();
 		debug::log((debug::level_e)level, func, "", 0, "%s", msg);
 	}
 	// MFSK's and THOR's pictures: the image-row hooks (compat/include/picture.h).
-	void image_start(int width, int height) override { put_image_start(width, height); }
+	void image_start(int width, int height) override { rx_styled_flush(); put_image_start(width, height); }
 	void image_row(int row, int width, const unsigned char *rgb) override { put_image_row(row, width, rgb); }
 	void image_end(int rows_received, int height) override
 	{

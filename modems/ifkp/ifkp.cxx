@@ -32,7 +32,7 @@
 #include <libgen.h>
 
 #include <FL/filename.H>
-#include "fsq_events.h"   // SimpleDigi: the heard list (modems/fsq/fsq_station.cxx)
+#include "ifkp_heard.h"   // SimpleDigi: the heard list (ifkp_station.cxx)
 #include "ifkp.h"
 #include "complex.h"
 #include "fl_digi.h"

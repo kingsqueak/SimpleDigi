@@ -25,11 +25,64 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b Hell)
+## Resume here (state on 2026-12-03, after S4b FSQ)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for FSQ is done (2026-12-03) on branch `s4b-modernise-fsq`**
+  (worktree `~/src/SimpleDigi-s4b`), not yet in `main`. FSQ (1 mode) uses
+  no global: settings in `modems/fsq/fsq_settings.h` (11 read; the file
+  says which are not read any more and why: the sounder, the notifier's
+  time-out and the two log files). The heard list is the modem's own
+  (`modems/fsq/heard_list.h`, `simpledigi::HeardList`, events `heard`,
+  `heardAged`, `heardClear`; fldigi had one for the program); IFKP keeps one
+  for the program in `modems/ifkp/ifkp_station.cxx` until it is modernised.
+  The receive and monitor panes are `fsq.rx` messages and styled text
+  (`put_rx_char` with a style); the protocol's requests stay `message`
+  events (`fsq.reply`, `fsq.alert`, `fsq.file`, ...); received pictures go
+  through the modem's `RxPicture` and now end (`image_end`); a picture to
+  send comes through `send_picture` (160x120 colour, 120x150 grey). The
+  file and function statics, the SELCAL state and the speed that '>' and
+  '<' change are members ('>'/'<' no longer write `fsqbaud`); times come
+  from the audio clock when the host has one. The call sign pattern is a
+  `std::regex`: the program links fldigi's bundled `regex.c`, whose
+  `regcomp` takes another `regex_t` than the system's header (crashed).
+  Gone: the shim hooks `display_fsq_rx_text`, `display_fsq_mon_text`,
+  `write_fsq_que`, `fsq_que_clear`, `enableSELCAL`/`btn_SELCAL`,
+  `zshowtime`, and the FSQ members of fldigi's `modem` class. The bridge
+  keeps FSQ's styled text (control and alert lines) for `modem_decode -v`
+  ("fsq monitor" lines) and leaves CW's prosigns as text. Kept as it was:
+  FSQ transmits at 1500 Hz whatever the carrier (and the host's IDs with
+  it, `get_txfreq_woffset`); the receiver does not depend on the speed
+  setting; a received picture starts a fixed amount late. Checked against
+  a reference made before the change (`fsq_ref.sh`, 208 files: sent with
+  each setting it reads, every speed, pictures colour and grey, scaled;
+  decoded off frequency, with each squelch, hits and averaging setting;
+  every protocol trigger, relayed and plain, '#' and '&' variants, aged
+  heard list, sequences; the corpus clips; a two-signal recording): every
+  transmission, decode, message and received picture the same, also with
+  the heap scribbled. Differences: a picture now ends (`image_end`); the
+  alert's monitor lines are printed one per line; the hook counts lose the
+  three FSQ hooks. Tests: `modern_alone` runs two FSQ transmitters
+  (different calls, 4.5 and 6 baud, directed) and two decoders, one created
+  mid-recording, each with its own heard list and reply, and a picture
+  read back (fails with a shared heard list or a shared symbol length:
+  tried); `engine_decoders` runs two FSQ decoders at 1500 Hz on two
+  stations' calls, each text equal to `modem_decode`, and checks the
+  `rx.message` kinds. Full `ctest` and the UI's `dotnet test` (39) pass;
+  `--check-registry` 160 modes, 0 mismatched; `modern_guard`, `nm` clean.
+  On the air (`fsq_onair.sh`, 14.067 MHz DIGU, the Anan into the dummy
+  load at -12 dB sending from KC2RGW, directed; the SunSDR2 DX receiving as
+  N0CALL with two FSQ decoders at 1500 Hz in one engine): "n0call? " gave
+  each decoder `heard` (KC2RGW, 49 dB), `fsq.reply` "KC2RGW snr=49 db" and
+  the directed line; "allcall s4b fsq test from kc2rgw 12345" gave each
+  `heard` and the line "KC2RGW: fsq test from kc2rgw 12345"; the control
+  text's times came from the audio clock. The missing "s4b" is FSQ's
+  addressing: after `allcall` a word that looks like a call sign is taken
+  as another addressee (fldigi's binary does the same with that audio).
+  Not run: GitHub's Linux and Windows jobs.
 
 - **S4b for Hell is done (2026-12-03) and in `main`** (`5af554c`,
   pushed; branch `s4b-modernise-feld`, worktree `~/src/SimpleDigi-s4b`,
@@ -438,8 +491,8 @@ Where things stand:
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
   SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
   finished. Group B: Olivia, Contestia, MFSK, THOR and CW done (above):
-  group B is finished. Group C: Hell (`feld`) done (above); next FSQ,
-  then IFKP and WEFAX, the modems that draw pictures or own dialogs.
+  group B is finished. Group C: Hell (`feld`) and FSQ done (above); next IFKP, then
+  WEFAX, the modems that draw pictures or own dialogs.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -942,8 +995,8 @@ picked from the Heard list.
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
 RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
-and Olivia, Contestia, MFSK, THOR, CW and Hell (S4b, 2026-12-03); 3 modem
-families (4 modes: FSQ, IFKP, WEFAX) are left, one session each (S4b).
+and Olivia, Contestia, MFSK, THOR, CW, Hell and FSQ (S4b, 2026-12-03); 2 modem
+families (3 modes: IFKP, WEFAX) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -969,7 +1022,7 @@ work is finished when that table says "yes" in every row.
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
 and NAVTEX are done, which finishes group A; Olivia, Contestia, MFSK,
 THOR and CW are done, which finishes group B. Of group C (Hell, FSQ, IFKP,
-WEFAX), Hell is done; FSQ is next.
+WEFAX), Hell and FSQ are done; IFKP is next.
 
 What S4a built, and where:
 

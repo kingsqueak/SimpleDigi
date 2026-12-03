@@ -38,6 +38,7 @@
 #include <vector>
 #include <cstring>
 #include <map>
+#include <memory>
 #include "psk.h"
 #include "rtty.h"
 #include "scamp.h"
@@ -51,6 +52,7 @@
 #include "thor.h"
 #include "cw.h"
 #include "feld.h"
+#include "fsq.h"
 #include "poc_c.h"
 
 namespace {
@@ -971,6 +973,148 @@ bool two_hell()
 	return ok;
 }
 
+// Two FSQ modems. FSQ transmits at 1500 Hz whatever the carrier, so the
+// signals follow one another in the audio: K1ABC at 4.5 baud asks KC2RGW for
+// its heard list ('$'), K9ZZ at 6 baud asks K2XYZ the same, then K1ABC sends
+// a picture to all. The two transmitters exist before either sends (fldigi's
+// symbol length was one static, set by the last FSQ made): the first must
+// send exactly what a 4.5 baud transmitter alone sends. Decoder 1 (KC2RGW)
+// runs from the start; decoder 2 (K2XYZ) is made at the second frame, as a
+// client adds one, so it never hears K1ABC's question. Each must answer with
+// a heard list of its own (fldigi kept one list for the program).
+bool two_fsq()
+{
+	Settings txa, txb, rxa, rxb;
+	txa.strings = { { "myCall", "K1ABC" } };
+	txa.bools = { { "fsq_directed", true } };
+	txb.strings = { { "myCall", "K9ZZ" } };
+	txb.bools = { { "fsq_directed", true } };
+	txb.doubles = { { "fsqbaud", 6.0 } };
+	rxa.strings = { { "myCall", "KC2RGW" } };
+	rxa.bools = { { "fsq_directed", true }, { "fsq_lowercase", true } };
+	rxb.strings = { { "myCall", "K2XYZ" } };
+	rxb.bools = { { "fsq_directed", true }, { "fsq_lowercase", true } };
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink tsink1, tsink2, tsink3;
+	Text src1, src2, src3;
+	Audio audio1, audio2, audio3;
+	src1.s = "kc2rgw$";
+	src2.s = "k2xyz$";
+	src3.s = "allcall% S";
+	simpledigi::ModemContext t1c, t2c, t3c;
+	t1c.settings = t3c.settings = &txa;
+	t2c.settings = &txb;
+	t1c.rx = t2c.rx = t3c.rx = &rxc;
+	t1c.spectrum = t2c.spectrum = t3c.spectrum = &spectrum;
+	t1c.events = &tsink1; t2c.events = &tsink2; t3c.events = &tsink3;
+	t1c.tx_text = &src1; t2c.tx_text = &src2; t3c.tx_text = &src3;
+	t1c.tx_audio = &audio1; t2c.tx_audio = &audio2; t3c.tx_audio = &audio3;
+	fsq t1(MODE_FSQ, t1c), t2(MODE_FSQ, t2c);
+	t1.init(); t1.set_freq(1500);
+	t2.init(); t2.set_freq(1500);
+	t1.tx_init();
+	for (long k = 0; k < 2000000 && t1.tx_process() >= 0; k++) ;
+	t2.tx_init();
+	for (long k = 0; k < 2000000 && t2.tx_process() >= 0; k++) ;
+	// the picture: a 160x120 colour test card
+	std::vector<unsigned char> card((size_t)160 * 120 * 3);
+	for (int y = 0; y < 120; y++)
+		for (int x = 0; x < 160; x++) {
+			unsigned char *px = &card[((size_t)y * 160 + x) * 3];
+			px[0] = x * 255 / 160; px[1] = y * 255 / 120; px[2] = (x + y) * 3 % 256;
+		}
+	fsq t3(MODE_FSQ, t3c);
+	t3.init(); t3.set_freq(1500);
+	t3.tx_init();
+	if (!t3.send_picture(card.data(), 160, 120, false)) { fprintf(stderr, "FSQ refused the picture\n"); return false; }
+	for (long k = 0; k < 20000000 && t3.tx_process() >= 0; k++) ;
+	if (audio1.out.empty() || audio2.out.empty() || audio3.out.empty()) { fprintf(stderr, "an FSQ modem transmitted nothing\n"); return false; }
+	bool ok = true;
+	std::vector<double> alone = transmit<fsq>(MODE_FSQ, 1500, src1.s, &txa);
+	printf("FSQ transmitter 1 (4.5 baud, made beside a 6 baud one): %zu samples; alone: %zu; transmitter 2 (6 baud): %zu\n",
+		audio1.out.size(), alone.size(), audio2.out.size());
+	if (audio1.out != alone) {
+		fprintf(stderr, "the FSQ transmitter did not send what it sends alone\n");
+		ok = false;
+	}
+	std::vector<double> mix;
+	size_t second = 0;   // where decoder 2 starts: the second frame, on a block
+	for (Audio *a : { &audio1, &audio2, &audio3 }) {
+		for (double v : a->out) mix.push_back(0.5 * v);
+		mix.resize((mix.size() + 12000 + 511) / 512 * 512, 0.0);   // a second of silence after each
+		if (a == &audio1) second = mix.size();
+	}
+
+	Sink sink1, sink2;
+	simpledigi::ModemContext c1, c2;
+	c1.settings = &rxa; c2.settings = &rxb;
+	c1.rx = c2.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;
+	c1.events = &sink1; c2.events = &sink2;
+	fsq m1(MODE_FSQ, c1);
+	m1.init(); m1.set_freq(1500); m1.rx_init();
+	std::unique_ptr<fsq> m2;
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		if (i == second) { m2.reset(new fsq(MODE_FSQ, c2)); m2->init(); m2->set_freq(1500); m2->rx_init(); }
+		m1.rx_process(&mix[i], 512);
+		if (m2) m2->rx_process(&mix[i], 512);
+	}
+	auto heard = [](const Sink &s) {
+		std::string h;
+		for (const Sink::Message &m : s.messages) if (m.kind == "heard") h += m.fields.at("call") + " ";
+		return h;
+	};
+	auto reply = [](const Sink &s) {
+		for (const Sink::Message &m : s.messages) if (m.kind == "fsq.reply") return m.fields.at("to") + ": " + m.text;
+		return std::string();
+	};
+	std::string h1 = heard(sink1), h2 = heard(sink2), r1 = reply(sink1), r2 = reply(sink2);
+	auto oneline = [](std::string s) { for (char &c : s) if (c == '\n') c = '/'; return s; };
+	printf("FSQ decoder 1 (KC2RGW): heard [%s], reply [%s], %d picture %dx%d, %d rows, %d ended\n",
+		h1.c_str(), oneline(r1).c_str(), sink1.pictures, sink1.pic_w, sink1.pic_h, sink1.pic_rows, sink1.pic_ended);
+	printf("FSQ decoder 2 (K2XYZ, from the second frame): heard [%s], reply [%s], %d picture\n", h2.c_str(), oneline(r2).c_str(), sink2.pictures);
+	if (h1 != "K1ABC K9ZZ K1ABC " || h2 != "K9ZZ K1ABC ") {
+		fprintf(stderr, "the FSQ decoders did not hear the stations they should\n");
+		ok = false;
+	}
+	if (r1.find("K1ABC: K1ABC Heard:\nK1ABC, ") != 0 || r1.find("K9ZZ") != std::string::npos
+		|| r2.find("K9ZZ: K9ZZ Heard:\nK9ZZ, ") != 0 || r2.find("K1ABC") != std::string::npos) {
+		fprintf(stderr, "the FSQ decoders did not each answer with their own heard list\n");
+		ok = false;
+	}
+	// The received picture starts late by a fixed amount (inherited from
+	// fldigi, which has phase and slant controls for it: compat/HOOKS.md,
+	// FSQ). Compared in the order the bytes are sent (each row as its blue,
+	// green and red line), at the best shift of up to three rows.
+	auto stream = [](const std::vector<unsigned char> &p) {
+		std::vector<int> v;
+		for (int y = 0; y < 120; y++)
+			for (int c = 2; c >= 0; c--)
+				for (int x = 0; x < 160; x++) v.push_back(p[((size_t)y * 160 + x) * 3 + c]);
+		return v;
+	};
+	double best = 1e9;
+	int best_shift = 0;
+	if (sink1.pic.size() == card.size()) {
+		std::vector<int> sent = stream(card), got = stream(sink1.pic);
+		for (int sh = 0; sh <= 3 * 480; sh++) {
+			double d = 0;
+			size_t n = sent.size() - sh;
+			for (size_t i = 0; i < n; i++) d += abs(got[i + sh] - sent[i]);
+			if (d / n < best) { best = d / n; best_shift = sh; }
+		}
+	}
+	printf("FSQ picture: the bytes as sent, %d later, differ by %.1f on average\n", best_shift, best);
+	if (sink1.pictures != 1 || sink1.pic_w != 160 || sink1.pic_h != 120 || sink1.pic_rows != 120 || sink1.pic_ended != 1
+		|| sink2.pictures != 1 || best > 8) {
+		fprintf(stderr, "the FSQ picture did not arrive whole\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -1032,6 +1176,7 @@ int main()
 	if (!two_thor()) ok = false;
 	if (!two_cw()) ok = false;
 	if (!two_hell()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW and two Hell modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_fsq()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell and two FSQ modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

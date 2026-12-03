@@ -26,6 +26,12 @@ void hell_image_start(int width);
 void hell_image_row(int row, int width, const unsigned char *col);
 void hell_image_end(int rows);
 bool hell_image_active();
+// Receive text in the control or alert style (FSQ's monitor markers), from
+// a modernised modem through the bridge: to the engine's hook sink when there
+// is one, else printed with -v, a line at a time (compat/shim_c.cxx). The
+// flush ends a line not yet printed.
+void rx_styled_char(unsigned int c, int style);
+void rx_styled_flush();
 // tools/hell_ocr.cxx: read received Hell columns back as text with the font
 // the modem sends (feld::get_font_data), for scoring against the corpus.
 namespace simpledigi { class Modem; }

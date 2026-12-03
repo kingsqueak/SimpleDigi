@@ -27,8 +27,8 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
 | Hell | 3 (+1 stub header) (0 since S4b) | `put_rx_data` (the received column: image-row of kind Hell), `FHdisp` (`Raster::set_marquee`), `sldrHellBW`; `FL/Fl_Value_Slider.H` stand-in. Hooks of Group C live in `compat/shim_c.cxx`. Modernised in S4b: none; the columns leave through its event sink (`image_start_kind`, `image_row_grey`), and the three hooks and the stand-in header are gone |
-| FSQ | 9 + message | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`) |
-| IFKP | 3 | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); uses FSQ's heard list and `message`; `ifkp-pic.cxx` replaced; `re.h` now comes with the `fl_digi.h` stand-in, as in fldigi |
+| FSQ | 9 + message (0 since S4b) | `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`, `fsq_que_clear`, `btn_SELCAL`/`enableSELCAL`, `zdate`/`ztime`/`zshowtime`, `TempDir`; the protocol's requests leave as `message` events (`proto_message`); `fsq-pic.cxx` replaced; heard list kept in the modem (`fsq_station.cxx`). Modernised in S4b: none; the protocol's requests, the heard list, the FSQ pane's lines and pictures leave through its event sink, the monitor text as styled receive text |
+| IFKP | 3 | `activate_ifkp_image_item`, `btnOffsetOn`/`ctrl_freq_offset` (test-signal offset, never on); keeps fldigi's heard list for the program (`modems/ifkp/ifkp_station.cxx`, the code FSQ used) and `message`; `ifkp-pic.cxx` replaced; `re.h` now comes with the `fl_digi.h` stand-in, as in fldigi |
 | WEFAX | 2 + image rows | `activate_wefax_image_item`, `cQsoRec` (stand-in in `logbook.h`); the `wefax_pic` class (fldigi's FLTK fax windows) is a new headless `wefax-pic.cxx`; fax lines leave as image rows of kind fax; `wefax-pic.h` uses the widget stand-ins |
 
 ## Changes to copied fldigi source
@@ -44,7 +44,7 @@ is marked `SimpleDigi:` in a comment at the change.
 | `modems/olivia/jalocha/pj_mfsk.h` (`MFSK_Receiver::ProcessSymbol`) | the noise estimate read after the last block phase wraps to row 0 | fldigi reads one row past the end of `SyncNoiseEnergy` there |
 | `modems/feld/feld.cxx` (`feld::rx`, `feld::FSKH_rx`) | `put_rx_data` is called once a received column (since S4b a member that sends the column to the modem's event sink) | fldigi called it `HellRcvWidth` times (1 to 4) to draw the picture wider; that is the display's choice, and the engine sends each column once |
 | `modems/feld/feld.cxx` (`feld::rx_column_len`) | the column height setting (`HellRcvHeight`) is kept to 1 to 42 pixels | fldigi used it as it was, and a height above 42 wrote past the end of the column buffer (`col_data`, 84 values) |
-| `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; heard/audit log files only when the host sets `TempDir`; received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
+| `modems/fsq/fsq.cxx` | the modem keys nothing and touches no files on a remote station's word: replies (`reply`, `delayed_reply`), alerts, '#' (save a message) and '+' (send a file) become `message` events; fldigi's transmit queue, FLTK timers, sounder thread and `bitmaps.cxx` are gone; heard-list aging runs from `rx_process`; no heard/audit log files (since S4b; before, only when the host set `TempDir`); the sounder is gone (since S4b); '>' and '<' change the modem's own speed, not the setting `fsqbaud` (since S4b); received characters go to `put_rx_char` once (not also to the FSQ pane when "directed" is off) | fldigi's FSQ transmitted answers to remote stations by itself, read and wrote files in its temp folder named by them, and wrote two log files by default; in the engine transmit belongs to the host behind its lock, and file access to the host |
 | `modems/ifkp/ifkp.cxx` | the avatar picker (FLTK picture with a file dialog: `load_default_ifkp_image`, `select_ifkp_avatar`, `init_def_ifkp_avatar`) removed; `m_ifkp_send_avatar` uses the `<AvatarDir><call>.png` name it builds (fldigi built it and then loaded the bare call sign), and sends Tux when there is no file (fldigi sent nothing); heard/audit log files only when the host sets `TempDir` | the picker is UI; the file name was a bug; logs as FSQ |
 | `modems/wefax/wefax.cxx` (`wefax::qso_rec_save`) | the record of a received fax is a `wefax.log` message event instead of a logbook entry and an ADIF file write | the engine has no logbook |
 | `modems/wefax/wefax.cxx` (`tx_process`, `trx_do_next`, `current_time`) | transmit with no picture set ends at once and sends nothing; the picture is forgotten after each transmission; the `exit()` on an inconsistent row ends the picture instead; the `abort()` when `clock_gettime` fails falls back to `time()`; the transmit picture members are initialised | fldigi reached `exit()` part way through the APT tones when asked to transmit with no picture (found by S2b's transmit tests): a modem must not end the engine |
@@ -605,13 +605,18 @@ nothing read them), `HellMarquee`, `HellRcvWidth`, `StartAtSweetSpot`,
 
 ## FSQ
 
-`fsq.cxx` (changed, see the changes table), `fsq.h`, `fsq_varicode.cxx`,
-`crc8.h` are copied. New files: `fsq-pic.cxx` (headless, replaces fldigi's
-FLTK picture windows: received pictures go to the image-row hooks, a PPM/PGM
-can be staged for sending), `fsq_events.h` and `fsq_station.cxx` (the protocol's
-events and the heard list, which fldigi kept in a list widget; IFKP uses the
-same list code). `fsq_monitor.cxx` (the monitor window) and `bitmaps.cxx` are
-not brought in.
+Modernised in S4b (2026-12-03, `docs/MODERNISING.md`): FSQ calls no hook.
+`fsq.cxx` (changed, see the changes table), `fsq.h`, `fsq_varicode.cxx`
+(its tables `const` since S4b), `crc8.h` are copied. New files:
+`fsq-pic.cxx` (headless, replaces fldigi's FLTK picture windows: a received
+picture goes to the modem's `RxPicture` and ends with `image_end`; a picture
+handed to `send_picture` is staged at 160x120 colour or 120x150 grey and
+sent with the header `allcall% S` or `allcall% m`), `fsq_settings.h` (every
+setting read) and `heard_list.h` (`simpledigi::HeardList`, the heard list
+fldigi kept in a list widget for the program; each FSQ modem has its own).
+`fsq_monitor.cxx` (the monitor window) and `bitmaps.cxx` are not brought in.
+Until S4b the heard list was `fsq_station.cxx`; it is IFKP's now
+(`modems/ifkp/ifkp_station.cxx`, below).
 
 FSQ is a station protocol: `name:crc text` frames, directed to a call,
 `allcall` or `cqcqcq`, with a trigger character after the call (`?` asks for
@@ -619,8 +624,8 @@ S/N, `$` the heard list, `@` the QTH, `&` the QTC text, `^` the program
 version, `#` save a message, `+` send a file back, `%` a picture follows,
 `|` an alert, `!`/`~` repeat, `;` relay, `>`/`<` faster/slower, `*` wake).
 That parsing (`parse_rx_text` and the `parse_*` functions) stays in the modem
-unchanged. What it wants done leaves as `message` events
-(`compat/hooksink.h`, `HookSink::message(kind, text, fields)`):
+unchanged. What it wants done leaves as `message` events on the modem's
+event sink (`EventSink::message(kind, text, fields, n)`):
 
 | kind | text | fields | fldigi did |
 |---|---|---|---|
@@ -637,17 +642,26 @@ The modem never transmits on its own: a host that wants fldigi's automatic
 answers sends `fsq.reply` text through its transmit path, after `delayS`
 seconds and once the channel is quiet, subject to its transmit lock. The
 sounder (a transmission every 1 to 60 minutes, setting `fsq_sounder`) is the
-host's too. The FSQ receive characters are the receive text (`put_rx_char`);
-the monitor pane's markers (`<bot>`, time, `<eol>`, `<eot>`) reach an engine
-as text with the `CTRL` style; the settings dump the modem prints on start
-(style `ALTR`) too. SELCAL ("ACTIVE"/"ASLEEP": answer directed messages or
-only the `*` wake-up) is `btn_SELCAL`, starting active.
+host's too; the modem no longer reads the setting. The FSQ receive
+characters are the receive text (`put_rx_char`); the monitor pane's markers
+(`<bot>`, time, `<eol>`, `<eot>`) are receive text with the `CTRL` style,
+and the settings dump the modem prints on start has the `ALTR` style. The
+bridge (`compat/bridge.cxx`) keeps that styled text from the plain decode of
+`modem_decode`: `ALTR` text always, `CTRL` text while the main modem is FSQ
+(CW's prosigns are `CTRL` text and stay in the decode); `-v` prints it as
+`fsq monitor (alert|control): line`, one line at a time
+(`rx_styled_char`, `compat/shim_c.cxx`). SELCAL ("ACTIVE"/"ASLEEP": answer
+directed messages or only the `*` wake-up) is a member of the modem, active,
+and nothing puts it to sleep. Times (the heard list, `#` messages, alerts)
+come from the audio clock when the host has one, else the computer's. FSQ
+transmits at 1500 Hz whatever the carrier, as in fldigi
+(`get_txfreq_woffset`); the host's CW ID and video ID go there too.
 
-New hooks: `display_fsq_rx_text`, `display_fsq_mon_text`, `write_fsq_que`,
-`fsq_que_clear` (the queue status line: the events say it), `btn_SELCAL`,
-`enableSELCAL`, `zdate`/`ztime`/`zshowtime` (UTC strings, fldigi's clock
-dialog), `TempDir`, `proto_message` (the `message` hook). `fl_filename_name`
-in the `FL/filename.H` stand-in.
+Hooks it had until S4b: `display_fsq_rx_text`, `display_fsq_mon_text`,
+`write_fsq_que`, `fsq_que_clear` (the queue status line: the events say it),
+`btn_SELCAL`, `enableSELCAL`, `zshowtime`, `TempDir` (for the two log files,
+gone), `proto_message` (the `message` hook; IFKP still uses it). `zdate` and
+`ztime` stay for IFKP. `fl_filename_name` is a local function of `fsq.cxx`.
 
 Testing: the corpus FSQ clip holds only the frame header (`KC2RGW:`): fldigi's
 generator put the text in the main transmit pane, which FSQ does not read.
@@ -656,13 +670,23 @@ It decodes as TCIdigi's audit log shows it. `tests/proto_check.py` (ctest
 reply request with the S/N, the directed line), a directed message, and a
 160x120 colour picture. `modem_decode -set NAME=VALUE` sets any setting
 (here `myCall`, `fsq_directed`, `fsq_lowercase`), and modem_decode prints
-each protocol message as `message KIND: text [key=value]`.
+each protocol message as `message KIND: text [key=value]`. `modern_alone`
+runs two FSQ stations and two decoders, each with its own heard list;
+`engine_decoders` two FSQ decoders in one engine.
 
 Inherited, not changed: a received picture starts late by a fixed amount
 (about 885 samples at 12 kHz in the test, 1.8 lines of 160); fldigi corrects
-it by hand with its phase and slant controls, which are left out.
+it by hand with its phase and slant controls, which are left out. The
+receiver does not depend on `fsqbaud` (it finds the symbol length itself);
+the setting is the transmit speed.
 
-Settings read: `progStatus.fsq_rx_abort`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.add_fsq_msg_dt`, `progdefaults.always_append`, `progdefaults.fsqQTCtext`, `progdefaults.fsq_audit_log`, `progdefaults.fsq_directed`, `progdefaults.fsq_enable_audit_log`, `progdefaults.fsq_enable_heard_log`, `progdefaults.fsq_heard_aging`, `progdefaults.fsq_heard_log`, `progdefaults.fsq_lowercase`, `progdefaults.fsq_movavg`, `progdefaults.fsq_notify_time_out`, `progdefaults.fsq_sounder`, `progdefaults.fsqbaud`, `progdefaults.fsqhits`, `progdefaults.myCall`, `progdefaults.myQth`
+Settings read (`modems/fsq/fsq_settings.h`): `fsqbaud`, `fsqhits`,
+`fsq_movavg`, `fsq_directed`, `fsq_lowercase`, `fsq_heard_aging`,
+`add_fsq_msg_dt`, `always_append`, `fsqQTCtext`, `myCall`, `myQth`; the
+receive controls squelch and squelch level. No longer read: `fsq_sounder`,
+`fsq_notify_time_out`, `fsq_enable_heard_log`, `fsq_heard_log`,
+`fsq_enable_audit_log`, `fsq_audit_log`; `fsq_rx_abort` (the picture
+window's abort button) is a member never set.
 
 ## IFKP
 
@@ -673,9 +697,9 @@ received pictures and avatars go to the image-row hooks; a PPM/PGM can be
 sent as a 160x120 picture, or as the station's avatar when it is 59x74.
 
 IFKP's text is ordinary receive text (`put_rx_char`). Its protocol is lighter
-than FSQ's: "de CALL" in the text puts CALL on the heard list (the same list
-code as FSQ, `modems/fsq/fsq_station.cxx`, a separate list; a `heard` event
-with `mode` IFKP), and `pic%X` in the text announces a picture (`X` gives size
+than FSQ's: "de CALL" in the text puts CALL on the heard list (the list code
+FSQ used before S4b, now `modems/ifkp/ifkp_station.cxx`, one list for the
+program; a `heard` event with `mode` IFKP), and `pic%X` in the text announces a picture (`X` gives size
 and colour; `A` is an avatar). Neither needs the host to do anything.
 
 New hooks: `activate_ifkp_image_item` (the "send picture" menu item),

@@ -512,6 +512,7 @@ int main(int argc, char **argv)
 					px[0] = px[1] = px[2] = v;
 				}
 		}
+		rx_styled_flush();   // a line of FSQ's monitor not printed yet
 		fprintf(stderr, "clip end: %zu of %zu characters (%zu 1 s later)\n", clip_end, poc::rx_text.size(),
 			tail >= 1.0 ? clip_end_1s : poc::rx_text.size());
 		if (image_path) {

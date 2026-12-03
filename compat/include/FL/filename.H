@@ -4,7 +4,7 @@
 #ifndef SIMPLEDIGI_FL_FILENAME_NAME
 #define SIMPLEDIGI_FL_FILENAME_NAME
 #include <cstring>
-// FSQ: the file-name part of a path (FLTK's fl_filename_name), / or \ separated.
+// IFKP: the file-name part of a path (FLTK's fl_filename_name), / or \ separated.
 inline const char *fl_filename_name(const char *n)
 {
 	if (!n) return n;

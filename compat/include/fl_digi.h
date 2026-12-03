@@ -61,18 +61,10 @@ extern void note_qrg(bool no_dup = true, const char* prefix = " ", const char* s
 	      trx_mode mode = NUM_MODES, unsigned long long rfc = 0ULL, int afreq = 0);
 extern void set_rtty_tab_widgets();
 extern void set_dominoex_tab_widgets();
-// FSQ and IFKP: their receive panes, transmit queue line, SELCAL button
-// (compat/shim_c.cxx). Text reaching these becomes events.
-extern void display_fsq_rx_text(std::string text, int style = FTextBase::FSQ_DIR);
-extern void display_fsq_mon_text(std::string text, int style = FTextBase::RECV);
-extern void write_fsq_que(std::string s);
-extern void fsq_que_clear();
-extern void enableSELCAL();
-struct PocSwitch : PocWidget { int v = 1; int value() const { return v; } void value(int x) { v = x; } };
-extern PocSwitch *btn_SELCAL;   // FSQ "ACTIVE/ASLEEP": value() 1 = answer directed messages
+// IFKP: fldigi's clock (compat/shim_c.cxx). (FSQ's panes, queue line and
+// SELCAL button went when FSQ was modernised, S4b.)
 extern const char *zdate(void);   // UTC "YYYYMMDD"
 extern const char *ztime(void);   // UTC "HHMMSS"
-extern const char *zshowtime(void);   // UTC "HHMM"
 extern void activate_ifkp_image_item(bool b);   // IFKP: the "send picture" menu item
 // A message from a modem's own protocol or bookkeeping (FSQ, IFKP, WEFAX):
 // kind, text, then key/value pairs (compat/shim_c.cxx, HookSink::message).

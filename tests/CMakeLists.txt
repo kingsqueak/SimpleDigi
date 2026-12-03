@@ -91,8 +91,9 @@ set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)
 # fourth, two DominoEX modems on a fifth, two MT63 modems on a sixth, a
 # NAVTEX and a SITOR-B modem on a seventh, two Olivia modems on an eighth,
 # two Contestia modems on a ninth, two MFSK modems (with pictures) on a
-# tenth, two THOR modems on an eleventh and two CW modems (three decoders)
-# on a twelfth.
+# tenth, two THOR modems on an eleventh, two CW modems (three decoders)
+# on a twelfth, Hell decoders on a thirteenth and two FSQ modems on a
+# fourteenth.
 # modern_guard reads the sources for an include or a name that is not
 # allowed, and says where it is.
 # A modem that is modernised adds its directory and its sources here.
@@ -110,7 +111,8 @@ set(MODERNISED_DIRS
   ${PROJECT_SOURCE_DIR}/modems/mfsk
   ${PROJECT_SOURCE_DIR}/modems/thor
   ${PROJECT_SOURCE_DIR}/modems/cw
-  ${PROJECT_SOURCE_DIR}/modems/feld)
+  ${PROJECT_SOURCE_DIR}/modems/feld
+  ${PROJECT_SOURCE_DIR}/modems/fsq)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
@@ -139,6 +141,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/feld/feld.cxx
   ${PROJECT_SOURCE_DIR}/modems/feld/feldfonts.cxx
   ${PROJECT_SOURCE_DIR}/tools/hell_ocr.cxx
+  ${PROJECT_SOURCE_DIR}/modems/fsq/fsq.cxx
   ${PROJECT_SOURCE_DIR}/dsp/fftfilt.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/interleave.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx

@@ -24,37 +24,34 @@
 #include "tcidigi_version.h"
 
 #include <stdlib.h>
-#include <iostream>
-#include <fstream>
 #include <string>
+#include <string_view>
+#include <cstring>
 #include <sstream>
 #include <iomanip>
 #include <cmath>
 #include <vector>
-#include <libgen.h>
 
-#include <FL/filename.H>
-#include "fsq_events.h"   // SimpleDigi: protocol events (fsq_events.h)
 #include "fsq.h"
 #include "complex.h"
-#include "fl_digi.h"
 #include "misc.h"
-#include "fileselect.h"
-#include "threads.h"
-#include "debug.h"
-#include "re.h"
-
-#include "configuration.h"
-#include "qrunner.h"
-#include "fl_digi.h"
-#include "status.h"
-#include "main.h"
 #include "ascii.h"
-#include "timeops.h"
-
-#include "test_signal.h"
 
 #include "fsq_varicode.cxx"
+
+// SimpleDigi: text styles, as fldigi's text panes had them (FTextBase); the
+// first five are the event sink's (context.h).
+enum { FSQ_STYLE_RECV = simpledigi::EventSink::STYLE_RECV, FSQ_STYLE_CTRL = simpledigi::EventSink::STYLE_CTRL,
+       FSQ_STYLE_ALTR = simpledigi::EventSink::STYLE_ALTR, FSQ_STYLE_TX = 5, FSQ_STYLE_DIR, FSQ_STYLE_UND };
+
+// FLTK's fl_filename_name: the file-name part of a path, / or \ separated
+static const char *fl_filename_name(const char *n)
+{
+	if (!n) return n;
+	const char *p = n;
+	for (const char *q = n; *q; q++) if (*q == '/' || *q == '\\') p = q + 1;
+	return p;
+}
 
 
 #define SQLFILT_SIZE 64
@@ -62,7 +59,8 @@
 #define NIT std::string::npos
 #define txcenterfreq  1500.0
 
-int fsq::symlen = 4096; // nominal symbol length; 3 baud
+// SimpleDigi: fldigi's fsq::symlen was one static for every FSQ modem; it is
+// the base class's symlen now (set by adjust_for_speed).
 
 static const char *FSQBOL = " \n";
 static const char *FSQEOL = "\n ";
@@ -72,22 +70,110 @@ static const char *fsq_bot = "<bot>";
 static const char *fsq_eol = "<eol>";
 static const char *fsq_eot = "<eot>";
 
-static std::string fsq_string;
-static std::string fsq_delayed_string;
-
-static bool enable_audit_log = false;
-static bool enable_heard_log = false;
-
 #include "fsq-pic.cxx"
 
 // SimpleDigi: fldigi showed a notifier window; here the alert is an event.
-void post_alert(std::string s1, double timeout = 0.0, std::string s2 = "")
+// (Its time out, fsq_notify_time_out, is the client's.)
+void fsq::post_alert(std::string s1, std::string s2)
 {
-	if (active_modem && (active_modem->get_mode() == MODE_FSQ)  && !s2.empty()) {
-		active_modem->send_ack(s2);
+	if (!s2.empty()) {
+		send_ack(s2);
 	}
 	fsq_event(FSQ_EV_ALERT, "", s1);
-	display_fsq_mon_text(s1, FTextBase::ALTR);
+	display_fsq_mon_text(s1, FSQ_STYLE_ALTR);
+}
+
+// SimpleDigi: what fldigi did outside the modem, as events.
+// fldigi's FSQ wrote to its own windows (the FSQ receive pane, the monitor
+// pane, the heard list widget, a notifier, a transmit queue) and to files in
+// its temp folder. Here the protocol logic stays in the modem (who called,
+// which trigger, what to answer) and everything it wants done outside it is
+// a message event on its sink (compat/HOOKS.md, FSQ):
+//   fsq.rx           the line for the FSQ pane; style: directed, alert, ...
+//   fsq.reply        what the protocol answers: to, delayS
+//   fsq.alert        a '|' message
+//   fsq.file         a '#' message to store: from, name, append
+//   fsq.fileRequest  a '+' request to send a file back: from, name, relay
+//   fsq.imageSend    a picture follows the next transmission (its header)
+// The monitor pane's markers (<bot>, the time, <eol>, <eot>), the settings it
+// prints on a restart and alerts are receive text with the control or alert
+// style; the characters it sends, echo text.
+static const char *fsq_style(int style)
+{
+	switch (style) {
+	case FSQ_STYLE_DIR:  return "directed";
+	case FSQ_STYLE_UND:  return "undirected";
+	case FSQ_STYLE_ALTR: return "alert";
+	case FSQ_STYLE_CTRL: return "control";
+	case FSQ_STYLE_TX:   return "tx";
+	default:             return "text";
+	}
+}
+
+void fsq::fsq_event(int kind, const std::string &call, const std::string &text,
+                    const std::string &a, const std::string &b)
+{
+	if (!ctx.events) return;
+	std::string append = b == "append" ? "1" : "0", delay = b.empty() ? "0" : b;
+	switch (kind) {
+	case FSQ_EV_REPLY: {
+		const char *f[] = { "to", call.c_str(), "delayS", delay.c_str() };
+		ctx.events->message("fsq.reply", text.c_str(), f, 2);
+		break; }
+	case FSQ_EV_ALERT:
+		ctx.events->message("fsq.alert", text.c_str(), 0, 0);
+		break;
+	case FSQ_EV_FILE_SAVE: {
+		const char *f[] = { "from", call.c_str(), "name", a.c_str(), "append", append.c_str() };
+		ctx.events->message("fsq.file", text.c_str(), f, 3);
+		break; }
+	case FSQ_EV_FILE_REQUEST: {
+		const char *f[] = { "from", call.c_str(), "name", a.c_str(), "relay", b.c_str() };
+		ctx.events->message("fsq.fileRequest", text.c_str(), f, 3);
+		break; }
+	case FSQ_EV_IMAGE_SEND:
+		ctx.events->message("fsq.imageSend", text.c_str(), 0, 0);
+		break;
+	}
+}
+
+// FSQ's main pane: directed messages to this station. Each call is one piece
+// of text: a message event.
+void fsq::display_fsq_rx_text(std::string text, int style)
+{
+	if (!ctx.events) return;
+	const char *f[] = { "style", fsq_style(style) };
+	ctx.events->message("fsq.rx", text.c_str(), f, 1);
+}
+
+// FSQ's monitor pane: the received characters are the receive text
+// (write_rx_mon_char); what comes here is markers, the settings, alerts
+// (receive text with their style: a display may dim or hide them) and the
+// characters sent (echo text).
+void fsq::display_fsq_mon_text(std::string text, int style)
+{
+	if (style == FSQ_STYLE_TX) {
+		for (unsigned char c : text) put_echo_char(c);
+		return;
+	}
+	for (unsigned char c : text) put_rx_char(c, style);
+}
+
+// The time of day for the heard list, the monitor's stamps and '#' messages:
+// the audio's, when the host keeps a clock (fldigi: the computer's).
+time_t fsq::now_utc() const
+{
+	double ms = ctx.clock ? ctx.clock->block_ms() : 0;
+	return ms > 0 ? (time_t)(ms / 1000) : time(0);
+}
+
+static std::string zstring(time_t t, const char *fmt)
+{
+	char buf[32];
+	struct tm tm;
+	gmtime_r(&t, &tm);
+	strftime(buf, sizeof buf, fmt, &tm);
+	return buf;
 }
 
 // nibbles table used for fast conversion from tone difference to symbol
@@ -108,46 +194,79 @@ void fsq::init_nibbles()
 	}
 }
 
-// note:
-// display_fsq_rx_text and
-// display_fsq_mon_text
-// use a REQ(...) access to the UI
-// it is not necessary to indirectly call either write_rx_mon_char or
-// write_mon_tx_char using the REQ access mechanism
 
-void write_rx_mon_char(int ch)
+void fsq::write_rx_mon_char(int ch)
 {
 	int ach = ch & 0xFF;
 	// SimpleDigi: with "directed" off fldigi also copied every character to
 	// the FSQ pane; here that text is the receive text (below), once.
 	// SimpleDigi: the monitor's received characters are the receive text
-	put_rx_char(ach, FTextBase::RECV);
+	put_rx_char(ach, FSQ_STYLE_RECV);
 }
 
-void write_mon_tx_char(int ch)
+void fsq::write_mon_tx_char(int ch)
 {
 	int ach = ch & 0xFF;
 
-	display_fsq_mon_text(fsq_ascii[ach], FTextBase::FSQ_TX);
+	display_fsq_mon_text(fsq_ascii[ach], FSQ_STYLE_TX);
 	if (ach == '\n')
-		display_fsq_mon_text(fsq_lf, FTextBase::FSQ_TX);
+		display_fsq_mon_text(fsq_lf, FSQ_STYLE_TX);
 }
 
-void printit(double speed, int bandwidth, int symlen, int bksize, int peak_hits, int tone)
+void fsq::printit(double speed, int bandwidth, int symlen, int bksize, int peak_hits, int tone)
 {
 	std::ostringstream it;
 	it << "\nSpeed.......... " << speed     << "\nBandwidth...... " << bandwidth;
 	it << "\nSymbol length.. " << symlen    << "\nBlock size..... " << bksize;
 	it << "\nMinimum Hits... " << peak_hits << "\nBasetone....... " << tone << "\n";
-	display_fsq_mon_text(it.str(), FTextBase::ALTR);
+	display_fsq_mon_text(it.str(), FSQ_STYLE_ALTR);
 }
 
-fsq::fsq(trx_mode md) : modem()
+void fsq::own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj)
 {
-	modem::set_freq(1500); // default Rx/Tx center frequency
+	decls = fsq_setting_decls;
+	n = sizeof fsq_setting_decls / sizeof *fsq_setting_decls;
+	obj = &cfg;
+}
 
-	mode = md;
+// The speed '>' and '<' changed is the setting's again.
+void fsq::settings_changed()
+{
+	simpledigi::ModemBase::settings_changed();
+	baud = cfg.fsqbaud;
+}
+
+static int movavg_limit(int n) { return n < 1 ? 1 : n > MOVAVGLIMIT ? MOVAVGLIMIT : n; }
+
+fsq::fsq(trx_mode md, const simpledigi::ModemContext &context)
+	: simpledigi::ModemBase(md, context), heard(context.events, "FSQ"), picRx(context.events)
+{
+	settings_changed();		// reads cfg: before anything uses a setting
+
+	simpledigi::ModemBase::set_freq(1500); // default Rx/Tx center frequency
+
 	samplerate = SR;
+	// SimpleDigi: read before anything set them in fldigi, on its zeroed heap
+	speed = 0;
+	bandwidth = 0;
+	prev_peak = prev_symbol = 0;
+	b_bot = b_eol = b_eot = false;
+	send_bot = send_eot = false;
+	tone = prevtone = 0;
+	image_mode = 0;
+	picW = picH = row = col = rgb = pixelnbr = 0;
+	byte = 0; picf = picpeak = 0;
+	tx_pixel = 0; tx_pixelnbr = 0;
+	pixel = amplitude = 0;
+	image_counter = 0;
+	RXspp = TXspp = 10;
+	state = TEXT;
+	memset(lfpair, 0, sizeof lfpair); strcpy(lfpair, "01");
+	memset(bstrng, 0, sizeof bstrng); strcpy(bstrng, "012");
+	memset(szestimate, 0, sizeof szestimate);
+	memset(fft_data, 0, sizeof fft_data);
+	memset(tones, 0, sizeof tones);
+
 	fft = new g_fft<double>(FFTSIZE);
 	snfilt = new Cmovavg(SQLFILT_SIZE);
 
@@ -155,9 +274,7 @@ fsq::fsq(trx_mode md) : modem()
 	sigfilt = new Cmovavg(8);
 
 //	baudfilt = new Cmovavg(3);
-	movavg_size = progdefaults.fsq_movavg;
-	if (movavg_size < 1) movavg_size = progdefaults.fsq_movavg = 1;
-	if (movavg_size > MOVAVGLIMIT) movavg_size = progdefaults.fsq_movavg = MOVAVGLIMIT;
+	movavg_size = movavg_limit(cfg.fsq_movavg);
 	for (int i = 0; i < NUMBINS; i++) binfilt[i] = new Cmovavg(movavg_size);
 	spacing = 3;
 	txphase = 0;
@@ -187,13 +304,11 @@ fsq::fsq(trx_mode md) : modem()
 
 	init_nibbles();
 
-	start_aging();
+	heard.start_aging(now_utc());	// fldigi: an FLTK timer
 
 	show_mode();
 
 	restart();
-
-	toggle_logs();
 }
 
 fsq::~fsq()
@@ -208,12 +323,6 @@ fsq::~fsq()
 		delete binfilt[i];
 //	delete baudfilt;
 	delete picfilter;
-	stop_aging();
-
-	if (enable_audit_log)
-		audit_log.close();
-	if (enable_heard_log)
-		heard_log.close();
 };
 
 void  fsq::tx_init()
@@ -221,10 +330,10 @@ void  fsq::tx_init()
 	tone = prevtone = 0;
 	txphase = 0;
 	send_bot = true;
-	mycall = progdefaults.myCall;
-	if (progdefaults.fsq_lowercase)
+	mycall = cfg.myCall;
+	if (cfg.fsq_lowercase)
 		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
-	videoText();
+	// SimpleDigi: the video ID is the host's (host/txout.h)
 }
 
 void  fsq::rx_init()
@@ -258,11 +367,9 @@ void  fsq::rx_init()
 
 void fsq::init()
 {
-	modem::init();
+	simpledigi::ModemBase::init();
 
-	sounder_interval = progdefaults.fsq_sounder;
-
-	start_sounder(sounder_interval);
+	// SimpleDigi: the sounder (fsq_sounder) is the host's to run
 
 	rx_init();
 }
@@ -270,9 +377,10 @@ void fsq::init()
 void fsq::set_freq(double f)
 {
 	frequency = f;
-	modem::set_freq(frequency);
+	simpledigi::ModemBase::set_freq(frequency);
 	basetone = ceil(1.0*(frequency - bandwidth / 2) * FSQ_SYMLEN / samplerate);
-	tx_basetone = ceil((get_txfreq() - bandwidth / 2) * FSQ_SYMLEN / samplerate );
+	// fldigi's modem::get_txfreq gave 1500 for FSQ, whatever the carrier
+	tx_basetone = ceil(((cap & CAP_TX ? 1500 : 0) - bandwidth / 2) * FSQ_SYMLEN / samplerate );
 	int incr = basetone % spacing;
 	basetone -= incr;
 	tx_basetone -= incr;
@@ -294,7 +402,7 @@ void fsq::show_mode()
 
 void fsq::adjust_for_speed()
 {
-	speed = progdefaults.fsqbaud;
+	speed = baud;
 
 	if( speed == 1.5 ) {
 	        symlen = 8192;
@@ -310,62 +418,22 @@ void fsq::adjust_for_speed()
 	show_mode();
 }
 
-void fsq::toggle_logs()
-{
-	if (enable_heard_log != progdefaults.fsq_enable_heard_log) {
-		enable_heard_log = progdefaults.fsq_enable_heard_log;
-		if (heard_log.is_open()) heard_log.close();
-	}
-
-	if (enable_audit_log != progdefaults.fsq_enable_audit_log) {
-		enable_audit_log = progdefaults.fsq_enable_audit_log;
-		if (audit_log.is_open()) audit_log.close();
-	}
-
-	// SimpleDigi: log files only where the host has given a folder (TempDir);
-	// fldigi's default is on, and an empty folder meant the current one. The
-	// heard and message events carry the same information. (Writes to a
-	// stream that was never opened do nothing.)
-	if (TempDir.empty()) return;
-
-	if (enable_heard_log) {
-		heard_log_fname = progdefaults.fsq_heard_log;
-		std::string sheard = TempDir;
-		sheard.append(heard_log_fname);
-		heard_log.open(sheard.c_str(), std::ios::app);
-
-		heard_log << "==================================================\n";
-		heard_log << "Heard log: " << zdate() << ", " << ztime() << "\n";
-		heard_log << "==================================================\n";
-	}
-
-	if (enable_audit_log) {
-		audit_log_fname = progdefaults.fsq_audit_log;
-		std::string saudit = TempDir;
-		saudit.append(audit_log_fname);
-		audit_log.close();
-		audit_log.open(saudit.c_str(), std::ios::app);
-
-		audit_log << "==================================================\n";
-		audit_log << "Audit log: " << zdate() << ", " << ztime() << "\n";
-		audit_log << "==================================================\n";
-	}
-}
+// SimpleDigi: fldigi's heard and audit log files (toggle_logs) are gone: they
+// were written only where the host had set fldigi's temp folder, which no host
+// did. The heard and message events carry what they held.
 
 void fsq::restart()
 {
 	set_freq(frequency);
 
-	peak_hits = progdefaults.fsqhits;
+	peak_hits = cfg.fsqhits;
 	adjust_for_speed();
 
-	mycall = progdefaults.myCall;
-	if (progdefaults.fsq_lowercase)
+	mycall = cfg.myCall;
+	if (cfg.fsq_lowercase)
 		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
 
-	movavg_size = progdefaults.fsq_movavg;
-	if (movavg_size < 1) movavg_size = progdefaults.fsq_movavg = 1;
-	if (movavg_size > MOVAVGLIMIT) movavg_size = progdefaults.fsq_movavg = MOVAVGLIMIT;
+	movavg_size = movavg_limit(cfg.fsq_movavg);
 
 	for (int i = 0; i < NUMBINS; i++) binfilt[i]->setLength(movavg_size);
 
@@ -389,15 +457,15 @@ bool fsq::valid_char(int ch)
 bool fsq::fsq_squelch_open()
 {
 	return (ch_sqlch_open || 
-			metric >= progStatus.sldrSquelchValue  ||
+			metric >= rx().squelch_level  ||
 			state == IMAGE);
 }
 
-static std::string triggers = " !#$%&'()*+,-.;<=>?@[\\]^_{|}~";
-static std::string allcall = "allcall";
-static std::string cqcqcq = "cqcqcq";
+static constexpr std::string_view triggers = " !#$%&'()*+,-.;<=>?@[\\]^_{|}~";   // SimpleDigi: was a std::string
+static const char *allcall = "allcall";
+static const char *cqcqcq = "cqcqcq";
 
-static fre_t call("([[:alnum:]]?[[:alpha:]/]+[[:digit:]]+[[:alnum:]/]+)", REG_EXTENDED);
+// SimpleDigi: the call sign pattern is the member call_re (fsq.h).
 
 // test for valid callsign
 // returns:
@@ -417,24 +485,15 @@ int fsq::valid_callsign(std::string s)
 	if (s == mycall) return 1;
 	if (s.find("Heard") != std::string::npos) return 0;
 
-	static char sz[21];
+	char sz[21];
 	memset(sz, 0, 21);
 	strcpy(sz, s.c_str());
-	bool matches = call.match(sz);
+	bool matches = std::regex_search(sz, call_re);
 	return (matches ? 8 : 0);
 }
 
 void fsq::parse_rx_text()
 {
-	char ztbuf[20];
-	struct timeval tv;
-	gettimeofday(&tv, NULL);
-	struct tm tm;
-	time_t t_temp;
-	t_temp=(time_t)tv.tv_sec;
-	gmtime_r(&t_temp, &tm);
-	strftime(ztbuf, sizeof(ztbuf), "%Y%m%d,%H%M%S", &tm);
-
 	toprint.clear();
 
 	if (rx_text.empty()) return;
@@ -474,19 +533,12 @@ void fsq::parse_rx_text()
 	}
 
 	if (station_calling == mycall) { // do not display any of own rx stream
-		LOG_ERROR("Station calling is mycall: %s", station_calling.c_str());
+		log(simpledigi::EventSink::LOG_ERROR, __func__, ("Station calling is mycall: " + station_calling).c_str());
 		rx_text.erase(0, p+3);
 		return;
 	}
 	if (!station_calling.empty()) {
-		REQ(add_to_heard_list, station_calling, szestimate);
-		if (enable_heard_log) {
-			std::string sheard = ztbuf;
-			sheard.append(",").append(station_calling);
-			sheard.append(",").append(szestimate).append("\n");
-			heard_log << sheard;
-			heard_log.flush();
-		}
+		heard.add(station_calling, szestimate, now_utc());
 	}
 
 // remove station_calling, colon and checksum
@@ -569,7 +621,7 @@ void fsq::parse_rx_text()
 
 // if asleep suppress all but the * trigger
 
-	if (btn_SELCAL->value() == 0) {
+	if (!selcal_active) {
 		if (tr == '*') parse_star();
 		rx_text.clear();
 		return;
@@ -615,7 +667,7 @@ void fsq::parse_rx_text()
 
 void fsq::parse_space(bool all)
 {
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_qmark(std::string relay)
@@ -624,7 +676,7 @@ void fsq::parse_qmark(std::string relay)
 	if (!relay.empty()) response.append(";").append(relay);
 	response.append(" snr=").append(szestimate);
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_dollar(std::string relay)
@@ -632,14 +684,14 @@ void fsq::parse_dollar(std::string relay)
 	std::string response = station_calling;
 	if (!relay.empty()) response.append(";").append(relay);
 	response.append(" Heard:\n");
-	response.append(heard_list());
+	response.append(heard.text());
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_star()
 {
-	REQ(enableSELCAL);
+	selcal_active = true;
 	reply(std::string(station_calling).append(" ack"));
 }
 
@@ -652,7 +704,7 @@ void fsq::parse_repeat()
 	response.assign(" ");
 	response.append(rx_text);
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 // delayed repeat of msg
@@ -664,7 +716,7 @@ void fsq::parse_delayed_repeat()
 	response.assign(" ");
 	response.append(rx_text);
 	delayed_reply(response, 15);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 // extended relay of msg
@@ -683,7 +735,7 @@ void fsq::parse_relay()
 	std::string response = std::string("[").append(station_calling).append("]");
 	send_txt.insert(p, response);
 	if ((p = send_txt.find('^')) != NIT) send_txt.insert(p, "^");
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 	reply(send_txt);
 }
 
@@ -695,7 +747,7 @@ void fsq::parse_relayed()
 
 	size_t p1 = rx_text.find('[');
 	if (p1 == NIT) {
-		LOG_ERROR("%s", "missing open bracket");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "missing open bracket");
 		return;
 	}
 	rx_text.erase(0,p1 + 1);
@@ -703,7 +755,7 @@ void fsq::parse_relayed()
 
 	size_t p2 = rx_text.find(']');
 	if (p2 == NIT) {
-		LOG_ERROR("%s", "missing end bracket");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "missing end bracket");
 		return;
 	}
 	relayed = rx_text.substr(0, p2);
@@ -711,7 +763,7 @@ void fsq::parse_relayed()
 	if (rx_text.empty()) return;
 
 	if (triggers.find(rx_text[0]) == NIT) {
-		LOG_ERROR("%s", "invalid relay trigger");
+		log(simpledigi::EventSink::LOG_ERROR, __func__, "invalid relay trigger");
 		return;
 	}
 // execute trigger
@@ -719,7 +771,7 @@ void fsq::parse_relayed()
 		case ' ' : {
 			std::string response = station_calling;
 			response.append(";").append(relayed).append(rx_text);
-			display_fsq_rx_text(toprint.append(response).append("\n"), FTextBase::FSQ_DIR);
+			display_fsq_rx_text(toprint.append(response).append("\n"), FSQ_STYLE_DIR);
 		} break;
 		case '$' : parse_dollar(relayed); break;
 		case '&' : parse_amp(relayed); break;
@@ -763,14 +815,14 @@ void fsq::parse_pound(std::string relay)
 	// SimpleDigi: fldigi wrote the message to a file in its temp folder. Here
 	// it is an event; the host decides whether and where to save it.
 	std::string body;
-	if (progdefaults.add_fsq_msg_dt)
-		body.append("Received: ").append(zdate()).append(", ").append(ztime()).append("\n")
+	if (cfg.add_fsq_msg_dt)
+		body.append("Received: ").append(zstring(now_utc(), "%Y%m%d, %H%M%S")).append("\n")
 			.append(rx_text.substr(p2+1)).append("\n");
 	else
 		body = rx_text.substr(p2+1);
-	fsq_event(FSQ_EV_FILE_SAVE, station_calling, body, fname, progdefaults.always_append ? "append" : "");
+	fsq_event(FSQ_EV_FILE_SAVE, station_calling, body, fname, cfg.always_append ? "append" : "");
 
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 
 	std::string response = station_calling;
 	if (!relay.empty()) response.append(";").append(relay);
@@ -803,7 +855,7 @@ void fsq::parse_plus(std::string relay)
 
 void fsq::parse_minus()
 {
-	display_fsq_rx_text(toprint.append(rx_text).append(" nia\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append(" nia\n"), FSQ_STYLE_DIR);
 	reply(std::string(station_calling).append(" not supported"));
 }
 
@@ -811,18 +863,18 @@ void fsq::parse_at(std::string relay)
 {
 	std::string response = station_calling;
 	if (!relay.empty()) response.append(";").append(relay);
-	response.append(" ").append(progdefaults.myQth);
+	response.append(" ").append(cfg.myQth);
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_amp(std::string relay)
 {
 	std::string response = station_calling;
 	if (!relay.empty()) response.append(";").append(relay);
-	response.append(" ").append(progdefaults.fsqQTCtext);
+	response.append(" ").append(cfg.fsqQTCtext);
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_carat(std::string relay)
@@ -831,7 +883,7 @@ void fsq::parse_carat(std::string relay)
 	if (!relay.empty()) response.append(";").append(relay);
 	response.append(" " TCIDIGI_NAME " " TCIDIGI_VERSION);
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_pcnt()
@@ -863,7 +915,7 @@ void fsq::parse_pcnt()
 			break;
 
 	}
-	REQ( fsq_showRxViewer, picW, picH, rx_text[2] );
+	fsq_showRxViewer(picW, picH);
 
 	image_counter = 0;
 
@@ -871,20 +923,20 @@ void fsq::parse_pcnt()
 	row = col = rgb = 0;
 	state = IMAGE;
 
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_vline(std::string relay)
 {
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 
 	std::string alert = "Message received from ";
 	if (relay.empty()) alert.append(station_calling);
 	else alert.append(relay);
-	alert.append("\n").append("at: ").append(zshowtime()).append("\n");
+	alert.append("\n").append("at: ").append(zstring(now_utc(), "%H%M")).append("\n");
 	alert.append(rx_text.substr(1));
 
-	REQ(post_alert, alert, progdefaults.fsq_notify_time_out, relay);
+	post_alert(alert, relay);
 }
 
 void fsq::send_ack(std::string relay)
@@ -902,7 +954,7 @@ void fsq::parse_greater(std::string relay)
 	response.assign(station_calling);
 	if (!relay.empty()) response.append(";").append(relay);
 
-	double spd = progdefaults.fsqbaud;
+	double spd = baud;
 	if (spd == 1.5 ) {
 	        spd = 2.0;
 	        response.append(" 2.0 baud");
@@ -918,10 +970,10 @@ void fsq::parse_greater(std::string relay)
 	} else if (spd == 6.0) {
 		response.append(" 6.0 baud");
 	}
-	progdefaults.fsqbaud = spd;
+	baud = spd;	// SimpleDigi: fldigi wrote the setting
 	adjust_for_speed();
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::parse_less(std::string relay)
@@ -930,7 +982,7 @@ void fsq::parse_less(std::string relay)
 	response.assign(station_calling);
 	if (!relay.empty()) response.append(";").append(relay);
 
-	double spd = progdefaults.fsqbaud;
+	double spd = baud;
 	if (spd == 2.0) {
 	  	spd = 1.5;
 		response.append(" 1.5 baud");
@@ -944,17 +996,15 @@ void fsq::parse_less(std::string relay)
 		spd = 4.5;
 		response.append(" 4.5 baud");
 	}
-	progdefaults.fsqbaud = spd;
+	baud = spd;	// SimpleDigi: fldigi wrote the setting
 	adjust_for_speed();
 	reply(response);
-	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FTextBase::FSQ_DIR);
+	display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
 }
 
 void fsq::lf_check(int ch)
 {
-	static char lfpair[3] = "01";
-	static char bstrng[4] = "012";
-
+	// SimpleDigi: lfpair and bstrng were statics here: members now
 	lfpair[0] = lfpair[1];
 	lfpair[1] = 0xFF & ch;
 
@@ -1004,11 +1054,6 @@ void fsq::process_symbol(int sym)
 			curr_ch = wsq_varidecode[prev_nibble * 32 + curr_nibble];
 		}
 		if (curr_ch > 0) {
-			if (enable_audit_log) {
-				audit_log << fsq_ascii[curr_ch];// & 0xFF];
-				if (curr_ch == '\n') audit_log << '\n';
-				audit_log.flush();
-			}
 			lf_check(curr_ch);
 
 			if (b_bot) {
@@ -1020,19 +1065,11 @@ void fsq::process_symbol(int sym)
 				write_rx_mon_char(curr_ch);
 				if (b_bot)
 				  {
-				    char ztbuf[20];
-				    struct timeval tv;
-				    gettimeofday(&tv,NULL);
-				    struct tm tm;
-				    time_t t_temp;
-				    t_temp=(time_t)tv.tv_sec;
-				    gmtime_r(&t_temp, &tm);
-				    strftime(ztbuf,sizeof(ztbuf),"%m/%d %H:%M:%S ",&tm);
-				    display_fsq_mon_text( ztbuf, FTextBase::CTRL);
-				    display_fsq_mon_text( fsq_bot, FTextBase::CTRL);
+				    display_fsq_mon_text( zstring(now_utc(), "%m/%d %H:%M:%S "), FSQ_STYLE_CTRL);
+				    display_fsq_mon_text( fsq_bot, FSQ_STYLE_CTRL);
 				  }
 				if (b_eol) {
-					display_fsq_mon_text( fsq_eol, FTextBase::CTRL);
+					display_fsq_mon_text( fsq_eol, FSQ_STYLE_CTRL);
 					noisefilt->reset();
 					noisefilt->run(1);
 					sigfilt->reset();
@@ -1045,13 +1082,13 @@ void fsq::process_symbol(int sym)
 					noisefilt->run(1);
 					sigfilt->reset();
 					sigfilt->run(1);
-					display_fsq_mon_text( fsq_eot, FTextBase::CTRL);
+					display_fsq_mon_text( fsq_eot, FSQ_STYLE_CTRL);
 				}
 			}
 
 			if ( valid_char(curr_ch) || b_eol || b_eot ) {
 				if (rx_text.length() > 32768) rx_text.clear();
-				if ( fsq_squelch_open() || !progStatus.sqlonoff ) {
+				if ( fsq_squelch_open() || !rx().squelch ) {
 					rx_text += curr_ch;
 					if (b_eot) {
 						parse_rx_text();
@@ -1123,7 +1160,7 @@ void fsq::process_tones()
 
 	display_metric(metric);
 
-	if (metric < progStatus.sldrSquelchValue && ch_sqlch_open)
+	if (metric < rx().squelch_level && ch_sqlch_open)
 		ch_sqlch_open = false;
 
 // requires consecutive hits
@@ -1135,7 +1172,7 @@ void fsq::process_tones()
 
 	if ((peak_counter >= peak_hits) &&
 		(peak != last_peak) &&
-		(fsq_squelch_open() || !progStatus.sqlonoff)) {
+		(fsq_squelch_open() || !rx().squelch)) {
 		process_symbol(peak);
 		peak_counter = 0;
 		last_peak = peak;
@@ -1168,28 +1205,28 @@ void fsq::recvpic(double smpl)
 		pixel /= RXspp;
 		pixel *= (samplerate / TWOPI);
 		byte = pixel / 1.5 + 128;
-		byte = (int)CLAMP( byte, 0.0, 255.0);
+		byte = (int)clamp( byte, 0.0, 255.0);
 
 // FSQCAL sends blue-green-red
-		static int RGB[] = {2, 1, 0};
+		static const int RGB[] = {2, 1, 0};
 
 		if (image_mode == 2 || image_mode == 5 || image_mode == 7) { // grey scale
 			pixelnbr = 3 * (col + row * picW);
-			REQ(fsq_updateRxPic, byte, pixelnbr);
-			REQ(fsq_updateRxPic, byte, pixelnbr + 1);
-			REQ(fsq_updateRxPic, byte, pixelnbr + 2);
+			fsq_updateRxPic(byte, pixelnbr);
+			fsq_updateRxPic(byte, pixelnbr + 1);
+			fsq_updateRxPic(byte, pixelnbr + 2);
 			if (++ col == picW) {
 				col = 0;
 				row++;
 				if (row >= picH) {
 					state = TEXT;
-					REQ(fsq_enableshift);
+					fsq_enableshift();
 					metric = 0;
 				}
 			}
 		} else {
 			pixelnbr = RGB[rgb] + 3 * (col + row * picW);
-			REQ(fsq_updateRxPic, byte, pixelnbr);
+			fsq_updateRxPic(byte, pixelnbr);
 			if (++col == picW) {
 				col = 0;
 				if (++rgb == 3) {
@@ -1199,7 +1236,7 @@ void fsq::recvpic(double smpl)
 			}
 			if (row >= picH) {
 				state = TEXT;
-				REQ(fsq_enableshift);
+				fsq_enableshift();
 				metric = 0;
 			}
 		}
@@ -1211,32 +1248,23 @@ void fsq::recvpic(double smpl)
 
 int fsq::rx_process(const double *buf, int len)
 {
-	if (peak_hits != progdefaults.fsqhits) restart();
-	if (movavg_size != progdefaults.fsq_movavg) restart();
-	if (speed != progdefaults.fsqbaud) restart();
+	if (peak_hits != cfg.fsqhits) restart();
+	if (movavg_size != movavg_limit(cfg.fsq_movavg)) restart();
+	if (speed != baud) restart();
 
-	if (enable_heard_log != progdefaults.fsq_enable_heard_log ||
-		enable_audit_log != progdefaults.fsq_enable_audit_log) 
-		toggle_logs();
-
-	fsq_heard_aging_tick();   // SimpleDigi: once a minute (was an FLTK timer)
-
-	if (sounder_interval != progdefaults.fsq_sounder) {
-		sounder_interval = progdefaults.fsq_sounder;
-		start_sounder(sounder_interval);
-	}
+	heard.tick(now_utc(), cfg.fsq_heard_aging);   // SimpleDigi: once a minute (was an FLTK timer)
 
 	if (bkptr < 0) bkptr = 0;
 	if (bkptr >= SHIFT_SIZE) bkptr = 0;
 
 	if (len > 512) {
-		LOG_ERROR("fsq rx stream overrun %d", len);
+		log(simpledigi::EventSink::LOG_ERROR, __func__, ("fsq rx stream overrun " + std::to_string(len)).c_str());
 	}
 
-	if (progStatus.fsq_rx_abort) {
+	if (fsq_rx_abort) {
 		state = TEXT;
-		progStatus.fsq_rx_abort = false;
-		REQ(fsq_clear_rximage);
+		fsq_rx_abort = false;
+		fsq_clear_rximage();
 	}
 
 	while (len) {
@@ -1288,14 +1316,12 @@ void fsq::flush_buffer()
 	return;
 }
 
-#include "confdialog.h"
-
 void fsq::send_tone(int tone)
 {
 	double phaseincr;
 	double freq;
 
-	if (speed != progdefaults.fsqbaud) restart();
+	if (speed != baud) restart();
 
 	freq = (tx_basetone + tone * spacing) * samplerate / FSQ_SYMLEN;
 
@@ -1326,8 +1352,7 @@ void fsq::send_idle()
 	send_symbol(30);
 }
 
-static bool send_eot = false;
-
+// SimpleDigi: send_eot was a file static: a member now
 void fsq::send_char(int ch)
 {
 	if (!ch) return send_idle();
@@ -1352,11 +1377,11 @@ void fsq::send_image()
 	float freq, phaseincr;
 	float radians = 2.0 * M_PI / samplerate;
 
-	if (!fsqpicTxWin || !fsqpicTxWin->visible()) {
+	if (!txpic_staged) {
 		return;
 	}
 
-	switch (selfsqpicSize->value()) {
+	switch (txpic_size) {
 		case 0 : W = 160; H = 120; break;
 		case 1 : W = 320; H = 240; break;
 		case 2 : W = 640; H = 480; color = false; break;
@@ -1367,9 +1392,8 @@ void fsq::send_image()
 		case 7 : W = 120; H = 150; color = false; break;
 	}
 
-	REQ(fsq_clear_tximage);
-
-	stop_deadman();
+	// SimpleDigi: fldigi cleared its send window and stopped its transmit
+	// timer (deadman) here; both are the host's.
 
 	freq = frequency - 200;
 	#define PHASE_CORR  200
@@ -1390,9 +1414,6 @@ void fsq::send_image()
 				tx_pixel =	0.3 * fsqpic_TxGetPixel(tx_pixelnbr, 0) +   // red
 							0.6 * fsqpic_TxGetPixel(tx_pixelnbr, 1) +   // green
 							0.1 * fsqpic_TxGetPixel(tx_pixelnbr, 2);    // blue
-				REQ(fsq_updateTxPic, tx_pixel, tx_pixelnbr*3 + 0);
-				REQ(fsq_updateTxPic, tx_pixel, tx_pixelnbr*3 + 1);
-				REQ(fsq_updateTxPic, tx_pixel, tx_pixelnbr*3 + 2);
 				freq = frequency - 200 + tx_pixel * 1.5;
 				phaseincr = radians * freq;
 				for (int n = 0; n < 10; n++) {
@@ -1401,7 +1422,6 @@ void fsq::send_image()
 					if (txphase < 0) txphase += TWOPI;
 				}
 				ModulateXmtr(outbuf, 10);
-				Fl::awake();
 			}
 		}
 	} else {
@@ -1412,7 +1432,6 @@ void fsq::send_image()
 					if (stopflag) return;
 					tx_pixelnbr = col + row * W;
 					tx_pixel = fsqpic_TxGetPixel(tx_pixelnbr, color);
-					REQ(fsq_updateTxPic, tx_pixel, tx_pixelnbr*3 + color);
 					freq = frequency - 200 + tx_pixel * 1.5;
 					phaseincr = radians * freq;
 					for (int n = 0; n < 10; n++) {
@@ -1422,11 +1441,9 @@ void fsq::send_image()
 					}
 					ModulateXmtr(outbuf, 10);
 				}
-				Fl::awake();
 			}
 		}
 	}
-	start_deadman();
 }
 
 void fsq::send_string(std::string s)
@@ -1445,21 +1462,19 @@ void fsq::fsq_send_image(std::string s) {
 
 int fsq::tx_process()
 {
-	modem::tx_process();
-
 	if (send_bot) {
 		std::string send;
 		send.assign(" ").append(FSQBOL).append(mycall).append(":");
-		if (progdefaults.fsq_directed)
+		if (cfg.fsq_directed)
 			send.append(crc.sval(mycall));
 		send_string(send);
 		send_bot = false;
 	}
 	int c = get_tx_char();
 
-	if (c == GET_TX_CHAR_ETX  || c == -1) { // end of text or empty tx buffer
+	if (c == simpledigi::TxText::ETX  || c == simpledigi::TxText::NODATA) { // end of text or empty tx buffer
 		send_eot = true;
-		if (progdefaults.fsq_directed)
+		if (cfg.fsq_directed)
 			send_string(std::string(FSQEOT));
 		else
 			send_string(std::string(FSQEOL));
@@ -1471,7 +1486,7 @@ int fsq::tx_process()
 		return -1;
 	}
 	if ( stopflag ) { // aborts transmission
-		static std::string aborted = " !ABORTED!\n";
+		static constexpr std::string_view aborted = " !ABORTED!\n";
 		for (size_t n = 0; n < aborted.length(); n++)
 			put_echo_char(aborted[n]);
 		fsq_tx_image = false;
@@ -1490,7 +1505,7 @@ int fsq::tx_process()
 // timer, and sounded from a thread of its own. Here the modem keys nothing:
 // a reply is an event (FSQ_EV_REPLY, with the delay fldigi would have waited)
 // and the host decides whether to send it, through its transmit lock. The
-// heard list is aged from rx_process once a minute of wall time. The sounder
+// heard list is aged from rx_process once a minute (now_utc). The sounder
 // (a periodic transmission, setting fsq_sounder) is the host's to run.
 //==============================================================================
 
@@ -1503,9 +1518,5 @@ void fsq::delayed_reply(std::string s, int delay)
 {
 	fsq_event(FSQ_EV_REPLY, station_calling, s, "", std::to_string(delay));
 }
-
-void fsq::start_aging() { fsq_heard_aging_reset(); }
-void fsq::stop_aging() {}
-void fsq::start_sounder(int interval) {}
 
 // SimpleDigi: bitmaps.cxx (FLTK bitmaps for the S/N meter) is not brought in.

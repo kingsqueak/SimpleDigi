@@ -1440,6 +1440,59 @@ def test_decoders():
     finally:
         eng.stop()
 
+    # FSQ (S4b): FSQ transmits at 1500 Hz whatever the carrier, so its two
+    # frames follow one another: K1ABC asks KC2RGW for its S/N ('?'), then
+    # K9ZZ (3 baud) sends KC2RGW a message. Two FSQ decoders at 1500 Hz, the
+    # station's call KC2RGW (settings are one value for all decoders): each
+    # decoder's received text (style recv; the monitor's markers are ctrl and
+    # altr) the same as modem_decode alone, and each its own messages: the
+    # stations heard, the answer the protocol asks the host to send, and the
+    # directed lines (rx.message, protocol fsq, with its decoder).
+    q1, q2, qboth = (os.path.join(work, n) for n in ("fsq_1.wav", "fsq_2.wav", "fsq_both.wav"))
+    for path, text, extra in ((q1, "kc2rgw?", ["-set", "myCall=K1ABC"]), (q2, "kc2rgw hello from k9zz", ["-set", "myCall=K9ZZ", "-set", "fsqbaud=3"])):
+        r = run_limited([A.decoder, "tx", "FSQ", "1500", path, text, "-maxtx", "300", "-set", "fsq_directed=1"] + extra)
+        if r.returncode != 0:
+            fail("modem_decode tx FSQ failed: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    import wave
+    with wave.open(q1, "rb") as w1, wave.open(q2, "rb") as w2, wave.open(qboth, "wb") as wo:
+        wo.setparams(w1.getparams())
+        wo.writeframes(w1.readframes(w1.getnframes()) + b"\0\0" * w1.getframerate() + w2.readframes(w2.getnframes()))
+    qmix = os.path.join(work, "fsq_mix.wav")
+    mix_wavs(qmix, [qboth])
+    rx_sets = ["-set", "myCall=KC2RGW", "-set", "fsq_directed=1", "-set", "fsq_lowercase=1"]
+    r = subprocess.run([A.decoder, "rx", "FSQ", "1500", qmix] + rx_sets, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    qwant = norm(r.stdout.decode("utf-8", "replace"))
+    check("K1ABC:" in qwant and "kc2rgw hello from k9zz" in qwant, "modem_decode decodes both FSQ frames in the recording")
+    eng = Engine("decoders-fsq")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="FSQ")
+        c.must("rx.set", carrierHz=1500)
+        for key, value in (("modem.myCall", "KC2RGW"), ("modem.fsq_directed", True), ("modem.fsq_lowercase", True)):
+            c.must("settings.set", key=key, value=value)
+        check(c.must("decoder.create", mode="FSQ", carrierHz=1500).get("decoder") == 1, "a second FSQ decoder beside FSQ decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=qmix, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the FSQ recording to end", n)
+        for d in (0, 1):
+            got = norm("".join(j["text"] for j in c.events[n:] if j.get("event") == "rx.text" and j.get("channel") == "rx"
+                               and j.get("decoder") == d and j.get("style") == "recv"))
+            if got != qwant:
+                log("decoder %d: %r\nwanted:    %r" % (d, got, qwant))
+                fail("FSQ decoder %d did not decode as modem_decode does" % d)
+            marks = "".join(j["text"] for j in c.events[n:] if j.get("event") == "rx.text" and j.get("decoder") == d and j.get("style") == "ctrl")
+            check(marks.count("<bot>") == 2 and marks.count("<eot>") == 2, "FSQ decoder %d: the monitor's markers are rx.text with style ctrl" % d)
+            ms = [(j["kind"], j["fields"].get("call", j["fields"].get("to", "")), j["text"]) for j in c.events[n:]
+                  if j.get("event") == "rx.message" and j.get("decoder") == d and j.get("protocol") == "fsq"]
+            kinds = [m[0] for m in ms]
+            check(kinds == ["heard", "reply", "rx", "heard", "rx"] and ms[0][1] == "K1ABC" and ms[1][1] == "K1ABC" and ms[1][2].startswith("K1ABC snr=")
+                  and ms[3][1] == "K9ZZ" and ms[4][2] == "K9ZZ: hello from k9zz\n",
+                  "FSQ decoder %d: its own messages (heard, reply, rx; heard, rx): %s" % (d, ms))
+        log("ok: two FSQ decoders at once (both at 1500 Hz): each the same text as modem_decode alone, and its own messages")
+        c.ws.close()
+    finally:
+        eng.stop()
+
 
 def start_fake(pace="realtime", rcvbuf=None):
     spec = importlib.util.spec_from_file_location("tci_fake", A.fake)

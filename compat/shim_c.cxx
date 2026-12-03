@@ -24,7 +24,8 @@ namespace poc {
 	size_t max_hell_columns = 200000;   // about 3 hours of Feld Hell, 20 minutes of Hell X9
 	std::vector<proto_msg> proto_msgs;
 	int calls_c[N_HOOKS_C];
-	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "display_fsq_rx_text", "display_fsq_mon_text", "fsq queue line", "enableSELCAL", "activate_ifkp_image_item", "activate_wefax_image_item" };
+	// 3-6: FSQ's panes, queue line and SELCAL button, which left with S4b
+	const char *hook_names_c[N_HOOKS_C] = { "put_rx_data", "-", "message", "-", "-", "-", "-", "activate_ifkp_image_item", "activate_wefax_image_item" };
 }
 using namespace poc;
 #define HOOK_C(n) calls_c[n]++
@@ -80,54 +81,35 @@ void proto_message(const char *kind, const std::string &text, const std::vector<
 	proto_msgs.push_back({ kind, t });
 }
 
-static const char *fsq_style(int style)
+// ---- receive text in the control or alert style ---------------------------------
+// FSQ's monitor pane (<bot>, the time, <eol>, <eot>, the settings it prints
+// on a restart, alerts) reaches the bridge as receive text with the control
+// or alert style; the bridge sends it here while the modem is FSQ. An engine gets it as text with its style (a display may dim
+// or hide it). It is not the decoded text: modem_decode keeps it out of that
+// and, with -v, prints it on stderr a line at a time. (Until S4b FSQ called
+// display_fsq_mon_text, which printed each piece it was handed.)
+static std::string styled_line;
+static int styled_style = -1;
+static const char *style_name(int style)
 {
-	switch (style) {
-	case FTextBase::FSQ_DIR: return "directed";
-	case FTextBase::FSQ_UND: return "undirected";
-	case FTextBase::ALTR:    return "alert";
-	case FTextBase::CTRL:    return "control";
-	case FTextBase::FSQ_TX:  return "tx";
-	default:                 return "text";
-	}
+	return style == FTextBase::ALTR ? "alert" : style == FTextBase::CTRL ? "control" : "text";
+}
+void rx_styled_flush()
+{
+	if (styled_style >= 0 && verbose) fprintf(stderr, "fsq monitor (%s): %s\n", style_name(styled_style), styled_line.c_str());
+	styled_line.clear();
+	styled_style = -1;
+}
+void rx_styled_char(unsigned int c, int style)
+{
+	if (simpledigi::hook_sink) { simpledigi::hook_sink->text(simpledigi::HookSink::TEXT_RX, c, style); return; }
+	if (style != styled_style) rx_styled_flush();
+	styled_style = style;
+	if (c == '\n') { rx_styled_flush(); return; }
+	if (styled_line.size() < 4096) styled_line += (char)c;   // bounded
 }
 
-// FSQ's main pane: directed messages to this station (and, with "directed"
-// off, all text). Each call is one piece of text: a message event.
-void display_fsq_rx_text(std::string text, int style)
-{
-	HOOK_C(3);
-	proto_message("fsq.rx", text, { "style", fsq_style(style) });
-}
-
-// FSQ's monitor pane: the received characters go to the receive text in the
-// modem (put_rx_char); what arrives here is markers (<bot>, time, <eol>,
-// <eot>), the modem's settings dump, alerts, and the characters it sends.
-void display_fsq_mon_text(std::string text, int style)
-{
-	HOOK_C(4);
-	if (style == FTextBase::FSQ_TX) {
-		for (unsigned char c : text) put_echo_char(c);
-		return;
-	}
-	if (simpledigi::hook_sink) {   // markers: text with their style (a display may dim or hide them)
-		for (unsigned char c : text) simpledigi::hook_sink->text(simpledigi::HookSink::TEXT_RX, c, style);
-		return;
-	}
-	if (verbose) fprintf(stderr, "fsq monitor (%s): %s\n", fsq_style(style), text.c_str());
-}
-
-// the transmit queue line ("SEND: ...") and its clearing: the events say it already
-void write_fsq_que(std::string) { HOOK_C(5); }
-void fsq_que_clear() { HOOK_C(5); }
-
-// SELCAL: "ACTIVE" (answer directed messages) or "ASLEEP" (only '*' wakes it).
-// Starts active, as fldigi's button does.
-static PocSwitch w_btn_SELCAL;   // starts at 1
-PocSwitch *btn_SELCAL = &w_btn_SELCAL;
-void enableSELCAL() { HOOK_C(6); w_btn_SELCAL.value(1); }
-
-// UTC date and time strings (fldigi's tod_clock.cxx)
+// UTC date and time strings (fldigi's tod_clock.cxx), for IFKP
 static char ztbuf[32];
 static void zfill()
 {
@@ -136,11 +118,10 @@ static void zfill()
 }
 const char *zdate(void) { zfill(); ztbuf[8] = 0; return ztbuf; }
 const char *ztime(void) { zfill(); return ztbuf + 9; }
-const char *zshowtime(void) { zfill(); ztbuf[13] = 0; return ztbuf + 9; }
 
-// fldigi's temp folder: FSQ writes its heard and audit logs there when they are
-// switched on (settings fsq_enable_heard_log, fsq_enable_audit_log; off by
-// default). Empty: the current folder.
+// fldigi's temp folder: IFKP writes its heard and audit logs there when they
+// are switched on (settings ifkp_enable_heard_log, ifkp_enable_audit_log) and
+// this is set, which no host does.
 std::string TempDir;
 
 // ---- IFKP ------------------------------------------------------------------------

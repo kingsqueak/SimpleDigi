@@ -3,56 +3,42 @@
 // NOT a copy. fldigi's file of the same name holds FSQ's picture windows
 // (FLTK: receive window with phase and slant controls, send window, size
 // menu, image loading). fsq.cxx #includes "fsq-pic.cxx" and finds this file.
-// What remains:
-//   receive: the picture goes to a headless picture buffer
-//            (compat/include/picture.h) that reports each complete row to
-//            the image-row hooks; the manual phase/slant correction and its
-//            raw-video buffer are left out;
-//   send:    a binary PPM/PGM (send_picture(), modem_decode tx -image) is
-//            staged at one of FSQ's sizes; the transmission's text must carry
-//            the picture header ("allcall% S" for colour 160x120, "allcall% m"
-//            for grey 120x150), and the picture follows the end of that line.
-#include <cstring>
-#include "picture.h"
-
-static PocWidget	fsqpic_hidden;
-Fl_Double_Window	*fsqpicRxWin = 0;
-picture				*fsqpicRx = 0;
-Fl_Double_Window	*fsqpicTxWin = &fsqpic_hidden;   // "visible" while a picture is staged
-
-// the send window's size menu: value() is the index fsq::send_image reads
-struct fsq_size_menu : PocWidget { int v = 0; int value() const { return v; } void value(int x) { v = x; } };
-static fsq_size_menu fsq_size_choice;
-fsq_size_menu		*selfsqpicSize = &fsq_size_choice;
-
-static std::vector<unsigned char> fsqxmtimg;   // staged picture, RGB
+// What remains, as members of the modem (fldigi kept one picture state for
+// the program):
+//   receive: the picture goes to the modem's RxPicture
+//            (modems/base/rx_picture.h), which hands each complete row to the
+//            modem's event sink, and the end of the picture when its last
+//            row is in; the manual phase/slant correction and its raw-video
+//            buffer are left out;
+//   send:    send_picture() takes an RGB picture and stages it at one of
+//            FSQ's sizes, as the send window did with a loaded file; the
+//            transmission's text must carry the picture header ("allcall% S"
+//            for colour 160x120, "allcall% m" for grey 120x150), and the
+//            picture follows the end of that line.
 
 // ---- receive ----------------------------------------------------------------
-void fsq_showRxViewer(int W, int H, char itype)
+void fsq::fsq_showRxViewer(int W, int H)
 {
-	if (!fsqpicRx) {
-		fsqpicRx = new picture(2, 2, W, H);
-		fsqpicRx->rx_rows(true);
-	}
-	fsqpicRx->start(W, H);
+	picRx.start(W, H);
 }
 
-void fsq_updateRxPic(unsigned char data, int pos)
+void fsq::fsq_updateRxPic(unsigned char data, int pos)
 {
-	if (fsqpicRx) fsqpicRx->pixel(data, pos);
+	picRx.pixel(data, pos);
 }
 
-void fsq_enableshift() {}   // fldigi: picture complete, enable the correction controls
-void fsq_clear_rximage() { if (fsqpicRx) fsqpicRx->clear(); }
+// fldigi: the picture is complete, enable the correction controls. Here the
+// picture ends (image_end).
+void fsq::fsq_enableshift() { picRx.finish(); }
+
+// fldigi: the receive window's abort button cleared the picture.
+void fsq::fsq_clear_rximage() { picRx.finish(); }
 
 // ---- send -------------------------------------------------------------------
-void fsq_updateTxPic(unsigned char, int) {}   // fldigi: draws the picture being sent
-void fsq_clear_tximage() {}
-
-int fsqpic_TxGetPixel(int pos, int color)
+int fsq::fsqpic_TxGetPixel(int pos, int color)
 {
 	size_t i = 3 * (size_t)pos + color;
-	return i < fsqxmtimg.size() ? fsqxmtimg[i] : 0;
+	return i < xmtimg.size() ? xmtimg[i] : 0;
 }
 
 // Size menu index, width, height, colour, as fsq::send_image reads them.
@@ -63,18 +49,20 @@ static const struct { int idx, w, h; bool colour; char code; } fsq_sizes[] = {
 };
 
 // Stage a picture: colour at 160x120 (header "% S"), grey at 120x150 ("% m").
-static bool fsq_send_file(const char *path, bool grey)
+// It is scaled to that size by taking the nearest pixel, as the shim's
+// picture loader did for fldigi's send window.
+bool fsq::send_picture(const unsigned char *img, int w, int h, bool grey)
 {
-	if (!active_modem || active_modem->get_mode() != MODE_FSQ) return false;
+	if (!img || w <= 0 || h <= 0) return false;
 	const int k = grey ? 7 : 0;
-	Fl_Shared_Image *img = Fl_Shared_Image::get(path, fsq_sizes[k].w, fsq_sizes[k].h);
-	if (!img) return false;
-	fsqxmtimg.assign((const unsigned char *)img->data()[0],
-		(const unsigned char *)img->data()[0] + (size_t)fsq_sizes[k].w * fsq_sizes[k].h * 3);
-	img->release();
-	selfsqpicSize->value(fsq_sizes[k].idx);
-	fsqpicTxWin->show();
-	active_modem->fsq_send_image(std::string("allcall% ") + fsq_sizes[k].code);
+	const int W = fsq_sizes[k].w, H = fsq_sizes[k].h;
+	xmtimg.assign((size_t)W * H * 3, 0);
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++)
+			for (int c = 0; c < 3; c++)
+				xmtimg[((size_t)y * W + x) * 3 + c] = img[((size_t)(y * h / H) * w + x * w / W) * 3 + c];
+	txpic_size = fsq_sizes[k].idx;
+	txpic_staged = true;
+	fsq_send_image(std::string("allcall% ") + fsq_sizes[k].code);
 	return true;
 }
-static const picture_sender fsq_sender(fsq_send_file);

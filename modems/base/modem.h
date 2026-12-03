@@ -299,11 +299,6 @@ public:
 	virtual void start_csv() {}
 	virtual void stop_csv() {}
 
-// fsq mode
-	bool    fsq_tx_image;
-	std::string xmt_string;
-	virtual double		fsq_xmtdelay() {return 0;};
-	virtual void		send_ack(std::string relay) {};
 	virtual void		fsq_send_image(std::string s){}
 	virtual std::string fsq_mycall() {return "";}
 	virtual bool		fsq_squelch_open() {return false;}
@@ -526,8 +521,6 @@ extern modem *wwv_modem;
 extern modem *anal_modem;
 extern modem *fmt_modem;
 extern modem *ssb_modem;
-
-extern modem *fsq_modem;
 
 extern modem *ifkp_modem;
 

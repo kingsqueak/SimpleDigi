@@ -4,12 +4,10 @@
 #include "registry.h"
 #include "fsq.h"
 
-// fldigi creates one FSQ modem at start-up and its code compares
-// active_modem with fsq_modem (modem.cxx); the newest one made is that one.
-static modem *make(trx_mode m) { fsq_modem = new fsq(m); return fsq_modem; }
+static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { return new fsq(m, c); }
 
 static const simpledigi::mode_entry modes[] = {
-//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, factory
-	{ MODE_FSQ, "FSQ", "FSQ", "FSQ", "FSQ", "", "FSQ", 290, make },
+//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, old factory, trailing silence, factory
+	{ MODE_FSQ, "FSQ", "FSQ", "FSQ", "FSQ", "", "FSQ", 290, 0, 0, make },
 };
 SIMPLEDIGI_REGISTER_MODES(modes);

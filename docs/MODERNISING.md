@@ -249,7 +249,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | thor | 15 | yes (S4b, 2026-12-03) |
 | cw | 1 | yes (S4b, 2026-12-03) |
 | feld (Hell) | 7 | yes (S4b, 2026-12-03) |
-| fsq, ifkp, wefax | 4 | no |
+| fsq | 1 | yes (S4b, 2026-12-03) |
+| ifkp, wefax | 3 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -637,3 +638,46 @@ counts lost the mode status, the scope mode and one `put_freq`.
 - **The "not modernised" example moves again.** The engine and UI tests use
   WEFAX576 now; when WEFAX is done, the check that a mode is refused as a
   second decoder has no mode left to use and goes.
+
+## Things FSQ taught
+
+FSQ (one mode) is a protocol as much as a modem: directed messages, a heard
+list, requests to answer, save files, send pictures. Its reference is
+`fsq_ref.sh` in the project's notes (208 files: sent with each setting it
+reads, at every speed, colour and grey pictures, scaled; decoded off
+frequency, with each squelch, hits and averaging setting, with lead and
+tail; every protocol trigger, plain and relayed, with the '#' and '&'
+variants, an aged heard list, sequences of triggers; the corpus clips; two
+stations 1 kHz apart). Every transmission, decode, message and received
+picture came back the same, also with the heap scribbled.
+
+- **A modem may not send where the carrier says.** fldigi's
+  `modem::get_txfreq` returned 1500 for FSQ, so FSQ transmits there
+  whatever the carrier is; the modem says so with `get_txfreq_woffset`, and
+  the host's CW ID and video ID follow it. Kept, as the protocol expects it.
+- **The program links fldigi's own regex.** `compat/fldigi/compat/regex.c`
+  defines `regcomp` and `regexec` with another `regex_t` than the system's
+  `<regex.h>`; a modernised modem that used POSIX regex with the system
+  header crashed in `regexec`. Use `std::regex`.
+- **A widget can hold state for the program.** The heard list lived in an
+  FLTK browser, one for FSQ and IFKP together. It is a class a modem owns
+  (`modems/fsq/heard_list.h`); IFKP, not yet modernised, keeps one instance
+  for the program (`modems/ifkp/ifkp_station.cxx`). `modern_alone` runs two
+  decoders that must not hear each other's stations in their '$' answers
+  (fails with the list shared: tried).
+- **Find out what a setting changes before testing it.** The receiver does
+  not depend on the speed setting (it measures the symbol length); the
+  setting is the transmit speed only. The test that two decoders stay apart
+  therefore creates the second one part way through the recording, and
+  checks the transmitters' speeds by their audio.
+- **Styled text can be someone else's text.** FSQ's control and alert lines
+  are received text with a style; `modem_decode -v` prints them as
+  "fsq monitor" lines. The bridge sends alert-styled text there always, and
+  control-styled text only while the main modem is FSQ: CW's prosigns are
+  control-styled text and belong in the decode.
+- **A setting the modem wrote becomes the modem's own.** '>' and '<' from
+  a station changed fldigi's `fsqbaud`; they change a member now, and a
+  change of the setting sets the member again.
+- **Protocol state belongs to the modem, not a dialog.** The SELCAL button
+  is a member that starts active, and nothing here puts it to sleep; the
+  picture window's abort flag is a member never set.

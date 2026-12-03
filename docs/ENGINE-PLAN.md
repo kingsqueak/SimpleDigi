@@ -75,7 +75,14 @@ Where things stand:
   snapshot's new `picture` and passed once the test expected it), the GCC
   build clean with the touched tests passing under it, `dotnet test` 39 of
   39.
-  Not done: the UI has no picture button yet; not tried on the air.
+  On the air (`s4g_onair.sh`, 14.067 MHz DIGU, the Anan into the dummy
+  load at -30 dB, the SunSDR2 DX receiving): MFSK32 64 x 48 colour, then
+  text: received with a mean difference of 7.3 of 255, the text whole
+  after it; THOR44 59 x 74: 6.5, in place (the first word after the
+  picture garbled while THOR resynchronised); IFKP 160 x 120: 3.1, text
+  whole; WEFAX576 400 x 60 at 1900 Hz: 68 lines, all 60 picture lines'
+  ramps right (the receiver also opened short pictures on noise after the
+  stop tone). Not done: the UI has no picture button yet.
 
 - **S4f (2026-12-03): the bridge and the shim are gone** (branch
   `s4f-bridge-shim`, in main, deleted). Nothing of fldigi's

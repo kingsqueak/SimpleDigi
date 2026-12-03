@@ -23,11 +23,10 @@
 #cmakedefine01 HAVE_UNSETENV
 #cmakedefine01 HAVE_SYS_TIME_H
 #cmakedefine01 HAVE_TERMIOS_H
-/* timeops.cxx tests this one with #ifndef: leave it undefined when absent. */
+/* fldigi's timeops.cxx (gone in S4f) tested this one with #ifndef. */
 #cmakedefine HAVE_GMTIME_R 1
 
 /* fldigi sources expect config.h to bring these in. */
-#include "pkg.h"
 #include "util.h"
 
 #endif /* CONFIG_H_ */

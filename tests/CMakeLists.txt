@@ -157,8 +157,18 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx
   ${PROJECT_SOURCE_DIR}/dsp/filters.cxx
   ${PROJECT_SOURCE_DIR}/dsp/misc.cxx
-  ${PROJECT_SOURCE_DIR}/dsp/viterbi.cxx)
-target_include_directories(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_INCLUDE_DIRECTORIES>)
+  ${PROJECT_SOURCE_DIR}/dsp/viterbi.cxx
+  ${PROJECT_SOURCE_DIR}/host/settings_store.cxx
+  ${PROJECT_SOURCE_DIR}/modems/rsid/rsid.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/features.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/segment.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/sigid.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/sigid_trx.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/signatures.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/verify.cxx)
+target_link_libraries(modern_alone PRIVATE ${SIMPLEDIGI_AUDIO_LIBS})   # libsamplerate: RSID's resampler
+target_include_directories(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_INCLUDE_DIRECTORIES>
+  ${PROJECT_SOURCE_DIR}/tools)
 target_compile_definitions(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_COMPILE_DEFINITIONS>)
 target_compile_options(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_COMPILE_OPTIONS>)
 if(SIMPLEDIGI_PACKAGE AND MINGW)
@@ -166,10 +176,12 @@ if(SIMPLEDIGI_PACKAGE AND MINGW)
 endif()
 add_test(NAME modern_alone COMMAND modern_alone)
 # host/ (the settings store, the spectrum, the transmit output) is held to
-# the same rule: it is what replaced fldigi's globals.
+# the same rule: it is what replaced fldigi's globals. So are RSID and SigID,
+# which listen beside a decoder with the host's ListenerContext (S4f); RSID
+# includes rsid.h, its own header, which the rule names for the modems.
 add_test(NAME modern_guard
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/modern_guard.py ${MODERNISED_DIRS}
-          ${PROJECT_SOURCE_DIR}/host)
+          ${PROJECT_SOURCE_DIR}/host ${PROJECT_SOURCE_DIR}/modems/rsid ${PROJECT_SOURCE_DIR}/sigid)
 
 # The identifications are the host's (host/txout.h): the call in Morse after a
 # transmission is decoded by the CW modem; the pretone and the video ID make

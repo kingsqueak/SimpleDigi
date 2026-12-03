@@ -1,7 +1,6 @@
-// picture.cxx -- reading a picture file to send (see compat/include/picture.h).
-#include <config.h>
+// pnm.cxx -- reading a picture file to send (see pnm.h).
 #include <cstdio>
-#include "picture.h"
+#include "pnm.h"
 
 static int pnm_int(FILE *f)
 {

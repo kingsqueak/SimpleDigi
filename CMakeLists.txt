@@ -77,7 +77,7 @@ check_include_file_cxx(termios.h  HAVE_TERMIOS_H)
 unset(CMAKE_REQUIRED_LIBRARIES)
 configure_file(compat/config.h.in generated/config.h)
 
-# The modems, their DSP code and the headless stand-ins for the rest of fldigi.
+# The modems, their DSP code, RSID, SigID and the host's pieces (host/).
 # No GUI toolkit belongs on any include or link line here.
 # OBJECT, not STATIC: each modems/<name>/register.cxx adds its modes to the
 # registry from a static initialiser that nothing references by name, and a
@@ -89,7 +89,6 @@ add_library(simpledigi_modems OBJECT
   host/idfont.cxx
   host/settings_store.cxx
   host/audio_spectrum.cxx
-  compat/bridge.cxx
   modems/contestia/contestia.cxx
   modems/contestia/register.cxx
   modems/cw/cw.cxx
@@ -149,18 +148,9 @@ add_library(simpledigi_modems OBJECT
   dsp/filters.cxx
   dsp/misc.cxx
   dsp/viterbi.cxx
-  compat/fldigi/compat/regex.c
-  compat/fldigi/locator.cxx
-  compat/fldigi/re.cxx
-  compat/fldigi/strutil.cxx
-  compat/fldigi/threads.cxx
-  compat/fldigi/timeops.cxx
-  compat/picture.cxx
-  compat/shim.cxx
-  compat/shim_c.cxx
 )
 
-# Order matters: the stand-in headers in compat/include come first.
+# Order matters: compat/include (tcidigi_version.h) comes first.
 target_include_directories(simpledigi_modems PUBLIC
   compat/include
   ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -189,10 +179,6 @@ target_include_directories(simpledigi_modems PUBLIC
   dsp
 )
 target_compile_definitions(simpledigi_modems PUBLIC BUILD_FLDIGI)
-# fldigi's bundled regex.c uses intptr_t and relies on some other header to
-# declare it; glibc's headers do not. The file stays as it is.
-set_source_files_properties(compat/fldigi/compat/regex.c
-  PROPERTIES COMPILE_OPTIONS "-include;stdint.h")
 
 # The code copied from fldigi is not warning-clean.
 target_compile_options(simpledigi_modems PUBLIC -w)
@@ -213,11 +199,12 @@ if(WIN32)
   target_compile_definitions(simpledigi_modems PUBLIC __WOE32__ _WINDOWS)
   target_compile_options(simpledigi_modems PUBLIC -mthreads)
   target_link_options(simpledigi_modems PUBLIC -mthreads)
-  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod (fldigi's CW keying used it; kept for the shim)
+  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod, which fldigi's CW keying used (none now; not taken out untried on Windows)
 endif()
 
-add_executable(modem_decode tools/modem_decode.cxx tools/hell_ocr.cxx)
+add_executable(modem_decode tools/modem_decode.cxx tools/decode_sink.cxx tools/hell_ocr.cxx tools/pnm.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
+target_include_directories(modem_decode PRIVATE tools)
 
 # SigID over WAV files (TCIdigi's sigid-scan, unmodified): prints hits and candidates as JSON lines.
 add_executable(sigid_scan tools/sigid_scan.cxx)

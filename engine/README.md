@@ -99,7 +99,7 @@ that the TCI thread unkeys without it.
 |---|---|
 | `main.cxx` | arguments, signals, start-up |
 | `server.cxx` | the WebSocket server, the command handler, events to JSON and binary frames |
-| `host.cxx` | the modem thread: receive loop, transmit loop, hook sink (fldigi UI calls to events, transmit text source and audio sink), WAV source, level meter |
+| `host.cxx` | the modem thread: receive loop, transmit loop, event sink of each decoder (a modem's, RSID's and SigID's reports to events), transmit text source and audio sink, WAV source, level meter |
 | `tx.h` | transmit state shared by the three threads: the lock, the holder, abort, the text queue, the audio ring; every limit |
 | `tci.cxx` | TCI client thread: audio and rig state in; frequency and mode out; PTT and transmit audio; the PTT watchdog; the crash unkey |
 | `settings.cxx` | the settings file; the `modem.` keys are the rows of the host's store (`host/settings_table.inc`) |

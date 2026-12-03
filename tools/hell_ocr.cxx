@@ -16,13 +16,13 @@
 #include <string>
 #include <vector>
 #include "feld.h"
-#include "poc_c.h"
+#include "hell_ocr.h"
 
 namespace {
 struct glyph { char c; int w; std::vector<int> cols; };
 }
 
-std::string hell_ocr(const poc::hell_rx &h, const simpledigi::Modem *m)
+std::string hell_ocr(const hell_rx &h, const simpledigi::Modem *m)
 {
 	const feld *f = dynamic_cast<const feld *>(m);
 	const int L = h.len, N = (int)h.columns.size();

@@ -166,6 +166,15 @@ struct EventSink {
 	virtual void message_slot(const char *protocol, double slot_start_ms, double period_ms) {}
 	// CW: the receive speed the decoder measures (words a minute).
 	virtual void cw_speed(double wpm) {}
+
+	// Not from a modem: what the host's listeners beside a decoder heard
+	// (RSID and SigID, host/listener.h).
+	// RSID: fldigi's mode number, the audio frequency, whether it marks the
+	// end of a transmission, and whether fldigi would now switch to the mode.
+	virtual void rsid(int mode, int freq, bool eot, bool switch_requested) {}
+	// SigID: a signal identified in the passband (fldigi's mode number, its
+	// label, the audio frequency, confidence in percent).
+	virtual void sigid(int mode, const char *label, double freq, int confidence) {}
 };
 
 // ---- 4. Transmit text source ------------------------------------------------

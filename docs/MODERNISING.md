@@ -19,7 +19,7 @@ character for character.
 | `modems/base/modem_api.h` | `simpledigi::Modem`: what a host calls (`init`, `rx_process`, `tx_process`, `set_freq`, ...). fldigi's `modem` class implemented it too while it lived, so a host called both kinds the same way. |
 | `modems/base/modem_base.h` | `simpledigi::ModemBase`: the base class of a modernised modem. The carrier, the metric, reverse, and members named after fldigi's hooks (`put_rx_char`, `put_status`, `set_phase`, `get_tx_char`, `ModulateXmtr`, ...) that go to the context. |
 | `host/txout.h` | `simpledigi::TxOutput`: the host's end of transmit audio. The level, the limiter, the soft start, CW ID, video ID and the pretone, which fldigi's modem class did, are the host's. |
-| `compat/bridge.h` | The context built on the shim's globals (settings, spectrum, the hooks), for the engine and `modem_decode`. It goes with the shim. |
+| `host/listener.h` | What RSID and SigID, which listen beside a decoder, are handed: its modem, its event sink, its transmit audio (S4f; until then `compat/bridge.h`, the context built on the shim's globals, and `simpledigi::main_modem`). |
 | `modems/base/registry.h` | A mode's row has `make`, the factory that takes a context. (Until S4c a row also had fldigi's factory, and `make_modern` was the new one.) |
 
 Three layers, then: the host talks to `Modem`; a modernised modem derives
@@ -183,8 +183,9 @@ static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { 
 ### 8. What else names the modem
 
 `grep` the rest of the tree for the modem's class and headers. RSID and
-SigID ask `simpledigi::main_modem` (decoder 0's modem), not `active_modem`,
-which went with fldigi's modem class (S4c).
+SigID ask the modem in their `ListenerContext` (`host/listener.h`, decoder
+0's in the engine); `active_modem` went with fldigi's modem class (S4c),
+`simpledigi::main_modem` with the bridge (S4f).
 
 ## How to know it is done
 
@@ -207,8 +208,8 @@ All of these, and none is optional:
 6. **In the engine**: add the mode to `engine/tests/e2e.py` `test_decoders`,
    or run by hand: `sdcli.py --add-decoder MODE@HZ` beside decoder 0, on a
    recording with two signals.
-7. Tick the modem in `docs/ENGINE-PLAN.md` section 4, and remove from
-   `compat/shim.cxx` the hooks that no modem uses any more.
+7. Tick the modem in `docs/ENGINE-PLAN.md` section 4. (Until S4f this step
+   also removed from `compat/shim.cxx` the hooks no modem used any more.)
 
 ## What a host does with one
 

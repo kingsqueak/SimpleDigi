@@ -62,20 +62,17 @@ each file's header says which applies.
 | Path | Holds |
 |---|---|
 | `modems/<name>/` | one directory per modem: `psk`, `mt63`, `dominoex`, `throb`, `navtex`, `scamp`, `rtty`, `mfsk`, `olivia` (with Jalocha's MFSK core in `jalocha/`, also used by Contestia and SigID), `contestia`, `thor`, `cw`, `rsid`, `feld` (Hell), `fsq`, `ifkp`, `wefax`; each has a `register.cxx`; `base` holds the mode registry, the interface of a modernised modem (`modem_api.h`, `context.h`, `modem_base.h`) and fldigi's `modem` base class, which no modem derives from any more |
-| `host/` | what a host does with a modernised modem's transmit audio: level, limiter, soft start, CW ID, video ID, pretone (`txout.h`) |
-| `sigid/` | SigID, the signal identifier, and its receive-loop hook |
+| `host/` | what fldigi's globals were, as things a host owns: the settings (`settings_store.h`), the spectrum (`audio_spectrum.h`), the transmit audio (`txout.h`: level, limiter, soft start, CW ID, video ID, pretone), and what RSID and SigID are handed (`listener.h`) |
+| `sigid/` | SigID, the signal identifier, and its receiver (`SigIdReceiver`, in `sigid_trx.cxx`) |
 | `dsp/` | filters, FFT, Viterbi, small math helpers |
 | `engine/` | `simpledigi-engine`: modem thread and receive loop, event queue, WebSocket server, settings file, TCI client, the transmit path with its lock and watchdog, and its end-to-end tests; see `engine/README.md` |
 | `clients/` | `sdcli.py`, a command-line client for the engine (Python standard library only) |
 | `docs/` | `INTERFACE.md` (the modem interface and its typed events), `PROTOCOL.md` (the client protocol, version 2) and `MODERNISING.md` (how a modem is freed of fldigi's globals, so that several can run at once) |
-| `compat/include/` | hand-written stand-ins for UI headers (waterfall, `fl_digi.h`, ...) |
-| `compat/fldigi/` | headers and support code copied unmodified from fldigi that belong to no single modem |
-| `compat/shim.cxx` | fldigi's global state, spectrum service and UI hooks, which the modems called before they were modernised; RSID, SigID and the bridge still use part of it |
-| `compat/bridge.h` | that old world as the interfaces a modernised modem takes (settings, spectrum, event sink), so both kinds run in one program |
-| `compat/shim_c.cxx` | the UI hooks of the Group C modems (Hell, FSQ, IFKP, WEFAX), kept apart from `shim.cxx` |
-| `compat/hooksink.h` | where those hooks go when an engine is listening: one function per kind of UI call, turned into events by `engine/host.cxx` |
+| `compat/include/` | `tcidigi_version.h`, the one stand-in header left (the version string some modems send) |
+| `compat/fldigi/` | headers copied from fldigi that belong to no single modem: the mode table (`globals.h`), `ascii.h`, `gettext.h`, `util.h` |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
-| `tools/` | `modem_decode` (with `hell_ocr.cxx`, which reads Hell's raster back as text for scoring), `sigid_scan`, `hooks_report.sh`, and `tci_rx.py` (records receive audio over TCI; receive only) |
+| `compat/HOOKS.md` | the record of what each modem needed from fldigi before it was modernised; the shim that stood in for it went in S4f |
+| `tools/` | `modem_decode` (with `decode_sink.cxx`, where its modem, RSID and SigID report, and `hell_ocr.cxx`, which reads Hell's raster back as text for scoring), `sigid_scan`, and `tci_rx.py` (records receive audio over TCI; receive only) |
 | `tests/` | `check.py` and its baseline, `image_check.py`, `proto_check.py` (FSQ, IFKP, WEFAX by loopback), `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
 
 `compat/include` comes first on the include path. Never copy a real fldigi
@@ -267,10 +264,10 @@ named `*-pic.cxx` in `modems/` and `modems/base/heard_list.h` (FSQ's and
 IFKP's heard list) are new headless code in place of fldigi's FLTK windows. `engine/`, `clients/` and
 `docs/` are new code, not from fldigi; `engine/tci.cxx` follows TCIdigi's
 `src/rigcontrol/tci.cxx` and `engine/tests/tci_fake.py` is TCIdigi's
-`scripts/sigid/tci_fake.py`, unmodified. `compat/shim.cxx`, `compat/poc.h`,
-`compat/include/`, `tools/` and `tests/check.py` come from the proof of
-concept (`engine-poc/`, not committed in TCIdigi). `compat.h` and
-`compat/mingw.h` are not used on macOS; Windows includes them.
+`scripts/sigid/tci_fake.py`, unmodified. `tools/` (`tools/decode_sink.cxx`
+is what the proof of concept's shim collected for `modem_decode`) and
+`tests/check.py` come from the proof of concept (`engine-poc/`, not
+committed in TCIdigi).
 
 ## Windows
 

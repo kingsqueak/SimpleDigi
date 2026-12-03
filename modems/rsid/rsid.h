@@ -46,10 +46,10 @@
 
 #include <samplerate.h>
 
-#include "ringbuffer.h"
 #include "globals.h"
 #include "gfft.h"
 #include "settings_store.h"
+#include "listener.h"
 
 #define RSID_SAMPLE_RATE 11025.0
 
@@ -145,6 +145,16 @@ private:
 	// The host's settings: read, and written when an RSID names an RTTY,
 	// DominoEX, Olivia or Contestia variant (as fldigi's progdefaults was).
 	simpledigi::SettingsStore &cfg;
+	// The modem RSID listens beside, where what it hears is reported, and
+	// where its tones go: the host's (host/listener.h).
+	const simpledigi::ListenerContext &lc;
+	void	heard(int mode, int freq, bool eot, bool switch_requested);
+	void	tx_write(double *buf, size_t n);
+	void	log_line(int level, const char *func, const char *fmt, ...)
+#ifdef __GNUC__
+		__attribute__((format(printf, 4, 5)))
+#endif
+		;
 
 	void	CalculateBuckets(const rs_fft_type *pSpectrum, int iBegin, int iEnd);
 	inline int		HammingDistance(int iBucket, unsigned char *p2);
@@ -152,7 +162,9 @@ private:
 	void	apply ( int iBin, int iSymbol, int extended );
 
 public:
-	explicit cRsId(simpledigi::SettingsStore &settings);
+	// Both must outlive it. The host sets listener.modem before the first
+	// receive() or send().
+	cRsId(simpledigi::SettingsStore &settings, const simpledigi::ListenerContext &listener);
 	~cRsId();
 	// The modes that send an RSID: fldigi's default, every mode but CW,
 	// BPSK31 and RTTY (fldigi's setting rsid_tx_modes, not in the engine's
@@ -164,7 +176,6 @@ public:
 	void	send_eot();
 	bool	assigned(trx_mode mode);
 
-friend void reset_rsid(void *who);
 };
 
 #endif

@@ -31,26 +31,21 @@
 #include <cmath>
 #include <cstring>
 #include <float.h>
+#include <cstdarg>
+#include <cstdio>
 #include <samplerate.h>
 
-#include "bridge.h"   // main_modem, main_tx_write: the modem RSID runs beside, modernised or not
 #include "rsid.h"
 #include "filters.h"
 #include "misc.h"
-#include "trx.h"
-#include "fl_digi.h"
+#include "util.h"             // unlikely()
+#include "modem_api.h"        // the modem RSID listens beside (ListenerContext)
 #include "olivia_settings.h"   // olivia_fec_depth
-#include "confdialog.h"
-#include "qrunner.h"
-#include "notify.h"
-#include "debug.h"
 
-#include "main.h"
-#include "arq_io.h"
-#include "data_io.h"
-
-
-LOG_FILE_SOURCE(debug::LOG_MODEM);
+// fldigi's LOG_ERROR and LOG_INFO, to the host's log (EventSink::log). fldigi
+// wrote its log at the INFO level, so its LOG_VERBOSE and LOG_DEBUG lines
+// were never written: they are gone.
+#define RSID_LOG(level, ...) log_line(simpledigi::EventSink::level, __func__, __VA_ARGS__)
 
 #include "rsid_defs.cxx"
 
@@ -79,7 +74,8 @@ const int cRsId::indices[] = {
 	2, 4, 8, 9, 11, 15, 7, 14, 5, 10, 13, 3
 };
 
-cRsId::cRsId(simpledigi::SettingsStore &settings) : cfg(settings)
+cRsId::cRsId(simpledigi::SettingsStore &settings, const simpledigi::ListenerContext &listener)
+	: cfg(settings), lc(listener)
 {
 	// fldigi's default (configuration::readDefaultsXML): every mode but CW,
 	// BPSK31 and RTTY sends one
@@ -87,7 +83,7 @@ cRsId::cRsId(simpledigi::SettingsStore &settings) : cfg(settings)
 	int error;
 	src_state = src_new(cfg.get_int("sample_converter"), 1, &error);
 	if (error) {
-		LOG_ERROR("src_new error %d: %s", error, src_strerror(error));
+		RSID_LOG(LOG_ERROR, "src_new error %d: %s", error, src_strerror(error));
 		abort();
 	}
 	src_data.end_of_input = 0;
@@ -179,7 +175,7 @@ void cRsId::reset()
 
 	int error = src_reset(src_state);
 	if (error)
-		LOG_ERROR("src_reset error %d: %s", error, src_strerror(error));
+		RSID_LOG(LOG_ERROR, "src_reset error %d: %s", error, src_strerror(error));
 	src_data.src_ratio = 0.0;
 	inptr = RSID_FFT_SIZE;
 	hamming_resolution = cfg.get_int("RsID_label_type");
@@ -235,12 +231,12 @@ void cRsId::receive(const float* buf, size_t len)
 	if (len == 0) return;
 
 	int srclen = static_cast<int>(len);
-	double src_ratio = RSID_SAMPLE_RATE / simpledigi::main_modem->get_samplerate();
+	double src_ratio = RSID_SAMPLE_RATE / lc.modem->get_samplerate();
 
 	if (rsid_secondary_time_out > 0) {
-		rsid_secondary_time_out -= 1.0 * len / simpledigi::main_modem->get_samplerate();
+		rsid_secondary_time_out -= 1.0 * len / lc.modem->get_samplerate();
 		if (rsid_secondary_time_out <= 0) {
-			LOG_INFO("%s", "Secondary RsID timed out");
+			RSID_LOG(LOG_INFO, "%s", "Secondary RsID timed out");
 			reset();
 		}
 	}
@@ -258,7 +254,7 @@ void cRsId::receive(const float* buf, size_t len)
 		src_data.input_frames_used = 0;
 		int error = src_process(src_state, &src_data);
 		if (unlikely(error)) {
-			LOG_ERROR("src_process error %d: %s", error, src_strerror(error));
+			RSID_LOG(LOG_ERROR, "src_process error %d: %s", error, src_strerror(error));
 			return;
 		}
 		size_t gend = src_data.output_frames_gen;
@@ -283,7 +279,7 @@ void cRsId::search(void)
 		nBinHigh = RSID_FFT_SIZE - 32;
 	}
 	else {
-		float centerfreq = simpledigi::main_modem->get_freq();
+		float centerfreq = lc.modem->get_freq();
 		float bpf = 1.0 * RSID_ARRAY_SIZE / RSID_SAMPLE_RATE;
 		nBinLow = (int)((centerfreq  - cfg.get_int("rsid_min_bw") / 2) * bpf);
 		nBinHigh = (int)((centerfreq  + cfg.get_int("rsid_min_bw") / 2) * bpf);
@@ -293,7 +289,7 @@ void cRsId::search(void)
 
 	// The operator's reverse, swapped again on a lower-sideband receiver: what
 	// the main modem works with (fldigi: the waterfall's Reverse() and USB()).
-	bool bReverse = simpledigi::main_modem->get_reverse();
+	bool bReverse = lc.modem->get_reverse();
 	if (bReverse) {
 		nBinLow  = RSID_FFT_SIZE - nBinHigh;
 		nBinHigh = RSID_FFT_SIZE - nBinLow;
@@ -388,248 +384,207 @@ void cRsId::setup_mode(int iSymbol)
 		cfg.set("rtty_baud", 5);
 		cfg.set("rtty_bits", 1);
 		cfg.set("rtty_shift", 9);
-		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_ASCII_8:
 		cfg.set("rtty_baud", 5);
 		cfg.set("rtty_bits", 2);
 		cfg.set("rtty_shift", 9);
-		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_45:
 		cfg.set("rtty_baud", 1);
 		cfg.set("rtty_bits", 0);
 		cfg.set("rtty_shift", 3);
-		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_50:
 		cfg.set("rtty_baud", 2);
 		cfg.set("rtty_bits", 0);
 		cfg.set("rtty_shift", 3);
-		REQ(&set_rtty_tab_widgets);
 		break;
 	case RSID_RTTY_75:
 		cfg.set("rtty_baud", 4);
 		cfg.set("rtty_bits", 0);
 		cfg.set("rtty_shift", 9);
-		REQ(&set_rtty_tab_widgets);
 		break;
 // DominoEX / FEC
 	case RSID_DOMINOEX_4: case RSID_DOMINOEX_5: case RSID_DOMINOEX_8:
 	case RSID_DOMINOEX_11: case RSID_DOMINOEX_16: case RSID_DOMINOEX_22:
 		cfg.set("DOMINOEX_FEC", false);
-		REQ(&set_dominoex_tab_widgets);
 		break;
 	case RSID_DOMINOEX_4_FEC: case RSID_DOMINOEX_5_FEC: case RSID_DOMINOEX_8_FEC:
 	case RSID_DOMINOEX_11_FEC: case RSID_DOMINOEX_16_FEC: case RSID_DOMINOEX_22_FEC:
 		cfg.set("DOMINOEX_FEC", true);
-		REQ(&set_dominoex_tab_widgets);
 		break;
 // olivia parameters
 	case RSID_OLIVIA_4_125:
 		cfg.set("oliviatones", 1);
 		cfg.set("oliviabw", 0);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_250:
 		cfg.set("oliviatones", 1);
 		cfg.set("oliviabw", 1);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_500:
 		cfg.set("oliviatones", 1);
 		cfg.set("oliviabw", 2);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_1000:
 		cfg.set("oliviatones", 1);
 		cfg.set("oliviabw", 3);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_4_2000:
 		cfg.set("oliviatones", 1);
 		cfg.set("oliviabw", 4);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_125:
 		cfg.set("oliviatones", 2);
 		cfg.set("oliviabw", 0);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_250:
 		cfg.set("oliviatones", 2);
 		cfg.set("oliviabw", 1);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_500:
 		cfg.set("oliviatones", 2);
 		cfg.set("oliviabw", 2);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_1000:
 		cfg.set("oliviatones", 2);
 		cfg.set("oliviabw", 3);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_8_2000:
 		cfg.set("oliviatones", 2);
 		cfg.set("oliviabw", 4);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_16_500:
 		cfg.set("oliviatones", 3);
 		cfg.set("oliviabw", 2);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_16_1000:
 		cfg.set("oliviatones", 3);
 		cfg.set("oliviabw", 3);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_16_2000:
 		cfg.set("oliviatones", 3);
 		cfg.set("oliviabw", 4);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_32_1000:
 		cfg.set("oliviatones", 4);
 		cfg.set("oliviabw", 3);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_32_2000:
 		cfg.set("oliviatones", 4);
 		cfg.set("oliviabw", 4);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 	case RSID_OLIVIA_64_2000:
 		cfg.set("oliviatones", 5);
 		cfg.set("oliviabw", 4);
 		reset_fec_depth("olivia");
-		REQ(&set_olivia_tab_widgets);
 		break;
 // contestia parameters
 	case RSID_CONTESTIA_4_125:
 		cfg.set("contestiatones", 1);
 		cfg.set("contestiabw", 0);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_250:
 		cfg.set("contestiatones", 1);
 		cfg.set("contestiabw", 1);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_500:
 		cfg.set("contestiatones", 1);
 		cfg.set("contestiabw", 2);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_1000:
 		cfg.set("contestiatones", 1);
 		cfg.set("contestiabw", 3);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_4_2000:
 		cfg.set("contestiatones", 1);
 		cfg.set("contestiabw", 4);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_125:
 		cfg.set("contestiatones", 2);
 		cfg.set("contestiabw", 0);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_250:
 		cfg.set("contestiatones", 2);
 		cfg.set("contestiabw", 1);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_500:
 		cfg.set("contestiatones", 2);
 		cfg.set("contestiabw", 2);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_1000:
 		cfg.set("contestiatones", 2);
 		cfg.set("contestiabw", 3);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_8_2000:
 		cfg.set("contestiatones", 2);
 		cfg.set("contestiabw", 4);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_16_500:
 		cfg.set("contestiatones", 3);
 		cfg.set("contestiabw", 2);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_16_1000:
 		cfg.set("contestiatones", 3);
 		cfg.set("contestiabw", 3);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_16_2000:
 		cfg.set("contestiatones", 3);
 		cfg.set("contestiabw", 4);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_32_1000:
 		cfg.set("contestiatones", 4);
 		cfg.set("contestiabw", 3);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_32_2000:
 		cfg.set("contestiatones", 4);
 		cfg.set("contestiabw", 4);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_64_500:
 		cfg.set("contestiatones", 5);
 		cfg.set("contestiabw", 2);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_64_1000:
 		cfg.set("contestiatones", 5);
 		cfg.set("contestiabw", 3);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	case RSID_CONTESTIA_64_2000:
 		cfg.set("contestiatones", 5);
 		cfg.set("contestiabw", 4);
 		reset_fec_depth("contestia");
-		REQ(&set_contestia_tab_widgets);
 		break;
 	default:
 		break;
@@ -638,8 +593,6 @@ void cRsId::setup_mode(int iSymbol)
 
 void cRsId::apply(int iBin, int iSymbol, int extended)
 {
-	ENSURE_THREAD(TRX_TID);
-
 	double rsidfreq = 0, currfreq = 0;
 	int n, mbin = NUM_MODES;
 
@@ -655,7 +608,7 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 		p_rsid = rsid_ids_1;
 	}
 
-	currfreq = simpledigi::main_modem->get_freq();
+	currfreq = lc.modem->get_freq();
 	rsidfreq = (iBin + RSID_NSYMBOLS - 0.5) * RSID_SAMPLE_RATE / 2048.0;
 
 	for (n = 0; n < tblsize; n++) {
@@ -672,76 +625,60 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 				p_rsid[n].name);
 		else // RSID unknown; shouldn't  happen
 			snprintf(msg, sizeof(msg), "RSID: code %d unknown", iSymbol);
-		put_status(msg, 4.0);
-		LOG_VERBOSE("%s", msg);
+		if (lc.events) lc.events->status(simpledigi::EventSink::STATUS_MAIN, msg, 4.0, false);
 		return;
 	}
-/*
-std::cout <<
-  "\n---------------------------------\nRsID configuration:" <<
-  "\ncurrfreq: " << currfreq <<
-  "\nrsidfreq: " << rsidfreq <<
-  "\nretain tx frequency: " << cfg.get_bool("retain_freq_lock") <<
-  "\ndisable_freq_change: " << cfg.get_bool("disable_rsid_freq_change") <<
-  "\nrsid_mark: " << cfg.get_bool("rsid_mark") <<
-  "\nrsid_squelch: " << cfg.get_int("rsid_squelch") <<
-  "\nrsid_notify_only: " << cfg.get_bool("rsid_notify_only") <<
-  "\ndisable_warning_dialog_box: " << cfg.get_bool("disable_rsid_warning_dialog_box") <<
-  "\nenable_rsid_match: " << cfg.get_bool("ENABLE_RSID_MATCH") <<
-  "\nrsid_auto_disable: " << cfg.get_bool("rsid_auto_disable") <<
-  "\nrsid_eot_squelch: " << cfg.get_bool("rsid_eot_squelch") << std::endl;
-*/
 	// fldigi let the user exclude modes here (rsid_rx_modes); every mode is heard.
-	{
-		char msg[50];
-		snprintf(msg, sizeof(msg), "RSID: %s @ %0.1f Hz", p_rsid[n].name, rsidfreq);
-		LOG_VERBOSE("%s", msg);
-	}
+	// (fldigi also told PSKmail and its KISS interface, and marked the frequency
+	// before the RSID in its log (rsid_mark): not in this program.)
 
-	if (mailclient || mailserver)
-		REQ(pskmail_notify_rsid, mbin);
-
-	if (cfg.get_bool("rsid_auto_disable")) {   // fldigi: toggleRSID
+	if (cfg.get_bool("rsid_auto_disable"))   // fldigi: toggleRSID
 		cfg.set("rsid", !cfg.get_bool("rsid"));
-		REQ(toggleRSID);
-	}
 
 	if (iSymbol == RSID_EOT) {
-		if (cfg.get_bool("rsid_eot_squelch")) {
-			REQ(rsid_eot_squelch);
-			if (!cfg.get_bool("disable_rsid_warning_dialog_box"))
-				REQ(notify_rsid_eot, mbin, rsidfreq);
-		}
+		// fldigi also squelched its receiver here; that is the host's to do
+		if (cfg.get_bool("rsid_eot_squelch") && !cfg.get_bool("disable_rsid_warning_dialog_box"))
+			heard(mbin, (int)rsidfreq, true, false);
 		return;
 	}
 
 	if (!cfg.get_bool("disable_rsid_warning_dialog_box")) {
-		LOG_INFO("REQ call of notify_ssid: %d %f", mbin, rsidfreq);
-		REQ(notify_rsid, mbin, rsidfreq);
+		RSID_LOG(LOG_INFO, "REQ call of notify_ssid: %d %f", mbin, rsidfreq);
+		heard(mbin, (int)rsidfreq, false, false);
 	}
 
-	if (cfg.get_bool("rsid_notify_only")) {
-		if (data_io_enabled == KISS_IO) {
-			bcast_rsid_kiss_frame(rsidfreq, mbin, (int) simpledigi::main_modem->get_txfreq_woffset(),
-								  simpledigi::main_modem->get_mode(), RSID_KISS_NOTIFY);
-		}
+	if (cfg.get_bool("rsid_notify_only"))
 		return;
-	}
 
-	if (cfg.get_bool("rsid_mark")) // mark current modem & freq
-		REQ(note_qrg, false, "\nBefore RSID: ", "\n\n",
-			simpledigi::main_modem->get_mode(), 0LL, currfreq);
-
-	if(simpledigi::main_modem) // Currently only effects Olivia, Contestia and MT63.
-		simpledigi::main_modem->rx_flush();
+	if (lc.modem) // Currently only effects Olivia, Contestia and MT63.
+		lc.modem->rx_flush();
 
 	setup_mode(iSymbol);
 
-	if (cfg.get_int("rsid_squelch"))
-		REQ(init_modem_squelch, mbin, cfg.get_bool("disable_rsid_freq_change") ? currfreq : rsidfreq);
-	else
-		REQ(init_modem, mbin, cfg.get_bool("disable_rsid_freq_change") ? currfreq : rsidfreq);
+	// fldigi now switched to the mode (init_modem, init_modem_squelch with
+	// rsid_squelch); the host decides that.
+	heard(mbin, (int)(cfg.get_bool("disable_rsid_freq_change") ? currfreq : rsidfreq), false, true);
+}
 
+void cRsId::heard(int mode, int freq, bool eot, bool switch_requested)
+{
+	if (lc.events) lc.events->rsid(mode, freq, eot, switch_requested);
+}
+
+void cRsId::tx_write(double *buf, size_t n)
+{
+	if (lc.tx_audio) lc.tx_audio->write(buf, (int)n);
+}
+
+void cRsId::log_line(int level, const char *func, const char *fmt, ...)
+{
+	if (!lc.events) return;
+	char msg[512];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	lc.events->log(level, func, msg);
 }
 
 inline int cRsId::HammingDistance(int iBucket, unsigned char *p2)
@@ -1012,10 +949,7 @@ bool cRsId::assigned(trx_mode mode) {
 			}
 		}
 	}
-	if (rmode == RSID_NONE) {
-		LOG_DEBUG("%s mode is not assigned an RSID", mode_info[mode].sname);
-		return false;
-	}
+	if (rmode == RSID_NONE) return false;
 	return true;
 }
 
@@ -1030,7 +964,7 @@ void cRsId::send_eot()
 	double phase;
 
 	Encode(RSID_EOT, rsid);
-	sr = simpledigi::main_modem->get_samplerate();
+	sr = lc.modem->get_samplerate();
 	len = (size_t)floor(RSID_SYMLEN * sr);
 	if (unlikely(len != symlen)) {
 		symlen = len;
@@ -1041,15 +975,15 @@ void cRsId::send_eot()
 // transmit 5 symbol periods of silence at beginning of rsid
 	memset(outbuf, 0, symlen * sizeof(*outbuf));
 	for (int i = 0; i < 5; i++)
-		simpledigi::main_tx_write(outbuf, symlen);
+		tx_write(outbuf, symlen);
 
 // transmit sequence of 15 symbols (tones)
-	fr = 1.0 * simpledigi::main_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
+	fr = 1.0 * lc.modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
 	phase = 0.0;
 
 	for (int i = 0; i < 15; i++) {
 		iTone = rsid[i];
-		if (simpledigi::main_modem->get_reverse())
+		if (lc.modem->get_reverse())
 		iTone = 15 - iTone;
 		freq = fr + iTone * RSID_SAMPLE_RATE / 1024;
 		phaseincr = 2.0 * M_PI * freq / sr;
@@ -1059,18 +993,15 @@ void cRsId::send_eot()
 			if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
 			outbuf[j] = sin(phase);
 		}
-		simpledigi::main_tx_write(outbuf, symlen);
+		tx_write(outbuf, symlen);
 	}
 }
 
 void cRsId::send(bool preRSID)
 {
-	trx_mode mode = simpledigi::main_modem->get_mode();
+	trx_mode mode = lc.modem->get_mode();
 
-	if (!tx_modes.test(mode)) {
-		LOG_DEBUG("Mode %s excluded, not sending RSID", mode_info[mode].sname);
-		return;
-	}
+	if (!tx_modes.test(mode)) return;
 
 	if (!cfg.get_bool("rsid_post") && !preRSID)
 		return;
@@ -1086,7 +1017,7 @@ void cRsId::send(bool preRSID)
 	double phase;
 
 	Encode(rmode, rsid);
-	sr = simpledigi::main_modem->get_samplerate();
+	sr = lc.modem->get_samplerate();
 	len = (size_t)floor(RSID_SYMLEN * sr);
 	if (unlikely(len != symlen)) {
 		symlen = len;
@@ -1097,15 +1028,15 @@ void cRsId::send(bool preRSID)
 // transmit 5 symbol periods of silence at beginning of rsid
 	memset(outbuf, 0, symlen * sizeof(*outbuf));
 	for (int i = 0; i < 5; i++)
-		simpledigi::main_tx_write(outbuf, symlen);
+		tx_write(outbuf, symlen);
 
 // transmit sequence of 15 symbols (tones)
-	fr = 1.0 * simpledigi::main_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
+	fr = 1.0 * lc.modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
 	phase = 0.0;
 
 	for (int i = 0; i < 15; i++) {
 		iTone = rsid[i];
-		if (simpledigi::main_modem->get_reverse())
+		if (lc.modem->get_reverse())
 		iTone = 15 - iTone;
 		freq = fr + iTone * RSID_SAMPLE_RATE / 1024;
 		phaseincr = 2.0 * M_PI * freq / sr;
@@ -1115,17 +1046,17 @@ void cRsId::send(bool preRSID)
 			if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
 			outbuf[j] = sin(phase);
 		}
-		simpledigi::main_tx_write(outbuf, symlen);
+		tx_write(outbuf, symlen);
 	}
 
 	if (rmode == RSID_ESCAPE && rmode2 != RSID_NONE2) {
 // transmit 10 symbol periods of silence between rsid sequences
 		memset(outbuf, 0, symlen * sizeof(*outbuf));
 		for (int i = 0; i < 10; i++)
-			simpledigi::main_tx_write(outbuf, symlen);
+			tx_write(outbuf, symlen);
 
 		Encode(rmode2, rsid);
-		sr = simpledigi::main_modem->get_samplerate();
+		sr = lc.modem->get_samplerate();
 		len = (size_t)floor(RSID_SYMLEN * sr);
 		if (unlikely(len != symlen)) {
 			symlen = len;
@@ -1133,12 +1064,12 @@ void cRsId::send(bool preRSID)
 			outbuf = new double[symlen];
 		}
 // transmit sequence of 15 symbols (tones)
-		fr = 1.0 * simpledigi::main_modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
+		fr = 1.0 * lc.modem->get_txfreq_woffset() - (RSID_SAMPLE_RATE * 7 / 1024);
 		phase = 0.0;
 
 		for (int i = 0; i < 15; i++) {
 			iTone = rsid[i];
-			if (simpledigi::main_modem->get_reverse())
+			if (lc.modem->get_reverse())
 			iTone = 15 - iTone;
 			freq = fr + iTone * RSID_SAMPLE_RATE / 1024;
 			phaseincr = 2.0 * M_PI * freq / sr;
@@ -1148,7 +1079,7 @@ void cRsId::send(bool preRSID)
 				if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
 				outbuf[j] = sin(phase);
 			}
-			simpledigi::main_tx_write(outbuf, symlen);
+			tx_write(outbuf, symlen);
 		}
 	}
 
@@ -1158,7 +1089,7 @@ void cRsId::send(bool preRSID)
 	// and between RsID and the data signal
 	int nperiods = 5;
 	for (int i = 0; i < nperiods; i++)
-		simpledigi::main_tx_write(outbuf, symlen);
+		tx_write(outbuf, symlen);
 
 }
 

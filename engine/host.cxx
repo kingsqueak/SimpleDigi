@@ -11,26 +11,18 @@
 #include <samplerate.h>
 
 #include "globals.h"
-#include "trx.h"
-#include "threads.h"
-#include "fl_digi.h"
-#include "hooksink.h"
-#include "bridge.h"
+#include "listener.h"
 #include "txout.h"
 #include "audio_spectrum.h"
 #include "registry.h"
 #include "rsid.h"
 #include "sigid.h"
-#include "poc.h"
 #include "rtty.h"
 
 #include "host.h"
 #include "settings.h"
 #include "settings_store.h"
 #include "iq.h"
-
-// RSID detector (fldigi: trx.cxx owns it; modem code refers to it by this name)
-cRsId *ReedSolomon = 0;
 
 // The modem settings, which the host reads too (the IDs, RSID, SigID).
 static const simpledigi::SettingsStore &S() { return settings::modem(); }
@@ -137,9 +129,9 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 
 // One decoder: a modem at a carrier, with its receive controls, and the
 // making of its events. It is the event sink of its modem, handed it in its
-// context. Decoder 0 is also where the shim's hooks go (hook_sink): RSID's
-// and SigID's.
-struct Dec : simpledigi::HookSink {
+// context. Decoder 0's is also where RSID's and SigID's reports go
+// (Impl::listener).
+struct Dec : simpledigi::EventSink {
 	Shared &o;
 	const int number;
 	const simpledigi::mode_entry *cur = 0;
@@ -160,7 +152,7 @@ struct Dec : simpledigi::HookSink {
 	double last_timeout[4] = { -1, -1, -1, -1 };
 	bool last_dim[4] = { false, false, false, false };
 	Utf8 utf[3];
-	std::bitset<128> scan_text;         // scanner channels (the shim's MAX_VIEW) that have shown text since their last clear
+	std::bitset<128> scan_text;         // scanner channels that have shown text since their last clear
 
 	Dec(Shared &s, int n) : o(s), number(n)
 	{
@@ -255,8 +247,8 @@ struct Dec : simpledigi::HookSink {
 		}
 	}
 
-	// ---- EventSink and HookSink: called by the modem, or by the shim for an
-	// ---- unmodified one, on the modem thread
+	// ---- EventSink: called by the modem (and, on decoder 0, by RSID and
+	// ---- SigID), on the modem thread
 	void text(int channel, unsigned int c, int style) override
 	{
 		if (c == 0 || channel < 0 || channel > 2) return;   // Throb sends NUL for an idle symbol
@@ -359,7 +351,7 @@ struct Dec : simpledigi::HookSink {
 	{
 		if (o.verbose) fprintf(stderr, "modem log %d %s: %s\n", level, func, msg);
 	}
-	// Pictures. One is open at a time. kind is HookSink::IMAGE_PICTURE (MFSK,
+	// Pictures. One is open at a time. kind is EventSink::IMAGE_PICTURE (MFSK,
 	// THOR, IFKP: the size is known at the start), IMAGE_HELL (the raster: rows
 	// are received columns and keep coming for as long as the modem runs, so
 	// height is 0) or IMAGE_FAX (one row a fax line; height 0 until the fax
@@ -465,7 +457,7 @@ struct Dec : simpledigi::HookSink {
 		add(Event::state("rx.sigid", j));
 	}
 
-	// A message of a modem's own protocol (hooksink.h) becomes rx.message.
+	// A message of a modem's own protocol (context.h) becomes rx.message.
 	// kind "fsq.reply" is protocol fsq, kind reply; a kind without a dot
 	// belongs to the protocol of the mode that is running.
 	static Json slot_json(double start_ms, double period_ms)
@@ -531,10 +523,6 @@ struct Dec : simpledigi::HookSink {
 		j["lastMessageId"] = (double)messages;
 		add(Event::state("rx.slot", j));
 	}
-	// Decoder 0 only: the shim's transmit text, and its last word.
-	int tx_char() override { return o.next(); }
-	// The shim is about to stop the process: unkey first.
-	void fatal(const char *) override { tci_emergency_unkey(); }
 };
 
 } // namespace
@@ -550,6 +538,12 @@ struct Host::Impl : Shared {
 	simpledigi::Modem *mm() const { return main->modem; }
 	Dec *dec(int n) const { auto it = decs.find(n); return it == decs.end() ? 0 : it->second; }
 
+	// RSID and SigID, listening beside decoder 0 when their settings
+	// (modem.rsid, modem.sigid) are on: what they ask about the modem, where
+	// they report, where RSID's tones go (host/listener.h).
+	simpledigi::ListenerContext listener;
+	cRsId *rsid = 0;
+	SigIdReceiver *sigid = 0;
 	bool sigid_on = false;
 	uint32_t noise_seed = 12345;
 	SRC_STATE *in_src = 0;              // source rate -> 8 kHz
@@ -634,7 +628,12 @@ struct Host::Impl : Shared {
 		main->ctx.tx_text = this;
 		main->ctx.tx_audio = &txo;
 	}
-	~Impl() { for (auto &kv : decs) delete kv.second; }
+	~Impl()
+	{
+		delete rsid;
+		delete sigid;
+		for (auto &kv : decs) delete kv.second;
+	}
 
 	void timeline(const char *reason)
 	{
@@ -664,22 +663,22 @@ struct Host::Impl : Shared {
 	simpledigi::TxOutput txo;
 	bool tx_ended = false;              // the text of this transmission has ended
 
-	// Transmit text source (TxText, and the shim's get_tx_char). The rule: the
+	// Transmit text source (TxText). The rule: the
 	// text, ETX once, then NODATA for ever.
 	int next() override
 	{
 		TxControl &t = h.tx;
-		if (!tx_active || tuning) return GET_TX_CHAR_NODATA;
+		if (!tx_active || tuning) return NODATA;
 		if (tx_ended) {
 			// A modem that keeps asking and never ends: stop it. (The time limit would too.)
 			if (++after_end > 100000) t.abort_with("timeout");
-			return GET_TX_CHAR_NODATA;
+			return NODATA;
 		}
-		if (t.abort || t.stop == TxControl::STOP_NOW) { tx_ended = true; t.set_ending(); return GET_TX_CHAR_ETX; }
+		if (t.abort || t.stop == TxControl::STOP_NOW) { tx_ended = true; t.set_ending(); return ETX; }
 		int c = t.next_char();
 		if (c >= 0) return c;
-		if (t.stop_when_empty || t.stop == TxControl::STOP_AFTER_QUEUE) { tx_ended = true; t.set_ending(); return GET_TX_CHAR_ETX; }
-		return GET_TX_CHAR_NODATA;   // the modem idles until text arrives or tx.stop
+		if (t.stop_when_empty || t.stop == TxControl::STOP_AFTER_QUEUE) { tx_ended = true; t.set_ending(); return ETX; }
+		return NODATA;   // the modem idles until text arrives or tx.stop
 	}
 
 	// ---- identification: the host's, for every modem (docs/INTERFACE.md section 4)
@@ -790,7 +789,6 @@ bool Host::start(std::string &err)
 	{ std::lock_guard<std::mutex> l(swap_m); swap_list = settings::engine.iqSwapServers; }
 	double lv = settings::engine.txLevelDb;
 	tx.level_db = lv > 0 ? 0 : lv < -60 ? -60 : lv;
-	CREATE_THREAD_ID();
 	thread = std::thread([this] { run(); });
 	return true;
 }
@@ -1044,20 +1042,13 @@ void Host::close_wav()
 
 void Host::run()
 {
-	// As in modem_decode: this thread is "the UI thread" as far as fldigi's
-	// REQ() is concerned, so a modem's REQ(put_rx_char, c) calls the shim
-	// hook directly, which calls the sink above, which adds to batch.
-	SET_THREAD_ID(FLMAIN_TID);
-	simpledigi::hook_sink = d->main;
-
 	EngineSettings &es = settings::engine;
-	// The shim's own guards (poc::max_text, max_tx_samples) stop the process;
-	// they are for modem_decode. The engine collects no text and no transmit
-	// audio there (the sink takes both), so they are not reached; transmit
-	// has its own limits (tx.h). If one is reached all the same, the sink's
-	// fatal() unkeys the radio before the process stops.
-	ReedSolomon = new cRsId(settings::modem());   // listens only while the setting modem.rsid is on
-	sigid_use_settings(&settings::modem());
+	// RSID and SigID listen beside decoder 0 and report to it; RSID's tones go
+	// out with its transmit audio. set_mode() keeps listener.modem its modem.
+	d->listener.events = d->main;
+	d->listener.tx_audio = &d->txo;
+	d->rsid = new cRsId(settings::modem(), d->listener);   // listens only while the setting modem.rsid is on
+	d->sigid = new SigIdReceiver(settings::modem(), d->listener);
 	{
 		Dec &m0 = *d->main;
 		m0.rx.afc = es.afc;
@@ -1114,9 +1105,6 @@ void Host::run()
 
 	std::string err;
 	if (!save_settings(err)) fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
-	simpledigi::hook_sink = 0;
-	simpledigi::main_modem = 0;
-	simpledigi::main_tx = 0;
 }
 
 // Commands that arrived while the modem thread is inside a transmission's
@@ -1312,10 +1300,10 @@ void Host::listen(const double *buf, int n)
 	float f[4096];
 	if (n > 4096) n = 4096;
 	for (int i = 0; i < n; i++) f[i] = (float)buf[i];
-	if (ReedSolomon && S().get_bool("rsid")) ReedSolomon->receive(f, n);
-	if (S().get_bool("sigid")) {
-		if (!d->sigid_on) { sigid_start(); d->sigid_on = true; }
-		sigid_receive(f, n, d->mm()->get_samplerate());
+	if (d->rsid && S().get_bool("rsid")) d->rsid->receive(f, n);
+	if (d->sigid && S().get_bool("sigid")) {
+		if (!d->sigid_on) { d->sigid->start(); d->sigid_on = true; }
+		d->sigid->receive(f, n, d->mm()->get_samplerate());
 	}
 }
 
@@ -1397,10 +1385,8 @@ bool Host::set_mode(int n, const std::string &name, Err &err)
 	if (n == 0 && (d->tx_active || d->pending)) { err = { "busy", "not while transmitting" }; return false; }
 	dc->pick(mi);
 	if (n == 0) {
-		// What still asks "the modem" (RSID, SigID, the shim) asks decoder 0's.
-		simpledigi::main_modem = dc->modem;
-		simpledigi::main_tx = &d->txo;
-		trx_state = STATE_RX;
+		// RSID and SigID listen beside decoder 0's modem.
+		d->listener.modem = dc->modem;
 		d->tx_ended = false;
 		settings::engine.mode = mi->name;
 	}
@@ -1740,7 +1726,6 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	}
 	int limit = clamp_int(settings::engine.txMaxSeconds, 1, TxControl::MAX_SECONDS);
 	if (!tx_begin(tx_id, limit, err)) return false;
-	trx_state = STATE_TX;
 	// The level, the soft start and the identifications are the host's
 	// (host/txout.h): all of the modem's audio goes through txo.
 	d->txo.level_db = tx.level_db;
@@ -1760,7 +1745,6 @@ bool Host::tx_tune(unsigned tx_id, Err &err)
 {
 	int limit = clamp_int(settings::engine.txTuneMaxSeconds, 1, TxControl::MAX_TUNE_SECONDS);
 	if (!tx_begin(tx_id, limit, err)) return false;
-	trx_state = STATE_TUNE;
 	return true;
 }
 
@@ -1811,8 +1795,8 @@ void Host::tx_step()
 		d->ids_before();
 		d->mm()->set_stopflag(false);
 		d->mm()->tx_init();
-		if (ReedSolomon && S().get_bool("TransmitRSid") && ReedSolomon->assigned(d->mm()->get_mode()))
-			ReedSolomon->send(true);
+		if (d->rsid && S().get_bool("TransmitRSid") && d->rsid->assigned(d->mm()->get_mode()))
+			d->rsid->send(true);
 		if (tx.abort) { tx_finish("aborted"); return; }
 	}
 	if (tx.stop == TxControl::STOP_NOW && !d->stop_seen) {   // tx.stop: drop what is queued, let the modem end
@@ -1833,8 +1817,8 @@ void Host::tx_step()
 		// The modem has sent its ending. As fldigi: CW ID and a closing RSID if
 		// the settings ask for them; then wait until the radio has played it all.
 		d->cw_id_after();
-		if (ReedSolomon && S().get_bool("TransmitRSid") && S().get_bool("rsid_post") && ReedSolomon->assigned(d->mm()->get_mode()))
-			ReedSolomon->send(false);
+		if (d->rsid && S().get_bool("TransmitRSid") && S().get_bool("rsid_post") && d->rsid->assigned(d->mm()->get_mode()))
+			d->rsid->send(false);
 		std::vector<double> tail((size_t)d->mm()->get_samplerate() / 20, 0.0);   // pushes the last samples out of the resampler
 		d->write_tx(tail.data(), tail.size(), d->mm()->get_samplerate());
 		tx.producing = false;
@@ -1852,7 +1836,6 @@ void Host::tx_finish(const char *why)
 	tx.end(why);   // state rx: the TCI thread unkeys
 	d->tx_active = false;
 	d->tuning = false;
-	trx_state = STATE_RX;
 	if (d->mm()) {
 		d->mm()->set_stopflag(false);
 		// A transmission placed by the VFO sent its tone at engine.txAudioHz;

@@ -62,7 +62,11 @@
 #include "wefax.h"
 #include "gfft.h"
 #include "audio_spectrum.h"
-#include "poc_c.h"
+#include "hell_ocr.h"
+#include "settings_store.h"
+#include "listener.h"
+#include "rsid.h"
+#include "sigid.h"
 
 namespace {
 
@@ -90,7 +94,7 @@ struct Sink : simpledigi::EventSink {
 	// Hell: received columns, rows of an open-ended grey picture.
 	int hell_starts = 0;
 	bool hell_open = false, in_hell = false;
-	poc::hell_rx hell;
+	hell_rx hell;
 	// WEFAX: fax lines, rows of an open-ended grey picture; the longest fax is kept.
 	bool in_fax = false;
 	int fax_starts = 0, fax_w = 0;
@@ -1511,6 +1515,123 @@ bool two_wefax()
 	return ok;
 }
 
+
+// RSID and SigID listen beside a decoder, each with its own context
+// (host/listener.h): the modem whose carrier, mode and rate they read, where
+// they report, and (RSID) where its tones go; and each host's own settings.
+// Two transmitters send an RSID (made by an RSID reading its own modem's
+// carrier) before MFSK16 at 1000 Hz and MFSK32 at 2000 Hz. Two decoders on
+// the mix each have an RSID and a SigID beside them. RSID searches 200 Hz
+// around its own modem's carrier, so each hears its own signal's RSID only.
+// Each SigID keeps its own marks (fldigi had one list for the program, so a
+// second would have taken the first one's mark as already made) and leaves
+// unmarked the signal its own modem is decoding. (It names the two MFSK
+// signals together a wide Olivia: a mix, not a fault of this test.)
+struct IdSink : Sink {
+	struct Heard { int mode, freq; bool eot, sw; };
+	std::vector<Heard> rsids;
+	struct Mark { int mode; std::string label; double freq; int conf; };
+	std::vector<Mark> marks;
+	void rsid(int mode, int freq, bool eot, bool sw) override { rsids.push_back({ mode, freq, eot, sw }); }
+	void sigid(int mode, const char *label, double freq, int conf) override { marks.push_back({ mode, label, freq, conf }); }
+};
+
+static std::vector<double> send_with_rsid(trx_mode mode, double hz, const std::string &text)
+{
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink;
+	Text src;
+	Audio audio;
+	src.s = text;
+	simpledigi::ModemContext c;
+	c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio;
+	mfsk m(mode, c);
+	m.init();
+	m.set_freq(hz);
+	m.tx_init();
+	simpledigi::SettingsStore store;
+	simpledigi::ListenerContext lc;
+	lc.modem = &m;
+	lc.tx_audio = &audio;
+	cRsId rsid(store, lc);
+	rsid.send(true);   // as a host does: after tx_init, before the modem's audio
+	for (long k = 0; k < 2000000 && m.tx_process() >= 0; k++) ;
+	return audio.out;
+}
+
+bool two_listeners()
+{
+	const std::string t1 = "listener one: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike 11111 ";
+	const std::string t2 = "listener two: zulu yankee xray whiskey victor uniform tango sierra romeo quebec papa oscar november 22222 ";
+	std::vector<double> a = send_with_rsid(MODE_MFSK16, 1000, t1 + t1), b = send_with_rsid(MODE_MFSK32, 2000, t2 + t2 + t2 + t2);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a transmitter with RSID sent nothing\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 2 * 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+	add_quiet(mix);
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	IdSink s1, s2;
+	simpledigi::ModemContext c1, c2;
+	c1.rx = c2.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;
+	c1.events = &s1;
+	c2.events = &s2;
+	mfsk m1(MODE_MFSK16, c1), m2(MODE_MFSK32, c2);
+	m1.init(); m1.set_freq(1000); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	simpledigi::SettingsStore store1, store2;   // each host its own settings
+	simpledigi::ListenerContext l1, l2;
+	l1.modem = &m1; l1.events = &s1;
+	l2.modem = &m2; l2.events = &s2;
+	cRsId r1(store1, l1), r2(store2, l2);
+	SigIdReceiver g1(store1, l1), g2(store2, l2);
+	g1.start();
+	g2.start();
+	float f[512];
+	for (size_t i = 0; i + 512 <= mix.size(); i += 512) {
+		for (int k = 0; k < 512; k++) f[k] = (float)mix[i + k];
+		r1.receive(f, 512); g1.receive(f, 512, 8000); m1.rx_process(&mix[i], 512);
+		r2.receive(f, 512); g2.receive(f, 512, 8000); m2.rx_process(&mix[i], 512);
+	}
+	bool ok = true;
+	const IdSink *sinks[2] = { &s1, &s2 };
+	const trx_mode own[2] = { MODE_MFSK16, MODE_MFSK32 };
+	const int own_hz[2] = { 1000, 2000 };
+	for (int d = 0; d < 2; d++) {
+		const IdSink &s = *sinks[d];
+		bool heard_own = false, heard_other = false, switch_asked = false;
+		for (const IdSink::Heard &h : s.rsids) {
+			printf("listener %d: RSID %d at %d Hz%s%s\n", d + 1, h.mode, h.freq, h.eot ? " (end)" : "", h.sw ? ", switch" : "");
+			if (h.mode == own[d] && std::abs(h.freq - own_hz[d]) < 10) { heard_own = true; switch_asked |= h.sw; }
+			else heard_other = true;
+		}
+		for (const IdSink::Mark &m : s.marks) {
+			printf("listener %d: SigID %s at %.0f Hz, %d%%\n", d + 1, m.label.c_str(), m.freq, m.conf);
+			if (m.mode == own[d] && fabs(m.freq - own_hz[d]) < 50) {
+				fprintf(stderr, "listener %d's SigID marked the signal its own modem decodes\n", d + 1);
+				ok = false;
+			}
+		}
+		if (s.marks.empty()) {
+			fprintf(stderr, "listener %d's SigID marked nothing\n", d + 1);
+			ok = false;
+		}
+		if (!heard_own || !switch_asked || heard_other) {
+			fprintf(stderr, "listener %d's RSID did not hear its own signal's RSID, and only that\n", d + 1);
+			ok = false;
+		}
+	}
+	printf("MFSK16 decoder 1 at 1000 Hz: [%.40s...]\nMFSK32 decoder 2 at 2000 Hz: [%.40s...]\n", s1.rx.c_str(), s2.rx.c_str());
+	if (s1.rx.find("alpha bravo") == std::string::npos || s2.rx.find("zulu yankee") == std::string::npos) {
+		fprintf(stderr, "the MFSK decoders beside the listeners did not decode their signals\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 // The host's own spectrum (host/audio_spectrum.h), linked here with no shim:
@@ -1636,6 +1757,7 @@ int main()
 	if (!two_fsq()) ok = false;
 	if (!two_ifkp()) ok = false;
 	if (!two_wefax()) ok = false;
-	puts(ok ? "PASS: the host's spectrum, two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_listeners()) ok = false;
+	puts(ok ? "PASS: the host's spectrum, two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal, and two RSIDs and two SigIDs, each beside its own decoder" : "FAIL");
 	return ok ? 0 : 1;
 }

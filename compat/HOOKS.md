@@ -1,4 +1,13 @@
-# Hooks: what each modem needs from the rest of the program
+# Hooks: what each modem needed from the rest of the program
+
+**A record (S4f, 2026-12-03).** Every modem is modernised and reaches the
+world only through its `ModemContext`; RSID and SigID through a
+`ListenerContext` (`host/listener.h`). The shim (`compat/shim.cxx`,
+`compat/shim_c.cxx`), the hook sink (`compat/hooksink.h`), the bridge
+(`compat/bridge.h`), the stand-in headers in `compat/include/` but
+`tcidigi_version.h`, and `tools/hooks_report.sh` are gone. What follows is
+how it was found, kept for the reasons it gives. `modem_decode` still
+prints its counts under the hook names (`tools/decode_sink.cxx`).
 
 Every function and global variable the modem code calls or reads that is **not**
 modem or DSP code: the UI and the program around it (fldigi's, which the
@@ -44,8 +53,8 @@ widgets, the `trx_*` loop declarations, the hook sink's `mode_status` and
 `tx_audio`, and the headers `rxmon.h`, `testsigs.h`, `test_signal.h`,
 `fileselect.h`, `plot_xy.h` and `FTextRXTX.h`. Their slots in
 `modem_decode -v`'s hook counts are "-". The table above is the record of
-what each modem needed before it was modernised; what the shim still has
-serves RSID, SigID and the bridge (`compat/bridge.h`).
+what each modem needed before it was modernised; what the shim kept for
+RSID, SigID and the bridge went in S4f.
 
 ## Changes to copied fldigi source
 

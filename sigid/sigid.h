@@ -120,16 +120,6 @@ private:
 	SigId &operator=(const SigId &);
 };
 
-// The receiver's SigID, fed from the host's receive loop when the setting
-// sigid is on. Defined in sigid_trx.cxx, which is not part of the offline tool.
-extern SigId *SigID;
-void sigid_start();
-void sigid_stop();
-void sigid_receive(const float *buf, size_t len, int samplerate);
-// The settings SigID reads (sigid_marks, sigid_min_conf, ...): the host's
-// store, which must outlive SigID's use of it; null: the defaults.
-namespace simpledigi { class SettingsStore; }
-void sigid_use_settings(const simpledigi::SettingsStore *s);
 // A label for the waterfall: a signal SigID has named, where it is, and
 // the short text to show.
 struct sigid_label {
@@ -139,17 +129,37 @@ struct sigid_label {
 	double center;
 	char text[48];
 };
-// The labels to show now: up to max into out, returning how many. Empty
-// when SigID or its labels are off, or when the receiver has not fed SigID
-// for a few seconds (while transmitting). Any thread.
-size_t sigid_labels(sigid_label *out, size_t max);
-// Switches to mode and moves to the signal at audio_freq, as clicking its
-// mark does. GUI thread; defined in fl_digi.cxx.
-void sigid_go(trx_mode mode, double audio_freq);
-// Writes a clickable mark for a signal SigID named into the receive pane.
-// GUI thread; defined in fl_digi.cxx. Clicking it switches to mode and
-// moves to the signal, so that it sits at the SigID center frequency when
-// that option is on and the rig can be tuned.
-void note_sigid(trx_mode mode, std::string label, double audio_freq, int confidence);
+
+namespace simpledigi { class SettingsStore; struct ListenerContext; }
+
+// SigID in a receiver (sigid_trx.cxx): fed the audio a decoder hears, from
+// the host's receive loop while the setting sigid is on. Once a second the
+// signals SigID has named are checked, and each new one is reported to the
+// host (EventSink::sigid; fldigi: a clickable mark in the receive pane);
+// the same signals are kept as waterfall labels (labels()). The host's log
+// gets the list whenever it changes. A host has one for each decoder it
+// wants identification beside (fldigi: the global SigID, beside its modem).
+class SigIdReceiver {
+public:
+	// The settings SigID reads (sigid_marks, sigid_min_conf, ...) and the
+	// listener's context (the modem beside it, where marks and log lines go):
+	// the host's, which must outlive this.
+	SigIdReceiver(const simpledigi::SettingsStore &settings, const simpledigi::ListenerContext &listener);
+	~SigIdReceiver();
+	// Begin, or begin again: every signal, mark and label is forgotten.
+	void start();
+	// Mono audio at the modem's rate. Nothing happens before start().
+	void receive(const float *buf, size_t len, int samplerate);
+	// The labels to show now: up to max into out, returning how many. Empty
+	// when SigID or its labels are off, or when the receiver has not fed it
+	// for a few seconds (while transmitting). Any thread.
+	size_t labels(sigid_label *out, size_t max);
+
+private:
+	struct impl;
+	impl *p;
+	SigIdReceiver(const SigIdReceiver &);
+	SigIdReceiver &operator=(const SigIdReceiver &);
+};
 
 #endif // SIGID_H

@@ -25,11 +25,77 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4e)
+## Resume here (state on 2026-12-03, after S4f)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4f (2026-12-03): the bridge and the shim are gone** (branch
+  `s4f-bridge-shim`, made from `s4e-spectrum-home`). Nothing of fldigi's
+  program is left around the modems: `compat/bridge.{h,cxx}`,
+  `compat/hooksink.h`, `compat/shim.cxx`, `compat/shim_c.cxx`, `poc.h`,
+  `poc_c.h`, the stand-in headers in `compat/include` but
+  `tcidigi_version.h`, and of `compat/fldigi` all but `globals.h` (the mode
+  table), `ascii.h`, `gettext.h` and `util.h` (with them fldigi's
+  `regex.c`, `threads`, `qrunner`/`REQ()`, `debug`/`LOG_*`, `trx.h` with
+  `trx_state`, `TXscard` and `ReedSolomon`, `locator`, `re`, `strutil`,
+  `timeops`; 10,900 lines). RSID and SigID listen beside a decoder with a
+  `simpledigi::ListenerContext` from the host (`host/listener.h`: the
+  decoder's modem, its event sink, its transmit audio) in place of
+  `main_modem`, `main_tx` and fldigi's UI functions; they report through
+  two new `EventSink` calls, `rsid()` and `sigid()`, and RSID's status and
+  log lines through `status()` and `log()`. RSID is `cRsId(store, listener)`;
+  its display-only calls (`set_*_tab_widgets`, `toggleRSID`'s, `note_qrg`,
+  PSKmail and KISS) are gone, and so are its `LOG_VERBOSE`/`LOG_DEBUG`
+  lines, which fldigi's log level never wrote. SigID's file statics and the
+  global `SigID` are a class the host owns, `SigIdReceiver` (`start`,
+  `receive`, `labels`; `sigid_go` and `note_sigid` were fldigi's UI). The
+  engine's decoder is a plain `EventSink` (no `HookSink`, no `tx_char`, no
+  `fatal`); `Host::Impl` owns the RSID, the SigID and decoder 0's
+  listener, and `set_mode` keeps the listener's modem decoder 0's.
+  `modem_decode` has a sink of its own, `tools/decode_sink.{h,cxx}`, which
+  keeps what the shim kept (text, pictures, Hell columns, messages, RSIDs,
+  SigID marks, the -maxtx and -maxtext limits) and prints the same "UI hook
+  calls" line under the same names; `read_pnm` moved to `tools/pnm.cxx`, the
+  Hell column type to `tools/hell_ocr.h`; `tools/hooks_report.sh` went with
+  the shim (`compat/HOOKS.md` is kept as the record). Tests: `modern_alone`
+  now links RSID, SigID and the settings store too (still nothing of
+  fldigi's) and runs two RSIDs and two SigIDs, each beside its own decoder
+  on one mix (MFSK16 with RSID at 1000 Hz, MFSK32 with RSID at 2000 Hz):
+  each RSID hears only its own signal's code (it searches 200 Hz around its
+  own modem's carrier) with the switch request, each SigID keeps its own
+  marks. `modern_guard` reads `modems/rsid` and `sigid` too, names
+  `main_modem`, `main_tx`, `ReedSolomon` and `SigID`, and lets a file
+  include its own directory's header and name a global in a string.
+  Four RSID settings nothing reads any more left the table (186 rows):
+  `rsid_mark` and `rsid_squelch` only chose between fldigi's display calls
+  (`note_qrg`; `init_modem_squelch` or `init_modem`), `retain_freq_lock` and
+  `ENABLE_RSID_MATCH` were read only in a commented-out print; none changed
+  anything in the engine, and `settings.set` on one now answers
+  `unknown_setting`, as for S4d's unused ones (found by `engine_protocol`,
+  whose `settings.list` check puts no setting on the page "unused").
+  Checked: `allmodes_ref.sh` before and after (1433 files: 133 RSIDs heard,
+  25 SigID marks) the same but the wall clock in FSQ's and IFKP's lines and,
+  in the hook line, the RSID display calls that are gone; `ctest` 33 of 33
+  (Clang), `dotnet test` 39 of 39, the GCC build clean.
+  On the air (`s4f_onair.sh`, 14.067 MHz, the Anan into the dummy load at
+  -30 dB with RSID on, the SunSDR2 DX receiving with RSID and SigID on,
+  decoder 0 RTTY at 1500 Hz, decoder 1 MFSK16 at 1500 Hz): MFSK16 with RSID
+  at 1500 Hz gave `rx.rsid` MFSK16 at 1499 Hz with `switchRequested`, a SigID
+  mark ("Cont-16/250 or MFSK16", 23 %), and decoder 1 decoded the text;
+  sent at 1000 Hz with decoder 0 at 1500 Hz it was not heard (RSID looks
+  200 Hz around decoder 0's carrier); decoder 0 moved to 1000 Hz, sent
+  again: heard at 998 Hz, so the search follows the listener's modem. SigID
+  also marked "CW" at the signal's frequency some seconds into each heard
+  transmission (57 %, 28 %); SigID's decisions did not change (the
+  reference is the same), so that is how it reads MFSK16 on the air, not
+  this step's doing; not looked into. (Run on the engine built before
+  RSID's private `log` was renamed `log_line`, which changes nothing.)
+  Not run: GitHub's Linux and Windows jobs (Windows still links `winmm`,
+  which nothing uses now; not taken out untried). Next: the engine needs a
+  command to send a picture; the settings' text and defaults are rewritten
+  for the user (the note "Goals for the end user"); section 5.
 
 - **S4e (2026-12-03): the spectrum has a home of its own** (`b11c0f1`, in `main` and pushed; branch
   `s4e-spectrum-home`, deleted). fldigi's waterfall stand-in is gone: the global
@@ -63,9 +129,9 @@ Where things stand:
   not sent for BPSK31, RTTY or CW (fldigi's default mode set), so an RSID
   check needs another mode. Not run: GitHub's Linux and Windows jobs.
   Next: the bridge, the shim and RSID's and SigID's remaining globals
-  (`main_modem`, `main_tx`, the hooks); the engine needs a command to send
-  a picture; and the settings' text and defaults are rewritten for the user
-  (the note "Goals for the end user").
+  (`main_modem`, `main_tx`, the hooks) (done: S4f, above); the engine
+  needs a command to send a picture; and the settings' text and defaults
+  are rewritten for the user (the note "Goals for the end user").
 
 - **S4d (2026-12-03): the settings have a home of their own** (`2357110`,
   and the tx.start fix `444a32e`; made on the branch `s4d-settings-home`,

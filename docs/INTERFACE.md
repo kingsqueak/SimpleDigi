@@ -8,9 +8,10 @@ There are two halves to this document:
 
 - **The interface**: six things handed to a modem, and eight kinds of event
   it emits. This is the contract new modems are written against.
-- **The adapter**: how today's unmodified fldigi modems, which use globals
-  and call UI functions, are made to look like that (`compat/hooksink.h`,
-  `compat/shim.cxx`, `engine/host.cxx`, and for transmit `engine/tx.h`).
+- **The adapter**: how the unmodified fldigi modems, which used globals
+  and called UI functions, were made to look like that (until S4f
+  `compat/hooksink.h`, `compat/shim.cxx`, `compat/bridge.h`; the engine's
+  side is `engine/host.cxx`, and for transmit `engine/tx.h`).
 
 Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/context.h` (the six things, as `ModemContext`),
@@ -18,10 +19,13 @@ Since session S4a (2026-12-02) the interface is C++ a modem receives:
 `modems/base/modem_base.h` (the base class of a modernised modem). Since
 S4b (2026-12-03) every modem is written against it, and since S4c fldigi's
 `modem` class, which the unmodified modems derived from, is gone. Section 3
-describes the adapter as it was built for those modems; what is left of it
-(the shim, `compat/bridge.h`) now serves RSID and SigID and holds the
-settings and the spectrum. Section 6 and `docs/MODERNISING.md` say how a
-modem moved from one to the other.
+describes the adapter as it was built for those modems. The settings got a
+home of their own in S4d (`host/settings_store.h`), the spectrum in S4e
+(`host/audio_spectrum.h`), and in S4f the rest of the adapter went: RSID and
+SigID, which listen beside a decoder, are handed a `ListenerContext`
+(`host/listener.h`: the decoder's modem, its event sink, its transmit
+audio) and report through `EventSink::rsid()` and `sigid()`. Section 6 and
+`docs/MODERNISING.md` say how a modem moved from one to the other.
 
 Terms: the **host** is the part of the engine that owns the modem, the audio
 and the receive loop (`engine/host.cxx`). A **client** is anything on the
@@ -124,8 +128,11 @@ engine's own log and are not events.
 ## 3. How today's modems are adapted
 
 (Kept as the record of how the unmodified modems ran. Since S4b every modem
-is modernised, and since S4c fldigi's `modem` class and `active_modem` are
-gone; the shim and the hook sink remain for RSID, SigID and the bridge.)
+is modernised, since S4c fldigi's `modem` class and `active_modem` are
+gone, and since S4f the shim, the hook sink and the bridge are gone too:
+every row below is now an `EventSink` call, from a modem or, for RSID and
+SigID, from the host's listeners. `modem_decode` keeps what the shim kept,
+in `tools/decode_sink.cxx`, and prints the counts under these names.)
 
 The modem sources are unmodified. They still read `progdefaults`, call
 `put_rx_char()` and so on. Three pieces sit between them and the interface:
@@ -213,8 +220,8 @@ themselves, twice: by the host as it hands events over (always right) and
 by the server from the events it has sent (what clients have seen). The
 snapshot uses the server's; after an overflow the server takes the host's.
 
-**Hooks that do not reach the engine yet** (the shim has them; they do
-nothing or only count):
+**Hooks that never reached the engine** (the shim had them and they did
+nothing or only counted; gone with it in S4f):
 
 - Hardware keying: none is left. The engine transmits audio over TCI and
   nothing else; RTTY and CW go out as audio tones. (RTTY's keying of a
@@ -296,8 +303,9 @@ on both sides of the hole. Per client the server keeps three queues
   unmodified modem can be handed it: an event's time is the block the
   modem was given when it spoke, not the moment its signal was on the air
   (a modem's own filters and interleaver delay it by its own amount).
-- While an engine is listening, the shim does not collect text in its own
-  buffers (`poc::rx_text`), which would grow for as long as it ran.
+- The engine collects no text outside its decoders' bounded records (until
+  S4f the shim had buffers of its own, which it left alone while an engine
+  listened).
 
 ## 4. Transmit
 
@@ -591,13 +599,14 @@ engine does: `decoder.create` (`docs/PROTOCOL.md`, "Decoders")
 makes a decoder beside decoder 0 on the same audio. In `engine/host.cxx`
 each decoder is a `Dec`: the modem, its receive controls, its carrier, and
 the making of its events. Decoder 0 is the one that transmits and the one
-RSID and SigID listen beside; the shim's hooks go to decoder 0. (Until S4b
+RSID and SigID listen beside, reporting to decoder 0's events. (Until S4b
 it was also the only one that could run a modem not yet modernised.) The event
 types and the queue are as they were.
 
 Two tests hold a modernised modem to it: `modern_alone` links the modernised
-modems without the shim and without fldigi's modem base class, so a global
-is a link error, and runs two PSK modems on one stream of audio;
+modems, RSID and SigID with the host's pieces and nothing of fldigi's, so a
+global is a link error, and runs two of each modem (and two RSIDs and two
+SigIDs) on one stream of audio;
 `modern_guard` reads their sources for an include or a name that is not
 allowed.
 

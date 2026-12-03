@@ -876,7 +876,8 @@ def test_decoders():
     two DominoEX signals of modes that run at different sample rates,
     two MT63 signals of a short and a long interleave, a NAVTEX and a
     SITOR-B signal (11025 Hz), an Olivia and a Contestia signal, two
-    MFSK signals and two THOR signals, each with a picture."""
+    MFSK signals and two THOR signals, each with a picture, and two CW
+    signals at two speeds, each decoder measuring its own."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -1340,6 +1341,44 @@ def test_decoders():
                   and en[0]["imageId"] == st[0]["imageId"] and en[0]["rows"] == 74,
                   "decoder %d receives its own picture: image.start 59x74, image.end with 74 rows" % d)
         log("ok: two THOR decoders at once (THOR8 at 1000 Hz, THOR44 at 2000 Hz): %d and %d characters, each the same as modem_decode alone, and a picture each" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # CW (S4b): 18 words a minute at 700 Hz on decoder 0 and 25 at 1500 Hz on
+    # decoder 1 (not 800 or 1200 Hz: compat/HOOKS.md, CW). Settings are one
+    # value for all decoders, so both start tracking from 18; each measures
+    # its own signal's speed (rx.cwSpeed, with its decoder).
+    w1, w2, wboth = (os.path.join(work, n) for n in ("cw_1.wav", "cw_2.wav", "cw_both.wav"))
+    wtext1 = "CQ CQ DE SD1TEST SD1TEST PSE K"
+    wtext2 = "SD1TEST DE SD2TEST 5NN 12345 = TU SK"
+    for hz, path, text, wpm in ((700, w1, wtext1, 18), (1500, w2, wtext2, 25)):
+        r = run_limited([A.decoder, "tx", "CW", str(hz), path, text, "-maxtx", "300", "-set", "CWspeed=%d" % wpm])
+        if r.returncode != 0:
+            fail("modem_decode tx CW failed: %s" % r.stderr.decode("utf-8", "replace")[-300:])
+    mix_wavs(wboth, [w1, w2])
+    wwant1, wwant2 = reference("CW", 700, wboth), reference("CW", 1500, wboth)
+    check("SD1TEST SD1TEST PSE K" in wwant1 and "SD2TEST 5NN 12345" in wwant2, "modem_decode decodes each of the two CW signals in the mixed recording")
+    eng = Engine("decoders-cw")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="CW")
+        c.must("rx.set", carrierHz=700)
+        check(c.must("decoder.create", mode="CW", carrierHz=1500).get("decoder") == 1, "a second CW decoder beside CW decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=wboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the CW recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != wwant1 or got2 != wwant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, wwant1, got2, wwant2))
+            fail("the two CW decoders did not decode as modem_decode does")
+        speed = {}
+        for j in c.events[n:]:
+            if j.get("event") == "rx.cwSpeed":
+                speed[j.get("decoder")] = j.get("wpm")
+        check(0 in speed and 1 in speed and 15 <= speed[0] <= 21 and 22 <= speed[1] <= 28,
+              "each CW decoder reports the speed of its own signal (rx.cwSpeed): %s" % speed)
+        log("ok: two CW decoders at once (700 Hz, 1500 Hz): %d and %d characters, each the same as modem_decode alone, at %s wpm" % (len(got1), len(got2), speed))
         c.ws.close()
     finally:
         eng.stop()

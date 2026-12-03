@@ -22,7 +22,7 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | Olivia | 2 (0 since S4b) | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)`. Modernised in S4b: none (RSID still calls the tab hook) |
 | Contestia | 1 (0 since S4b) | `set_contestia_tab_widgets` (same). Modernised in S4b: none (RSID still calls the tab hook) |
 | THOR | 2 + image-row (0 since S4b) | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks. Modernised in S4b: none; pictures and avatars leave through its event sink (`AvatarDir` stays, for IFKP) |
-| CW | 22 | hardware keying no-ops (WinKeyer, nanoIO, KY/ICOM/Yaesu CAT, FLRIG), settings-tab widgets, `set_CWwpm`, `put_cwRcvWPM`, `set_scope_xaxis_1`, `zmsec`, `push2talk`, `configuration::BaudRate` |
+| CW | 22 (0 since S4b) | hardware keying no-ops (WinKeyer, nanoIO, KY/ICOM/Yaesu CAT, FLRIG), settings-tab widgets, `set_CWwpm`, `put_cwRcvWPM`, `set_scope_xaxis_1`, `zmsec`, `push2talk`, `configuration::BaudRate`. Modernised in S4b: none; the keying, the viewer and their stand-ins are gone, the measured speed leaves through its event sink (`cw_speed`) |
 | RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
 | SigID | 1 | `note_sigid` (the sigid event) |
 | Packet | not built | see below |
@@ -268,6 +268,31 @@ Settings read: `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.
 
 ## CW
 
+**Since S4b (2026-12-03) CW uses none of these.** It is a modernised modem
+(`docs/MODERNISING.md`), and `modern_alone` links it with `ModemBase` and the
+DSP library alone. Its settings are `CwSettings` (`modems/cw/cw_settings.h`,
+which also says what fldigi's CW read and this one does not). fldigi's file
+and function statics (the carrier the filter was built for, the filter
+length, the word-space state, the keying edge, "first character") are
+members; so is the Morse table (`cMorse`), which was one static table for the
+program that each `init()` rewrote from the settings: each modem has its own,
+built from the settings it was given. The detector's thresholds, which fldigi
+wrote into the settings `CWupper` and `CWlower` at each sample, are members.
+The measured receive speed leaves through the event sink (`cw_speed()`, which
+the bridge hands to `put_cwRcvWPM`, the engine's `rx.cwSpeed`). The pretone
+is the host's. Gone, with their hooks and stand-in headers (`winkeyer.h`,
+`nanoIO.h`, `KYkeying.h`, `ICOMkeying.h`, `YAESUkeying.h`, `gpio_common.h`,
+the settings-tab widgets, `Cserial`, `rigio`, `push2talk`'s use,
+`configuration::BaudRate`, `zmsec`, `set_CWwpm`, `set_scope_xaxis_1`): every
+kind of hardware keying below and its timing tests, the QSK signal fldigi put
+on the right audio channel, the speed keys (`incWPM`, `decWPM`, `toggleWPM`,
+which wrote `CWspeed`), and the multi-channel viewer `view_cw`, which ran only
+while fldigi's viewer window or channel list was shown (`progStatus` here has
+neither) and so never ran in SimpleDigi. The receive defect below is kept:
+fixing it changes what is decoded, so it is a change of its own.
+
+What fldigi's CW used, as it was brought in:
+
 `cw.cxx`, `cw.h`, `view_cw.cxx` (multi-channel CW viewer), `view_cw.h` and the
 existing `morse.cxx` are unmodified. Brought across: the decoder and the audio
 tone keyer (`modem::ModulateXmtr`; `modem_decode tx CW` writes keyed tone).
@@ -305,7 +330,9 @@ then sampled at almost the same phase every time, so its level depends on that
 phase or beats slowly, and element timing breaks: the corpus CW clip moved to 800 or
 1200 Hz decodes as garbage, while at 1500 Hz and its own 2787 Hz it is right. A
 complex mix to baseband before the envelope (the class has an unused `mixer()`)
-would fix it; that belongs to the CW modernisation (milestone 4).
+would fix it. The modernisation (S4b) kept it, so that its reference could be
+compared (the reference's 800 and 1200 Hz files show it); the fix is a change
+of its own, with its own reference.
 
 Functions and globals it needs from the shim (symbols the object files leave undefined):
 

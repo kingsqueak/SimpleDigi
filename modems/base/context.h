@@ -164,6 +164,8 @@ struct EventSink {
 	// A slot protocol has handed over every message of the slot that started
 	// at slot_start_ms (Unix ms) and lasts period_ms.
 	virtual void message_slot(const char *protocol, double slot_start_ms, double period_ms) {}
+	// CW: the receive speed the decoder measures (words a minute).
+	virtual void cw_speed(double wpm) {}
 };
 
 // ---- 4. Transmit text source ------------------------------------------------

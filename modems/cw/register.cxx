@@ -4,10 +4,12 @@
 #include "registry.h"
 #include "cw.h"
 
-static modem *make(trx_mode m) { (void)m; return new cw(); }
+// cw is modernised (docs/MODERNISING.md): it is made with its context, and
+// a host may run several at once.
+static simpledigi::Modem *make(trx_mode m, const simpledigi::ModemContext &c) { return new cw(m, c); }
 
 static const simpledigi::mode_entry modes[] = {
-//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, factory[, trailing silence s]
-	{ MODE_CW, "CW",             "CW",          "CW",             "CW",      "",               "CW",           150, make },
+//	mode, name, long name, log name, ADIF mode, ADIF submode, video id, bandwidth Hz, 0 (no old factory), trailing silence s, factory
+	{ MODE_CW, "CW",             "CW",          "CW",             "CW",      "",               "CW",           150, 0, 0, make },
 };
 SIMPLEDIGI_REGISTER_MODES(modes);

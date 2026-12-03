@@ -33,12 +33,15 @@
 
 #include <config.h>
 
-#include "modem.h"
+#include "modem_base.h"
+#include "globals.h"
+#include "complex.h"
 #include "filters.h"
 #include "fftfilt.h"
 #include "mbuffer.h"
 
-#include "view_cw.h"
+#include "morse.h"
+#include "cw_settings.h"
 
 #define	CW_SAMPLERATE	8000
 
@@ -82,7 +85,9 @@ enum CW_EVENT {
 	CW_QUERY_EVENT
 };
 
-class cw : public modem {
+// cw is modernised (docs/MODERNISING.md): it reaches the world only through
+// the context it was made with, and a host may run several at once.
+class cw : public simpledigi::ModemBase {
 
 #define CLRCOUNT 16
 #define	DEC_RATIO	16
@@ -95,6 +100,29 @@ struct SOM_TABLE {
 };
 
 protected:
+	CwSettings	cfg;
+	void own_settings(const simpledigi::SettingDecl *&decls, int &n, void *&obj) override
+	{ decls = cw_setting_decls; n = CW_SETTING_COUNT; obj = &cfg; }
+
+	cMorse		morse;			// fldigi: the base class's, one table for the program
+	bool		cwTrack;		// fldigi: the base class's
+
+	// fldigi's file and function statics, one set per modem
+	bool		first_time = true;	// init() has not built the receive filter yet
+	double		cw_freq = 1500;		// the carrier the receive filter was built for
+	int			FIR_FILTER_LEN = 512;
+	int			filnbr = -1;		// the filter length setting it was built with
+	bool		cwprocessing = false;
+	int			space_sent = true;	// handle_event(): word space logic
+	int			last_element = 0;	// handle_event(): length of the last dot or dash
+	bool		first_char = true;	// the next character is the first of the transmission
+	double		cw_upper = 0;		// the detector's thresholds (fldigi wrote them into
+	double		cw_lower = 0;		// the settings CWupper and CWlower)
+	double		keyshape[CWKNUM];
+
+	// the measured receive speed (fldigi: put_cwRcvWPM)
+	void put_cwRcvWPM(double wpm) { if (ctx.events) ctx.events->cw_speed(wpm); }
+
 	int			symbollen;		// length of a dot in sound samples (tx)
 	int			fsymlen;        	// length of extra interelement space (farnsworth)
 	double		phaseacc;		// used by NCO for rx/tx tones
@@ -105,8 +133,6 @@ protected:
 
 	bool		use_matched_filter;
 
-	double		upper_threshold;
-	double		lower_threshold;
 
 	C_FIR_filter	*cw_filter;		// decimate in time Finite Impulse Response (FIR) filters
 
@@ -146,10 +172,7 @@ protected:
 	int lastsym;					// last symbol sent
 	double risetime;			    	// leading/trailing edge rise time (msec)
 	int knum;					// number of samples on edges
-	int qnum;					// number of samples on QSK signal edges
 	int QSKshape;                   		// leading/trailing edge shape factor
-	double qskbuf[OUTBUFSIZE];			// signal array for qsk drive
-	double qskphase;				//
 	bool firstelement;
 	bool lastelement;
 	double maxval;
@@ -174,7 +197,6 @@ protected:
 	double dash_tracking;
 	
 	inline double nco(double freq);
-	inline double qsknco();
 	void	update_syncscope();
 	void  clear_syncscope();
 	void	update_Status();
@@ -184,8 +206,6 @@ protected:
 	inline	int usec_diff(unsigned int earlier, unsigned int later);
 	void	send_symbol(int symbol, int len, int state);
 	void	send_ch(int c);
-	bool 	tables_init();
-	unsigned int tokenize_representation(char *representation);
 	void	update_tracking(int dot, int dash);
 
 	static const SOM_TABLE som_table[];
@@ -201,9 +221,6 @@ protected:
 	double sig_avg;
 	double siglevel;
 
-	bool use_paren;
-	std::string prosigns;
-
 	cmplx mixer(cmplx in);
 
 // transmit wave shaping
@@ -214,61 +231,28 @@ protected:
 
 	double	wpm;
 	double	fwpm;
-	double  cal_wpm;
 
 	void	create_edges();
 	void	sync_transmit_parameters();
-	void	flush_audio();
-
-	void send_CW(int);
-
-#if USE_LIBGPIOD
-	void send_gpio_CW(int c);
-#endif
-
-	view_cw	viewcw;
 
 public:
-	cw();
+	cw(trx_mode mode, const simpledigi::ModemContext &context);
 	~cw();
-	void	init();
-	void	rx_init();
-	void	tx_init();
-	void	restart() {};
+	void	init() override;
+	void	rx_init() override;
+	void	tx_init() override;
+	void	restart() override {};
+	void	settings_changed() override;
 
-	int		rx_process(const double *buf, int len);
+	int		rx_process(const double *buf, int len) override;
 	void	rx_FFTprocess(const double *buf, int len);
-	void	rx_FIRprocess(const double *buf, int len);
 	void	decode_stream(double);
 
-	int		tx_process();
-	void	incWPM();
-	void	decWPM();
-	void	toggleWPM();
-	double	calWPM() { return cal_wpm; }
-	void    calWPM(double val) { cal_wpm = val; }
+	int		tx_process() override;
 
 	int normalize(float *v, int n, int twodots);
 	std::string	find_winner (float *inbuf, int twodots);
 
 };
-
-extern bool CW_table_changed;
-
-extern bool CW_KEYLINE_isopen;
-extern void close_CW_KEYLINE();
-extern int open_CW_KEYLINE();
-extern bool CW_KEYLINE_isopen;
-
-extern void cwio_ptt(int on);
-extern void cwio_key(int on);
-extern void cal_cwio();
-extern void cwio_display_calibration();
-extern void calibrate_cwio();
-
-extern void CAT_keying_calibrate();
-extern void flrig_cwio_send(char);
-
-extern pthread_mutex_t cwio_ptt_mutex;
 
 #endif

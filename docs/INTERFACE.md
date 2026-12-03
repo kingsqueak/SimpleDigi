@@ -145,7 +145,7 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `viewaddchr(ch, freq, c)`, `viewclearchannel(ch)` | `channel-text`, `channel-clear` |
 | `get_tx_char()` | transmit text source (`Host::Impl::tx_char`). The rule for every source: the text, then "end of transmission" once, then "nothing waiting" for ever. A source that keeps answering "end" makes NAVTEX build a string without end. |
 | `put_image_start`, `put_image_row`, `put_image_end` (MFSK, THOR pictures) | `image-row` with its start and end |
-| `put_cwRcvWPM(wpm)` | a `status`-like event of its own (`rx.cwSpeed` on the wire) |
+| `put_cwRcvWPM(wpm)` | a `status`-like event of its own (`rx.cwSpeed` on the wire). A modernised CW calls `EventSink::cw_speed()`. |
 | `notify_rsid`, `notify_rsid_eot`, `init_modem`, `init_modem_squelch` (RSID heard; fldigi would switch mode) | `message` (`rx.rsid` on the wire). The host reports; it does not switch. |
 | `note_sigid` | `message` (`rx.sigid` on the wire) |
 | `TXscard->Write()`, `Write_stereo()` | transmit audio sink (`HookSink::tx_audio`, then `Host::Impl::tx_audio`) |
@@ -158,7 +158,8 @@ The modem sources are unmodified. They still read `progdefaults`, call
 | `QsoHelper` (NAVTEX log records), KML output | `message` (`navtex.bulletin`: the bulletin's text, with its header's parts as fields; docs/PROTOCOL.md, "NAVTEX bulletins"). No log file or KML file: a client that wants one writes it. |
 | `start_deadman`, `stop_deadman` | dropped: fldigi's own transmit time-out. The host has its own (section 4), which a modem cannot switch off. |
 | `MilliSleep` | no-op: modems use it to wait for hardware; the audio sink does the pacing |
-| `pskmail_notify_s2n`, FSK and CW keying outputs, `Cserial` | no-ops: the engine keys nothing but TCI |
+| `pskmail_notify_s2n` | no-op |
+| FSK and CW keying outputs, `Cserial` | gone with RTTY's and CW's modernisation (S4b): the engine keys nothing but TCI |
 
 Group C (Hell, FSQ, IFKP, WEFAX; `compat/shim_c.cxx`, details in
 `compat/HOOKS.md`) added three sink functions, each with a default body:
@@ -208,12 +209,12 @@ snapshot uses the server's; after an overflow the server takes the host's.
 **Hooks that do not reach the engine yet** (the shim has them; they do
 nothing or only count):
 
-- Hardware keying: every keying output (`Cserial`, the FLRIG, nanoIO,
-  Navigator, WinKeyer, and the KY, ICOM and Yaesu CW keyers, `set_CWwpm`).
-  The engine transmits audio over TCI and nothing else; RTTY and CW go out
-  as audio tones. (RTTY's keying of a rig's FSK input left the modem in
-  S4b, and with it fldigi's SYNOP weather decoder, whose only outputs
-  were a log and a KML file.)
+- Hardware keying: none is left. The engine transmits audio over TCI and
+  nothing else; RTTY and CW go out as audio tones. (RTTY's keying of a
+  rig's FSK input left the modem in S4b, and with it fldigi's SYNOP weather
+  decoder, whose only outputs were a log and a KML file; CW's keyers and
+  key lines (`Cserial`, FLRIG, nanoIO, WinKeyer, the KY, ICOM and Yaesu CAT
+  keyers, GPIO) and its QSK channel left in S4b too.)
 - Records for a log: `QsoHelper` (NAVTEX bulletins; gone with S4b, and
   with them the NAVTEX settings `NVTX_AdifLog`, `NVTX_KmlLog`, `myLocator`;
   each bulletin is now a `navtex.bulletin` message instead),

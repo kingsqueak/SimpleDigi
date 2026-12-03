@@ -24,7 +24,9 @@
 // case. Then an MFSK16 signal with a colour picture and an MFSK32 signal with
 // a grey picture at double speed, sent without a soft start; each decoder
 // receives its own picture. Then a THOR8 signal with a colour picture, sent
-// without a soft start, and a THOR44 signal with an avatar.
+// without a soft start, and a THOR44 signal with an avatar. Then two CW
+// signals at 18 and 28 words a minute, one sent with prosigns of its own,
+// decoded by three decoders, each with its own Morse table and speed.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -43,6 +45,7 @@
 #include "contestia.h"
 #include "mfsk.h"
 #include "thor.h"
+#include "cw.h"
 
 namespace {
 
@@ -54,6 +57,8 @@ struct Sink : simpledigi::EventSink {
 		std::map<std::string, std::string> fields;
 	};
 	std::vector<Message> messages;
+	double wpm = 0;   // the last receive speed reported (CW)
+	void cw_speed(double w) override { wpm = w; }
 	// Pictures received: the last one's size, the rows that came, its pixels.
 	int pictures = 0, pic_w = 0, pic_h = 0, pic_rows = 0, pic_ended = 0;
 	std::vector<unsigned char> pic;
@@ -108,6 +113,7 @@ struct Settings : simpledigi::SettingsSource {
 	std::vector<std::pair<const char *, int>> ints;
 	std::vector<std::pair<const char *, bool>> bools;
 	std::vector<std::pair<const char *, std::string>> strings;
+	std::vector<std::pair<const char *, double>> doubles;
 	bool get(const char *name, bool &v) const override
 	{
 		for (const auto &p : bools) if (!strcmp(p.first, name)) { v = p.second; return true; }
@@ -118,7 +124,11 @@ struct Settings : simpledigi::SettingsSource {
 		for (const auto &p : ints) if (!strcmp(p.first, name)) { v = p.second; return true; }
 		return false;
 	}
-	bool get(const char *, double &) const override { return false; }
+	bool get(const char *name, double &v) const override
+	{
+		for (const auto &p : doubles) if (!strcmp(p.first, name)) { v = p.second; return true; }
+		return false;
+	}
 	bool get(const char *name, std::string &v) const override
 	{
 		for (const auto &p : strings) if (!strcmp(p.first, name)) { v = p.second; return true; }
@@ -814,6 +824,62 @@ bool two_thor()
 	return ok;
 }
 
+// Two CW modems on one stream of audio. The first sends at the default 18
+// words a minute at 700 Hz; the second at 28 at 1500 Hz, with its own
+// prosign characters ('#' is SK there, '%' by default). Three decoders hear
+// both: one with the defaults at 700 Hz, two at 1500 Hz set to 28 words a
+// minute that show prosigns as their characters, one with the default
+// prosigns and one with the second's. fldigi's Morse table was one for the
+// program, so the last decoder made would have set SK's character for all;
+// here the two print it differently. Each reports the speed it measures
+// (cw_speed).
+bool two_cw()
+{
+	const std::string text1 = "CQ DE FIRST ALPHA 12345 ";
+	const std::string text2 = "CQ DE SECOND ZULU 67890 # ";
+	Settings fast, fast_own;
+	fast.doubles = { { "CWspeed", 28 } };
+	fast.bools = { { "CW_prosign_display", true } };
+	fast_own.doubles = { { "CWspeed", 28 } };
+	fast_own.strings = { { "CW_prosigns", "=~<>#+&{}" } };
+	fast_own.bools = { { "CW_prosign_display", true } };
+	std::string echo2;
+	std::vector<double> a = transmit<cw>(MODE_CW, 700, text1), b = transmit<cw>(MODE_CW, 1500, text2, &fast_own, 0, 0, &echo2);
+	if (a.empty() || b.empty()) { fprintf(stderr, "a CW modem transmitted nothing\n"); return false; }
+	std::vector<double> mix((std::max(a.size(), b.size()) + 16000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c2.settings = &fast;
+	c3.settings = &fast_own;
+	c1.events = &sink1; c2.events = &sink2; c3.events = &sink3;
+	cw m1(MODE_CW, c1), m2(MODE_CW, c2), m3(MODE_CW, c3);
+	m1.init(); m1.set_freq(700); m1.rx_init();
+	m2.init(); m2.set_freq(1500); m2.rx_init();
+	m3.init(); m3.set_freq(1500); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	printf("CW decoder 1 at 700 Hz: [%s] %.0f wpm\n", sink1.rx.c_str(), sink1.wpm);
+	printf("CW decoder 2 at 1500 Hz: [%s] %.0f wpm\n", sink2.rx.c_str(), sink2.wpm);
+	printf("CW decoder 3 at 1500 Hz (its prosigns): [%s] %.0f wpm\n", sink3.rx.c_str(), sink3.wpm);
+	printf("CW transmitter 2's echo: [%s]\n", echo2.c_str());
+	// the first letter goes while a decoder finds the level: look from the second word
+	bool ok = sink1.rx.find("DE FIRST ALPHA 12345") != std::string::npos && sink1.rx.find("ZULU") == std::string::npos
+		&& sink2.rx.find("DE SECOND ZULU 67890 %") != std::string::npos && sink2.rx.find("ALPHA") == std::string::npos
+		&& sink3.rx.find("DE SECOND ZULU 67890 #") != std::string::npos
+		&& echo2.find("67890 <SK>") != std::string::npos
+		&& sink1.wpm > 15 && sink1.wpm < 21 && sink2.wpm > 24 && sink2.wpm < 32;
+	if (!ok) fprintf(stderr, "the CW decoders did not each decode their own signal with their own table\n");
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -873,6 +939,7 @@ int main()
 	if (!two_contestia()) ok = false;
 	if (!two_mfsk()) ok = false;
 	if (!two_thor()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK and two THOR modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_cw()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR and two CW modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

@@ -35,11 +35,6 @@
 #include "field_def.h"
 #include "picture.h"
 #include "confdialog.h"
-#include "winkeyer.h"
-#include "nanoIO.h"
-#include "KYkeying.h"
-#include "ICOMkeying.h"
-#include "YAESUkeying.h"
 #include "ptt.h"
 #include <chrono>
 #include "notify.h"
@@ -196,14 +191,16 @@ namespace poc {
 		"trx_xmit_wfall_queue", "pskmail_notify_s2n", "debug::log", "put_sec_char", "set_scope", "set_video", "start_tx",
 	// 22-25, 29, 30: RTTY's keying of a rig's FSK input, which left with S4b
 	"-", "-", "-", "-",
-	"start_deadman", "stop_deadman", "nano_send_char", "-", "-", "-", "Cserial::OpenPort", "Cserial::ClosePort",
-	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
+	// 28, 32-35: CW's nanoIO and serial key line, which left with S4b
+	"start_deadman", "stop_deadman", "-", "-", "-", "-", "-", "-",
+	"-", "-", "MilliSleep", "set_zdata",
 	// 41: MFSK's "send picture" menu item, which left with S4b
 	"put_image_start", "put_image_row", "put_image_end", "-",
 	// 44: THOR's "send picture" menu item, which left with S4b
 	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "-",
-	"WK_send_char", "nano/KY/ICOM/FT keyer", "set_CWwpm", "put_cwRcvWPM", "flrig_cwio_send_text",
-	"set_scope_xaxis_1", "zmsec",
+	// 45-47, 49-51: CW's keyers, speed slider, scope threshold and timing tests, which left with S4b
+	"-", "-", "-", "put_cwRcvWPM", "-",
+	"-", "-",
 	"notify_rsid", "init_modem", "toggleRSID", "note_qrg", "set_rtty/dominoex_tab_widgets", "rsid misc", "note_sigid" };
 	std::vector<sigid_mark> sigid_marks;
 	std::vector<rsid_event> rsid_heard;
@@ -285,26 +282,12 @@ void pskmail_notify_s2n(double, double, double) { HOOK(16); }
 void put_sec_char(char c) { HOOK(18); SINK->text(2, (unsigned char)c, 0); }   // DominoEX secondary channel text
 void start_tx() { HOOK(21); }   // asks the UI to switch to transmit (THOR, MFSK, IFKP, WEFAX pictures)
 // 31: QsoHelper, NAVTEX's logbook records, which left with S4b
-// CW keying outputs (nanoIO, serial port)
-// Serial port keying (DTR/RTS): left out. fldigi's
-// serial.cxx opens real devices; the engine has no hardware outputs yet.
-#ifndef __MINGW32__   // the Windows class (serial.h) has an inline constructor and a BOOL OpenPort
-Cserial::Cserial() : fd(-1) {}
-Cserial::~Cserial() {}
-bool Cserial::OpenPort() { HOOK(32); return false; }
-#else
-BOOL Cserial::OpenPort() { HOOK(32); return FALSE; }
-#endif
-void Cserial::ClosePort() { HOOK(33); }
-void Cserial::SetDTR(bool) { HOOK(34); }
-void Cserial::SetRTS(bool) { HOOK(35); }
-Cserial rigio;
+// 28, 32-35: CW's keying through nanoIO and a serial port's DTR/RTS, which left with S4b
 bool bHighSpeed = false;   // set by the history/high-speed receive loop, which is not here
 void MilliSleep(long) { HOOK(36); }   // modems pace themselves with this; audio time is not wall time here
 void set_zdata(cmplx *d, int n) { HOOK(37); SINK->scope_xy(d, n); }
 void start_deadman() { HOOK(26); }
 void stop_deadman() { HOOK(27); }
-void nano_send_char(int) { HOOK(28); }
 void set_scope(double *d, int n, bool a) { HOOK(19); SINK->scope(2, d, n, a); }   // oscilloscope trace
 void set_video(double *d, int n, bool a) { HOOK(20); SINK->scope(3, d, n, a); }   // video (signal picture) trace
 bool psk_browser_keeps_text() { return false; }
@@ -380,50 +363,10 @@ void debug::log(level_e lvl, const char *func, const char *, int, const char *fm
 }
 
 // ---- CW -------------------------------------------------------------------------
-// Hardware CW keying is left out: WinKeyer, nanoIO, Kenwood/Elecraft, Icom and
-// Yaesu CAT keying, FLRIG, GPIO, and DTR/RTS on a serial port (the dummy
-// Cserial above never opens). These hooks are no-ops; with the default
-// settings CW keys only the audio tone (modem::ModulateXmtr).
-bool use_nanoIO = false;
-PTT *push2talk = 0;   // PTT device; CW keys DTR/RTS on its port only if CW_KEYLINE_on_ptt_port
-void WK_reset_timing() { HOOK(45); }
-void WK_set_comp() { HOOK(45); }
-int  WK_send_char(int) { HOOK(45); return 0; }
-void WK_set_wpm() { HOOK(45); }
-void set_nanoCW() { HOOK(46); }
-void set_nanoWPM(int) { HOOK(46); }
-void set_nano_dash2dot(float) { HOOK(46); }
-void set_KYkeyer() { HOOK(46); }
-void KYkeyer_send_char(int) { HOOK(46); }
-void set_ICOMkeyer() { HOOK(46); }
-void ICOMkeyer_send_char(int) { HOOK(46); }
-void set_FTkeyer() { HOOK(46); }
-void FTkeyer_send_char(int) { HOOK(46); }
-void flrig_cwio_send_text(std::string) { HOOK(49); }
-// UI: the speed slider, the received speed, the scope's threshold line
-void set_CWwpm() { HOOK(47); }
+// CW is modernised; its measured receive speed comes here through the bridge.
+// The keyers, key lines and timing tests it could drive left with S4b, and
+// with them the stand-ins for their hooks and settings-tab widgets.
 void put_cwRcvWPM(double wpm) { HOOK(48); SINK->cw_speed(wpm); if (verbose) fprintf(stderr, "cw: %.0f wpm\n", wpm); }
-void set_scope_xaxis_1(double) { HOOK(50); }
-const unsigned long zmsec(void)   // wall-clock milliseconds (keying calibration only)
-{
-	HOOK(51);
-	return (unsigned long)std::chrono::duration_cast<std::chrono::milliseconds>(
-		std::chrono::system_clock::now().time_since_epoch()).count();
-}
-// fldigi's serial-port baud rate table (configuration.cxx), for the CW key line
-int configuration::BaudRate(size_t n)
-{
-	static const int rates[] = { 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800 };
-	return n < sizeof rates / sizeof *rates ? rates[n] : 1200;
-}
-// Settings-dialog widgets CW writes to: invisible, keep the last value
-static PocValuator w_cntCWbandwidth, w_cntcwsbandwidth, w_cntCW_WPM, w_cntr_nanoCW_WPM, w_sldrCWxmtWPM, w_btn_cw_dtr_calibrate;
-static PocOutput w_out1, w_out2, w_out3;
-Fl_Counter2 *cntCWbandwidth = &w_cntCWbandwidth, *cntcwsbandwidth = &w_cntcwsbandwidth,
-	*cntCW_WPM = &w_cntCW_WPM, *cntr_nanoCW_WPM = &w_cntr_nanoCW_WPM;
-Fl_Value_Slider2 *sldrCWxmtWPM = &w_sldrCWxmtWPM;
-PocValuator *btn_cw_dtr_calibrate = &w_btn_cw_dtr_calibrate;
-PocOutput *cwio_test_result = &w_out1, *out_CATkeying_compensation = &w_out2, *out_CATkeying_test_result = &w_out3;
 
 // ---- RSID -------------------------------------------------------------------------
 // cRsId::apply() reports an RSID through these. In the engine they become the

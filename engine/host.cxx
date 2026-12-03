@@ -719,8 +719,7 @@ struct Host::Impl : Shared {
 	void ids_before()
 	{
 		const double tone = mm()->get_txfreq_woffset();
-		// CW sends its own pretone (cw.cxx) for as long as it is fldigi's modem.
-		if (progdefaults.pretone > 0.2 && main->cur->mode != MODE_CW) txo.pretone(progdefaults.pretone, tone);
+		if (progdefaults.pretone > 0.2) txo.pretone(progdefaults.pretone, tone);
 		simpledigi::TxOutput::Video v;
 		v.small_font = progdefaults.ID_SMALL;
 		v.chars_per_row = progdefaults.videowidth;

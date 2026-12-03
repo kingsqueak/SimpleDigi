@@ -94,7 +94,6 @@ add_library(simpledigi_modems OBJECT
   modems/cw/cw.cxx
   modems/cw/morse.cxx
   modems/cw/register.cxx
-  modems/cw/view_cw.cxx
   modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx
@@ -214,7 +213,7 @@ if(WIN32)
   target_compile_definitions(simpledigi_modems PUBLIC __WOE32__ _WINDOWS)
   target_compile_options(simpledigi_modems PUBLIC -mthreads)
   target_link_options(simpledigi_modems PUBLIC -mthreads)
-  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod in cw
+  target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod (fldigi's CW keying used it; kept for the shim)
 endif()
 
 add_executable(modem_decode tools/modem_decode.cxx tools/hell_ocr.cxx)

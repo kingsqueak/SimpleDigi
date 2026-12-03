@@ -247,7 +247,8 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | contestia | 20 | yes (S4b, 2026-12-03) |
 | mfsk | 11 | yes (S4b, 2026-12-03) |
 | thor | 15 | yes (S4b, 2026-12-03) |
-| cw, feld, fsq, ifkp, wefax | 12 | no |
+| cw | 1 | yes (S4b, 2026-12-03) |
+| feld, fsq, ifkp, wefax | 11 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -534,3 +535,51 @@ decode and received picture; the hook counts lost `put_MODEstatus`,
   pattern. Build the patched binary in a scratch worktree and never commit it.
   Copying a branch's sources into that worktree with `rsync -a` keeps their
   older times, so ninja keeps the old objects: touch the files.
+
+## Things CW taught
+
+CW has one mode and the most settings, and fldigi's CW did a lot that is not
+DSP: keyers, key lines and their timing tests, a QSK signal on the second
+audio channel, speed keys, a multi-channel viewer. Its reference is
+`cw_ref.sh` in the project's notes (175 files: sent with each setting it reads
+(speed, Farnsworth, Wordsworth, dash/dot ratio, weight, edge shape and rise
+times, pre and post times, QSK on, prosigns, accented letters, punctuation),
+with `TxOffset`, RSID and CW ID, at five carriers and six speeds; each decoded
+with the same settings; the default transmission decoded off frequency, with
+and without squelch, with lead and tail, and with each receive setting; the
+corpus clip of five channels on, 5 Hz off and at a wrong carrier; a
+two-signal recording). Every transmission and decode came back the same, also
+with the heap scribbled; the hook counts lost the scope mode, the scope's
+threshold line, the viewer's clears and the keying thread's start, and
+gained the filter width (`put_Bandwidth`, which fldigi sent to a waterfall
+marker that reported nothing); `put_freq` is the host's one call.
+
+- **A setting the modem writes may not be a setting.** The decoder wrote its
+  thresholds into `CWupper` and `CWlower` at every sample and read them back:
+  members now, and the reference decodes the same with the two set to
+  anything. A setting that only made a table be built again with nothing in
+  it depending on it (`CW_use_paren`) goes too.
+- **A helper's static table is a global.** `cMorse` kept one table for the
+  program and each `init()` rewrote it from the settings (the prosign
+  characters, which letters are on), so the last CW made would have set it
+  for every decoder. Each `cMorse` has its own copy now, and reads the
+  settings it was given (`modern_alone`: two decoders showing SK as different
+  characters; with one shared table both print the second's, which the test
+  was run against to see it fail). fldigi's base class makes one for its CW
+  ID, which nothing calls: a `cMorse` without settings reads the defaults.
+- **A feature gated on a window that does not exist never ran.** The viewer
+  (`view_cw`) ran only while fldigi's viewer window or channel list was
+  shown; `progStatus` here has neither, so no reference could show what it
+  did. It is deleted, as SCAMP's was, rather than converted untested. A CW
+  scanner is a feature of its own if one is wanted.
+- **A second audio channel is hardware.** With QSK on, fldigi wrote a
+  switching tone on the right channel; the left was the same signal. A host
+  sends one channel, so QSK, its level and its tone frequency go; QSKshape
+  and QSKrisetime stay, since they shape the keying edges and the gaps around
+  each character of the one channel.
+- **The pretone moves to the host for CW too.** fldigi's CW sent its own in
+  `tx_init()`; the host's (`host/txout.h`) is the same sample for sample, with
+  and without `TxOffset`, so the engine's exception for CW is gone.
+- **A modem that waits for text returns at once.** CW slept 50 ms in
+  `tx_process()` when nothing was waiting; the engine's loop notices many
+  quiet calls and sleeps itself.

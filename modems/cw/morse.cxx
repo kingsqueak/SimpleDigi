@@ -23,7 +23,6 @@
 #include <iostream>
 
 #include "morse.h"
-#include "configuration.h"
 
 /* ---------------------------------------------------------------------- */
 
@@ -39,9 +38,7 @@
  * The user can specify the character which substitutes for the prosign
  */
 
-bool CW_table_changed = false;
-
-CWstruct cMorse::cw_table[] = {
+const CWstruct cMorse::cw_table_default[] = {
 // Prosigns
 	{1, "=",	"<BT>",   "-...-" }, // 0
 	{0, "~",	"<AA>",   ".-.-" }, // 1
@@ -164,6 +161,13 @@ CWstruct cMorse::cw_table[] = {
 
 /* ---------------------------------------------------------------------- */
 
+cMorse::cMorse(const CwSettings *settings)
+	: cw_table(cw_table_default, cw_table_default + sizeof cw_table_default / sizeof *cw_table_default),
+	  cfg(settings ? settings : &defaults)
+{
+	init();
+}
+
 void cMorse::enable(std::string s, bool val)
 {
 	for (int i = 0; cw_table[i].rpr.length(); i++) {
@@ -177,9 +181,9 @@ void cMorse::enable(std::string s, bool val)
 void cMorse::init()
 {
 // Update the char / prosign relationship
-	if (progdefaults.CW_prosigns.length() == 9) {
+	if (cfg->CW_prosigns.length() == 9) {
 		for (int i = 0; i < 9; i++) {
-			cw_table[i].chr = progdefaults.CW_prosigns[i];
+			cw_table[i].chr = cfg->CW_prosigns[i];
 		}
 	}
 	enable("<AA>", 1);
@@ -196,44 +200,43 @@ void cMorse::init()
 	enable("Ü", 0); enable("ü", 0);
 	enable("Û", 0); enable("û", 0);
 
-	if (progdefaults.A_umlaut)
+	if (cfg->A_umlaut)
 		{ enable("Ä", 1); enable("ä", 1); enable("<AA>", 0); }
-	if (progdefaults.A_aelig)
+	if (cfg->A_aelig)
 		{ enable("Æ", 1); enable("æ", 1); enable("<AA>", 0); }
-	if (progdefaults.A_ring)
+	if (cfg->A_ring)
 		{ enable("Å", 1); enable("å", 1); }
-	if (progdefaults.C_cedilla)
+	if (cfg->C_cedilla)
 		{ enable("Ç", 1); enable("ç", 1); }
-	if (progdefaults.E_grave)
+	if (cfg->E_grave)
 		{ enable("È", 1); enable("è", 1); }
-	if (progdefaults.E_acute)
+	if (cfg->E_acute)
 		{ enable("É", 1); enable("é", 1); }
-	if (progdefaults.O_acute)
+	if (cfg->O_acute)
 		{ enable("Ó", 1); enable("ó", 1); }
-	if (progdefaults.O_umlaut)
+	if (cfg->O_umlaut)
 		{ enable("Ö", 1); enable("ö", 1); }
-	if (progdefaults.O_slash)
+	if (cfg->O_slash)
 		{ enable("Ø", 1); enable("ø", 1); }
-	if (progdefaults.N_tilde)
+	if (cfg->N_tilde)
 		{ enable("Ñ", 1); enable("ñ", 1); }
-	if (progdefaults.U_umlaut)
+	if (cfg->U_umlaut)
 		{ enable("Ü", 1); enable("ü", 1); }
-	if (progdefaults.U_circ)
+	if (cfg->U_circ)
 		{ enable("Û", 1); enable("û", 1); }
 
-	enable ("\\", progdefaults.CW_backslash);
-	enable ("\'", progdefaults.CW_apostrophe);
-	enable ("\"", progdefaults.CW_quote);
-	enable ("$", progdefaults.CW_dollar_sign);
-	enable ("(", progdefaults.CW_open_paren);
-	enable (")", progdefaults.CW_close_paren);
-	enable (":", progdefaults.CW_colon);
-	enable (";", progdefaults.CW_semi_colon);
-	enable ("_", progdefaults.CW_underscore);
-	enable ("@", progdefaults.CW_at_symbol);
-	enable ("!", progdefaults.CW_exclamation);
+	enable ("\\", cfg->CW_backslash);
+	enable ("\'", cfg->CW_apostrophe);
+	enable ("\"", cfg->CW_quote);
+	enable ("$", cfg->CW_dollar_sign);
+	enable ("(", cfg->CW_open_paren);
+	enable (")", cfg->CW_close_paren);
+	enable (":", cfg->CW_colon);
+	enable (";", cfg->CW_semi_colon);
+	enable ("_", cfg->CW_underscore);
+	enable ("@", cfg->CW_at_symbol);
+	enable ("!", cfg->CW_exclamation);
 
-	CW_table_changed = false;
 	utf8.reserve(4);
 	utf8.clear();
 	ptr = 0;
@@ -242,11 +245,10 @@ void cMorse::init()
 
 std::string cMorse::rx_lookup(std::string rx)
 {
-	if (CW_table_changed) init();
 	for (int i = 0; cw_table[i].rpr.length(); i++) {
 		if (rx == cw_table[i].rpr) {
 			if (cw_table[i].enabled) {
-				if (progdefaults.CW_prosign_display)
+				if (cfg->CW_prosign_display)
 					return cw_table[i].chr;
 				return cw_table[i].prt;
 			}
@@ -257,7 +259,6 @@ std::string cMorse::rx_lookup(std::string rx)
 
 std::string cMorse::tx_lookup(int c)
 {
-	if (CW_table_changed) init();
 	toprint.clear();
 
 	c &= 0xFF;

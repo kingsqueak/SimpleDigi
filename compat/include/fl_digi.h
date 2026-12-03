@@ -42,14 +42,9 @@ extern void global_display_metric(double);
 extern void put_freq(double frequency);
 extern void put_Bandwidth(int bandwidth);
 
-// Keying outputs (CW through a nanoIO or a serial port) and the transmit
-// watchdog. The engine has no such outputs yet; these are no-ops that count
-// as hooks.
-class Cserial;
-extern Cserial rigio;
+// The transmit watchdog: no-ops that count as hooks.
 extern void start_deadman();
 extern void stop_deadman();
-extern void nano_send_char(int c);
 // Olivia, Contestia: show the mode's tones and bandwidth on the settings tab.
 // Not only UI: they also set the FEC integration depth (see compat/shim.cxx).
 extern void set_olivia_tab_widgets();
@@ -66,11 +61,6 @@ extern void note_qrg(bool no_dup = true, const char* prefix = " ", const char* s
 	      trx_mode mode = NUM_MODES, unsigned long long rfc = 0ULL, int afreq = 0);
 extern void set_rtty_tab_widgets();
 extern void set_dominoex_tab_widgets();
-// CW
-extern void set_CWwpm();                      // show the speed on the main window's slider
-extern void set_scope_xaxis_1(double y1);     // CW: the decoder threshold line on the scope
-extern void flrig_cwio_send_text(std::string);   // CW keying through FLRIG: left out
-extern const unsigned long zmsec(void);       // wall clock in ms (CW keying calibration)
 // Hell (feld.cxx): the receive raster. put_rx_data gets 2 x column length
 // values, the previous column then the new one (compat/shim_c.cxx).
 struct Raster { void set_marquee(bool) {} };   // the scrolling display: not here

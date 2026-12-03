@@ -142,6 +142,8 @@ struct ShimEvents : EventSink {
 		for (int i = 0; i < 2 * nfields; i++) f.push_back(fields[i] ? fields[i] : "");
 		proto_message(kind, text ? text : "", f);
 	}
+	// CW's measured receive speed: the hook the engine's state rx.cwSpeed comes from.
+	void cw_speed(double wpm) override { put_cwRcvWPM(wpm); }
 };
 
 struct ShimTxText : TxText {

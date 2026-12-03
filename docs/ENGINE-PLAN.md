@@ -25,11 +25,63 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4b MFSK and THOR)
+## Resume here (state on 2026-12-03, after S4b CW)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4b for CW is done (2026-12-03), on its branch** (`s4b-modernise-cw`
+  in the worktree `~/src/SimpleDigi-s4b`; not yet in `main`). CW uses no
+  global: settings in `modems/cw/cw_settings.h` (49 of fldigi's 84 CW
+  fields; the file says what is not read and why); the file and function
+  statics, the keying edge and "first character" are members; the Morse
+  table (`cMorse`), one static table for the program that each `init()`
+  rewrote, is each modem's own, built from its own settings; the
+  detector's thresholds, which fldigi wrote into `CWupper`/`CWlower` at
+  each sample, are members. The measured speed is a new event,
+  `EventSink::cw_speed()` (the bridge hands it to `put_cwRcvWPM`; the
+  engine's `rx.cwSpeed`, with its decoder). The pretone is the host's
+  (the engine's exception for CW is gone; the host's is fldigi's CW
+  pretone sample for sample, with and without `TxOffset`). Deleted, as
+  hardware or never run: every keyer and key line (DTR/RTS, CAT keying,
+  WinKeyer, nanoIO, FLRIG, GPIO) and their timing tests, with their shim
+  hooks and stand-in headers; the QSK signal on the right audio channel
+  (`QSK`, `QSKamp`, `QSKfrequency`; the left channel was the same); the
+  speed keys (`incWPM`, `decWPM`, `toggleWPM`, which wrote `CWspeed`;
+  `defCWspeed`); the multi-channel viewer `view_cw`, which ran only while
+  fldigi's viewer window or channel list was shown and so never ran here.
+  Settings pages: the keying, QSK-channel, viewer and speed-key settings
+  leave the CW page; `pretone` moves to "All modes". Checked against a
+  reference made before the change (`cw_ref.sh`, 175 files: sent with each
+  setting CW reads, with `TxOffset`, RSID and CW ID, at five carriers and
+  six speeds, each decoded with the same settings; the default
+  transmission decoded off frequency, with and without squelch, with lead
+  and tail and with each receive setting; the corpus clip of five channels
+  on, 5 Hz off and at a wrong carrier; a two-signal recording): every
+  transmission bit for bit the same, every decode the same, also with the
+  heap scribbled. Only hook counts differ: no scope mode, scope threshold
+  line, viewer clears or keying-thread start; `put_freq` once (the host's)
+  instead of two or three times; the filter width now reported
+  (`put_Bandwidth`, two or three). Inherited and kept: a tone at a
+  multiple of 400 Hz (800, 1200, 2000 Hz) decodes as garbage
+  (`compat/HOOKS.md`, CW); its fix is a change of its own. Tests:
+  `modern_alone` runs two CW transmitters (18 and 28 wpm, one with its own
+  prosign characters) and three decoders, two showing SK as different
+  characters (fails with one shared table: tried); `engine_decoders` runs
+  CW at 700 Hz on decoder 0 and at 1500 Hz on decoder 1, each equal to
+  `modem_decode` alone and each reporting its own speed (17 and 24 wpm).
+  Full `ctest` (33 tests, with `corpus_full` and `sigid_full`) and
+  the UI's `dotnet test` (39) pass. On the air (`cw_onair.sh`, Anan into
+  the dummy load, SunSDR2 DX receiving, 14.067 MHz, both decoders in one
+  engine): 18 wpm at 1000 Hz on decoder 0 copied as "RQ CQ DE KC2RGW
+  KC2RGW S4B CW TEST 18 WPM 0123456789 K" (only the first dash lost, so C
+  became R), at 17 to 18 wpm; 25 wpm at 1500 Hz on decoder 1, sent after
+  `settings.set modem.CWspeed 25` on the sending engine, copied as "E
+  AC2RGW DE KC2RGW CAFÉ 25 WPM TEST <BT> <AS>SK<AR>" (the first K lost
+  while tracking climbed from 18; the prosigns and the É right), its speed
+  rising from 18 to 24 wpm while decoder 0's stayed at 17 to 18.
+  Not run: GitHub's Linux and Windows jobs.
 
 - **S4b for MFSK and THOR is done (2026-12-03) and in `main`**
   (`9a13b8f`, pushed; branch `s4b-modernise-mfsk` in the worktree
@@ -333,8 +385,9 @@ Where things stand:
   wanted.
 - **S4b**, one session per modem, per `docs/MODERNISING.md`: RTTY,
   SCAMP, Throb, DominoEX, MT63 and NAVTEX done (above): group A is
-  finished. Group B: Olivia, Contestia, MFSK and THOR done (above); CW
-  last (93 settings).
+  finished. Group B: Olivia, Contestia, MFSK, THOR and CW done (above):
+  group B is finished. Next is group C: Hell (`feld`), FSQ, IFKP and
+  WEFAX, the modems that draw pictures or own dialogs.
 - What S4a left open: extra decoders hear decoder 0's audio only (with an
   IQ source: its one channel), do not transmit, and are made by a client
   only; no decoder is started by SigID yet; the UI shows decoder 0 and
@@ -837,8 +890,8 @@ picked from the Heard list.
 
 Status: in progress. PSK is done (S4a, 2026-12-02) and sets the pattern;
 RTTY, SCAMP, Throb, DominoEX, MT63 and NAVTEX are done (S4b, 2026-12-02),
-and Olivia, Contestia, MFSK and THOR (S4b, 2026-12-03); 5 modem families
-(12 modes) are left, one session each (S4b).
+and Olivia, Contestia, MFSK, THOR and CW (S4b, 2026-12-03); 4 modem
+families (11 modes) are left, one session each (S4b).
 Open-ended.
 
 The first three boxes are ticked for the pattern and for PSK; each stays
@@ -862,8 +915,9 @@ work is finished when that table says "yes" in every row.
       `decoder.list`.)
 
 Each step is checked by the corpus. PSK, RTTY, SCAMP, Throb, DominoEX, MT63
-and NAVTEX are done, which finishes group A; of group B, Olivia,
-Contestia, MFSK and THOR are done, CW is next.
+and NAVTEX are done, which finishes group A; Olivia, Contestia, MFSK,
+THOR and CW are done, which finishes group B. Group C (Hell, FSQ, IFKP,
+WEFAX) is next.
 
 What S4a built, and where:
 

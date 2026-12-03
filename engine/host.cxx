@@ -646,6 +646,7 @@ struct Host::Impl : Shared {
 	// ---- transmit (docs/INTERFACE.md section 4) ---------------------------
 	bool tuning = false;
 	bool stop_seen = false;
+	bool tx_opening = false;            // the first step has yet to send the IDs and start the modem
 	bool tx_wrote = false;              // the last tx_process() call produced audio
 	long after_end = 0;                 // calls for text after the end of it
 	int quiet_steps = 0;                // tx_process() calls in a row that wrote no audio
@@ -1710,6 +1711,7 @@ bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)
 	d->after_end = 0;
 	d->quiet_steps = 0;
 	d->stop_seen = false;
+	d->tx_opening = false;
 	d->tx_ended = false;
 	d->tune_phase = d->tune_gain = 0;
 	if (d->tx_src) src_reset(d->tx_src);
@@ -1739,7 +1741,6 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	}
 	int limit = clamp_int(settings::engine.txMaxSeconds, 1, TxControl::MAX_SECONDS);
 	if (!tx_begin(tx_id, limit, err)) return false;
-	// As fldigi's transmit loop (trx.cxx): tx_init, an RSID first if the setting asks for one.
 	trx_state = STATE_TX;
 	// The level, the soft start and the identifications are the host's
 	// (host/txout.h): all of the modem's audio goes through txo.
@@ -1747,11 +1748,12 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	d->txo.soft_start_ms = S().get_int("SoftStart");
 	d->txo.stopped = [this] { return (bool)tx.abort; };
 	d->txo.begin(d->mm()->get_samplerate());
-	d->ids_before();
-	d->mm()->set_stopflag(false);
-	d->mm()->tx_init();
-	if (ReedSolomon && S().get_bool("TransmitRSid") && ReedSolomon->assigned(d->mm()->get_mode()))
-		ReedSolomon->send(true);
+	// The IDs, tx_init and the opening RSID come in the first tx_step(), not
+	// here: they are audio paced by the radio (a pretone, a video ID and an
+	// RSID can take ten seconds), and the reply to tx.start goes out when
+	// this returns (docs/PROTOCOL.md: at step 2, when the transmission is
+	// taken up). Until S4d they were sent here and held the reply back.
+	d->tx_opening = true;
 	return true;
 }
 
@@ -1803,6 +1805,17 @@ void Host::tx_step()
 		return;
 	}
 
+	if (d->tx_opening) {
+		// As fldigi's transmit loop (trx.cxx): the identifications before the
+		// modem starts, tx_init, an RSID first if the setting asks for one.
+		d->tx_opening = false;
+		d->ids_before();
+		d->mm()->set_stopflag(false);
+		d->mm()->tx_init();
+		if (ReedSolomon && S().get_bool("TransmitRSid") && ReedSolomon->assigned(d->mm()->get_mode()))
+			ReedSolomon->send(true);
+		if (tx.abort) { tx_finish("aborted"); return; }
+	}
 	if (tx.stop == TxControl::STOP_NOW && !d->stop_seen) {   // tx.stop: drop what is queued, let the modem end
 		d->stop_seen = true;
 		tx.clear_text();

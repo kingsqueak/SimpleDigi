@@ -2208,6 +2208,28 @@ def test_tx():
         fake.rx = []
         check(TX_WANT in norm(rx_since(c, n)).upper(), "played back by the fake radio as receive audio, the engine decodes the text it sent")
 
+        # ---- the identifications go out after the reply ----------------------
+        # A pretone and an opening RSID are audio paced by the radio. The reply
+        # to tx.start comes when the transmission is taken up, not after them
+        # (until S4d it waited for them: ten seconds of IDs and a client gave up).
+        c.must("mode.set", mode="BPSK63")       # BPSK31 sends no RSID (fldigi's default)
+        c.must("settings.set", key="modem.pretone", value=4.0)
+        c.must("settings.set", key="modem.TransmitRSid", value=True)
+        fake.start_recording()
+        n = len(c.events)
+        c.must("tx.send", text="ids\n")
+        t0 = time.monotonic()
+        c.must("tx.start")
+        took = time.monotonic() - t0
+        ev = wait_tx_end(c, 60, "the end of the transmission with IDs", n)
+        wait_ptt(fake, False, 2, "PTT off")
+        rec = fake.stop_recording()
+        c.must("settings.set", key="modem.pretone", value=0.0)
+        c.must("settings.set", key="modem.TransmitRSid", value=False)
+        secs = len(rec) / 48000.0
+        check(took < 1.5 and ev["reason"] == "done" and secs > 4 + 1.8,
+              "a 4 s pretone and an RSID: the reply to tx.start came in %.2f s; the transmission (%.1f s) carried both" % (took, secs))
+
         # ---- tx.stop ---------------------------------------------------------
         c.must("mode.set", mode="BPSK31")
         n = len(c.events)

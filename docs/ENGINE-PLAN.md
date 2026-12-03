@@ -25,11 +25,64 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4c)
+## Resume here (state on 2026-12-03, after S4d)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4d (2026-12-03): the settings have a home of their own** (branch
+  `s4d-settings-home`, in the first checkout `~/src/SimpleDigi`). fldigi's
+  global `progdefaults` (`compat/fldigi/configuration.h`, 2,900 lines, 885
+  settings) and `progStatus` (`status.h`, `squelch_status.h`) are gone. In
+  their place: `simpledigi::SettingsStore` (`host/settings_store.{h,cxx}`),
+  the rows of `host/settings_table.inc`, made once from fldigi's
+  `CONFIG_LIST` with the 190 settings some code reads, fldigi's names (the
+  keys clients use) and fldigi's defaults (the three that were expressions
+  carry a comment naming them). A host owns one: the engine's is
+  `settings::modem()`, `modem_decode` has its own; modems get it as their
+  `SettingsSource` (the bridge's `global_settings()` is gone), and the host,
+  RSID and SigID read it by name (`get_int("rsid_min_bw")`, a wrong name or
+  type aborts: a mistake in the program). RSID takes the store when made
+  (`cRsId(store)`), writes the RTTY, DominoEX, Olivia and Contestia
+  settings into it when it hears a code, as fldigi did, and applies
+  Olivia's and Contestia's "reset FEC" depth itself (the shim's copy of the
+  rule is gone); SigID is told with `sigid_use_settings()`. fldigi's mode
+  sets are constants now: RSID's `tx_modes` member (every mode but CW,
+  BPSK31, RTTY; `modem_decode -rsid` sets all), video ID likewise, CW ID
+  every mode but CW, RSID receive every mode. `tools/settings_groups.py`
+  reads the table and finds `get_*("name")`/`set("name", ...)` readers, and
+  says on stderr when a row is read by nothing. A client sees the 190
+  settings with the same type, default, text, page, choices and order as
+  before; the 685 "unused" ones and two read only in comments
+  (`data_io_enabled`, `report_when_visible`) are gone, so `settings.set` on
+  one answers `unknown_setting` and a settings file's value for one is
+  skipped (`docs/PROTOCOL.md`). `modem_decode -set` checks the value's type
+  now (`-set rtty_shift=x` is refused). Checked: `allmodes_ref.sh` before and
+  after (1433 files: every transmission, decode, RSID and SigID result) the
+  same but the wall clock in FSQ's and IFKP's lines; `--check-registry` 160
+  modes, 0 mismatched; `settings.list` compared key by key; `ctest` 33 of
+  33 (Clang), `dotnet test` 39 of 39, the GCC build. On the air
+  (`s4d_onair.sh`, Anan into the dummy load, SunSDR2 DX receiving, 14.067
+  MHz): OLIVIA-8/500 with the IDs switched on through `settings.set`
+  (opening and closing RSID, a 1 s pretone, a text video ID, the CW ID);
+  the Sun heard both RSIDs as OLIVIA-8/500, RSID wrote `oliviatones`/
+  `oliviabw` (set to 1/1 before) back to 2/2 in its store, Olivia decoded
+  the text, a CW decoder the CW ID, SigID named the pretone CW.
+  **Found on the air and fixed (its own commit):** the engine sent the
+  pretone, the video ID and the opening RSID inside `tx_start()`, before it
+  answered `tx.start`; with the IDs on, the reply came about 10 s after the
+  radio was keyed, `sdcli` gave up at its 10 s and its leaving unkeyed the
+  radio (in `main` too; nobody had sent IDs through the engine before).
+  They go in the first transmit step now, the same audio in the same order,
+  and the reply comes at once, as `docs/PROTOCOL.md` says (step 2).
+  `engine_tx` checks it (a 4 s pretone and an RSID: the reply in under
+  1.5 s; it failed on the old engine at 6.1 s). Not run: GitHub's Linux and
+  Windows jobs. Next: the spectrum (`wf`) gets its own home, then the
+  bridge, the shim and RSID's and SigID's remaining globals (`main_modem`,
+  `main_tx`, the hooks) go; the engine needs a command to send a picture;
+  and the settings' text and defaults are rewritten for the user (the note
+  "Goals for the end user").
 
 - **S4c (2026-12-03): fldigi's `modem` class is gone** (branch
   `s4c-remove-fldigi-modem`, rebased on `main` at `7f8099c`, in the first
@@ -727,6 +780,15 @@ Where things stand:
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
   window is fixed at 9 kHz; no IQ from recordings.
+- **The user's goals for the UI, help and tooltips (2026-12-03):** the vault
+  note `Projects/SimpleDigi/Goals for the end user.md` is the guideline for
+  all UI, operating documentation and tooltip work. Users are operators, not
+  signal analysts: a full Help section in simple, concise language with
+  practical examples of how each option changes common use of a mode;
+  defaults set for the most common use; a hint when a setting is outside its
+  common range; meters that show plainly what normal is; short, practical
+  tooltips. The settings' `doc` text (`host/settings_table.inc`, fldigi's
+  wording) is the first thing to rewrite to that standard.
 - Open in the UI: no scope display, macros are plain text, the WAV and
   TCI choices live in a flyout, settings that are a number standing for a
   choice show the number (only RTTY's five have names so far). The list of

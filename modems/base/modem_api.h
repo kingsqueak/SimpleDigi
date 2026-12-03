@@ -40,6 +40,11 @@ public:
 	// A negative return: the modem has sent its ending.
 	virtual int  tx_process() = 0;
 	virtual void set_stopflag(bool) = 0;   // true: end the transmission at the next chance
+	// Send a picture (MFSK, THOR): w x h pixels, RGB, 3 bytes a pixel, rows
+	// top to bottom; grey sends it in grey. Called while transmitting, after
+	// tx_init(): the modem sends it at its next chance, then goes on with the
+	// text. False: this modem sends no pictures, or not this one (its size).
+	virtual bool send_picture(const unsigned char *rgb, int w, int h, bool grey) { return false; }
 
 	// ---- tuning ----------------------------------------------------------
 	virtual void   set_freq(double audio_hz) = 0;         // the host sets the carrier

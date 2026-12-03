@@ -25,29 +25,14 @@
 
 #include <config.h>
 
+#include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <libgen.h>
-
-#include <FL/Fl.H>
 
 #include "mfsk.h"
-#include "modem.h"
-
 #include "misc.h"
-#include "main.h"
-#include "fl_digi.h"
-#include "configuration.h"
-#include "status.h"
-#include "trx.h"
-
 #include "ascii.h"
-
-#include "fileselect.h"
-
-#include "qrunner.h"
-
-#include "debug.h"
 
 #define SOFTPROFILE false
 
@@ -55,23 +40,14 @@
 //   44 nulls at 8 samples per pixel
 //   88 nulls at 4 samples per pixel
 //   176 nulls at 2 samples per pixel
-struct TRACEPAIR {
-	int trace;
-	int delay;
-	TRACEPAIR( int a, int b) { trace = a; delay = b;}
-};
-
-TRACEPAIR tracepair(45, 352);
+// (Only read: a constant table, so every modem may share it.)
+static const struct { int trace; int delay; } tracepair = { 45, 352 };
 
 // enable to limit within band signal sidebands
 // not really needed
-static bool xmt_filter = false;
+static const bool xmt_filter = false;
 
-//=============================================================================
-static char   mfskmsg[80];
-static double s2nvals[100];
-static int    s2nptr = 0;
-//=============================================================================
+// fldigi's file statics mfskmsg, s2nvals and s2nptr are members (mfsk.h).
 
 #include "mfsk-pic.cxx"
 
@@ -88,8 +64,7 @@ void  mfsk::tx_init()
 	if (fhi >= samplerate/2 - 100) fhi = samplerate/2 - 100;
 
 	xmtfilt->init_bandpass (255, 1, flo/samplerate, fhi/samplerate);
-
-	videoText();
+	// fldigi sent the video ID here: it is the host's (host/txout.h)
 }
 
 void  mfsk::rx_init()
@@ -110,7 +85,7 @@ void  mfsk::rx_init()
 
 	memset(picheader, ' ', PICHEADER - 1);
 	picheader[PICHEADER -1] = 0;
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode), the mode label: the host's
 	syncfilter->reset();
 	staticburst = false;
 
@@ -124,24 +99,14 @@ void  mfsk::rx_init()
 
 void mfsk::init()
 {
-	modem::init();
+	ModemBase::init();
 	rx_init();
-	set_scope_mode(Digiscope::SCOPE);
+	// fldigi set the scope's mode here, and chose where to start (the sweet
+	// spot, the saved carrier, the waterfall's): the host sets the carrier
+	// with set_freq() after init().
 // picture mode init
-	setpicture_link(this);
-	TXspp = txSPP;
+	TXspp = tx_spp;
 	RXspp = 8;
-
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
-
 }
 
 void mfsk::shutdown()
@@ -150,13 +115,9 @@ void mfsk::shutdown()
 
 mfsk::~mfsk()
 {
-	stopflag = true;
-	int msecs = 200;
-	while(--msecs && txstate != TX_STATE_PREAMBLE) MilliSleep(1);
-// do not destroy picTxWin or picRxWin as there may be pending updates
-// in the UI request queue
-	if (picTxWin) picTxWin->hide();
-	activate_mfsk_image_item(false);
+	// fldigi waited here for its transmit thread to leave tx_process(), and
+	// hid the picture windows: a host calls a modem from one thread, and
+	// deletes it only between two calls.
 
 	if (bpfilt) delete bpfilt;
 	if (xmtfilt) delete xmtfilt;
@@ -174,8 +135,10 @@ mfsk::~mfsk()
 	if (syncfilter) delete syncfilter;
 }
 
-mfsk::mfsk(trx_mode mfsk_mode) : modem()
+mfsk::mfsk(trx_mode mfsk_mode, const simpledigi::ModemContext &context)
+	: ModemBase(mfsk_mode, context)
 {
+	settings_changed();
 	cap |= CAP_AFC | CAP_REV;
 
 	double bw, cf, flo, fhi;
@@ -347,11 +310,7 @@ mfsk::mfsk(trx_mode mfsk_mode) : modem()
 	prev1symbol = prev2symbol = 0;
 	symbolpair[0] = symbolpair[1] = 0;
 
-// picTxWin and picRxWin are created once to support all instances of mfsk
-	if (!picTxWin) createTxViewer();
-	if (!picRxWin)
-		createRxViewer();
-	activate_mfsk_image_item(true);
+// fldigi made its picture windows here and enabled the "send picture" menu item
 	afcmetric = 0.0;
 	datashreg = 1;
 
@@ -365,7 +324,7 @@ mfsk::mfsk(trx_mode mfsk_mode) : modem()
 
 void mfsk::s2nreport(void)
 {
-	modem::s2nreport();
+	ModemBase::s2nreport();
 	s2n_valid = false;
 }
 
@@ -441,7 +400,7 @@ void mfsk::recvpic(cmplx z)
 
 		if (color) {
 			pixelnbr = rgb + row + 3*col;
-			REQ(updateRxPic, byte, pixelnbr);
+			updateRxPic(byte, pixelnbr);
 			if (++col == picW) {
 				col = 0;
 				if (++rgb == 3) {
@@ -451,7 +410,7 @@ void mfsk::recvpic(cmplx z)
 			}
 		} else {
 			for (int i = 0; i < 3; i++)
-				REQ(updateRxPic, byte, pixelnbr++);
+				updateRxPic(byte, pixelnbr++);
 		}
 		picf = 0.0;
 
@@ -511,7 +470,7 @@ void mfsk::recvchar(int c)
 		return;
 	} else counter = 0;
 
-	if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+	if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 		if ((c == SOH) && !s2n_valid) {
 			// starts collecting s2n from first SOH in stream (since start of RX)
 			s2n_valid = true;
@@ -574,7 +533,7 @@ void mfsk::decodesymbol(unsigned char symbol)
 		metric = met2;
 	}
 
-	if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+	if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 		// s2n reporting: re-calibrate
 		s2n_metric = metric * 4.5 - 42;
 		s2n_metric = CLAMP(s2n_metric, 0.0, 100.0);
@@ -587,7 +546,7 @@ void mfsk::decodesymbol(unsigned char symbol)
 	metric = CLAMP(metric, 0.0, 100.0);
 	display_metric(metric);
 
-	if (progStatus.sqlonoff && metric < progStatus.sldrSquelchValue)
+	if (rx().squelch && metric < rx().squelch_level)
 		return;
 
 	recvbit(c);
@@ -600,7 +559,7 @@ void mfsk::softdecode(cmplx *bins)
 	unsigned char symbols[symbits];
 	int i, j, k, CWIsymbol;
 
-	static int CWIcounter[MAX_SYMBOLS] = {0};
+	// CWIcounter, a function static in fldigi, is a member (mfsk.h)
 	static const int CWI_MAXCOUNT=6; // this is the maximum number of repeated tones which is valid for the modem ( 0 excluded )
 
 	for (i = 0; i < symbits; i++)
@@ -742,7 +701,7 @@ void mfsk::update_syncscope()
 	int j;
 	int pipelen = 2 * symlen;
 	memset(scopedata, 0, 2 * symlen * sizeof(double));
-	if (!progStatus.sqlonoff || metric >= progStatus.sldrSquelchValue)
+	if (!rx().squelch || metric >= rx().squelch_level)
 		for (unsigned int i = 0; i < SCOPESIZE; i++) {
 			j = (pipeptr + i * pipelen / SCOPESIZE + 1) % (pipelen);
 			scopedata[i] = vidfilter[i]->run(abs(pipe[j].vector[prev1symbol]));
@@ -804,13 +763,13 @@ void mfsk::afc()
 	if (afcmetric < 3.0)
 		return;
 
-	if (metric < progStatus.sldrSquelchValue)
+	if (metric < rx().squelch_level)
 		return;
 
 	if (currsymbol != prev1symbol)
 		return;
 
-	if (staticburst || !progStatus.afconoff)
+	if (staticburst || !rx().afc)
 		return;
 
 	if (pipeptr == 0)
@@ -824,7 +783,7 @@ void mfsk::afc()
 	f1 = tonespacing * (basetone + currsymbol);
 
 	if ( fabs(f1 - f) < ts) {
-		freqerr = decayavg(freqerr, (f1 - f), progdefaults.mfsk_avg);
+		freqerr = decayavg(freqerr, (f1 - f), cfg.mfsk_avg);
 		set_freq(frequency - freqerr);
 	}
 
@@ -850,7 +809,8 @@ void mfsk::eval_s2n()
 	}
 	if (20 * log10(maxs2n) >= -12) {
 		snprintf(mfskmsg, sizeof(mfskmsg), "s/n %3.0f dB", 20.0 * log10(maxs2n));
-		put_Status1(mfskmsg, 15, STATUS_CLEAR);
+		// fldigi: put_Status1(mfskmsg, 15, STATUS_CLEAR): 15 s, then cleared
+		if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_1, mfskmsg, 15.0, false);
 	}
 }
 
@@ -878,7 +838,7 @@ int mfsk::rx_process(const double *buf, int len)
 			if (--counter == 0) {
 				counter = picturesize;
 				rxstate = RX_STATE_PICTURE;
-				REQ( showRxViewer, picW, picH );
+				showRxViewer(picW, picH);
 			}
 		}
 		if (rxstate == RX_STATE_PICTURE) {
@@ -886,8 +846,8 @@ int mfsk::rx_process(const double *buf, int len)
 				rxstate = RX_STATE_DATA;
 				put_status("");
 
-				std::string autosave_dir = PicsDir;
-				picRx->save_png(autosave_dir.c_str());
+				// fldigi saved the picture in its pictures folder here
+				picRx.finish();
 				rx_init();
 			} else
 				recvpic(z);
@@ -1016,8 +976,7 @@ void mfsk::sendpic(unsigned char *data, int len)
 	ptr = outbuf;
 
 	for (i = 0; i < len; i++) {
-		if (txstate == TX_STATE_PICTURE)
-		    REQ(updateTxPic, data[i]);
+		// fldigi drew each byte sent in its send window here
 		if (reverse)
 			f = get_txfreq_woffset() - bandwidth * (data[i] - 128) / 256.0;
 		else
@@ -1056,8 +1015,6 @@ void mfsk::send_epilogue()
 {
 	flush_xmt_filter(64);
 }
-
-static bool close_after_transmit = false;
 
 void mfsk::clearbits()
 {
@@ -1104,7 +1061,7 @@ int mfsk::tx_process()
 	switch (txstate) {
 		case TX_STATE_PREAMBLE:
 			clearbits();
-			if (progdefaults.softMFSK) sig_start = true;
+			if (cfg.softMFSK) tx_soft_start();
 
 		if (mode != MODE_MFSK64L && mode != MODE_MFSK128L )
 				for (int i = 0; i < preamble / 3; i++)
@@ -1121,7 +1078,7 @@ int mfsk::tx_process()
 		case TX_STATE_DATA:
 			xmtbyte = get_tx_char();
 
-			if(active_modem->XMLRPC_CPS_TEST) {
+			if(cfg.XMLRPC_CPS_TEST) {
 				if(startpic) startpic = false;
 				if(xmtbyte == 0x05) {
 					sendchar(0x04); // 0x4 has the same symbol count as 0x5
@@ -1139,9 +1096,9 @@ int mfsk::tx_process()
 				startpic = false;
 				txstate = TX_STATE_PICTURE_START;
 			}
-			else if ( xmtbyte == GET_TX_CHAR_ETX || stopflag)
+			else if ( xmtbyte == simpledigi::TxText::ETX || stopflag)
 				txstate = TX_STATE_FLUSH;
-			else if (xmtbyte == GET_TX_CHAR_NODATA)
+			else if (xmtbyte == simpledigi::TxText::NODATA)
 				sendidle();
 			else
 				sendchar(xmtbyte);
@@ -1155,8 +1112,8 @@ int mfsk::tx_process()
 			rxstate = RX_STATE_DATA;
 			txstate = TX_STATE_PREAMBLE;
 
-			if (progdefaults.softMFSK) sig_stop = true;
-			for (int n = 0; n < (samplerate * progdefaults.SoftStart / 1000 / symlen) + 1; n++) {
+			if (cfg.softMFSK) tx_soft_stop();
+			for (int n = 0; n < (samplerate * cfg.SoftStart / 1000 / symlen) + 1; n++) {
 				sendbit(0);
 				sendbit(0);
 			}
@@ -1172,7 +1129,7 @@ int mfsk::tx_process()
 		case TX_STATE_PICTURE:
 			int i = 0;
 			int blocklen = 128;
-			stop_deadman();
+			// fldigi stopped its dead man's timer while the picture went
 			while (i < xmtbytes) {
 				if (stopflag || abortxmt)
 					break;
@@ -1189,20 +1146,11 @@ int mfsk::tx_process()
 				i += blocklen;
 			}
 			flushtx(preamble);
-			start_deadman();
-
-			REQ_FLUSH(GET_THREAD_ID());
+			// fldigi restarted the dead man's timer, waited for its UI queue
+			// and put the send window's buttons back here
 
 			txstate = TX_STATE_DATA;
 			put_status("Tx pic: done");
-			btnpicTxSendAbort->hide();
-			btnpicTxSPP->show();
-			btnpicTxSendColor->show();
-			btnpicTxSendGrey->show();
-			btnpicTxLoad->show();
-			btnpicTxClose->show();
-			if (close_after_transmit) picTxWin->hide();
-			close_after_transmit = false;
 			abortxmt = false;
 			rxstate = RX_STATE_DATA;
 			memset(picheader, ' ', PICHEADER - 1);
@@ -1213,20 +1161,5 @@ int mfsk::tx_process()
 	return 0;
 }
 
-void mfsk::send_color_image(std::string s)
-{
-	if (load_image(s.c_str())) {
-		close_after_transmit = true;
-		pic_TxSendColor();
-	}
-}
-
-void mfsk::send_Grey_image(std::string s)
-{
-	if (load_image(s.c_str())) {
-		close_after_transmit = true;
-		pic_TxSendGrey();
-	}
-}
-
-
+// fldigi's send_color_image() and send_Grey_image() loaded a picture file
+// for a macro: a host hands the picture to send_picture() (mfsk-pic.cxx).

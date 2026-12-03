@@ -18,10 +18,10 @@ Counts of new hooks (functions and globals not needed by an earlier modem in thi
 | NAVTEX / SITOR-B | 5 (+4 stub headers) (0 since S4b) | `start_tx`, `QsoHelper` (3 members), `powerDensityMaximum`. Modernised in S4b: none, and the stub headers are gone |
 | SCAMP | 0 (+2) (0 since S4b) | `redraw_marker`, `Viewer.h` contents; needs RTTY built. Modernised in S4b: none, and RTTY not needed |
 | RTTY | 20 (0 since S4b) | keying outputs, `Cserial`, `MilliSleep`, `set_zdata`, `bHighSpeed`; plus SYNOP. Modernised in S4b: none |
-| MFSK | 3 + image-row (3) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced |
+| MFSK | 3 + image-row (3) (0 since S4b) | `activate_mfsk_image_item`, `qrunner::flush` (REQ_FLUSH), `PicsDir`; pictures leave through `put_image_start/row/end`; `mfsk-pic.cxx` replaced. Modernised in S4b: none; pictures leave through its event sink (`qrunner::flush` stays, for WEFAX) |
 | Olivia | 2 (0 since S4b) | `set_olivia_tab_widgets` (also sets the FEC integration depth), `put_MODEstatus(const char *, ...)`. Modernised in S4b: none (RSID still calls the tab hook) |
 | Contestia | 1 (0 since S4b) | `set_contestia_tab_widgets` (same). Modernised in S4b: none (RSID still calls the tab hook) |
-| THOR | 2 + image-row | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks |
+| THOR | 2 + image-row (0 since S4b) | `activate_thor_image_item`, `AvatarDir`; `thor-pic.cxx` replaced; pictures and avatars leave through the image-row hooks. Modernised in S4b: none; pictures and avatars leave through its event sink (`AvatarDir` stays, for IFKP) |
 | CW | 22 | hardware keying no-ops (WinKeyer, nanoIO, KY/ICOM/Yaesu CAT, FLRIG), settings-tab widgets, `set_CWwpm`, `put_cwRcvWPM`, `set_scope_xaxis_1`, `zmsec`, `push2talk`, `configuration::BaudRate` |
 | RSID | 11 | `notify_rsid(_eot)`, `init_modem(_squelch)` (the rsid event), `toggleRSID`, `note_qrg`, `set_rtty/dominoex_tab_widgets`, `rsid_eot_squelch`, `pskmail_notify_rsid`, `bcast_rsid_kiss_frame`, `data_io_enabled`; `notify.h` stand-in |
 | SigID | 1 | `note_sigid` (the sigid event) |
@@ -99,7 +99,34 @@ fldigi draws them in FLTK windows; none of that code is here. Instead:
 - `tests/image_check.py` (ctest `image_*`) sends a 40x30 test card and checks it
   comes back row by row.
 
+Since S4b (2026-12-03) MFSK and THOR use none of this: they are modernised
+modems. Each receives into its own `simpledigi::RxPicture`
+(`modems/base/rx_picture.h`, the same buffer logic as `compat/picture.cxx`),
+which reports `image_start`, `image_row` and `image_end` to the modem's event
+sink; the bridge (`compat/bridge.cxx`, `ShimEvents`) passes those to the three
+hooks above when the modem runs under the shim. A host hands a picture in
+memory to `Modem::send_picture(rgb, w, h, grey)` after `tx_init()`;
+`modem_decode tx -image` reads the file and does that, and offers it to the
+`picture_sender`s (FSQ, IFKP, WEFAX) when the modem says no.
+
 ## MFSK
+
+**Since S4b (2026-12-03) MFSK uses none of these.** It is a modernised modem
+(`docs/MODERNISING.md`), and `modern_alone` links it with `ModemBase` and the
+DSP library alone. Its settings are `MfskSettings`
+(`modems/mfsk/mfsk_settings.h`); what fldigi kept in globals and statics (the
+picture being received and the one being sent, the S/N history, the CW
+interference counters) are members, so two MFSK decoders keep two pictures.
+`mfsk-pic.cxx` is now members of the modem: `send_picture()` (the send
+window's colour and grey buttons, for a picture in memory) and
+`set_picture_speed()` (its speed button: 8, 4 or 2 samples a pixel), in
+place of `mfsk_stage_picture` and `mfsk_set_tx_speed`; `mfsk_picture.h` is
+gone. The received picture is no longer saved (`PicsDir`): whoever handles
+the image events keeps it. Left out with the hooks: the mode status
+(`put_MODEstatus`), the scope's mode, the "send picture" menu item, the
+deadman, the UI flush after a picture, and the start at the sweet spot
+(the host sets the carrier after `init()`). What is below describes the modem
+as it was before.
 
 The modem source (`mfsk.cxx`, `mfsk.h`) is unmodified. fldigi's `mfsk.cxx`
 `#include`s `mfsk-pic.cxx`, which holds the picture windows (FLTK); SimpleDigi's
@@ -157,6 +184,26 @@ Functions and globals it needs from the shim (symbols the object files leave und
 Settings read: `progStatus.afconoff`, `progStatus.carrier`, `progStatus.sldrSquelchValue`, `progStatus.sqlonoff`, `progdefaults.PSKsweetspot`, `progdefaults.Pskmails2nreport`, `progdefaults.SoftStart`, `progdefaults.StartAtSweetSpot`, `progdefaults.mfsk_avg`, `progdefaults.softMFSK`
 
 ## THOR
+
+**Since S4b (2026-12-03) THOR uses none of these.** It is a modernised modem,
+as MFSK (above): its settings are `ThorSettings`
+(`modems/thor/thor_settings.h`), and the pictures, the avatar, the
+secondary-channel and S/N state fldigi kept in statics are members.
+`thor-pic.cxx` is members of the modem: `send_picture()` takes a picture in
+memory of one of THOR's sizes (in place of `thor_send_picture` and
+`thor_picture.h`, which are gone), and `send_avatar()` takes the 59 x 74
+avatar (fldigi's macro loaded it from `thor_avatar_image_file` in `AvatarDir`,
+so that setting is no longer read). The soft start THOR turns off before a
+picture and at the end goes through the host's `TxAudio`
+(`soft_start_cancel()`, `soft_stop_cancel()`; fldigi set `sig_start` and
+`sig_stop` false). THOR's debug log goes to the event sink's `log`; fldigi
+wrote it only with `progStatus.thordebug`, which no control sets, so it is
+off (`ThorSettings::thordebug`, not a setting). Left out with
+the hooks: the mode status, the scope's mode, the "send picture" menu item,
+the deadman, the transmit-state check and the start at the sweet spot.
+Inherited and kept: an avatar sent with `softTHOR` off is not received (the
+stop tone before it gives the receiver time to read its header). What is
+below describes the modem as it was before.
 
 `thor.cxx`, `thor.h`, `thorvaricode.*` are unmodified. As with MFSK, `thor.cxx`
 `#include`s `thor-pic.cxx`; SimpleDigi's `modems/thor/thor-pic.cxx` is a new

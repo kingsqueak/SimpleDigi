@@ -20,6 +20,7 @@
 #include "Viewer.h"
 #include "waterfall.h"
 #include "debug.h"
+#include "picture.h"
 #include "bridge.h"
 
 extern void callback_set_metric(double metric);
@@ -98,7 +99,7 @@ struct GlobalSpectrum : Spectrum {
 
 // ---- events: the shim's hooks ------------------------------------------------
 // Only the kinds of event a modernised modem emits so far are handed on.
-// Moving a modem that emits another kind (pictures) adds it here.
+// Moving a modem that emits another kind adds it here.
 struct ShimEvents : EventSink {
 	void text(int channel, unsigned int c, int style) override
 	{
@@ -130,6 +131,10 @@ struct ShimEvents : EventSink {
 	{
 		debug::log((debug::level_e)level, func, "", 0, "%s", msg);
 	}
+	// MFSK's and THOR's pictures: the image-row hooks (compat/include/picture.h).
+	void image_start(int width, int height) override { put_image_start(width, height); }
+	void image_row(int row, int width, const unsigned char *rgb) override { put_image_row(row, width, rgb); }
+	void image_end(int rows_received, int height) override { put_image_end(rows_received, height); }
 	// NAVTEX's bulletins: the way FSQ's messages go (fl_digi.h).
 	void message(const char *kind, const char *text, const char *const *fields, int nfields) override
 	{

@@ -89,8 +89,9 @@ set_tests_properties(sigid_subset PROPERTIES TIMEOUT 300)
 # two PSK modems on one stream of audio, two RTTY modems with different
 # settings on another, two SCAMP modems on a third, two Throb modems on a
 # fourth, two DominoEX modems on a fifth, two MT63 modems on a sixth, a
-# NAVTEX and a SITOR-B modem on a seventh, two Olivia modems on an eighth
-# and two Contestia modems on a ninth.
+# NAVTEX and a SITOR-B modem on a seventh, two Olivia modems on an eighth,
+# two Contestia modems on a ninth and two MFSK modems (with pictures) on a
+# tenth.
 # modern_guard reads the sources for an include or a name that is not
 # allowed, and says where it is.
 # A modem that is modernised adds its directory and its sources here.
@@ -104,7 +105,9 @@ set(MODERNISED_DIRS
   ${PROJECT_SOURCE_DIR}/modems/navtex
   ${PROJECT_SOURCE_DIR}/modems/olivia
   ${PROJECT_SOURCE_DIR}/modems/olivia/jalocha
-  ${PROJECT_SOURCE_DIR}/modems/contestia)
+  ${PROJECT_SOURCE_DIR}/modems/contestia
+  ${PROJECT_SOURCE_DIR}/modems/mfsk
+  ${PROJECT_SOURCE_DIR}/modems/thor)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/psk.cxx
@@ -125,6 +128,9 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/navtex/navtex.cxx
   ${PROJECT_SOURCE_DIR}/modems/olivia/olivia.cxx
   ${PROJECT_SOURCE_DIR}/modems/contestia/contestia.cxx
+  ${PROJECT_SOURCE_DIR}/modems/mfsk/mfsk.cxx
+  ${PROJECT_SOURCE_DIR}/modems/thor/thor.cxx
+  ${PROJECT_SOURCE_DIR}/modems/thor/thorvaricode.cxx
   ${PROJECT_SOURCE_DIR}/dsp/fftfilt.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/interleave.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfskvaricode.cxx

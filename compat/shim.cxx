@@ -67,12 +67,11 @@ bool bHistory = false;
 bool mailclient = false, mailserver = false;
 bool PERFORM_CPS_TEST = false;
 qrunner *cbq[NUM_QRUNNER_THREADS];
-// REQ_FLUSH (MFSK picture send) waits for queued UI calls. Everything runs on
+// REQ_FLUSH (WEFAX's transmit) waits for queued UI calls. Everything runs on
 // the "UI thread" here and nothing is queued, so there is nothing to wait for.
 // cbq[] holds no queues: this must not touch the object.
 void qrunner::flush() {}
-std::string PicsDir;   // where fldigi saves received pictures; unused headless
-std::string AvatarDir;   // THOR: folder of avatar pictures (thor::m_thor_send_avatar)
+std::string AvatarDir;   // IFKP: folder of avatar pictures (m_ifkp_send_avatar)
 // mode_info[] is built from the mode registry: modems/base/registry.cxx
 
 static PocWidget hidden;
@@ -199,8 +198,10 @@ namespace poc {
 	"-", "-", "-", "-",
 	"start_deadman", "stop_deadman", "nano_send_char", "-", "-", "-", "Cserial::OpenPort", "Cserial::ClosePort",
 	"Cserial::SetDTR", "Cserial::SetRTS", "MilliSleep", "set_zdata",
-	"put_image_start", "put_image_row", "put_image_end", "activate_mfsk_image_item",
-	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "activate_thor_image_item",
+	// 41: MFSK's "send picture" menu item, which left with S4b
+	"put_image_start", "put_image_row", "put_image_end", "-",
+	// 44: THOR's "send picture" menu item, which left with S4b
+	"set_olivia_tab_widgets", "set_contestia_tab_widgets", "-",
 	"WK_send_char", "nano/KY/ICOM/FT keyer", "set_CWwpm", "put_cwRcvWPM", "flrig_cwio_send_text",
 	"set_scope_xaxis_1", "zmsec",
 	"notify_rsid", "init_modem", "toggleRSID", "note_qrg", "set_rtty/dominoex_tab_widgets", "rsid misc", "note_sigid" };
@@ -329,8 +330,6 @@ void put_image_row(int row, int width, const unsigned char *rgb)
 	memcpy(&image.rgb[(size_t)row * width * 3], rgb, (size_t)width * 3);
 	image.rows++;
 }
-void activate_mfsk_image_item(bool) { HOOK(41); }   // the "send picture" menu item
-void activate_thor_image_item(bool) { HOOK(44); }
 
 // RSID calls these when it switches to an Olivia or Contestia mode it heard,
 // to show the mode's tones and bandwidth on the settings tab (the modems

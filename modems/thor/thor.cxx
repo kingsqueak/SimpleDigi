@@ -27,41 +27,39 @@
 #include "tcidigi_version.h"
 
 #include <stdlib.h>
-#include <iostream>
-#include <fstream>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
 #include <string>
-#include <sstream>
-#include <iomanip>
 #include <cmath>
-#include <libgen.h>
-
-#include <FL/filename.H>
-
-#include "confdialog.h"
-#include "status.h"
 
 #include "thor.h"
-#include "trx.h"
-#include "fl_digi.h"
 #include "filters.h"
 #include "misc.h"
-#include "sound.h"
 #include "thorvaricode.h"
 
 #include "ascii.h"
-#include "main.h"
-#include "debug.h"
 
 // Enable to enable profiling output for the soft-decision decoder
 //#define SOFTPROFILE false
 #define SOFTPROFILE true
 
-static char thormsg[80];
-static char confidence[80];
+// fldigi's file statics thormsg, confidence, s2nvals, quavals and s2nptr are
+// members (thor.h), as are the function statics further down.
 
-static double s2nvals[500];
-static double quavals[500];
-static int    s2nptr = 0;
+// fldigi's LOG_INFO and LOG_DEBUG, for the lines of THOR's debug log, which
+// is off (cfg.thordebug): to the modem's event sink when it is on.
+#define LOG_INFO(...)  debug_log(__func__, __VA_ARGS__)
+#define LOG_DEBUG(...) debug_log(__func__, __VA_ARGS__)
+void thor::debug_log(const char *func, const char *fmt, ...)
+{
+	char msg[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	log(simpledigi::EventSink::LOG_INFO, func, msg);
+}
 
 #include "thor-pic.cxx"
 
@@ -72,8 +70,8 @@ void thor::tx_init()
 	bitstate = 0;
 	counter = 0;
 	txphase = 0;
-	videoText();
-	strSecXmtText = progdefaults.THORsecText;
+	// fldigi sent the video ID here: it is the host's (host/txout.h)
+	strSecXmtText = cfg.THORsecText;
 	if (strSecXmtText.length() == 0)
 		strSecXmtText = TCIDIGI_NAME " " TCIDIGI_VERSION " ";
 	cptr = 0;
@@ -91,7 +89,7 @@ void thor::rx_init()
 //	avgsig = 1e-20;
 	for (int i = 0; i < THORMAXFFTS; i++)
 		phase[i+1] = 0.0;
-	put_MODEstatus(mode);
+	// fldigi: put_MODEstatus(mode), the mode label: the host's
 	put_sec_char(0);
 	syncfilter->reset();
 	datashreg = 1;
@@ -107,12 +105,12 @@ void thor::rx_init()
 
 void thor::reset_filters()
 {
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("%s", "Reset filters");
 // fft filter at first IF frequency
 	if (fft)
-	fft->create_filter( (THORFIRSTIF - 0.5 * progdefaults.THOR_BW * bandwidth) / samplerate,
-						(THORFIRSTIF + 0.5 * progdefaults.THOR_BW * bandwidth)/ samplerate );
+	fft->create_filter( (THORFIRSTIF - 0.5 * cfg.THOR_BW * bandwidth) / samplerate,
+						(THORFIRSTIF + 0.5 * cfg.THOR_BW * bandwidth)/ samplerate );
 
 	for (int i = 0; i < THORMAXFFTS; i++)
 		if (binsfft[i]) {
@@ -133,26 +131,26 @@ void thor::reset_filters()
 
 	numbins = hitone - lotone;
 
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("MAX ARRAY SIZE %d, paths %d, numbins %d, array_size %d", MAXPATHS, paths, numbins, numbins * paths);
 
 	for (int i = 0; i < paths; i++) {
 		if (binsfft[i]) delete binsfft[i];
 		binsfft[i] = new sfft (symlen, lotone, hitone);
 	}
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("binsfft(%d) initialized", paths);
 
 	for (int i = 0; i < THORSCOPESIZE; i++) {
 		if (vidfilter[i]) delete vidfilter[i];
 		vidfilter[i] = new Cmovavg(16);
 	}
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("vidfilter(%d) initialized", THORSCOPESIZE);
 
 	if (syncfilter) delete syncfilter;
 	syncfilter = new Cmovavg(8);
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("%s", "syncfilter initialized");
 
 	filter_reset = false;
@@ -165,26 +163,17 @@ void thor::restart()
 
 void thor::init()
 {
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("%s", "thor::init");
-	modem::init();
-
-	if (progdefaults.StartAtSweetSpot)
-		set_freq(progdefaults.PSKsweetspot);
-	else if (progStatus.carrier != 0) {
-		set_freq(progStatus.carrier);
-#if !BENCHMARK_MODE
-		progStatus.carrier = 0;
-#endif
-	} else
-		set_freq(wf->Carrier());
+	ModemBase::init();
+	// fldigi chose where to start here (the sweet spot, the saved carrier,
+	// the waterfall's): the host sets the carrier with set_freq() after init().
 
 //	reset_filters();
 	rx_init();
 	imageheader.clear();
 	avatarheader.clear();
-
-	set_scope_mode(Digiscope::DOMDATA);
+	// fldigi set the scope's mode here
 }
 
 thor::~thor()
@@ -211,12 +200,13 @@ thor::~thor()
 	delete picfilter;
 	delete pixfilter;
 	delete pixsyncfilter;
-
-	activate_thor_image_item(false);
+	// fldigi disabled the "send picture" menu item here
 }
 
-thor::thor(trx_mode md) : hilbert(0), fft(0), filter_reset(false)
+thor::thor(trx_mode md, const simpledigi::ModemContext &context)
+	: ModemBase(md, context), hilbert(0), fft(0), filter_reset(false)
 {
+	settings_changed();
 	cap |= CAP_REV;
 
 	mode = md;
@@ -357,13 +347,13 @@ thor::thor(trx_mode md) : hilbert(0), fft(0), filter_reset(false)
 	hilbert->init_hilbert(37, 1);
 
 // fft filter at first if frequency
-	fft = new fftfilt( (THORFIRSTIF - 0.5 * progdefaults.THOR_BW * bandwidth) / samplerate,
-					   (THORFIRSTIF + 0.5 * progdefaults.THOR_BW * bandwidth)/ samplerate,
+	fft = new fftfilt( (THORFIRSTIF - 0.5 * cfg.THOR_BW * bandwidth) / samplerate,
+					   (THORFIRSTIF + 0.5 * cfg.THOR_BW * bandwidth)/ samplerate,
 					   1024 );
 
 	basetone = (int)floor(THORBASEFREQ * symlen / samplerate + 0.5);
 
-	slowcpu = progdefaults.slowcpu;
+	slowcpu = cfg.slowcpu;
 
 	for (int i = 0; i < THORMAXFFTS; i++)
 		binsfft[i] = 0;
@@ -422,8 +412,7 @@ thor::thor(trx_mode md) : hilbert(0), fft(0), filter_reset(false)
 	pixsyncfilter = new Cmovavg(IMAGEspp * 2);//3*IMAGEspp);
 
 	init();
-
-	activate_thor_image_item(true);
+	// fldigi enabled the "send picture" menu item here
 }
 
 //=====================================================================
@@ -450,7 +439,7 @@ cmplx thor::mixer(int n, const cmplx& in)
 
 void thor::s2nreport(void)
 {
-	modem::s2nreport();
+	ModemBase::s2nreport();
 	s2n_valid = false;
 }
 
@@ -482,9 +471,9 @@ void thor::parse_pic(int ch)
 		return;
 
 	if (b_ava)
-		REQ( thor_clear_avatar );
+		thor_clear_avatar();
 	else
-		REQ( thor_showRxViewer, pic_str[4]);
+		thor_showRxViewer(pic_str[4]);
 
 	image_counter = -symlen / 2;
 	col = row = rgb = 0;
@@ -502,7 +491,7 @@ void thor::recvchar(int c)
 	else {
 		parse_pic(c);
 		put_rx_char(c & 0xFF);
-		if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+		if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 			if (((c & 0xFF) == SOH) && !s2n_valid) {
 				// starts collecting s2n from first SOH in stream (since start of RX)
 				s2n_valid = true;
@@ -540,7 +529,7 @@ void thor::decodePairs(unsigned char symbol)
 		return;
 
 	// differential modem, running average of FEC confidence
-	static int fec_confidence;
+	// (fldigi: a function static of this name, hiding the member)
 	if(met < 255 / 2) fec_confidence -=  2 + fec_confidence / 2;
 	else fec_confidence += 2;
 	if (fec_confidence < 0) fec_confidence = 0;
@@ -549,7 +538,7 @@ void thor::decodePairs(unsigned char symbol)
 	// Update confidence value for later display in GUI
 	update_quality(fec_confidence);
 
-	if (progStatus.sqlonoff && metric < progStatus.sldrSquelchValue)
+	if (rx().squelch && metric < rx().squelch_level)
 		return;
 
 	datashreg = (datashreg << 1) | !!c;
@@ -581,7 +570,7 @@ void thor::decodesymbol()
 	if (fabs(fdiff) > 17) outofrange = true;
 
 	c = (int)floor(fdiff + .5); {
-	 	if (progdefaults.THOR_PREAMBLE) {
+	 	if (cfg.THOR_PREAMBLE) {
 			if ( preambledetect(c) ) {
 				softflushrx(); // Flush the soft rx pipeline with punctures (interleaver & viterbi decoder)
 				return;
@@ -610,8 +599,8 @@ void thor::softdecodesymbol()
 {
 	unsigned char one, zero;
 	int c, nextmag=127, rawdoppler=0;
-	static int lastc=0, lastmag=0, nowmag=0, prev1rawdoppler=0;
-	static double lastdoppler=0, nowdoppler=0;
+	// lastc, lastmag, nowmag, prev1rawdoppler, lastdoppler and nowdoppler,
+	// function statics in fldigi, are members (thor.h)
 	unsigned char lastsymbols[4];
 	bool outofrange=false;
 
@@ -622,7 +611,7 @@ void thor::softdecodesymbol()
 
 	c = (int)floor(fdiff + .5); {
 		if (c < -16 || 0 == c || 1 == c || c > 17) outofrange = true; // Out of the range of the function thor::sendsymbol()
-		if (progdefaults.THOR_PREAMBLE) {
+		if (cfg.THOR_PREAMBLE) {
 			if ( preambledetect(c) ) {
 				softflushrx(); // Flush the soft rx pipeline with punctures (interleaver & viterbi decoder)
 				lastmag = 0;
@@ -630,7 +619,7 @@ void thor::softdecodesymbol()
 			}
 		}
 
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("Symbol: %3d; DELTAf: +%3d",currsymbol, c);
 
 	}
@@ -641,7 +630,7 @@ void thor::softdecodesymbol()
 	// Calculate soft-doppler / frequency-error of the symbol
 	// For a perfect & undistorted symbol, rawdoppler will == 0 (be a perfect multiple of paths*doublespaced)
 	rawdoppler = (currsymbol - prev1symbol) % (paths * doublespaced) ;
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("Raw Doppler: %3d", rawdoppler);
 	if ( 0 == rawdoppler)
 		nowdoppler = 1.0f; // Perfect symbol: assign probability = 100%
@@ -661,7 +650,7 @@ void thor::softdecodesymbol()
 	}
 
 	prev1rawdoppler = rawdoppler; // save raw-value for comparison on next run
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("Doppler Confidence: %3.1f", nowdoppler);
 
 // Since the THOR modem is differential, when an outofrange error occurs
@@ -683,7 +672,7 @@ void thor::softdecodesymbol()
 	}
 
 	// puncture while squelched
-	if (progStatus.sqlonoff && metric < progStatus.sldrSquelchValue) nowmag = 0;
+	if (rx().squelch && metric < rx().squelch_level) nowmag = 0;
 
 	// One in 16 chance the correct reference tone chosen in staticburst
 	if (staticburst){
@@ -707,7 +696,7 @@ void thor::softdecodesymbol()
 		zero = static_cast<unsigned char>( 127-lastmag ); // never < 0
 	}
 
-	if (progStatus.thordebug) {
+	if (cfg.thordebug) {
 		if (outofrange) LOG_INFO("%s","outofrange");
 		if (staticburst) LOG_INFO("%s","staticburst");
 		LOG_INFO("next mag %.3d | now mag %.3d | last mag %.3d \n",nextmag, nowmag, lastmag);
@@ -734,7 +723,7 @@ int thor::harddecode()
 	double x;
 	int symbol = 0;
 	double avg = 0.0;
-	static bool cwi[MAXPATHS]; //[paths * numbins];
+	// cwi[MAXPATHS], a function static in fldigi, is a member (thor.h)
 	double cwmag;
 
 	for (int i = 0; i < MAXPATHS; i++) cwi[i] = false;
@@ -754,7 +743,7 @@ int thor::harddecode()
 			int p = pipeptr - j;
 			if (p < 0) p += twosym;
 			cwmag = abs(pipe[j].vector[i])/numtests;
-			if (cwmag >= 50.0 * (1.0 - progdefaults.ThorCWI) * avg) count++;
+			if (cwmag >= 50.0 * (1.0 - cfg.ThorCWI) * avg) count++;
 		}
 		cwi[i] = (count == numtests);
 	}
@@ -771,7 +760,7 @@ int thor::harddecode()
 			if (x < min) min = x;
 		} else
 
-			if (progStatus.thordebug)
+			if (cfg.thordebug)
 				LOG_DEBUG("cwi detected in bin %d", i);
 	}
 //printf("max: %3f, min: %3f\n", max, min);
@@ -782,8 +771,7 @@ int thor::harddecode()
 
 int thor::softdecode()
 {
-	static bool lastCWI[MAXPATHS] = {false};
-	static bool nextCWI[MAXPATHS] = {false};
+	// lastCWI and nextCWI, function statics in fldigi, are members (thor.h)
 	static const int SoftBailout=6; // Max number of attempts to get a valid symbol
 
 	double x, max = 0.0, avg = 0.0;
@@ -857,8 +845,8 @@ int thor::softdecode()
 
 bool thor::preambledetect(int c)
 {
-	static int preamblecheck=0, twocount=0;
-	static bool neg16seen=false;
+	// preamblecheck, twocount and neg16seen, function statics in fldigi,
+	// are members (thor.h)
 
 	if (twocount > 14 ) twocount = 0;
 
@@ -870,7 +858,7 @@ bool thor::preambledetect(int c)
 // -16 does not reset the twos counter
 	if (-16 != c && 2 != c)
 		if (twocount > 1) twocount -= 2;
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("[2count:pcheck] [%d:%d]",twocount, preamblecheck);
 
 	if ( twocount > 4 && neg16seen ){
@@ -884,7 +872,7 @@ bool thor::preambledetect(int c)
 // Flush the interleaver and convolutional decoder with punctures
 void thor::softflushrx()
 {
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("%s", "softflushrx()");
 
 	unsigned char puncture[2], flushsymbols[4];
@@ -905,9 +893,9 @@ void thor::update_syncscope()
 	double max = 0, min = 1e6, range, mag;
 
 	memset(videodata, 0, paths * numbins * sizeof(double));
-	if (progStatus.thordebug)
+	if (cfg.thordebug)
 		LOG_INFO("%s", "cleared videodata");
-	if (!progStatus.sqlonoff || metric >= progStatus.sldrSquelchValue) {
+	if (!rx().squelch || metric >= rx().squelch_level) {
 		for (int i = 0; i < paths * numbins; i++ ) {
 			mag = abs(pipe[pipeptr].vector[i]);
 			if (max < mag) max = mag;
@@ -928,7 +916,7 @@ void thor::update_syncscope()
 	videodata.next();
 
 	memset(scopedata, 0, THORSCOPESIZE * sizeof(double));
-	if (!progStatus.sqlonoff || metric >= progStatus.sldrSquelchValue) {
+	if (!rx().squelch || metric >= rx().squelch_level) {
 		for (unsigned int i = 0, j = 0; i < THORSCOPESIZE; i++) {
 			j = (pipeptr + i * twosym / THORSCOPESIZE + 1) % (twosym);
 			scopedata[i] = vidfilter[i]->run(abs(pipe[j].vector[prev1symbol]));
@@ -968,7 +956,7 @@ void thor::synchronize()
 }
 
 struct snpair {float val; float s2n;};
-static snpair snvals [] = {
+static const snpair snvals [] = {
 {12.6, -9},
 {15.2, -6},
 {18.4, -3},
@@ -986,7 +974,7 @@ void thor::eval_s2n()
 	double s = abs( pipe[pipeptr].vector[currsymbol] );
 	double val;
 	double n = abs( pipe[(pipeptr + symlen) % twosym].vector[currsymbol]);
-	if (trx_state != STATE_RX) return;
+	// fldigi returned here while transmitting: rx_process() is not called then
 
 	sig = decayavg( sig, s, 128);//s - sig > 0 ? 4 : 48);
 	noise = decayavg( noise, n, 128);
@@ -1006,7 +994,7 @@ void thor::eval_s2n()
 
 	metric = CLAMP(3 * val, 0.0, 100.0);
 
-	if (progdefaults.Pskmails2nreport && (mailserver || mailclient)) {
+	if (cfg.Pskmails2nreport && (cfg.mailserver || cfg.mailclient)) {
 		s2n_metric = metric;
 	}
 
@@ -1025,17 +1013,18 @@ void thor::eval_s2n()
 		if (quavals[n] > maxqual) maxqual = quavals[n];
 	}
 
-	if (metric < progStatus.sldrSquelchValue)
+	if (metric < rx().squelch_level)
 		return;
 
+	// fldigi: put_Status1(thormsg, 15, STATUS_CLEAR) and put_Status2: 15 s, then cleared
 	if (maxs2n >= -14) {
 		snprintf(thormsg, sizeof(thormsg), "s/n %3.0f dB", maxs2n );
-		put_Status1(thormsg, 15, STATUS_CLEAR);
+		if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_1, thormsg, 15.0, false);
 	}
 
 	if (maxqual >= 10) {
 		snprintf(confidence, sizeof(confidence), "err: %3d %%", (int)(100 - maxqual));
-		put_Status2(confidence, 15, STATUS_CLEAR);
+		if (ctx.events) ctx.events->status(simpledigi::EventSink::STATUS_2, confidence, 15.0, false);
 	}
 }
 
@@ -1076,28 +1065,28 @@ void thor::recvpic(double smpl)
 		if (image_mode == 1) { // bw transmission
 			pixelnbr = 3 * (col + row * picW);
 			if (b_ava) {
-				REQ(thor_update_avatar, byte, pixelnbr);
-				REQ(thor_update_avatar, byte, pixelnbr + 1);
-				REQ(thor_update_avatar, byte, pixelnbr + 2);
+				thor_update_avatar(byte, pixelnbr);
+				thor_update_avatar(byte, pixelnbr + 1);
+				thor_update_avatar(byte, pixelnbr + 2);
 			} else {
-				REQ(thor_updateRxPic, byte, pixelnbr);
-				REQ(thor_updateRxPic, byte, pixelnbr + 1);
-				REQ(thor_updateRxPic, byte, pixelnbr + 2);
+				thor_updateRxPic(byte, pixelnbr);
+				thor_updateRxPic(byte, pixelnbr + 1);
+				thor_updateRxPic(byte, pixelnbr + 2);
 			}
 			if (++ col == picW) {
 				col = 0;
 				row++;
 				if (row >= picH) {
 					state = TEXT;
-					REQ(thor_enableshift);
+					thor_enableshift();
 				}
 			}
 		} else { // color transmission
 			pixelnbr = rgb + 3 * (col + row * picW);
 			if (b_ava)
-				REQ(thor_update_avatar, byte, pixelnbr);
+				thor_update_avatar(byte, pixelnbr);
 			else
-				REQ(thor_updateRxPic, byte, pixelnbr);
+				thor_updateRxPic(byte, pixelnbr);
 			if (++col == picW) {
 				col = 0;
 				if (++rgb == 3) {
@@ -1107,7 +1096,7 @@ void thor::recvpic(double smpl)
 			}
 			if (row > picH) {
 				state = TEXT;
-				REQ(thor_enableshift);
+				thor_enableshift();
 			}
 		}
 	}
@@ -1119,8 +1108,8 @@ int thor::rx_process(const double *buf, int len)
 	cmplx zarray[1];
 	int n;
 
-	if (slowcpu != progdefaults.slowcpu) {
-		slowcpu = progdefaults.slowcpu;
+	if (slowcpu != cfg.slowcpu) {
+		slowcpu = cfg.slowcpu;
 		filter_reset = true;
 	}
 
@@ -1136,7 +1125,7 @@ int thor::rx_process(const double *buf, int len)
 			hilbert->run(zref, zref);
 			zref = mixer(0, zref);
 
-			if (progdefaults.THOR_FILTER && fft) {
+			if (cfg.THOR_FILTER && fft) {
 // filter using fft convolution
 				n = fft->run(zref, &zp);
 			} else {
@@ -1161,13 +1150,13 @@ int thor::rx_process(const double *buf, int len)
 						synccounter = symlen;
 
 						currsymbol = harddecode();
-						if (progdefaults.THOR_SOFTSYMBOLS)
+						if (cfg.THOR_SOFTSYMBOLS)
 							currsymbol = softdecode();
 
 						currmag = abs(pipe_pipeptr_vector[currsymbol]);
 						eval_s2n();
 
-						if (progdefaults.THOR_SOFTBITS)
+						if (cfg.THOR_SOFTBITS)
 							softdecodesymbol();
 						else
 							decodesymbol();
@@ -1209,13 +1198,13 @@ void thor::sendtone(int tone, int duration)
 	double coeff = 1.0;
 	double f = (tone + 0.5) * tonespacing + get_txfreq_woffset() - bandwidth / 2;
 	double phaseincr = TWOPI * f / samplerate;
-	int num = round(samplerate * progdefaults.THOR_RISETIME / 1000.0);
+	int num = round(samplerate * cfg.THOR_RISETIME / 1000.0);
 	int num2 = duration * symlen - num;
 	int smpl_nbr;
 	for (int j = 0; j < duration; j++) {
 		for (int i = 0; i < symlen; i++) {
 			smpl_nbr = i + j * symlen;
-			if ( progdefaults.THOR_RISETIME && ((smpl_nbr < num) || ( smpl_nbr > num2 ) ) ) {
+			if ( cfg.THOR_RISETIME && ((smpl_nbr < num) || ( smpl_nbr > num2 ) ) ) {
 				// use raised cosine shaping of leading and trailing edges
 				coeff = (smpl_nbr < num) ?
 					0.5 * (1.0 - cos (M_PI * smpl_nbr / num)) :
@@ -1301,26 +1290,25 @@ void thor::flushtx()
 // flush the convolutional encoder and interleaver
 	for (int i = 0; i < flushlength; i++) sendidle();
 
-	if (progdefaults.softTHOR) {
-		sig_stop = true;
-		sendtone( 0, (samplerate * progdefaults.SoftStart / 1000) / symlen + 1 );
+	if (cfg.softTHOR) {
+		tx_soft_stop();
+		sendtone( 0, (samplerate * cfg.SoftStart / 1000) / symlen + 1 );
 	}
 
 	bitstate = 0;
 }
 
-static bool hide_after_sending = false;
-
 int thor::tx_process()
 {
-	modem::tx_process();
+	// fldigi's modem::tx_process() sent a video text a macro had asked for:
+	// the video ID is the host's
 
 	int i = 0;
 
 	switch (txstate) {
 	case TX_STATE_PREAMBLE:
 		Clearbits();
-		if (progdefaults.softTHOR) sig_start = true;
+		if (cfg.softTHOR) tx_soft_start();
 
 		for (int j = 0; j < 16; j++) sendsymbol(0);
 
@@ -1345,9 +1333,9 @@ int thor::tx_process()
 			break;
 		}
 		i = get_tx_char();
-		if (i == GET_TX_CHAR_NODATA)
+		if (i == simpledigi::TxText::NODATA)
 			sendsecondary();
-		else if (i == GET_TX_CHAR_ETX)
+		else if (i == simpledigi::TxText::ETX)
 			txstate = TX_STATE_END;
 		else
 			sendchar(i, 0);
@@ -1357,7 +1345,7 @@ int thor::tx_process()
 		}
 		break;
 	case TX_STATE_END:
-		if (progdefaults.softTHOR) sig_start = false;
+		if (cfg.softTHOR) tx_soft_start_cancel();
 		sendchar('\r', 0);
 		if (mode != MODE_THORMICRO) {
 			sendchar(4, 0);		// EOT
@@ -1368,24 +1356,23 @@ int thor::tx_process()
 	case TX_STATE_FLUSH:
 		flushtx();
 		txstate = TX_STATE_RECEIVE;
-		if (progdefaults.softTHOR) sig_start = false;
-		if (progdefaults.softTHOR) sig_stop = false;
+		if (cfg.softTHOR) tx_soft_start_cancel();
+		if (cfg.softTHOR) tx_soft_stop_cancel();
 		return -1;
 	case TX_STATE_IMAGE:
 		for (size_t n = 0; n < imageheader.length(); n++)
 			sendchar(imageheader[n], 0);
 		flushtx();
-		if (progdefaults.softTHOR) sig_start = false;
+		if (cfg.softTHOR) tx_soft_start_cancel();
 		send_image();
-		if (hide_after_sending) thorpicTxWin->hide();
-		hide_after_sending = false;
+		// fldigi closed the send window here, when a macro had opened it
 		txstate = TX_STATE_DATA;
 		break;
 	case TX_STATE_AVATAR:
 		for (size_t n = 0; n < avatarheader.length(); n++)
 			sendchar(avatarheader[n], 0);
 		flushtx();
-		if (progdefaults.softTHOR) sig_start = false;
+		if (cfg.softTHOR) tx_soft_start_cancel();
 		send_avatar();
 		txstate = TX_STATE_DATA;
 		break;
@@ -1397,7 +1384,7 @@ int thor::tx_process()
 
 #define PHASE_CORR  20
 
-static bool send_gray = false;
+// send_gray, a file static in fldigi, is a member (thor.h)
 
 void thor::send_image()
 {
@@ -1407,11 +1394,10 @@ void thor::send_image()
 
 	imageheader.clear();
 
-	if (!thorpicTxWin || !thorpicTxWin->visible()) {
-		return;
-	}
+	// fldigi sent the picture only while its send window was open: here
+	// send_picture() is what opens it, so it is always open here.
 
-	switch (selthorpicSize->value()) {
+	switch (thor_tx_size) {
 		case 0 : W = 59; H = 74; break;
 		case 1 : W = 120; H = 150; break;
 		case 2 : W = 240; H = 300; break;
@@ -1420,9 +1406,7 @@ void thor::send_image()
 		case 5 : W = 640; H = 480; break;
 	}
 
-	REQ(thor_clear_tximage);
-
-	stop_deadman();
+	// fldigi cleared the send window's preview and stopped its dead man's timer here
 
 	double black[symlen];
 
@@ -1449,9 +1433,7 @@ void thor::send_image()
 				tx_pixel =	0.3 * thorpic_TxGetPixel(tx_pixelnbr, 0) +   // red
 							0.6 * thorpic_TxGetPixel(tx_pixelnbr, 1) +   // green
 							0.1 * thorpic_TxGetPixel(tx_pixelnbr, 2);    // blue
-				REQ(thor_updateTxPic, tx_pixel, tx_pixelnbr*3 + 0);
-				REQ(thor_updateTxPic, tx_pixel, tx_pixelnbr*3 + 1);
-				REQ(thor_updateTxPic, tx_pixel, tx_pixelnbr*3 + 2);
+				// fldigi drew the pixel in its send window here
 				freq = frequency + (tx_pixel - 128) * bandwidth / 256.0;
 				phaseincr = radians * freq;
 				for (int n = 0; n < IMAGEspp; n++) {
@@ -1460,7 +1442,6 @@ void thor::send_image()
 					if (txphase < 0) txphase += TWOPI;
 				}
 				ModulateXmtr(outbuf, IMAGEspp);
-				Fl::awake();
 			}
 		}
 	} else {
@@ -1471,7 +1452,7 @@ void thor::send_image()
 					if (stopflag) return;
 					tx_pixelnbr = col + row * W;
 					tx_pixel = thorpic_TxGetPixel(tx_pixelnbr, color);
-					REQ(thor_updateTxPic, tx_pixel, tx_pixelnbr*3 + color);
+					// fldigi drew the pixel in its send window here
 					freq = frequency + (tx_pixel - 128) * bandwidth / 256.0;
 					phaseincr = radians * freq;
 					for (int n = 0; n < IMAGEspp; n++) {
@@ -1481,21 +1462,18 @@ void thor::send_image()
 					}
 					ModulateXmtr(outbuf, IMAGEspp);
 				}
-				Fl::awake();
 			}
 		}
 	}
-	start_deadman();
 }
 
 void thor::thor_send_image(std::string image_str, bool gray) {
 	if (!image_str.empty()) {
 		send_gray = gray;
-		hide_after_sending = true;
 		imageheader = image_str;
 	}
-	if (txstate == TX_STATE_RECEIVE)
-		start_tx();
+	// fldigi started a transmission here if none was running: a host calls
+	// send_picture() while transmitting
 }
 
 void thor::send_avatar()
@@ -1539,53 +1517,11 @@ void thor::send_avatar()
 				}
 				ModulateXmtr(outbuf, IMAGEspp);
 			}
-			Fl::awake();
 		}
 	}
 }
 
-void thor::thor_send_avatar() {
-	if (txstate == TX_STATE_RECEIVE) {
-		start_tx();
-	}
-}
-
-void thor::m_thor_send_avatar()
-{
-//	std::string mycall = progdefaults.myCall;
-//	for (size_t n = 0; n < mycall.length(); n++)
-//		mycall[n] = tolower(mycall[n]);
-	std::string fname = AvatarDir;
-//	fname.append(mycall).append(".png");
-	fname.append(progdefaults.thor_avatar_image_file);
-
-	my_avatar_img = Fl_Shared_Image::get(fname.c_str(), 59, 74);
-	if (!my_avatar_img) return;
-	unsigned char *img_data = (unsigned char *)my_avatar_img->data()[0];
-	memset(avatar, 0, sizeof(avatar));
-	int D = my_avatar_img->d();
-
-	if (D == 3)
-		memcpy(avatar, img_data, 59*74*3);
-	else if (D == 4) {
-		int i, j, k;
-		for (i = 0; i < 59*74; i++) {
-			j = i*3; k = i*4;
-			avatar[j] = img_data[k];
-			avatar[j+1] = img_data[k+1];
-			avatar[j+2] = img_data[k+2];
-		}
-	} else if (D == 1) {
-		int i, j;
-		for (i = 0; i < 59*74; i++) {
-			j = i * 3;
-			avatar[j] = avatar[j+1] = avatar[j+2] = img_data[i];
-		}
-	} else {
-		return;
-	}
-
-	avatarheader = "\npic%A";
-	thor_send_avatar();
-}
-
+// fldigi's thor_send_avatar() and m_thor_send_avatar() loaded the avatar
+// from a file (thor_avatar_image_file in the avatar folder) for a macro and
+// started a transmission: a host hands the picture to send_avatar()
+// (thor-pic.cxx) while transmitting.

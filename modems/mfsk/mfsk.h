@@ -26,20 +26,18 @@
 #ifndef _MFSK_H
 #define _MFSK_H
 
-#include <FL/Fl_Widget.H>
-#include <FL/Fl_Double_Window.H>
-#include <FL/Fl_Button.H>
-#include <FL/Fl_Shared_Image.H>
+#include <vector>
 
 #include "globals.h"
-#include "modem.h"
+#include "modem_base.h"
 #include "filters.h"
 #include "interleave.h"
 #include "viterbi.h"
 #include "complex.h"
 #include "mfskvaricode.h"
 #include "mbuffer.h"
-#include "picture.h"
+#include "rx_picture.h"
+#include "mfsk_settings.h"
 
 
 #define	MFSKSampleRate		8000
@@ -55,49 +53,6 @@
 #define	POLY1	0x6d
 #define	POLY2	0x4f
 
-class	mfsk;
-
-extern 	int		print_time_left(float secs, char *str, size_t len,
-			  		const char *prefix = "", const char *suffix = "");
-extern	void	updateTxPic(unsigned char data);
-extern	void	updateRxPic(unsigned char data, int pos);
-extern	void	TxViewerResize(int W, int H);
-extern	void	showTxViewer(int W, int H);
-extern	void	createTxViewer();
-extern	void	createRxViewer();
-extern	void	showRxViewer(int W, int H);
-extern	void	deleteRxViewer();
-extern	void	deleteTxViewer();
-
-extern void cb_picRxClose( Fl_Widget *w, void *);
-extern void cb_picRxAbort( Fl_Widget *w, void *);
-extern void pic_TxSendColor();
-extern void pic_TxSendGrey();
-extern void cb_picTxSendColor( Fl_Widget *w, void *);
-extern void cb_picTxSendGrey( Fl_Widget *w, void *);
-extern void cb_picTxSendAbort( Fl_Widget *w, void *);
-
-extern	void	load_file(const char *n);
-
-extern	Fl_Double_Window	*picRxWin;
-extern	picture		*picRx;
-extern	Fl_Button	*btnpicRxSave;
-extern	Fl_Button	*btnpicRxAbort;
-extern	Fl_Button	*btnpicRxClose;
-
-extern	Fl_Double_Window	*picTxWin;
-extern	picture		*picTx;
-extern  Fl_Button	*btnpicTxSPP;
-extern	Fl_Button	*btnpicTxSendColor;
-extern	Fl_Button	*btnpicTxSendGrey;
-extern	Fl_Button	*btnpicTxSendAbort;
-extern	Fl_Button	*btnpicTxLoad;
-extern	Fl_Button	*btnpicTxClose;
-
-extern	Fl_Shared_Image	*TxImg;
-extern	unsigned char *xmtimg;
-extern	unsigned char *xmtpicbuff;
-
 struct rxpipe {
 	cmplx vector[MAX_SYMBOLS];	//numtones <= 32
 };
@@ -107,20 +62,9 @@ struct history {
 	int symnbr;
 };
 	
-class mfsk : public modem {
+class mfsk : public simpledigi::ModemBase {
 
 #define SCOPESIZE 64
-
-friend void updateTxPic(unsigned char data);
-friend void cb_picRxClose( Fl_Widget *w, void *);
-friend void cb_picRxAbort( Fl_Widget *w, void *);
-friend void pic_TxSendColor();
-friend void pic_TxSendGrey();
-friend void cb_picTxSendColor( Fl_Widget *w, void *);
-friend void cb_picTxSendGrey( Fl_Widget *w, void *);
-friend void cb_picTxSendAbort( Fl_Widget *w, void *);
-friend void cb_picTxSPP( Fl_Widget *w, void *);
-friend int  load_image(const char *n);
 
 public:
 enum {
@@ -145,16 +89,16 @@ enum {
 
 protected:
 // general
-	double phaseacc;
-	int symbits;
-	int numtones;
-	int basetone;
-	double tonespacing;
-	double basefreq;
-	int counter;
-	int depth;
+	double phaseacc = 0;
+	int symbits = 0;
+	int numtones = 0;
+	int basetone = 0;
+	double tonespacing = 0;
+	double basefreq = 0;
+	int counter = 0;
+	int depth = 0;
 // receive
-	int				rxstate;
+	int				rxstate = 0;
 	C_FIR_filter	*hbfilt;
 	sfft			*binsfft;
 	C_FIR_filter	*bpfilt;
@@ -167,72 +111,88 @@ protected:
 	interleave	*rxinlv;
 
 	rxpipe		*pipe;
-	unsigned int pipeptr;
+	unsigned int pipeptr = 0;
 
-	unsigned int datashreg;
+	unsigned int datashreg = 0;
 
 	//VK2ETA high speed modes
-	int	preamble;
+	int	preamble = 0;
 
 	cmplx currvector;
 	cmplx prev1vector;
 	cmplx prev2vector;
 
-	int currsymbol;
-	int prev1symbol;
-	int prev2symbol;
-	double maxval;
-	double prevmaxval;
+	int currsymbol = 0;
+	int prev1symbol = 0;
+	int prev2symbol = 0;
+	double maxval = 0;
+	double prevmaxval = 0;
 
-	double met1;
-	double met2;
+	double met1 = 0;
+	double met2 = 0;
 	mbuffer<double, 0, 2> scopedata;
-	double s2n;
-	double sig;
-	double noise;
-	double afcmetric;
-	bool	staticburst;
+	double s2n = 0;
+	double sig = 0;
+	double noise = 0;
+	double afcmetric = 0;
+	bool	staticburst = 0;
 	
-	double currfreq;
+	double currfreq = 0;
 
-	int synccounter;
-	int AFC_COUNT;
+	int synccounter = 0;
+	int AFC_COUNT = 0;
 
-	unsigned char symbolpair[2];
-	int symcounter;
+	unsigned char symbolpair[2] = {0, 0};
+	int symcounter = 0;
 	
-	int RXspp; // samples per pixel
-	int TXspp;
+	int RXspp = 0; // samples per pixel
+	int TXspp = 0;
 
-	int symbolbit;
+	int symbolbit = 0;
 
 // transmit
-	int txstate;
+	int txstate = 0;
 	encoder		*enc;
 	interleave	*txinlv;
-	unsigned int bitshreg;
-	int bitstate;
+	unsigned int bitshreg = 0;
+	int bitstate = 0;
 	
 // Picutre data and methods
-	int picturesize;
-	char picheader[PICHEADER];
+	int picturesize = 0;
+	char picheader[PICHEADER] = {0};
 	cmplx prevz;
-	double picf;
-	unsigned char prepost[128];
+	double picf = 0;
+	unsigned char prepost[128] = {0};
 	
-	int		row;
-	int		col;
-	int		rgb;
-	int		pixelnbr;
+	int		row = 0;
+	int		col = 0;
+	int		rgb = 0;
+	int		pixelnbr = 0;
 	
-	int		picW;
-	int		picH;
-	bool	color;
+	int		picW = 0;
+	int		picH = 0;
+	bool	color = 0;
 	
-	unsigned char picprologue[176];
-	int			xmtbytes;
-	bool		startpic;
-	bool		abortxmt;
+	unsigned char picprologue[176] = {0};
+	int			xmtbytes = 0;
+	bool		startpic = 0;
+	bool		abortxmt = 0;
+
+// what fldigi kept in globals and statics (mfsk.cxx, mfsk-pic.cxx), now each modem's own
+	MfskSettings cfg;
+	double	freqerr = 0;                    // fldigi's modem class had it
+	char	mfskmsg[80] = {0};
+	double	s2nvals[100] = {0};
+	int		s2nptr = 0;
+	int		CWIcounter[MAX_SYMBOLS] = {0};
+	simpledigi::RxPicture picRx{ctx.events}; // the picture being received
+	std::vector<unsigned char> xmtpicbuff;  // the picture being sent, in the order it is sent
+	int		tx_spp = SAMPLES_PER_PIXEL;     // the speed the next picture is sent at
+
+	void own_settings(const simpledigi::SettingDecl *&d, int &n, void *&o) override
+	{ d = mfsk_setting_decls; n = MFSK_SETTING_COUNT; o = &cfg; }
+	void	showRxViewer(int W, int H);
+	void	updateRxPic(unsigned char data, int pos);
 
 	void	recvpic(cmplx z);
 	void	recvchar(int c);
@@ -264,17 +224,21 @@ protected:
 	void	s2nreport(void);
 
 public:
-	mfsk (trx_mode md);
+	mfsk (trx_mode md, const simpledigi::ModemContext &context);
 	~mfsk ();
-	void	init();
-	void	rx_init();
-	void	tx_init();
-	void	restart() {};
-	int		rx_process(const double *buf, int len);
-	int		tx_process();
-	void	send_color_image(std::string s);
-	void	send_Grey_image(std::string s);
-	void	shutdown();
+	void	init() override;
+	void	rx_init() override;
+	void	tx_init() override;
+	void	restart() override {};
+	int		rx_process(const double *buf, int len) override;
+	int		tx_process() override;
+	void	shutdown() override;
+	// A picture to send (fldigi: the send window's "send colour" and "send
+	// grey" buttons, or the macros that load a file).
+	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	// The speed of the pictures sent from now on: 8 samples a pixel (normal),
+	// 4 (X2) or 2 (X4). fldigi: the send window's speed button.
+	void	set_picture_speed(int samples_per_pixel);
 };
 
 #endif

@@ -40,6 +40,8 @@ public:
 	void write(const double *samples, int n) override;
 	void soft_start(int symbol_len) override { symlen = symbol_len > 0 ? symbol_len : 1; sig_start = true; }
 	void soft_stop(int symbol_len) override { symlen = symbol_len > 0 ? symbol_len : 1; sig_stop = true; }
+	void soft_start_cancel() override { sig_start = false; }
+	void soft_stop_cancel() override { sig_stop = false; }
 	bool aborted() const override { return stop(); }
 
 	// ---- identification: called by the host --------------------------------

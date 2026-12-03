@@ -191,6 +191,11 @@ public:
 	// How long the shape is, and whether there is one, is the host's setting.
 	virtual void soft_start(int symbol_len) {}
 	virtual void soft_stop(int symbol_len) {}
+	// Take back a soft start (stop) asked for and not yet made to its end: the
+	// shape stops where it is (fldigi: sig_start = false). THOR does at the end
+	// of a transmission and of a picture.
+	virtual void soft_start_cancel() {}
+	virtual void soft_stop_cancel() {}
 	// The transmission was aborted: what is written now is thrown away. For a
 	// modem that makes a long transmission in one tx_process() call (NAVTEX),
 	// so that it can stop part way.

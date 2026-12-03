@@ -121,6 +121,9 @@ protected:
 	// The next samples begin (end) the transmission (fldigi: sig_start, sig_stop).
 	void tx_soft_start() { if (ctx.tx_audio) ctx.tx_audio->soft_start(symlen); }
 	void tx_soft_stop() { if (ctx.tx_audio) ctx.tx_audio->soft_stop(symlen); }
+	// ... and take that back (fldigi: sig_start = false, sig_stop = false).
+	void tx_soft_start_cancel() { if (ctx.tx_audio) ctx.tx_audio->soft_start_cancel(); }
+	void tx_soft_stop_cancel() { if (ctx.tx_audio) ctx.tx_audio->soft_stop_cancel(); }
 
 	// ---- what fldigi's base class did for DSP code -----------------------
 	void set_bandwidth(double bw);

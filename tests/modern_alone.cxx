@@ -21,7 +21,10 @@
 // signal from the variable mode (OLIVIA) set by its settings; a receiver
 // that stood on another carrier first gives the same text as one that did not.
 // Then a Cont-8/250 and a Cont-16/1K signal, one decoder printing in lower
-// case.
+// case. Then an MFSK16 signal with a colour picture and an MFSK32 signal with
+// a grey picture at double speed, sent without a soft start; each decoder
+// receives its own picture. Then a THOR8 signal with a colour picture, sent
+// without a soft start, and a THOR44 signal with an avatar.
 #include <config.h>
 #include <cctype>
 #include <cstdio>
@@ -38,6 +41,8 @@
 #include "navtex.h"
 #include "olivia.h"
 #include "contestia.h"
+#include "mfsk.h"
+#include "thor.h"
 
 namespace {
 
@@ -49,6 +54,17 @@ struct Sink : simpledigi::EventSink {
 		std::map<std::string, std::string> fields;
 	};
 	std::vector<Message> messages;
+	// Pictures received: the last one's size, the rows that came, its pixels.
+	int pictures = 0, pic_w = 0, pic_h = 0, pic_rows = 0, pic_ended = 0;
+	std::vector<unsigned char> pic;
+	void image_start(int w, int h) override { pictures++; pic_w = w; pic_h = h; pic_rows = 0; pic.assign((size_t)w * h * 3, 0); }
+	void image_row(int row, int w, const unsigned char *rgb) override
+	{
+		if (w != pic_w || row < 0 || row >= pic_h) return;
+		memcpy(&pic[(size_t)row * w * 3], rgb, (size_t)w * 3);
+		pic_rows++;
+	}
+	void image_end(int, int) override { pic_ended++; }
 	void text(int channel, unsigned int c, int) override
 	{
 		if (channel == TEXT_RX) rx += (c >= 32 && c < 127) ? (char)c : '.';
@@ -111,7 +127,9 @@ struct Settings : simpledigi::SettingsSource {
 };
 struct Audio : simpledigi::TxAudio {
 	std::vector<double> out;
+	int soft_starts = 0;
 	void write(const double *s, int n) override { out.insert(out.end(), s, s + n); }
+	void soft_start(int) override { soft_starts++; }
 };
 
 template <class M>
@@ -594,6 +612,208 @@ bool two_navtex()
 	return ok;
 }
 
+// A test card: colour bars over a ramp, w x h, RGB.
+std::vector<unsigned char> test_card(int w, int h)
+{
+	static const unsigned char bars[8][3] = { { 255, 255, 255 }, { 255, 255, 0 }, { 0, 255, 255 }, { 0, 255, 0 },
+		{ 255, 0, 255 }, { 255, 0, 0 }, { 0, 0, 255 }, { 0, 0, 0 } };
+	std::vector<unsigned char> v;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+			for (int c = 0; c < 3; c++)
+				v.push_back(y < h / 2 ? bars[x * 8 / w][c] : (unsigned char)(x * 255 / (w - 1)));
+	return v;
+}
+// The mean difference per byte between two pictures of one size.
+double picture_difference(const std::vector<unsigned char> &a, const std::vector<unsigned char> &b)
+{
+	if (a.size() != b.size() || a.empty()) return 1e9;
+	double d = 0;
+	for (size_t i = 0; i < a.size(); i++) d += std::abs((int)a[i] - (int)b[i]);
+	return d / a.size();
+}
+
+// MFSK can send pictures faster; THOR's speed is fixed.
+template <class M> void picture_speed(M &, int) {}
+void picture_speed(mfsk &m, int spp) { m.set_picture_speed(spp); }
+
+// Sends a picture, then text, as a host does: send_picture() after tx_init().
+template <class M>
+std::vector<double> transmit_picture(trx_mode mode, double hz, const std::string &text, const std::vector<unsigned char> &img,
+	int w, int h, bool grey, int spp, const Settings *settings, Audio &audio)
+{
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink;
+	Text src;
+	src.s = text;
+	simpledigi::ModemContext c;
+	c.settings = settings;
+	c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio;
+	M m(mode, c);
+	m.init();
+	m.set_freq(hz);
+	if (spp) picture_speed(m, spp);
+	m.tx_init();
+	if (!m.send_picture(img.data(), w, h, grey)) return {};
+	for (long k = 0; k < 2000000 && m.tx_process() >= 0; k++) ;
+	return audio.out;
+}
+
+// Two MFSK modems, one stream of audio. The MFSK16 transmitter sends a colour
+// test card, the MFSK32 one a grey card at double speed (4 samples a pixel),
+// without a soft start (softMFSK off). The decoders, MFSK16 at 800 Hz and
+// MFSK32 at 2000 Hz, each receive their own picture and text; a third
+// (MFSK16, no spectrum, AFC time constant 8) prints what the first prints.
+bool two_mfsk()
+{
+	const std::string text1 = "first alpha 12345";
+	const std::string text2 = "second zulu 67890 caf\xe9";
+	const int W = 24, H = 12;
+	std::vector<unsigned char> card = test_card(W, H), grey(card.size());
+	for (size_t i = 0; i < card.size(); i += 3)
+		grey[i] = grey[i + 1] = grey[i + 2] = (31 * card[i] + 61 * card[i + 1] + 8 * card[i + 2]) / 100;
+	Settings nosoft, avg;
+	nosoft.bools = { { "softMFSK", false } };
+	avg.ints = { { "mfsk_avg", 8 } };
+	Audio audio_a, audio_b;
+	std::vector<double> a = transmit_picture<mfsk>(MODE_MFSK16, 800, text1, card, W, H, false, 0, 0, audio_a),
+		b = transmit_picture<mfsk>(MODE_MFSK32, 2000, text2, card, W, H, true, 4, &nosoft, audio_b);
+	if (a.empty() || b.empty()) { fprintf(stderr, "an MFSK modem transmitted nothing\n"); return false; }
+	bool ok = true;
+	if (audio_a.soft_starts != 1 || audio_b.soft_starts != 0) {
+		fprintf(stderr, "MFSK soft starts: %d and %d, wanted 1 and 0 (softMFSK off)\n", audio_a.soft_starts, audio_b.soft_starts);
+		ok = false;
+	}
+	std::vector<double> mix((std::max(a.size(), b.size()) + 4 * 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+	add_quiet(mix);
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c3.settings = &avg;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	mfsk m1(MODE_MFSK16, c1), m2(MODE_MFSK32, c2), m3(MODE_MFSK16, c3);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	double d1 = picture_difference(sink1.pic, card), d2 = picture_difference(sink2.pic, grey);
+	printf("MFSK16 decoder 1 at 800 Hz: [%s], picture %dx%d, %d rows, difference %.1f\n", sink1.rx.c_str(), sink1.pic_w, sink1.pic_h, sink1.pic_rows, d1);
+	printf("MFSK32 decoder 2 at 2000 Hz: [%s], picture %dx%d, %d rows, difference %.1f\n", sink2.rx.c_str(), sink2.pic_w, sink2.pic_h, sink2.pic_rows, d2);
+	printf("MFSK16 decoder 3, no spectrum, mfsk_avg 8, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	// The character the modem had taken from the text when the picture began
+	// is not sent (as in fldigi: compat/HOOKS.md, MFSK), so the texts arrive
+	// without their first letter.
+	if (!(sink1.rx.find(text1.substr(1)) != std::string::npos && sink2.rx.find("econd zulu 67890 caf.") != std::string::npos
+		&& sink3.rx.find(text1.substr(1)) != std::string::npos
+		&& sink1.rx.find("zulu") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
+		fprintf(stderr, "the MFSK decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	if (sink1.pictures != 1 || sink2.pictures != 1 || sink1.pic_ended != 1 || sink2.pic_ended != 1
+		|| sink1.pic_rows != H || sink2.pic_rows != H || d1 > 40 || d2 > 40) {
+		fprintf(stderr, "the MFSK decoders did not each receive their own picture\n");
+		ok = false;
+	}
+	return ok;
+}
+
+// Two THOR modems, one stream of audio. The THOR8 transmitter sends a colour
+// test card of THOR's smallest size (59 x 74), then text, without a soft start
+// (softTHOR off); the THOR44 one sends an avatar (the same size, its own
+// header). An avatar sent without the soft start is not received: the stop
+// tone before it is what gives the receiver time to read its header (as in
+// fldigi). The decoders, THOR8 at 800 Hz and THOR44 at 2000 Hz, each receive
+// their own picture and text; a third (THOR8, no spectrum, slowcpu off: five
+// paths) prints what the first prints. (A picture lands in place only in some THOR
+// modes, THOR8 and THOR44 among them: compat/HOOKS.md, THOR.)
+bool two_thor()
+{
+	const std::string text1 = "first alpha 12345";
+	const std::string text2 = "second zulu 67890 caf\xe9";
+	const int W = 59, H = 74;
+	std::vector<unsigned char> card = test_card(W, H);
+	Settings nosoft, fast;
+	nosoft.bools = { { "softTHOR", false } };
+	fast.bools = { { "slowcpu", false } };
+	Audio audio_a, audio_b;
+	std::vector<double> a = transmit_picture<thor>(MODE_THOR8, 800, text1, card, W, H, false, 0, &nosoft, audio_a), b;
+	{
+		NoSpectrum spectrum;
+		simpledigi::RxControls rxc;
+		Sink sink;
+		Text src;
+		src.s = text2;
+		simpledigi::ModemContext c;
+		c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio_b;
+		thor m(MODE_THOR44, c);
+		m.init();
+		m.set_freq(2000);
+		m.tx_init();
+		m.send_avatar(card.data());
+		for (long k = 0; k < 2000000 && m.tx_process() >= 0; k++) ;
+		b = audio_b.out;
+	}
+	if (a.empty() || b.empty()) { fprintf(stderr, "a THOR modem transmitted nothing\n"); return false; }
+	bool ok = true;
+	if (audio_a.soft_starts != 0 || audio_b.soft_starts != 1) {
+		fprintf(stderr, "THOR soft starts: %d and %d, wanted 0 (softTHOR off) and 1\n", audio_a.soft_starts, audio_b.soft_starts);
+		ok = false;
+	}
+	std::vector<double> mix((std::max(a.size(), b.size()) + 4 * 8000 + 511) / 512 * 512, 0.0);
+	for (size_t i = 0; i < a.size(); i++) mix[i] += 0.5 * a[i];
+	for (size_t i = 0; i < b.size(); i++) mix[i] += 0.5 * b[i];
+	add_quiet(mix);
+
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink1, sink2, sink3;
+	simpledigi::ModemContext c1, c2, c3;
+	c1.rx = c2.rx = c3.rx = &rxc;
+	c1.spectrum = c2.spectrum = &spectrum;   // c3: no spectrum service at all
+	c3.settings = &fast;
+	c1.events = &sink1;
+	c2.events = &sink2;
+	c3.events = &sink3;
+	thor m1(MODE_THOR8, c1), m2(MODE_THOR44, c2), m3(MODE_THOR8, c3);
+	m1.init(); m1.set_freq(800); m1.rx_init();
+	m2.init(); m2.set_freq(2000); m2.rx_init();
+	m3.init(); m3.set_freq(800); m3.rx_init();
+	for (size_t i = 0; i < mix.size(); i += 512) {
+		m1.rx_process(&mix[i], 512);
+		m2.rx_process(&mix[i], 512);
+		m3.rx_process(&mix[i], 512);
+	}
+	double d1 = picture_difference(sink1.pic, card), d2 = picture_difference(sink2.pic, card);
+	printf("THOR8 decoder 1 at 800 Hz: [%s], picture %dx%d, %d rows, difference %.1f\n", sink1.rx.c_str(), sink1.pic_w, sink1.pic_h, sink1.pic_rows, d1);
+	printf("THOR44 decoder 2 at 2000 Hz: [%s], avatar %dx%d, %d rows, difference %.1f\n", sink2.rx.c_str(), sink2.pic_w, sink2.pic_h, sink2.pic_rows, d2);
+	printf("THOR8 decoder 3, no spectrum, slowcpu off, at 800 Hz: [%s]\n", sink3.rx.c_str());
+	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find("second zulu 67890 caf.") != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
+		&& sink1.rx.find("zulu") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
+		fprintf(stderr, "the THOR decoders did not each decode their own signal\n");
+		ok = false;
+	}
+	if (sink1.pictures != 1 || sink2.pictures != 1 || sink1.pic_ended != 1 || sink2.pic_ended != 1
+		|| sink1.pic_rows != H || sink2.pic_rows != H || d1 > 40 || d2 > 40) {
+		fprintf(stderr, "the THOR decoders did not each receive their own picture\n");
+		ok = false;
+	}
+	return ok;
+}
+
 } // namespace
 
 int main()
@@ -651,6 +871,8 @@ int main()
 	if (!two_navtex()) ok = false;
 	if (!two_olivia()) ok = false;
 	if (!two_contestia()) ok = false;
-	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia and two Contestia modems in one process, each decoding its own signal" : "FAIL");
+	if (!two_mfsk()) ok = false;
+	if (!two_thor()) ok = false;
+	puts(ok ? "PASS: two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK and two THOR modems in one process, each decoding its own signal" : "FAIL");
 	return ok ? 0 : 1;
 }

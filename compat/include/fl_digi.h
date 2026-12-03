@@ -71,9 +71,6 @@ extern void set_CWwpm();                      // show the speed on the main wind
 extern void set_scope_xaxis_1(double y1);     // CW: the decoder threshold line on the scope
 extern void flrig_cwio_send_text(std::string);   // CW keying through FLRIG: left out
 extern const unsigned long zmsec(void);       // wall clock in ms (CW keying calibration)
-// MFSK, THOR: enable or disable the "send picture" menu item
-extern void activate_mfsk_image_item(bool b);
-extern void activate_thor_image_item(bool b);
 // Hell (feld.cxx): the receive raster. put_rx_data gets 2 x column length
 // values, the previous column then the new one (compat/shim_c.cxx).
 struct Raster { void set_marquee(bool) {} };   // the scrolling display: not here

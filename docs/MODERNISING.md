@@ -134,14 +134,22 @@ calls the sink directly. `LOG_INFO` and the rest become
 Anything else the modem reports (a scanner channel, a picture, a protocol
 message) is a call on `ctx.events` directly: `channel_char`, `image_start`,
 `message`, ... (`EventSink` in `context.h`). If the event you need is not
-there, add it to `EventSink` with an empty default body.
+there, add it to `EventSink` with an empty default body. Under the shim a
+modernised modem's events reach the old hooks through the bridge
+(`compat/bridge.cxx`, `ShimEvents`): an event it does not forward is lost
+to `modem_decode` and the engine, so forward each new kind there too. A
+received picture goes into a `simpledigi::RxPicture` (`rx_picture.h`),
+which sends the three picture events.
 
 ### 5. Transmit
 
 `get_tx_char()` is a member (it asks `ctx.tx_text`). `ModulateXmtr(buf, n)`
 is a member and writes **plain samples** to `ctx.tx_audio`: no level, no
 limiter. The soft start is a request, `tx_soft_start()` and
-`tx_soft_stop()`, where fldigi set `sig_start` and `sig_stop`. Remove the
+`tx_soft_stop()`, where fldigi set `sig_start` and `sig_stop` true; where
+it set them false, `tx_soft_start_cancel()` and `tx_soft_stop_cancel()`.
+A picture to send is `send_picture(rgb, w, h, grey)` (a picture in memory;
+reading a file is the host's). Remove the
 calls to `videoText()`, `cwid()` and `pretone()`: the host sends those
 (`host/txout.h`), before `tx_init()` and after the modem's ending.
 
@@ -237,7 +245,9 @@ For the engine this is done (`engine/host.cxx`); a new host does the same.
 | navtex | 2 | yes (S4b, 2026-12-02) |
 | olivia | 19 | yes (S4b, 2026-12-03) |
 | contestia | 20 | yes (S4b, 2026-12-03) |
-| cw, feld, fsq, ifkp, mfsk, thor, wefax | 38 | no |
+| mfsk | 11 | yes (S4b, 2026-12-03) |
+| thor | 15 | yes (S4b, 2026-12-03) |
+| cw, feld, fsq, ifkp, wefax | 12 | no |
 
 `mode.list` says it per mode (`multiDecoder`). RSID (`modems/rsid`) is not a
 mode: it listens beside decoder 0 and is the host's.
@@ -473,3 +483,54 @@ five channels on and 5 Hz off; an Olivia + Contestia recording) is
   static in them (`PrintParameters`'s buffer) is in a function only
   `LOG_DEBUG` called, which is a comment now; nothing instantiates it.
   `modern_guard` reads `modems/olivia/jalocha` too.
+
+## Things MFSK and THOR taught
+
+MFSK and THOR both send and receive pictures, and were done together (S4b,
+one change). Their references are `mfsk_ref.sh` (475 files: the eleven
+modes sent with each setting they read, with `TxOffset` and at 900 Hz,
+decoded on and off frequency, with and without squelch, with lead and tail;
+a colour and a grey picture in each mode, sent and received, the received
+picture's checksum; the corpus clips; a two-signal recording) and
+`thor_ref.sh` (1068 files: the same for the fifteen THOR modes, plus the
+secondary text, CW interference and soft start cases, and pictures of two
+sizes), in the project's notes. Both came back the same: every transmission,
+decode and received picture; the hook counts lost `put_MODEstatus`,
+`set_scope_mode` and the "send picture" menu item, and `put_freq` one call
+(MFSK) or two (THOR, whose constructor calls `init()` as the host does).
+
+- **A new kind of event needs the bridge.** MFSK sends its pictures to its
+  event sink, and the bridge forwarded text and status, not pictures: without
+  `image_start`, `image_row` and `image_end` in `ShimEvents`, `modem_decode
+  -image` and the engine get no picture (step 4).
+- **Tests that name a modem as "not modernised" change with it.** The
+  engine test and the UI test used MFSK16 as their example of a mode that
+  has no second decoder; both failed once it had one. They use FELDHELL now.
+  `grep` the tests for the modem's modes before you start.
+- **A hook can have other callers.** MFSK's `REQ_FLUSH` (`qrunner::flush`)
+  is also WEFAX's: taking it out of the shim broke the link. THOR's
+  `AvatarDir` is also IFKP's, and stays. Take a hook out of the shim only when
+  nothing else names it.
+- **Pictures come in memory.** fldigi loaded a file in its send window and
+  started the transmission. `Modem::send_picture()` takes the pixels after
+  `tx_init()`; the modem keeps its own copy, and a file stays the host's
+  business (`modem_decode tx -image` reads it). THOR sends only its own
+  sizes (fldigi scaled the file in FLTK); its avatar is `send_avatar()`.
+- **Turning a soft start off is a request too.** THOR set `sig_start` and
+  `sig_stop` false before a picture and at the end; those are
+  `soft_start_cancel()` and `soft_stop_cancel()` on `TxAudio` (`host/txout.h`
+  clears the flags). The THOR reference has a picture after a one-second soft
+  start, to show it.
+- **Know the inherited faults before writing a test.** The received picture
+  lands in place only in some modes (MFSK16, 32, 64, 128; THOR4, 5, 8, 44,
+  100, 25x4, 50x2): `modern_alone` first used THOR16 and THOR22 and failed
+  with the old code as well. MFSK drops the character it was about to send
+  when a picture starts; an avatar sent with `softTHOR` off is not received;
+  THOR8 holds its last characters for seconds, so a mixed recording needs a
+  longer tail. Run the old binary on the case before suspecting the new one.
+- **A test-only patch to the shim drifts.** The trace patch the DominoEX
+  reference needed (`SD_IDLE_FIRST`, `SD_SECTRACE`) no longer applied to
+  `compat/shim.cxx`; `trace_patch.py` in the project's notes applies it by
+  pattern. Build the patched binary in a scratch worktree and never commit it.
+  Copying a branch's sources into that worktree with `rsync -a` keeps their
+  older times, so ninja keeps the old objects: touch the files.

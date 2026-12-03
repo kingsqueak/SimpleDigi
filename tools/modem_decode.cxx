@@ -437,7 +437,11 @@ int main(int argc, char **argv)
 			else fprintf(stderr, "%s has no RSID code: none sent\n", row->name);
 		}
 		if (image_path) {   // MFSK and THOR send pictures; for other modes these do nothing
-			if (!send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
+			// A modernised modem takes the picture itself; the others are
+			// offered the file through the shim (compat/picture.cxx).
+			std::vector<unsigned char> img; int iw = 0, ih = 0;
+			bool sent = read_pnm(image_path, img, iw, ih) && M->send_picture(img.data(), iw, ih, image_grey);
+			if (!sent && !send_picture(image_path, image_grey)) { fprintf(stderr, "%s: no picture sent (%s sends none, or the file is not a binary PPM/PGM)\n", image_path, row->name); return 1; }
 		}
 		while (M->tx_process() >= 0) ;   // ends, or the -maxtx limit stops it (shim)
 		if (cwid_call) tx_output.cw_id(std::string(" DE ") + cwid_call, M->get_txfreq_woffset(), progdefaults.CWIDwpm);

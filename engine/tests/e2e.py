@@ -875,7 +875,8 @@ def test_decoders():
     two SCAMP signals of two SCAMP modes, a Throb and a ThrobX signal,
     two DominoEX signals of modes that run at different sample rates,
     two MT63 signals of a short and a long interleave, a NAVTEX and a
-    SITOR-B signal (11025 Hz), and an Olivia and a Contestia signal."""
+    SITOR-B signal (11025 Hz), an Olivia and a Contestia signal, two
+    MFSK signals and two THOR signals, each with a picture."""
     sd = load_client_module()
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
@@ -898,7 +899,7 @@ def test_decoders():
         c.must("rx.set", carrierHz=1000)
 
         # what is refused, and how
-        check(err_of(c, "decoder.create", mode="MFSK16", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
+        check(err_of(c, "decoder.create", mode="FELDHELL", carrierHz=1500) == "not_implemented", "a mode that is not modernised -> not_implemented")
         check(err_of(c, "decoder.create", mode="NOPE", carrierHz=1500) == "unknown_mode", "an unknown mode -> unknown_mode")
         check(err_of(c, "decoder.create", mode="BPSK63") == "bad_request", "neither carrierHz nor rfHz -> bad_request")
         check(err_of(c, "decoder.create", mode="BPSK63", carrierHz=1800, rfHz=14070000) == "bad_request", "both carrierHz and rfHz -> bad_request")
@@ -934,7 +935,7 @@ def test_decoders():
         check([x["decoder"] for x in lst] == [0, 1] and lst[1]["mode"] == "BPSK63" and lst[1]["carrierHz"] == 1800 and lst[1]["origin"] == "client",
               "decoder.list (a monitor may ask) has both")
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
-        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is False,
+        check(modes["BPSK63"]["multiDecoder"] is True and modes["RTTY"]["multiDecoder"] is True and modes["SCFSKSLW"]["multiDecoder"] is True and modes["THRBX2"]["multiDecoder"] is True and modes["MFSK16"]["multiDecoder"] is True and modes["THOR22"]["multiDecoder"] is True and modes["FELDHELL"]["multiDecoder"] is False,
               "mode.list says which modes can run beside decoder 0")
 
         # both decode the same recording at once, each as modem_decode does alone
@@ -984,7 +985,7 @@ def test_decoders():
         e = wait_for(c, lambda j: j.get("event") == "mode", 5, "mode of decoder 1", n)
         check(e["decoder"] == 1 and e["mode"] == "QPSK31" and c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31",
               "mode.set with decoder 1 changes decoder 1 only")
-        check(err_of(c, "mode.set", decoder=1, mode="MFSK16") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
+        check(err_of(c, "mode.set", decoder=1, mode="FELDHELL") == "not_implemented", "decoder 1 cannot run a mode that is not modernised")
         check(err_of(c, "tx.start", decoder=1) == "tx_locked", "the transmit lock comes first, whichever decoder is named")
         c.must("tx.unlock")
         check(err_of(c, "tx.start", decoder=1) == "not_implemented" and err_of(c, "tx.tune", decoder=1, on=True) == "not_implemented",
@@ -1257,6 +1258,88 @@ def test_decoders():
             log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, owant1, got2, owant2))
             fail("the Olivia and Contestia decoders did not decode as modem_decode does")
         log("ok: Olivia and Contestia decoders at once (OLIVIA-8/250 at 1000 Hz, Cont-16/500 at 2000 Hz): %d and %d characters, each the same as modem_decode alone" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # MFSK (S4b): MFSK16 at 1000 Hz on decoder 0 and MFSK32 at 2000 Hz on
+    # decoder 1, each sending a picture (colour, grey) before its text; each
+    # decoder's text as modem_decode decodes it alone, and each its own
+    # picture, start to end.
+    m1, m2, mboth, mcard = (os.path.join(work, n) for n in ("mfsk_1.wav", "mfsk_2.wav", "mfsk_both.wav", "mfsk_card.ppm"))
+    with open(mcard, "wb") as f:
+        f.write(b"P6\n24 12\n255\n" + bytes((x * 10) % 256 if c == 0 else (y * 20) % 256 if c == 1 else 128
+                                              for y in range(12) for x in range(24) for c in range(3)))
+    mtext1 = "  CQ DE SD1TEST mfsk16 café 12345 K"
+    mtext2 = "  DE SD2TEST MFSK32 67890 SK"
+    for mode, hz, path, text, grey in (("MFSK16", 1000, m1, mtext1, []), ("MFSK32", 2000, m2, mtext2, ["-grey"])):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-image", mcard, "-maxtx", "300"] + grey)
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(mboth, [m1, m2])
+    mwant1, mwant2 = reference("MFSK16", 1000, mboth), reference("MFSK32", 2000, mboth)
+    check(mtext1.strip()[1:] in mwant1 and mtext2.strip()[1:] in mwant2, "modem_decode decodes each of the two MFSK signals in the mixed recording")
+    eng = Engine("decoders-mfsk")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="MFSK16")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="MFSK32", carrierHz=2000).get("decoder") == 1, "an MFSK32 decoder beside an MFSK16 decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=mboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the MFSK recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != mwant1 or got2 != mwant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, mwant1, got2, mwant2))
+            fail("the two MFSK decoders did not decode as modem_decode does")
+        for d in (0, 1):
+            st = [j for j in c.events[n:] if j.get("event") == "image.start" and j.get("decoder") == d]
+            en = [j for j in c.events[n:] if j.get("event") == "image.end" and j.get("decoder") == d]
+            check(len(st) == 1 and st[0]["width"] == 24 and st[0]["height"] == 12 and len(en) == 1
+                  and en[0]["imageId"] == st[0]["imageId"] and en[0]["rows"] == 12,
+                  "decoder %d receives its own picture: image.start 24x12, image.end with 12 rows" % d)
+        log("ok: two MFSK decoders at once (MFSK16 at 1000 Hz, MFSK32 at 2000 Hz): %d and %d characters, each the same as modem_decode alone, and a picture each" % (len(got1), len(got2)))
+        c.ws.close()
+    finally:
+        eng.stop()
+
+    # THOR (S4b): THOR8 at 1000 Hz on decoder 0 and THOR44 at 2000 Hz on
+    # decoder 1, each sending a picture of THOR's smallest size (59 x 74;
+    # colour, grey) before its text. THOR8 and THOR44 are modes whose picture
+    # lands in place (compat/HOOKS.md, THOR).
+    h1, h2, hboth, hcard = (os.path.join(work, n) for n in ("thor_1.wav", "thor_2.wav", "thor_both.wav", "thor_card.ppm"))
+    with open(hcard, "wb") as f:
+        f.write(b"P6\n59 74\n255\n" + bytes((x * 4) % 256 if c == 0 else (y * 3) % 256 if c == 1 else 128
+                                              for y in range(74) for x in range(59) for c in range(3)))
+    htext1 = "CQ DE SD1TEST thor8 café 12345 K"
+    htext2 = "DE SD2TEST THOR44 67890 SK"
+    for mode, hz, path, text, grey in (("THOR8", 1000, h1, htext1, []), ("THOR44", 2000, h2, htext2, ["-grey"])):
+        r = run_limited([A.decoder, "tx", mode, str(hz), path, text, "-image", hcard, "-maxtx", "300"] + grey)
+        if r.returncode != 0:
+            fail("modem_decode tx %s failed: %s" % (mode, r.stderr.decode("utf-8", "replace")[-300:]))
+    mix_wavs(hboth, [h1, h2], tail_s=8.0)   # THOR8's decoder holds the last characters for seconds
+    hwant1, hwant2 = reference("THOR8", 1000, hboth), reference("THOR44", 2000, hboth)
+    check(htext1 in hwant1 and htext2 in hwant2, "modem_decode decodes each of the two THOR signals in the mixed recording")
+    eng = Engine("decoders-thor")
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="THOR8")
+        c.must("rx.set", carrierHz=1000)
+        check(c.must("decoder.create", mode="THOR44", carrierHz=2000).get("decoder") == 1, "a THOR44 decoder beside a THOR8 decoder 0")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=hboth, pace="fast")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 120, "the THOR recording to end", n)
+        got1, got2 = norm(text_of(c, 0, n)), norm(text_of(c, 1, n))
+        if got1 != hwant1 or got2 != hwant2:
+            log("decoder 0: %r\nwanted:    %r\ndecoder 1: %r\nwanted:    %r" % (got1, hwant1, got2, hwant2))
+            fail("the two THOR decoders did not decode as modem_decode does")
+        for d in (0, 1):
+            st = [j for j in c.events[n:] if j.get("event") == "image.start" and j.get("decoder") == d]
+            en = [j for j in c.events[n:] if j.get("event") == "image.end" and j.get("decoder") == d]
+            check(len(st) == 1 and st[0]["width"] == 59 and st[0]["height"] == 74 and len(en) == 1
+                  and en[0]["imageId"] == st[0]["imageId"] and en[0]["rows"] == 74,
+                  "decoder %d receives its own picture: image.start 59x74, image.end with 74 rows" % d)
+        log("ok: two THOR decoders at once (THOR8 at 1000 Hz, THOR44 at 2000 Hz): %d and %d characters, each the same as modem_decode alone, and a picture each" % (len(got1), len(got2)))
         c.ws.close()
     finally:
         eng.stop()

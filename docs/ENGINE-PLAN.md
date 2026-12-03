@@ -31,8 +31,8 @@ A new session should read this section first.
 
 Where things stand:
 
-- **S4g (2026-12-03): the engine sends pictures** (branch
-  `s4g-tx-picture`). New command `tx.picture` (`width`, `height`,
+- **S4g (2026-12-03): the engine sends pictures** (`9206cc6`, in `main`
+  and pushed; branch `s4g-tx-picture`, deleted). New command `tx.picture` (`width`, `height`,
   `format` `rgb8` or `gray8`, `data` in base64, `grey`; capability
   `tx.picture`): one picture waits beside the text queue
   (`TxControl::Picture`), announced in the `tx` event's new `picture`

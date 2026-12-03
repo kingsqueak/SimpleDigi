@@ -236,6 +236,8 @@ public:
 	// A picture to send (fldigi: the send window's "send colour" and "send
 	// grey" buttons, or the macros that load a file).
 	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	// The modes with pictures (CAP_IMG), up to 4095 x 4095 (the header's numbers).
+	bool	accepts_picture(int w, int h) const override { return (cap & CAP_IMG) && w > 0 && h > 0 && w <= 4095 && h <= 4095; }
 	// The speed of the pictures sent from now on: 8 samples a pixel (normal),
 	// 4 (X2) or 2 (X4). fldigi: the send window's speed button.
 	void	set_picture_speed(int samples_per_pixel);

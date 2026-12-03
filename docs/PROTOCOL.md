@@ -117,7 +117,7 @@ The engine sends two text frames as soon as the WebSocket opens:
 ```json
 {"event":"hello","protocol":"simpledigi","version":2,"engine":"0.1.0",
  "sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"clientId":3,"role":"control",
- "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","settings","decoders"]}
+ "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","settings","decoders","tx.picture"]}
 {"event":"state", ...}
 ```
 
@@ -136,7 +136,8 @@ The engine sends two text frames as soon as the WebSocket opens:
   yet; an engine that has them will list `tx.schedule`. `audio.iq` means
   `audio.open` takes `kind` `iq` (see "Wideband IQ input"). `decoders`
   means `decoder.create`, `decoder.destroy` and `decoder.list` work (see
-  "Decoders").
+  "Decoders"). `tx.picture` means the command of that name works (see
+  "Sending a picture").
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
 - `role`: see "Who may connect".
@@ -199,8 +200,9 @@ Error words: `bad_json`, `bad_request` (a field is missing, of the wrong
 type, or not a field of this command), `unknown_command`, `unknown_mode`,
 `unknown_setting`, `out_of_range`, `not_implemented`, `not_authorized`,
 `tx_locked`, `not_holder`, `busy` (not while transmitting), `no_radio`
-(needs a connected radio), `failed` (the engine tried and could not; see
-`message`). A client treats an error word it does not know as `failed`.
+(needs a connected radio), `no_picture` (`tx.start` in a mode that sends
+only pictures, with none waiting), `failed` (the engine tried and could
+not; see `message`). A client treats an error word it does not know as `failed`.
 
 ### What the engine checks, for every command
 
@@ -280,6 +282,11 @@ A command that is refused changes nothing.
 | `tx.tune` | `on` | boolean | yes | |
 | | `rfHz` | number | | as for `tx.start` |
 | `tx.set` | `levelDb` | number | yes | -60 to 0 |
+| `tx.picture` | `width` | whole number | yes | 1 to 4,095 |
+| | `height` | whole number | yes | 1 to 4,095; `width` x `height` at most 4,000,000 |
+| | `format` | string | | `rgb8` (default) or `gray8` |
+| | `data` | string | yes | base64 (standard alphabet, padded, no spaces or line breaks) of `width` x `height` pixels, rows top to bottom: 3 bytes a pixel (R, G, B) for `rgb8`, 1 for `gray8` |
+| | `grey` | boolean | | send it in grey; default true for `gray8`, false for `rgb8` |
 
 `ping`, `state.get`, `engine.quit`, `rx.clear`, `mode.list`, `audio.close`,
 `settings.save`, `tx.unlock`, `tx.lock`, `tx.abort`, `decoder.destroy` and
@@ -584,13 +591,15 @@ since been replaced.
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
 | `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
 | `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
+| `tx.picture` | `width`, `height`, `format`, `data`, `grey` | | A picture for the modem to send, waiting like the text queue: at the start of the next transmission, or during one at the modem's next chance. See "Sending a picture". Event `tx` (`picture`). |
 
-`tx.send`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
+`tx.send`, `tx.picture`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
 from the holder: `tx_locked` while the engine is locked, `not_holder` from
 any other client. `tx.start` and `tx.tune` also answer `no_radio` when no
 TCI server is connected and `busy` when a transmission or tune is starting
-or running. `tx.start` answers `not_implemented` in a mode that sends only
-pictures (WEFAX): there is no command for sending a picture yet.
+or running. `tx.start` answers `no_picture` in a mode that sends only
+pictures (WEFAX) when no picture is waiting, and `out_of_range` when the
+picture waiting cannot be sent in the mode (it was given in another).
 
 The lock and the holder belong to the engine and its one radio, not to a
 decoder. `decoder` on a `tx.*` command names the decoder whose modem makes
@@ -660,6 +669,59 @@ engine did not do (a foot switch). Events `tx` and `rig` are made by
 different threads: **a client must not read anything into the order in
 which the last `tx` and `rig` events of a transmission arrive.**
 
+#### Sending a picture
+
+MFSK, THOR, IFKP and FSQ send pictures as well as text; WEFAX sends
+pictures only. The client sends the pixels with `tx.picture` (the engine
+reads no image files), and the picture waits beside the text queue until a
+transmission takes it. One picture waits at a time: a second `tx.picture`
+takes the place of one still waiting. The `tx` event's `picture` says what
+is waiting (null when nothing is).
+
+| Mode | Sizes | Sent |
+|---|---|---|
+| MFSK16, MFSK32, MFSK64, MFSK128 | any, up to 4,095 x 4,095 | before the text, then the text; colour, or grey with `grey` |
+| THOR11, 16, 22, 25, 32, 44, 56 | 59x74, 120x150, 240x300, 160x120, 320x240, 640x480 only | before the text |
+| IFKP | 59x74 goes as this station's avatar; any other size is scaled to 160x120 | before the text |
+| FSQ | any; scaled to 160x120 (colour) or 120x150 (grey) | after the text, which must be the picture's header: `allcall% S` (colour) or `allcall% m` (grey), or a call in place of `allcall` |
+| WEFAX576, WEFAX288 | any; each row is stretched over one fax line (1809 or 904 pixels), 120 lines a minute, in grey | the whole transmission: start tone, phasing, the lines, stop tone |
+
+- `tx.picture` answers `not_implemented` in a mode that sends no pictures
+  (the other MFSK and THOR modes among them: fldigi gave them none) and
+  `out_of_range` for a size the mode does not take. What the receiving
+  end makes of it is fldigi's receive code: in THOR a received picture
+  can land shifted sideways (where it lands depends on where the signal
+  falls in the receiver's blocks; fldigi had a manual phase control for
+  it), and FSQ's lands poorly without fldigi's phase and slant controls. The mode is checked
+  again at `tx.start`: a picture given in MFSK and still waiting when the
+  mode is THOR answers `out_of_range` there, and nothing is keyed.
+- At the start, the picture is handed to the modem after the identifications
+  and the opening RSID. During a transmission (`stopWhenEmpty` false, the
+  modem idling) it goes at the modem's next chance. One that arrives after
+  the transmission's text has ended (`state` `stopping`) waits for the next
+  transmission.
+- With `stopWhenEmpty` (the default) a transmission ends when the picture
+  and the text are both sent, so `tx.picture` then `tx.start` with no text
+  sends the picture alone.
+- `tx.start` in WEFAX with no picture waiting answers `no_picture`.
+- `tx.abort`, `tx.lock`, `tx.stop` (without `afterQueue`) and the holder
+  going away drop a picture waiting, as they drop the text. `tx.stop` and
+  `tx.abort` during a picture end it at once, in the middle.
+- A picture counts against `engine.txMaxSeconds` like any audio. WEFAX at
+  120 lines a minute: a 600-line fax takes five minutes and some seconds
+  more than the default limit of 300; raise the setting (at most 1,800)
+  before sending one that long.
+- The JSON message carries the pixels in base64, so it is large: a
+  640x480 colour picture is about 1.2 MB. A message may be up to 16 MiB,
+  which is why a picture has 4,000,000 pixels at most.
+
+```
+-> {"cmd":"tx.picture","id":7,"width":160,"height":120,"format":"rgb8","data":"/9j4..."}
+<- {"reply":"tx.picture","id":7,"ok":true}
+<- {"event":"tx", ..., "picture":{"width":160,"height":120,"grey":false}, ...}
+-> {"cmd":"tx.start","id":8}
+```
+
 #### The lock
 
 - The engine **starts locked, every time**. The lock is not in the settings
@@ -690,7 +752,7 @@ Every transmission ends in a `tx` event with `state` `rx` and a `reason`:
 | `client_gone` | The holder's connection ended, or nothing came from the holder for 10 seconds. The engine unkeys, empties the queue and locks. |
 | `timeout` | The transmission reached `engine.txMaxSeconds` (default 300; the engine never allows more than 1,800), or a tune reached `engine.txTuneMaxSeconds` (default 30, at most 120). Also: a start that the modem thread did not take up within 5 seconds. |
 | `radio` | The TCI connection was lost or closed, the audio source was closed or changed, the radio asked for no audio for 3 seconds while keyed, took nothing the engine sent for 1 second while keyed, or asked at a sample rate the transmission was not made for. |
-| `failed` | The transmission could not begin (no modem, a mode that sends only pictures, `rfHz` outside the IQ window). |
+| `failed` | The transmission could not begin (no modem, a mode that sends only pictures and no picture waiting, a picture waiting that the mode cannot send, `rfHz` outside the IQ window). |
 | `vfo` | IQ source: the radio did not confirm the VFO the transmission needs within 5 seconds, or that VFO could not be worked out (centre or VFO not known, beyond the radio's `if_limits`). Nothing was keyed. |
 | `tx_filter` | The tone (an audio source: the carrier) would fall outside the radio's receive or transmit filter. Nothing was sent to the radio. |
 | `engine_exit` | The engine is stopping. |
@@ -787,7 +849,7 @@ Every `rx.*` and `image.*` event also carries:
 | `audio.timeline` | `discontinuity`, `sample`, `sampleRate`, `timeMs`, `reason` (`source`, `gap`, `periodic`) | Ties sample numbers to time. See "Time". |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for; `rigWarning` when the radio did not follow the last `rig.set` | Rig state as the radio reports it. |
-| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
+| `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `picture` (the picture waiting for the modem: `width`, `height`, `grey`; null when none), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
 | `settings` | `key`, `value` | A setting changed. |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
@@ -986,7 +1048,7 @@ everything needed to draw the whole display without having seen an event:
  "timeline": {"discontinuity":1,"sample":1248000,"sampleRate":8000,"timeMs":1764547215000.25,"reason":"periodic"},
  "rig":   {"connected":true,"protocol":"ExpertSDR3,2.0","device":"SimpleHPSDR","frequencyHz":14070000,
            "modulation":"DIGU","sideband":"usb","filterLoHz":100,"filterHiHz":3000,"transmitting":false},
- "tx":    {"locked":true,"holder":null,"state":"rx","ptt":"off","decoder":0,"txId":null,"queued":0,"levelDb":-6},
+ "tx":    {"locked":true,"holder":null,"state":"rx","ptt":"off","decoder":0,"txId":null,"queued":0,"picture":null,"levelDb":-6},
  "decoders": [
   {"decoder":0,
    "mode": {"mode":"BPSK31","bandwidthHz":31.25,"sampleRate":8000},
@@ -1424,6 +1486,8 @@ unless it says "new".
   `kind: "iq"` until it was built).
 - `tx.start` and `tx.tune` reply with `txId`.
 - New, reserved: `tx.schedule`, `tx.cancel`.
+- New (added within version 2, S4g): `tx.picture`, the capability of the
+  same name, the error word `no_picture` and the `tx` event's `picture`.
 
 **Events**
 

@@ -25,11 +25,57 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S4f)
+## Resume here (state on 2026-12-03, after S4g)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S4g (2026-12-03): the engine sends pictures** (branch
+  `s4g-tx-picture`). New command `tx.picture` (`width`, `height`,
+  `format` `rgb8` or `gray8`, `data` in base64, `grey`; capability
+  `tx.picture`): one picture waits beside the text queue
+  (`TxControl::Picture`), announced in the `tx` event's new `picture`
+  (null when none). The host asks decoder 0's modem whether it takes the
+  size (new `Modem::accepts_picture`: MFSK16/32/64/128 up to 4095 x 4095,
+  THOR11/16/22/25/32/44/56 its six sizes, IFKP, FSQ and WEFAX any), again
+  at `tx.start`, and hands it over (`send_picture`) after `tx_init` and
+  the opening RSID, or mid-transmission at the next step unless the text
+  has ended. WEFAX's `tx.start` now works with a picture waiting and
+  answers the new error word `no_picture` without one (was
+  `not_implemented`). What empties the text queue drops the picture.
+  `write_tx` now also sets the modem's stop flag on `tx.stop`/`tx.abort`,
+  so a picture or fax (one `tx_process` call of minutes) stops in the
+  middle: 0.5 s in the test, where before it ran to the end. MFSK and IFKP
+  take a waiting picture before asking for a character (fldigi took one
+  and dropped it, and the ETX with it: with `stopWhenEmpty` and no text a
+  picture transmission never ended); `compat/HOOKS.md` records it. The
+  limits: 4095 a side, 4,000,000 pixels (12 MB RGB fits the 16 MiB
+  WebSocket message in base64). `sdcli.py --picture FILE [--grey]` sends a
+  binary PPM/PGM. Test `engine_tx_picture`: the refusals (locked, monitor,
+  BPSK31, THOR's sizes, bad base64, lengths, format, ranges), the `tx`
+  event's `picture`, `tx.abort` dropping it, a picture for the wrong mode
+  at `tx.start`, WEFAX without one; then through the fake radio MFSK16
+  (colour, no text, ends by itself), MFSK32 (grey, then all of the text),
+  IFKP, received by a second engine and compared; THOR44 and FSQ compared
+  as signals with `modem_decode`'s own transmission (relative difference
+  0.00001 and 0.00000), because their received pictures depend on fldigi's
+  receive (THOR places a picture by where the signal falls in its 512-sample
+  blocks: the same audio with a lead of 256 or 512 samples lands sideways,
+  0 or 320 in place; FSQ lands poorly in `modem_decode`'s own loopback);
+  WEFAX576 400 x 60 received as 68 lines with all 60 picture lines' ramps
+  right; `tx.stop` in the middle of a 400-line fax. `engine_tx_modes`
+  expects `no_picture` for WEFAX. Picture references (`mfsk_ref.sh`,
+  `thor_ref.sh`, `ifkp_ref.sh`, `fsq_ref.sh`, `wefax_ref.sh`) before and
+  after: THOR, FSQ and WEFAX the same; MFSK's and IFKP's picture cases
+  change as meant (the first letter of the text is no longer lost:
+  "Sending Pic:64x48C;pic CQ" where it was ";ic CQ"); `allmodes_ref.sh`
+  the same but the wall clock in FSQ's and IFKP's lines.
+  Checked: `ctest` 34 of 34 (Clang; `engine_protocol` first failed on the
+  snapshot's new `picture` and passed once the test expected it), the GCC
+  build clean with the touched tests passing under it, `dotnet test` 39 of
+  39.
+  Not done: the UI has no picture button yet; not tried on the air.
 
 - **S4f (2026-12-03): the bridge and the shim are gone** (branch
   `s4f-bridge-shim`, in main, deleted). Nothing of fldigi's
@@ -1001,8 +1047,7 @@ described and answer `not_implemented`. `ctest` is 27 of 27.
 
 Other things still open:
 
-- WEFAX transmit is refused by the engine: there is no command to send a
-  picture yet.
+- (Done in S4g, 2026-12-03: `tx.picture`; WEFAX transmits.)
 - (Answered 2026-12-03: `rig.set` `frequencyHz` "not moving the SunSDR2"
   was the radio's VFO lock, which was on. Unlocked, ExpertSDR3 takes
   `vfo:R,0,HZ` anywhere and moves its DDS itself; `dds` gets through the

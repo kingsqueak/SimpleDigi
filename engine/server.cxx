@@ -18,6 +18,7 @@
 #include <deque>
 #include <list>
 #include <map>
+#include <memory>
 #include <thread>
 
 namespace {
@@ -75,7 +76,7 @@ const CommandInfo COMMANDS[] = {
 	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true },
 	{ "settings.set", true }, { "settings.save", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
-	{ "tx.tune", true }, { "tx.set", true },
+	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
 	// reserved: defined in the protocol, answered with not_implemented
 	{ "audio.buffer", false, true }, { "audio.export", true, true },
 	{ "tx.schedule", true, true }, { "tx.cancel", false, true },
@@ -123,6 +124,9 @@ const FieldSpec FIELDS[] = {
 	{ "tx.stop", "afterQueue", F_BOOL, false },
 	{ "tx.tune", "on", F_BOOL, true }, { "tx.tune", "rfHz", F_NUM, false },
 	{ "tx.set", "levelDb", F_NUM, true },
+	{ "tx.picture", "width", F_INT, true }, { "tx.picture", "height", F_INT, true },
+	{ "tx.picture", "format", F_STR, false }, { "tx.picture", "data", F_STR, true },
+	{ "tx.picture", "grey", F_BOOL, false },
 };
 const double MAX_WHOLE = 9007199254740992.0;   // 2^53: whole numbers up to here are exact in JSON
 bool whole(const Json &v) { return v.is_num() && v.num() == std::floor(v.num()) && std::fabs(v.num()) <= MAX_WHOLE; }
@@ -583,7 +587,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "settings", "decoders" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "settings", "decoders", "tx.picture" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -1308,7 +1312,7 @@ private:
 		} else if (cmd == "tx.abort") {
 			host.tx.abort_with("aborted");   // any client, any time: never refused
 			send_json(c, reply_ok(cmd, id));
-		} else if (cmd == "tx.send" || cmd == "tx.start" || cmd == "tx.stop" || cmd == "tx.tune" || cmd == "tx.set") {
+		} else if (cmd == "tx.send" || cmd == "tx.start" || cmd == "tx.stop" || cmd == "tx.tune" || cmd == "tx.set" || cmd == "tx.picture") {
 			TxControl &t = host.tx;
 			if (t.locked) { send_json(c, reply_fail(cmd, id, "tx_locked", "transmit is locked: tx.unlock first")); return; }
 			if (t.holder != c.id) { send_json(c, reply_fail(cmd, id, "not_holder", "another client holds transmit")); return; }
@@ -1323,6 +1327,38 @@ private:
 				Json r = reply_ok(cmd, id);
 				r["queued"] = (double)queued;
 				send_json(c, r);
+			} else if (cmd == "tx.picture") {
+				// One picture for the modem to send (MFSK, THOR, IFKP, FSQ,
+				// WEFAX), base64 in the JSON: pixels arrive here and nowhere
+				// else, so the engine reads no image files.
+				if (dn != 0) { send_json(c, reply_fail(cmd, id, "not_implemented", "this engine transmits with decoder 0's modem only")); return; }
+				const double w = j["width"].num(), hgt = j["height"].num();
+				if (w < 1 || hgt < 1 || w > TxControl::MAX_PICTURE_SIDE || hgt > TxControl::MAX_PICTURE_SIDE || w * hgt > TxControl::MAX_PICTURE_PIXELS) {
+					send_json(c, reply_fail(cmd, id, "out_of_range", "width and height from 1 to 4095, and 4000000 pixels at most")); return;
+				}
+				const std::string fmt = j["format"].is_str() ? j["format"].str() : "rgb8";
+				if (fmt != "rgb8" && fmt != "gray8") { send_json(c, reply_fail(cmd, id, "bad_request", "format must be rgb8 or gray8")); return; }
+				const size_t px = (size_t)w * (size_t)hgt, bpp = fmt == "rgb8" ? 3 : 1;
+				auto pic = std::make_shared<TxControl::Picture>();
+				std::vector<unsigned char> raw;
+				if (!ws::base64_decode(j["data"].str(), raw)) { send_json(c, reply_fail(cmd, id, "bad_request", "data must be base64 (standard alphabet, padded, no spaces)")); return; }
+				if (raw.size() != px * bpp) {
+					send_json(c, reply_fail(cmd, id, "bad_request", "data holds " + std::to_string(raw.size()) + " bytes; width x height x " + std::to_string(bpp) + " is " + std::to_string(px * bpp)));
+					return;
+				}
+				if (bpp == 3) pic->rgb = std::move(raw);
+				else {
+					pic->rgb.resize(px * 3);
+					for (size_t i = 0; i < px; i++) pic->rgb[3 * i] = pic->rgb[3 * i + 1] = pic->rgb[3 * i + 2] = raw[i];
+				}
+				pic->width = (int)w;
+				pic->height = (int)hgt;
+				pic->grey = j["grey"].boolean(fmt == "gray8");
+				host.post([h, cid, cmd, id, pic] {
+					Err e;
+					bool ok = h->tx_picture(std::move(*pic), e);
+					h->emit(Event::reply(cid, ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				});
 			} else if (cmd == "tx.stop") {
 				t.request_stop(j["afterQueue"].boolean(false));   // also cancels a tx.start that has not begun yet
 				send_json(c, reply_ok(cmd, id));

@@ -1076,7 +1076,11 @@ int mfsk::tx_process()
 			break;
 
 		case TX_STATE_DATA:
-			xmtbyte = get_tx_char();
+			// SimpleDigi: a picture waiting goes first, before a character is
+			// taken from the text. fldigi took one and dropped it when the
+			// picture began, and with it the end of the text (ETX): a host
+			// that ends the transmission when the text runs out then never did.
+			xmtbyte = startpic ? simpledigi::TxText::NODATA : get_tx_char();
 
 			if(cfg.XMLRPC_CPS_TEST) {
 				if(startpic) startpic = false;

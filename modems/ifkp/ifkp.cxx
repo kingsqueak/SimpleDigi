@@ -816,8 +816,10 @@ int ifkp::tx_process()
 		send_char(0);
 	}
 
-	int c = get_tx_char();
-
+	// SimpleDigi: a picture or avatar waiting goes first, before a character
+	// is taken from the text. fldigi took one and dropped it, and with it the
+	// end of the text (ETX): a host that ends the transmission when the text
+	// runs out then never did.
 //	if (c == GET_TX_CHAR_ETX || enable_image) {
 	if (TX_IMAGE || TX_AVATAR) {
 		if (img_str.length()) {
@@ -845,6 +847,7 @@ int ifkp::tx_process()
 		return 0;
 
 	}
+	int c = get_tx_char();
 	if ( stopflag || c == simpledigi::TxText::ETX) { // aborts transmission
 		send_char(0);
 //		TX_IMAGE = false;

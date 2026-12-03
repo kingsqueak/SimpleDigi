@@ -257,6 +257,8 @@ public:
 	void	send_image();
 	void	fsq_send_image(std::string s);
 	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	// Any size: it is scaled to 160 x 120 (colour) or 120 x 150 (grey).
+	bool	accepts_picture(int w, int h) const override { return w > 0 && h > 0; }
 };
 
 #endif

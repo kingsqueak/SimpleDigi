@@ -45,6 +45,10 @@ public:
 	// tx_init(): the modem sends it at its next chance, then goes on with the
 	// text. False: this modem sends no pictures, or not this one (its size).
 	virtual bool send_picture(const unsigned char *rgb, int w, int h, bool grey) { return false; }
+	// Would send_picture() take a picture of this size in this mode? Asks,
+	// stages nothing: a host checks a picture before the transmission it
+	// waits for has begun.
+	virtual bool accepts_picture(int w, int h) const { return false; }
 
 	// ---- tuning ----------------------------------------------------------
 	virtual void   set_freq(double audio_hz) = 0;         // the host sets the carrier

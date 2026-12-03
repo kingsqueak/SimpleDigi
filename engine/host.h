@@ -109,6 +109,9 @@ public:
 	// frequency instead). done is called once, on the modem thread, with the outcome.
 	void tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<void(bool, const Err &)> done);
 	bool set_tx_level(double db, Err &err);
+	// tx.picture: the picture waits in tx for the transmission, once decoder
+	// 0's modem has said it takes a picture of that size in this mode.
+	bool tx_picture(TxControl::Picture &&p, Err &err);
 	Json mode_json(int decoder = 0);
 	Json rx_json(int decoder = 0);
 	void emit(Event &&e);   // stamped with the audio clock as it is now
@@ -140,6 +143,7 @@ private:
 	void listen(const double *buf, int n);
 	void push_batch();
 	bool tx_begin(unsigned tx_id, int limit_s, Err &err);
+	bool tx_picture_ok(unsigned tx_id, Err &err);   // the picture a start needs, or the one waiting, fits the mode
 	void service_tasks();               // run waiting commands (from inside a transmission)
 	void tx_step();                     // one turn of the transmit loop
 	void tx_finish(const char *why);    // back to receive

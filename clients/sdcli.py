@@ -14,6 +14,8 @@ levels, rig state, replies) goes to stderr. Python standard library only.
     sdcli.py -i                                type commands while watching
     sdcli.py --rig-freq 14070000 --rig-mode DIGU --no-watch
     sdcli.py --mode BPSK31 --unlock --tx "CQ CQ de KC2RGW k"
+    sdcli.py --mode WEFAX576 --carrier 1900 --unlock --picture chart.pgm
+                                               send a fax (a binary PGM or PPM file)
     sdcli.py --tci 127.0.0.1:50001 --iq --rf 14071500 -s
                                                wideband IQ: decode the signal at 14.0715 MHz
     sdcli.py --tci 127.0.0.1:50001 --iq --center 14074000 --iq-swap on --wideband -s
@@ -47,7 +49,7 @@ without --unlock. Leaving, or losing the connection, unkeys and locks the
 engine again. Before transmitting, make sure the radio is on an antenna or
 a dummy load.
 """
-import argparse, base64, hashlib, json, os, queue, socket, struct, sys, threading, time
+import argparse, base64, hashlib, json, os, queue, re, socket, struct, sys, threading, time
 from urllib.parse import urlparse
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -387,6 +389,31 @@ def find_token(token=None, token_file=None):
         return None
 
 
+def read_picture(path):
+    """A binary PPM (P6) or PGM (P5) file, 8 bits: (width, height, format, pixels)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    m = re.match(rb"(P[56])\s+(?:#[^\n]*\n\s*)*(\d+)\s+(?:#[^\n]*\n\s*)*(\d+)\s+(?:#[^\n]*\n\s*)*(\d+)\s", data)
+    if not m or int(m.group(4)) != 255:
+        raise ValueError("%s: not a binary PPM or PGM with 8 bits a sample" % path)
+    w, h = int(m.group(2)), int(m.group(3))
+    fmt, bpp = ("rgb8", 3) if m.group(1) == b"P6" else ("gray8", 1)
+    pix = data[m.end():m.end() + w * h * bpp]
+    if len(pix) != w * h * bpp:
+        raise ValueError("%s: the file is shorter than %d x %d pixels" % (path, w, h))
+    return w, h, fmt, pix
+
+
+def send_picture(c, path, grey=None):
+    """tx.picture with the picture in this file; it waits for the next transmission."""
+    w, h, fmt, pix = read_picture(path)
+    f = {"width": w, "height": h, "format": fmt, "data": base64.b64encode(pix).decode()}
+    if grey is not None:
+        f["grey"] = grey
+    c.must("tx.picture", **f)
+    return w, h
+
+
 def transmit(c, text=None, tune_seconds=None, hold=False, rf_hz=None):
     """Send text (or a tune carrier for some seconds) and wait until the engine
     is back on receive. Returns the reason the transmission ended with. The
@@ -395,7 +422,8 @@ def transmit(c, text=None, tune_seconds=None, hold=False, rf_hz=None):
     seen = c.tx_count
     rf = {"rfHz": rf_hz} if rf_hz is not None else {}
     if text is not None:
-        c.must("tx.send", text=text)
+        if text:   # "": a picture waiting (tx.picture) and no text
+            c.must("tx.send", text=text)
         c.must("tx.start", stopWhenEmpty=not hold, **rf)
     else:
         c.must("tx.tune", on=True, **rf)
@@ -561,6 +589,8 @@ def main():
     ap.add_argument("--rig-mode", metavar="NAME", help="set the radio's mode (DIGU, USB, ...)")
     ap.add_argument("--unlock", action="store_true", help="open the engine's transmit lock for this client (needed by --tx and --tune)")
     ap.add_argument("--tx", metavar="TEXT", help="TRANSMIT this text in the current mode, wait until it is sent, then go on")
+    ap.add_argument("--picture", metavar="PATH", help="with --tx, or alone: TRANSMIT this picture (binary PPM or PGM) in MFSK, THOR, IFKP, FSQ or WEFAX: before the text (in FSQ after it, and the text must be its header, 'allcall%% S')")
+    ap.add_argument("--grey", action="store_true", help="with --picture: send it in grey")
     ap.add_argument("--tune", type=float, metavar="SECONDS", help="TRANSMIT a tuning carrier for this long")
     ap.add_argument("--tx-level", type=float, metavar="DB", help="level of transmit audio, -60 to 0")
     ap.add_argument("--until-ended", action="store_true", help="leave when the recording has been played to its end")
@@ -663,8 +693,11 @@ def main():
             c.must("tx.set", levelDb=a.tx_level)
         if a.tune is not None:
             c.note("sdcli: tune ended: %s" % transmit(c, tune_seconds=a.tune, rf_hz=a.tx_rf))
-        if a.tx is not None:
-            reason = transmit(c, text=a.tx, rf_hz=a.tx_rf)
+        if a.picture:
+            w, h = send_picture(c, a.picture, True if a.grey else None)
+            c.note("sdcli: a %d x %d picture is waiting to be sent" % (w, h))
+        if a.tx is not None or a.picture:
+            reason = transmit(c, text=a.tx if a.tx is not None else "", rf_hz=a.tx_rf)
             c.note("sdcli: transmission ended: %s" % reason)
             if reason != "done":
                 code = 1

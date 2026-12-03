@@ -774,11 +774,11 @@ bool two_mfsk()
 	printf("MFSK16 decoder 1 at 800 Hz: [%s], picture %dx%d, %d rows, difference %.1f\n", sink1.rx.c_str(), sink1.pic_w, sink1.pic_h, sink1.pic_rows, d1);
 	printf("MFSK32 decoder 2 at 2000 Hz: [%s], picture %dx%d, %d rows, difference %.1f\n", sink2.rx.c_str(), sink2.pic_w, sink2.pic_h, sink2.pic_rows, d2);
 	printf("MFSK16 decoder 3, no spectrum, mfsk_avg 8, at 800 Hz: [%s]\n", sink3.rx.c_str());
-	// The character the modem had taken from the text when the picture began
-	// is not sent (as in fldigi: compat/HOOKS.md, MFSK), so the texts arrive
-	// without their first letter.
-	if (!(sink1.rx.find(text1.substr(1)) != std::string::npos && sink2.rx.find("econd zulu 67890 caf.") != std::string::npos
-		&& sink3.rx.find(text1.substr(1)) != std::string::npos
+	// The picture goes before the first character of the text, and no
+	// character is lost to it (fldigi dropped the one it had taken from the
+	// text when the picture began; S4g: compat/HOOKS.md, MFSK).
+	if (!(sink1.rx.find(text1) != std::string::npos && sink2.rx.find("second zulu 67890 caf.") != std::string::npos
+		&& sink3.rx.find(text1) != std::string::npos
 		&& sink1.rx.find("zulu") == std::string::npos && sink2.rx.find("alpha") == std::string::npos)) {
 		fprintf(stderr, "the MFSK decoders did not each decode their own signal\n");
 		ok = false;

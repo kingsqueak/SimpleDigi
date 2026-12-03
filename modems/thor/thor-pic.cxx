@@ -69,14 +69,24 @@ int thor::thor_get_avatar_pixel(int pos, int color)
 	return (int)avatar[3 * pos + color];
 }
 
+// the size index the send window offers (same order as its choice box)
+static const struct { int w, h; char colour, mono; } thor_send_sizes[] = {
+	{ 59, 74, 'T', 't' }, { 120, 150, 'M', 'm' }, { 240, 300, 'P', 'p' },
+	{ 160, 120, 'S', 's' }, { 320, 240, 'L', 'l' }, { 640, 480, 'V', 'F' },
+};
+
+bool thor::accepts_picture(int w, int h) const
+{
+	if (!(cap & CAP_IMG)) return false;
+	for (const auto &s : thor_send_sizes)
+		if (s.w == w && s.h == h) return true;
+	return false;
+}
+
 bool thor::send_picture(const unsigned char *img, int w, int h, bool grey)
 {
 	if (!img) return false;
-	// the size index the send window offers (same order as its choice box)
-	static const struct { int w, h; char colour, mono; } choice[] = {
-		{ 59, 74, 'T', 't' }, { 120, 150, 'M', 'm' }, { 240, 300, 'P', 'p' },
-		{ 160, 120, 'S', 's' }, { 320, 240, 'L', 'l' }, { 640, 480, 'V', 'F' },
-	};
+	const auto *choice = thor_send_sizes;
 	for (int i = 0; i < 6; i++)
 		if (choice[i].w == w && choice[i].h == h) {
 			thor_tx_size = i;

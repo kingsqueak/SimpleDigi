@@ -16,6 +16,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "events.h"
 #include "json.h"
 
@@ -36,6 +37,8 @@ public:
 	// Hard limits. No command or setting lifts them.
 	enum {
 		MAX_TEXT = 16000,          // bytes of text waiting to be sent
+		MAX_PICTURE_SIDE = 4095,   // a picture's width or height (tx.picture)
+		MAX_PICTURE_PIXELS = 4000000,   // pixels in one picture: 12 MB of RGB, which fits a WebSocket message in base64
 		MAX_SECONDS = 1800,        // one transmission, whatever engine.txMaxSeconds says
 		MAX_TUNE_SECONDS = 120,    // one tune, whatever engine.txTuneMaxSeconds says
 		HOLD_MS = 250,             // the writer waits while the ring holds more than this
@@ -305,7 +308,7 @@ public:
 		ending = false;
 		stop = STOP_NONE;
 		ring.clear();
-		if (abort) text.clear();
+		if (abort) { text.clear(); picture = Picture(); }
 		publish();
 		room.notify_all();
 		filled.notify_all();
@@ -320,7 +323,7 @@ public:
 		if (state == STARTING) { cancel_start_locked("stopped"); publish(); }
 		else if (state != RX) {
 			stop = after_queue ? STOP_AFTER_QUEUE : STOP_NOW;
-			if (!after_queue) publish();   // "stopping" from here
+			if (!after_queue) { picture = Picture(); publish(); }   // "stopping" from here; a picture not begun is dropped with the text
 		}
 	}
 	// What is starting or running: TX, TUNE, or RX for neither.
@@ -375,6 +378,40 @@ public:
 		return c;
 	}
 	void clear_text() { std::lock_guard<std::mutex> l(m); text.clear(); }
+
+	// ---- the picture waiting to be sent (tx.picture) ---------------------
+	// One at a time; a new one takes the place of one still waiting. It goes
+	// with the text: what empties the text queue (tx.abort, tx.lock, tx.stop
+	// without afterQueue, the holder going away) drops it too.
+	struct Picture {
+		std::vector<unsigned char> rgb;   // width x height x 3, rows top to bottom
+		int width = 0, height = 0;
+		bool grey = false;                // send it in grey (where the mode has a choice)
+	};
+	void set_picture(Picture &&p)
+	{
+		std::lock_guard<std::mutex> l(m);
+		picture = std::move(p);
+		publish();
+	}
+	bool has_picture() { std::lock_guard<std::mutex> l(m); return picture.width > 0; }
+	// The picture's size, without taking it; false when none is waiting.
+	bool picture_size(int &w, int &h)
+	{
+		std::lock_guard<std::mutex> l(m);
+		w = picture.width; h = picture.height;
+		return picture.width > 0;
+	}
+	// Modem thread: takes the picture waiting, to hand it to the modem.
+	bool take_picture(Picture &out)
+	{
+		std::lock_guard<std::mutex> l(m);
+		if (picture.width <= 0) return false;
+		out = std::move(picture);
+		picture = Picture();
+		publish();
+		return true;
+	}
 
 	// ---- audio ring: modem thread writes, TCI thread reads ---------------
 	// Waits while the ring holds more than HOLD_MS. Returns false when the
@@ -447,6 +484,7 @@ private:
 	void abort_locked(const char *why)
 	{
 		text.clear();
+		picture = Picture();
 		if (state == STARTING) cancel_start_locked(why);
 		else if (state != RX && !abort) {
 			if (reason.empty()) reason = why;
@@ -479,6 +517,14 @@ private:
 		j["decoder"] = 0;               // whose modem makes the audio; one decoder for now
 		j["txId"] = tx_id != 0 ? Json((double)tx_id.load()) : Json();
 		j["queued"] = (int)text.size();
+		// A picture waiting for the modem (tx.picture): its size. null: none.
+		if (picture.width > 0) {
+			Json p = Json::object();
+			p["width"] = picture.width;
+			p["height"] = picture.height;
+			p["grey"] = picture.grey;
+			j["picture"] = p;
+		} else j["picture"] = Json();
 		j["levelDb"] = level_db.load();
 		// The RF frequency the transmission starting, running or last goes
 		// out on, and the VFO it was placed with (IQ sources).
@@ -494,6 +540,7 @@ private:
 	std::mutex m;
 	std::condition_variable room, filled;
 	std::deque<char> text;
+	Picture picture;                       // width 0: none waiting
 	std::deque<float> ring;
 	unsigned next_id = 0;                  // last transmission number given out
 	State want = RX;                       // what the transmission in STARTING will be: TX or TUNE

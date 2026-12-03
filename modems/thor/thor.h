@@ -251,6 +251,7 @@ public:
 	// 160x120, 320x240 and 640x480 (fldigi's send window scaled the picture
 	// to one of them). fldigi: the send window's buttons.
 	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	bool	accepts_picture(int w, int h) const override;
 	// The 59 x 74 avatar to send (RGB): THOR stations send it to identify
 	// themselves. fldigi loaded it from a file (a macro, m_thor_send_avatar).
 	void	send_avatar(const unsigned char *rgb);

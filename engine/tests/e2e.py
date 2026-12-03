@@ -35,7 +35,7 @@ server any of these engines is told about is the fake one, which this file
 starts itself on 127.0.0.1 (tci_fake.py refuses any other address), and
 every settings file is a new one under --work.
 """
-import argparse, array, difflib, importlib.util, json, os, random, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, array, base64, difflib, importlib.util, json, os, random, re, signal, socket, struct, subprocess, sys, tempfile, threading, time, wave
 
 A = None
 
@@ -363,7 +363,7 @@ def test_protocol():
               and "tx" in h["capabilities"], "hello: protocol simpledigi, version 2, capabilities with rx and tx")
         st = c.must("state.get")["state"]
         check(all(k in st for k in ("sessionId", "seq", "rev", "audio", "timeline", "rig", "tx", "decoders")) and "mode" not in st
-              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "ptt": "off", "decoder": 0, "txId": None, "queued": 0, "levelDb": -6},
+              and st["tx"] == {"locked": True, "holder": None, "state": "rx", "ptt": "off", "decoder": 0, "txId": None, "queued": 0, "picture": None, "levelDb": -6},
               "state has sessionId, seq, rev, audio, timeline, rig, tx, decoders; transmit is locked")
         d0 = st["decoders"][0]
         check(len(st["decoders"]) == 1 and d0["decoder"] == 0 and all(k in d0 for k in ("mode", "rx", "frequency", "metric", "status", "text", "messages", "image"))
@@ -828,7 +828,8 @@ TX_WANT = "CQ CQ DE SD1TEST SD1TEST PSE K"    # block modes do not print their l
 # recording goes to modem_decode -ocr, which reads the received columns back
 # with the transmitter's font (tools/hell_ocr.cxx), as the corpus check does.
 TX_HELL = {"FELDHELL", "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105", "HELL80"}
-# WEFAX sends pictures only; the protocol cannot send one yet, so tx.start is refused.
+# WEFAX sends pictures only: tx.start with no picture waiting is refused
+# (no_picture). test_txpicture sends pictures in it.
 TX_PICTURES_ONLY = {"WEFAX576", "WEFAX288"}
 TX_KNOWN_POOR = {
     "SCAMPOOK": "decodes nothing from its own transmission in modem_decode either",
@@ -2589,8 +2590,8 @@ def test_txmodes():
             a.must("mode.set", mode=mode)
             if mode in TX_PICTURES_ONLY:
                 before = len(fake.ptt_log)
-                check(err_of(a, "tx.start") == "not_implemented" and len(fake.ptt_log) == before,
-                      "%s sends pictures only: tx.start answers not_implemented and keys nothing" % mode)
+                check(err_of(a, "tx.start") == "no_picture" and len(fake.ptt_log) == before,
+                      "%s sends pictures only: tx.start without a picture answers no_picture and keys nothing" % mode)
                 continue
             keyed += 1
             fake.start_recording()
@@ -2656,6 +2657,292 @@ def test_txmodes():
     log("%d modes, %.0f s of transmit audio, in %.0f s" % (len(mine), total_s, time.time() - t_start))
     if failed:
         fail("%d of %d modes did not come back: %s" % (len(failed), len(mine), " ".join(failed)))
+
+
+# ---------------------------------------------------------------------------
+# Sending pictures (S4g): tx.picture, then a transmission in MFSK, THOR, IFKP,
+# FSQ and WEFAX through the fake radio; a second engine receives what the
+# radio got and must show the picture.
+
+def test_card(w, h):
+    """RGB: colour bars on the top half, a grey ramp below."""
+    bars = [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
+    d = bytearray()
+    for y in range(h):
+        for x in range(w):
+            if y < h // 2:
+                d += bytes(bars[x * 8 // w])
+            else:
+                v = x * 255 // max(1, w - 1)
+                d += bytes((v, v, v))
+    return bytes(d)
+
+
+def grey_of(rgb):
+    return bytes((31 * rgb[i] + 61 * rgb[i + 1] + 8 * rgb[i + 2]) // 100 for i in range(0, len(rgb), 3))
+
+
+def picture_fields(w, h, rgb, fmt="rgb8", **more):
+    data = rgb if fmt == "rgb8" else grey_of(rgb)
+    f = {"width": w, "height": h, "format": fmt, "data": base64.b64encode(data).decode()}
+    f.update(more)
+    return f
+
+
+def receive_pictures(sd, url, mode, carrier, wav, timeout=300):
+    """Plays wav to the engine at url in mode; returns (image.start events,
+    image.end events, rows as parsed binary frames, the text received)."""
+    c = sd.Client(url, token=tok(url), out=open(os.devnull, "w"), err=open(os.devnull, "w"))
+    try:
+        c.pump(0.3)
+        c.must("mode.set", mode=mode)
+        c.must("rx.set", carrierHz=carrier)
+        c.must("stream.set", images={"enabled": True})
+        c.must("audio.open", source="wav", path=wav, pace="fast")
+        starts, ends, rows, text, done = [], [], [], "", False
+        t_end = time.time() + timeout
+        while time.time() < t_end and not done:
+            m = c.ws.recv(0.5)
+            if not m:
+                continue
+            if m[0] == "binary":
+                b = sd.parse_binary(m[1])
+                if b and b["type"] == 3:
+                    rows.append(b)
+            elif m[0] == "text":
+                j = json.loads(m[1])
+                ev = j.get("event")
+                if ev == "image.start":
+                    starts.append(j)
+                elif ev == "image.end":
+                    ends.append(j)
+                elif ev == "rx.text" and j.get("channel") == "rx":
+                    text += j["text"]
+                done = ev == "audio" and j.get("state") in ("ended", "error")
+        return starts, ends, rows, text
+    finally:
+        c.ws.close()
+
+
+def mean_difference(a, b):
+    n = min(len(a), len(b))
+    return sum(abs(a[i] - b[i]) for i in range(n)) / float(max(1, n)) + 255.0 * abs(len(a) - len(b)) / max(1, len(b))
+
+
+def same_as_modem_decode(mode, carrier, wav48, w, h, rgb, work, text="", extra=()):
+    """The engine's transmission (wav48, from the fake radio) against
+    modem_decode's own of the same picture: the relative difference of the
+    two signals once the engine's is brought to 8 kHz and lined up (0: the
+    same). For THOR, whose receiver places a picture by where the signal
+    falls in its receive blocks: the same audio from modem_decode lands just
+    as far sideways, so the received picture says nothing about the engine.
+    Likewise FSQ, whose received picture is poor in modem_decode's own
+    loopback too (fldigi's manual phase and slant controls are left out)."""
+    card, md, e8 = (os.path.join(work, mode + x) for x in (".card.ppm", ".md.wav", ".8k.wav"))
+    with open(card, "wb") as f:
+        f.write(b"P6\n%d %d\n255\n" % (w, h) + rgb)
+    run_limited([A.decoder, "tx", mode, str(carrier), md, text, "-image", card] + list(extra))
+    r = subprocess.run([A.wav8k, wav48, e8], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        fail("wav8k: " + r.stderr.decode("utf-8", "replace"))
+
+    def samples(path):
+        with wave.open(path) as f:
+            return array.array("h", f.readframes(f.getnframes()))
+    a, b = samples(md), samples(e8)
+    first = lambda x: next(i for i, v in enumerate(x) if abs(v) > 30)
+    fa, fb = first(a), first(b)
+    best = max(range(fb - fa - 40, fb - fa + 40), key=lambda off: sum(a[i] * b[i + off] for i in range(fa, min(fa + 6000, len(a), len(b) - off)) if 0 <= i + off))
+    n = min(len(a), len(b) - best)
+    ea = sum(float(a[i]) ** 2 for i in range(fa, n))
+    k = sum(float(a[i]) * b[i + best] for i in range(fa, n)) / ea
+    last = lambda x: len(x) - first(x[::-1])
+    return sum((a[i] * k - b[i + best]) ** 2 for i in range(fa, n)) / (ea * k * k), abs((last(a) - fa) - (last(b) - fb)) / 8000.0
+
+
+def test_txpicture():
+    sd = load_client_module()
+    fake = start_fake(pace="asap")
+    tx_eng, rx_eng = Engine("txpic-tx"), Engine("txpic-rx")
+    work = os.path.join(A.work, "e2e-txpicture")
+    os.makedirs(work, exist_ok=True)
+    try:
+        a = make_client(sd, tx_eng.url)
+        check("tx.picture" in a.hello["capabilities"], "hello lists tx.picture")
+        check(a.must("state.get")["state"]["tx"].get("picture", "absent") is None, "the tx state says no picture is waiting (picture: null)")
+        open_radio(a, fake)
+        card = test_card(40, 30)
+        check(err_of(a, "tx.picture", **picture_fields(40, 30, card)) == "tx_locked", "tx.picture while locked: tx_locked")
+        mon = make_client(sd, tx_eng.url, monitor=True)
+        check(err_of(mon, "tx.picture", **picture_fields(40, 30, card)) == "not_authorized", "tx.picture from a monitor: not_authorized")
+        mon.ws.close()
+        a.must("tx.unlock")
+        a.must("rx.set", carrierHz=1500)
+
+        # ---- what is refused, and nothing waits after it ----------------------
+        a.must("mode.set", mode="BPSK31")
+        check(err_of(a, "tx.picture", **picture_fields(40, 30, card)) == "not_implemented", "BPSK31 sends no pictures: not_implemented")
+        a.must("mode.set", mode="MFSK16")
+        bad = [
+            (dict(picture_fields(40, 30, card), data="not base64!"), "bad_request", "data that is not base64"),
+            (dict(picture_fields(40, 30, card), data=base64.b64encode(card[:-3]).decode()), "bad_request", "data one pixel short"),
+            (dict(picture_fields(40, 30, card), data=base64.b64encode(card).decode()[:-4] + "AA=="), "bad_request", "data with the wrong length after padding"),
+            (picture_fields(40, 30, card, fmt="rgb16"), "bad_request", "format rgb16"),
+            (dict(picture_fields(40, 30, card), width=0), "out_of_range", "width 0"),
+            (dict(picture_fields(40, 30, card), width=4096), "out_of_range", "width 4096"),
+            (dict(picture_fields(40, 30, card), height=2.5), "bad_request", "a height that is not whole"),
+            (dict(picture_fields(40, 30, card), colour=True), "bad_request", "a field tx.picture does not have"),
+        ]
+        for f, want, what in bad:
+            f = {k: v for k, v in f.items() if k != "format" or v is not None}
+            got = err_of(a, "tx.picture", **f)
+            check(got == want, "tx.picture with %s: %s (got %s)" % (what, want, got))
+        check(a.must("state.get")["state"]["tx"]["picture"] is None, "after the refusals no picture waits")
+        a.must("mode.set", mode="THOR16")
+        check(err_of(a, "tx.picture", **picture_fields(40, 30, card)) == "out_of_range", "THOR takes only its own sizes: 40 x 30 is out_of_range")
+
+        # ---- a picture waiting is announced, and tx.abort drops it --------------
+        a.must("mode.set", mode="MFSK16")
+        n = len(a.events)
+        a.must("tx.picture", **picture_fields(40, 30, card))
+        wait_for(a, lambda j: j.get("event") == "tx" and j.get("picture") == {"width": 40, "height": 30, "grey": False}, 5,
+                 "the tx event announcing the picture waiting", n)
+        n = len(a.events)
+        a.must("tx.abort")
+        wait_for(a, lambda j: j.get("event") == "tx" and j.get("picture") is None, 5, "the tx event after tx.abort: no picture", n)
+
+        # ---- the picture waiting must fit the mode at tx.start ----------------
+        a.must("tx.picture", **picture_fields(40, 30, card))
+        a.must("mode.set", mode="THOR16")
+        before = len(fake.ptt_log)
+        check(err_of(a, "tx.start") == "out_of_range" and len(fake.ptt_log) == before,
+              "a 40 x 30 picture waiting, then THOR16: tx.start answers out_of_range and keys nothing")
+        a.must("tx.abort")
+
+        # ---- WEFAX: no picture, no transmission -------------------------------
+        a.must("mode.set", mode="WEFAX576")
+        check(err_of(a, "tx.start") == "no_picture" and len(fake.ptt_log) == before, "WEFAX576 without a picture: no_picture, nothing keyed")
+
+        # ---- send, receive, compare ---------------------------------------------
+        # (mode, carrier, w, h, format, text, received size, what the picture must look like)
+        thor = test_card(59, 74)
+        fsqcard = test_card(160, 120)
+        cases = [
+            # stopWhenEmpty with no text: the picture, then the transmission ends by itself
+            ("MFSK16", 1500, 40, 30, "rgb8", None, card, False),
+            # text and a grey picture: the picture first, then all of the text
+            ("MFSK32", 1500, 40, 30, "gray8", TX_TEXT, grey_of(card), True),
+            # THOR44: of the THOR modes with pictures (CAP_IMG), the one whose received picture lands in place (tests/CMakeLists.txt, image_thor)
+            ("THOR44", 1500, 59, 74, "rgb8", None, thor, False),
+            ("IFKP", 1500, 160, 120, "rgb8", None, fsqcard, False),
+            # FSQ: the header is the text; the picture follows its end
+            ("FSQ", 1500, 160, 120, "rgb8", "allcall% S", fsqcard, False),
+        ]
+        keyed = 0
+        # FSQ sends a picture as a directed message: a call on both sides (fsq_ref.sh)
+        for c_, call in ((a, "K1ABC"), (make_client(sd, rx_eng.url), "KC2RGW")):
+            c_.must("settings.set", key="modem.myCall", value=call)
+            c_.must("settings.set", key="modem.fsq_directed", value=True)
+        for mode, carrier, w, h, fmt, text, want, grey_rows in cases:
+            src = thor if mode == "THOR44" else fsqcard if w == 160 else card
+            a.must("mode.set", mode=mode)
+            a.must("rx.set", carrierHz=carrier)
+            fake.start_recording()
+            n = len(a.events)
+            a.must("tx.picture", **picture_fields(w, h, src, fmt=fmt))
+            if text:
+                a.must("tx.send", text=text)
+            r = a.must("tx.start")
+            ev = wait_tx_end(a, 600, mode + " to send its picture", n)
+            keyed += 1
+            wait_ptt(fake, False, 2, "PTT off")
+            rec = fake.stop_recording()
+            check(ev.get("reason") == "done" and ev.get("txId") == r["txId"],
+                  "%s: the transmission with the picture ended by itself (reason %s)" % (mode, ev.get("reason")))
+            check(ev.get("picture") is None and ev.get("queued") == 0, "%s: nothing is left waiting" % mode)
+            wav = os.path.join(work, mode + ".wav")
+            secs = float_wav(wav, rec)
+            starts, ends, rows, got_text = receive_pictures(sd, rx_eng.url, mode, carrier, wav)
+            pics = [s for s in starts if s["kind"] == "picture" and s["width"] == w and s["height"] == h]
+            check(len(pics) == 1, "%s: one %d x %d picture received (%s)" % (mode, w, h, [(s["width"], s["height"]) for s in starts]))
+            mine = sorted((r for r in rows if r["imageId"] == pics[0]["imageId"]), key=lambda r: r["row"])
+            check(len(mine) == h, "%s: all %d rows (got %d)" % (mode, h, len(mine)))
+            pix = b"".join(bytes(r["data"]) for r in mine)
+            if grey_rows:
+                pix = pix[::3] if pics[0]["format"] == "rgb8" else pix
+            if mode.startswith("THOR") or mode == "FSQ":
+                extra = ["-set", "myCall=K1ABC", "-set", "fsq_directed=1"] if mode == "FSQ" else []
+                d, dt = same_as_modem_decode(mode, carrier, wav, w, h, src, work, text or "", extra)
+                check(d < 0.001 and dt < 0.01, "%s: the engine sent what modem_decode sends with the same picture (relative difference %.5f, lengths %.3f s apart)" % (mode, d, dt))
+            else:
+                d = mean_difference(pix, want)
+                check(d < 40, "%s: the picture received is the one sent (mean difference %.1f of 255)" % (mode, d))
+            if text and mode != "FSQ":
+                check(TX_WANT in norm(got_text).upper(), "%s: all of the text came after the picture: %r" % (mode, norm(got_text)[:120]))
+            log("ok: %-7s %5.1f s on the air, %d x %d picture received, difference %.1f" % (mode, secs, w, h, d))
+
+        # WEFAX: grey, open ended, 1809 pixels a line; bands of ramps that turn
+        # every 10 lines, so the received lines can be told apart
+        fw, fh = 400, 60
+        fax = bytes(((x * 255 // (fw - 1)) if (y // 10) % 2 else 255 - (x * 255 // (fw - 1))) for y in range(fh) for x in range(fw) for _ in range(3))
+        a.must("mode.set", mode="WEFAX576")
+        a.must("rx.set", carrierHz=1900)
+        fake.start_recording()
+        n = len(a.events)
+        a.must("tx.picture", **picture_fields(fw, fh, fax))
+        a.must("tx.start")
+        ev = wait_tx_end(a, 600, "WEFAX576 to send its fax", n)
+        keyed += 1
+        wait_ptt(fake, False, 2, "PTT off")
+        rec = fake.stop_recording()
+        check(ev.get("reason") == "done", "WEFAX576: the fax ended by itself (reason %s)" % ev.get("reason"))
+        wav = os.path.join(work, "WEFAX576.wav")
+        secs = float_wav(wav, rec)
+        starts, ends, rows, _ = receive_pictures(sd, rx_eng.url, "WEFAX576", 1900, wav)
+        check(starts and all(s["kind"] == "fax" and s["width"] == 1809 for s in starts), "WEFAX576: a fax received, 1809 pixels a line")
+        # fldigi's WEFAX opens a picture at each start tone or phasing it finds,
+        # and here one more, empty, after the stop tone: the fax is the one with the lines
+        per = {}
+        for r in rows:
+            per.setdefault(r["imageId"], []).append(r)
+        last = max(per.values(), key=len) if per else []
+        check(abs(len(last) - fh) <= 8, "WEFAX576: %d lines received of %d sent (%d pictures opened)" % (len(last), fh, len(starts)))
+        # each line rising or falling, against the bands sent, from the line
+        # where they fit best (the receiver's first lines are phasing)
+        rising = [sum(bytes(r["data"])[1100:1300]) > sum(bytes(r["data"])[500:700]) for r in last]
+        right, first = max((sum(rising[k + y] == bool((y // 10) % 2) for y in range(fh) if k + y < len(rising)), k) for k in range(0, 12))
+        check(right >= 0.9 * fh, "WEFAX576: the ramps run the way they were sent in %d of %d lines (the picture from line %d)" % (right, fh, first))
+        log("ok: WEFAX576 %5.1f s on the air, %d lines received" % (secs, len(last)))
+        check([e[1] for e in fake.ptt_log] == [True, False] * keyed, "PTT went on and off exactly once per transmission (%d)" % keyed)
+    finally:
+        tx_eng.stop()
+        rx_eng.stop()
+        fake.stop()
+
+    # ---- tx.stop reaches a fax in the middle (one tx_process() call of minutes)
+    fake = start_fake()   # real time
+    eng = Engine("txpic-stop")
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("tx.unlock")
+        c.must("settings.set", key="engine.txMaxSeconds", value=600)
+        c.must("mode.set", mode="WEFAX576")
+        c.must("rx.set", carrierHz=1900)
+        c.must("tx.picture", **picture_fields(400, 400, test_card(400, 400)))   # 200 s of fax lines
+        n = len(c.events)
+        c.must("tx.start")
+        wait_ptt(fake, True, 10, "PTT on")
+        time.sleep(3)
+        t0 = time.monotonic()
+        c.must("tx.stop")
+        ev = wait_for(c, is_tx("rx"), 10, "the fax to stop", n)
+        took = time.monotonic() - t0
+        check(ev.get("reason") == "stopped" and took < 5, "tx.stop in the middle of a fax ends it in %.1f s (reason %s)" % (took, ev.get("reason")))
+        wait_ptt(fake, False, 3, "PTT off")
+    finally:
+        eng.stop()
+        fake.stop()
 
 
 def test_flow():
@@ -3378,10 +3665,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
-     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders}[A.test]()
+     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
+     "txpicture": test_txpicture}[A.test]()
     log("PASS")
 
 

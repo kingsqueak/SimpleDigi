@@ -5,6 +5,7 @@
 #define SIMPLEDIGI_WS_H
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace ws {
 
@@ -43,6 +44,10 @@ bool client_check(const std::string &response_head, const std::string &key);
 
 std::string sha1(const std::string &data);       // 20 raw bytes
 std::string base64(const std::string &data);
+// Strict: the standard alphabet, a length that is a multiple of 4, '=' only
+// as the last one or two characters, nothing else (no spaces, no line
+// breaks). False for anything else; out is then undefined.
+bool base64_decode(const std::string &in, std::vector<unsigned char> &out);
 
 }
 #endif

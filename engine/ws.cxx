@@ -70,6 +70,43 @@ std::string base64(const std::string &data)
 	return out;
 }
 
+bool base64_decode(const std::string &in, std::vector<unsigned char> &out)
+{
+	struct Table {
+		signed char v[256];
+		Table()
+		{
+			for (int k = 0; k < 256; k++) v[k] = -1;
+			const char *T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+			for (int k = 0; k < 64; k++) v[(unsigned char)T[k]] = (signed char)k;
+		}
+	};
+	static const Table table;   // made once, thread-safe
+	const signed char *V = table.v;
+	const size_t n = in.size();
+	out.clear();
+	if (n % 4) return false;
+	if (n == 0) return true;
+	const size_t pad = in[n - 1] != '=' ? 0 : in[n - 2] != '=' ? 1 : 2;
+	out.reserve(n / 4 * 3);
+	const unsigned char *p = (const unsigned char *)in.data();
+	for (size_t i = 0; i < n; i += 4) {
+		const bool last = i + 4 == n;
+		int a = V[p[i]], b = V[p[i + 1]];
+		int c = last && pad >= 2 ? 0 : V[p[i + 2]];
+		int d = last && pad >= 1 ? 0 : V[p[i + 3]];
+		if (a < 0 || b < 0 || c < 0 || d < 0) return false;
+		unsigned v = (unsigned)a << 18 | (unsigned)b << 12 | (unsigned)c << 6 | (unsigned)d;
+		out.push_back((unsigned char)(v >> 16));
+		if (!(last && pad >= 2)) out.push_back((unsigned char)(v >> 8));
+		if (!(last && pad >= 1)) out.push_back((unsigned char)v);
+		// the bits a padded group leaves over must be zero (one encoding per value)
+		if (last && pad == 2 && (b & 15)) return false;
+		if (last && pad == 1 && (c & 3)) return false;
+	}
+	return true;
+}
+
 static std::mt19937 &rng()
 {
 	static std::mt19937 g((std::random_device())());

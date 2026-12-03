@@ -214,6 +214,7 @@ public:
 	// A picture to send, after tx_init(): 59 x 74 goes as this station's
 	// avatar, any other size is scaled to 160 x 120 and sent as a picture.
 	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	bool	accepts_picture(int w, int h) const override { return w > 0 && h > 0; }
 	// The 59 x 74 avatar (RGB) to send; null sends Tux, fldigi's default.
 	// fldigi loaded it from a file (a macro, m_ifkp_send_avatar).
 	void	send_avatar(const unsigned char *rgb);

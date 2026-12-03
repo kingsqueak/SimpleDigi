@@ -751,8 +751,17 @@ struct Host::Impl : Shared {
 		float in[512];
 		for (size_t at = 0; at < n && !t.abort; at += 512) {
 			// One tx_process() call can be many seconds of audio (an Olivia
-			// block, a whole NAVTEX message). Commands are answered meanwhile.
+			// block, a whole NAVTEX message, a picture, a fax of many
+			// minutes). Commands are answered meanwhile, and tx.stop and
+			// tx.abort reach the modem now, not when the call returns: its
+			// picture and fax loops look at the stop flag.
 			h.service_tasks();
+			if (main->modem && t.stop == TxControl::STOP_NOW && !stop_seen) {
+				stop_seen = true;
+				t.clear_text();
+				main->modem->set_stopflag(true);
+			}
+			if (main->modem && t.abort) main->modem->set_stopflag(true);
 			size_t k = n - at < 512 ? n - at : 512;
 			for (size_t i = 0; i < k; i++) {
 				double v = s[at + i];
@@ -1716,14 +1725,7 @@ bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)
 
 bool Host::tx_start(unsigned tx_id, Err &err)
 {
-	// WEFAX sends pictures and nothing else, and the protocol has no command
-	// for sending a picture yet. Started without one, WEFAX would key the
-	// radio and end at once without a sound (since S4b).
-	if (d->mm() && (d->mm()->get_mode() == MODE_WEFAX_576 || d->mm()->get_mode() == MODE_WEFAX_288)) {
-		tx.fail_start(tx_id, "failed");
-		err = { "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" };
-		return false;
-	}
+	if (!tx_picture_ok(tx_id, err)) return false;
 	int limit = clamp_int(settings::engine.txMaxSeconds, 1, TxControl::MAX_SECONDS);
 	if (!tx_begin(tx_id, limit, err)) return false;
 	// The level, the soft start and the identifications are the host's
@@ -1738,6 +1740,54 @@ bool Host::tx_start(unsigned tx_id, Err &err)
 	// this returns (docs/PROTOCOL.md: at step 2, when the transmission is
 	// taken up). Until S4d they were sent here and held the reply back.
 	d->tx_opening = true;
+	return true;
+}
+
+// WEFAX sends pictures and nothing else: started without one it would key
+// the radio and end at once without a sound. A picture waiting from
+// tx.picture must still fit the mode, which may have changed since.
+bool Host::tx_picture_ok(unsigned tx_id, Err &err)
+{
+	simpledigi::Modem *m = d->mm();
+	if (!m) return true;   // tx_begin says "no modem"
+	int w = 0, h = 0;
+	const bool waiting = tx.picture_size(w, h);
+	const bool only = m->get_mode() == MODE_WEFAX_576 || m->get_mode() == MODE_WEFAX_288;
+	if (only && !waiting) {
+		tx.fail_start(tx_id, "failed");
+		err = { "no_picture", std::string(d->main->cur->name) + " sends pictures only: send one with tx.picture first" };
+		return false;
+	}
+	if (waiting && !m->accepts_picture(w, h)) {
+		tx.fail_start(tx_id, "failed");
+		char b[200];
+		snprintf(b, sizeof b, "the picture waiting (%d x %d) cannot be sent in %s: tx.picture another, or tx.abort to drop it", w, h, d->main->cur->name);
+		err = { "out_of_range", b };
+		return false;
+	}
+	return true;
+}
+
+bool Host::tx_picture(TxControl::Picture &&p, Err &err)
+{
+	simpledigi::Modem *m = d->mm();
+	if (!m) { err = { "failed", "no modem" }; return false; }
+	// fldigi's CAP_IMG is not the test: FSQ sends pictures without it. Every
+	// mode that sends pictures takes one of 59 x 74 (THOR's smallest size,
+	// and IFKP's avatar); the rest take none.
+	if (!m->accepts_picture(59, 74)) {
+		err = { "not_implemented", std::string(d->main->cur->name) + " sends no pictures" };
+		return false;
+	}
+	if (!m->accepts_picture(p.width, p.height)) {
+		const trx_mode md = m->get_mode();
+		const bool thor = md >= MODE_THOR_FIRST && md <= MODE_THOR_LAST;
+		err = { "out_of_range", std::string(d->main->cur->name) + (thor ?
+			" sends pictures of these sizes only: 59x74, 120x150, 240x300, 160x120, 320x240, 640x480" :
+			" does not take a picture of that size") };
+		return false;
+	}
+	tx.set_picture(std::move(p));
 	return true;
 }
 
@@ -1798,6 +1848,14 @@ void Host::tx_step()
 		if (d->rsid && S().get_bool("TransmitRSid") && d->rsid->assigned(d->mm()->get_mode()))
 			d->rsid->send(true);
 		if (tx.abort) { tx_finish("aborted"); return; }
+	}
+	// A picture waiting (tx.picture) goes to the modem now: at the start,
+	// after tx_init, or during the transmission at the modem's next chance.
+	// One that comes after the text has ended waits for the next transmission.
+	if (!d->tx_ended && tx.has_picture()) {
+		TxControl::Picture p;
+		if (tx.take_picture(p) && !d->mm()->send_picture(p.rgb.data(), p.width, p.height, p.grey))
+			fprintf(stderr, "simpledigi-engine: %s did not take a %d x %d picture\n", d->main->cur->name, p.width, p.height);
 	}
 	if (tx.stop == TxControl::STOP_NOW && !d->stop_seen) {   // tx.stop: drop what is queued, let the modem end
 		d->stop_seen = true;
@@ -1877,11 +1935,7 @@ void Host::tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<voi
 		return;
 	}
 	test_slow_start(tx_id);
-	if (!tune && d->mm() && (d->mm()->get_mode() == MODE_WEFAX_576 || d->mm()->get_mode() == MODE_WEFAX_288)) {
-		tx.fail_start(tx_id, "failed");
-		done(false, Err{ "not_implemented", "this mode sends pictures only, and the engine cannot send pictures yet" });
-		return;
-	}
+	if (!tune && !tx_picture_ok(tx_id, e)) { done(false, e); return; }
 	if (!tx_place(tx_id, rf_hz, e)) { done(false, e); return; }
 	d->pending = true;
 	d->pend_id = tx_id;

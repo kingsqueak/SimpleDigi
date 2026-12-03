@@ -479,9 +479,24 @@ SIGKILL or the machine loses power: nothing can run; the radio's own
 transmit time-out is the last line.
 
 **Not built.** Transmit to a sound card (there is no sound card output
-yet); the keying outputs; sending pictures (the modems can, `modem_decode`
-does; the protocol has no command for it yet, so `tx.start` is refused in
-WEFAX, which sends nothing else).
+yet); the keying outputs.
+
+**Pictures (S4g).** `tx.picture` puts one picture beside the text queue
+(`TxControl::Picture`, RGB; the server turns `gray8` into RGB). On the
+modem thread the host first asks decoder 0's modem whether it takes the
+size (`Modem::accepts_picture`), and asks again at `tx.start`, since the
+mode may have changed. The transmit loop hands it to the modem
+(`send_picture`) after `tx_init` and the opening RSID, or, during a
+transmission, before the next `tx_process` call, unless the text has
+already ended; then it waits for the next transmission. WEFAX's
+`tx.start` needs one waiting. What empties the text queue drops it too.
+MFSK and IFKP take a waiting picture before they ask for the next
+character (since S4g; fldigi took the character first and dropped it, and
+the end of the text with it, so a transmission with `stopWhenEmpty` and no
+text never ended). A picture or a fax is one `tx_process` call of seconds
+to minutes; `write_tx` answers commands meanwhile (as before) and now also
+sets the modem's stop flag on `tx.stop` and `tx.abort`, so both end a
+picture in the middle and not when the call returns.
 
 **Identification on transmit.** RSID, CW ID, video ID and the pretone
 follow the modem settings (`modem.TransmitRSid`, `modem.CWid`,

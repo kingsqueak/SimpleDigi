@@ -115,6 +115,8 @@ public:
 	/// A picture to send, RGB: sent in grey at the fax width, as fldigi's
 	/// send window and XML-RPC did with a file (reading files is the host's).
 	bool send_picture(const unsigned char *rgb, int w, int h, bool grey) override;
+	/// Any size: each row is stretched over one fax line, one line a row.
+	bool accepts_picture(int w, int h) const override { return w > 0 && h > 0; }
 
 	void skip_apt(void);
 	void skip_phasing(bool auto_center);

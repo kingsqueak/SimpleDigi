@@ -116,6 +116,25 @@ listed with where each is enforced in docs/INTERFACE.md section 4.
 hang as soon as it transmits. It exists for the watchdog test, which shows
 that the TCI thread unkeys without it.
 
+## Recording what crosses TCI
+
+`SIMPLEDIGI_DUMP=/some/folder/name` in the environment makes the TCI client
+write three files next to that prefix, for finding out where a decode error
+on the real radio path comes from:
+
+- `name-rx.f32`: the receive audio exactly as it goes to the decoder (mono,
+  raw float32, at the stream's rate, usually 48 kHz);
+- `name-tx.f32`: the transmit audio exactly as it goes to the radio;
+- `name-blocks.csv`: one line per block (microseconds since start, `rx`,
+  `lineout`, `lineout-skipped` or `chrono`, rate, frames, the header's
+  length and channels, and the format or, for `chrono`, the count of
+  samples the modem was late with).
+
+Turn one into a WAV with
+`ffmpeg -f f32le -ar 48000 -ac 1 -i name-rx.f32 -ar 8000 -c:a pcm_s16le rx.wav`
+and decode it with `modem_decode rx MODE CARRIER rx.wav`. Off unless set;
+for diagnosis only (it writes ~190 kB a second each way).
+
 ## Files
 
 | File | Holds |

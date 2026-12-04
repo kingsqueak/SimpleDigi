@@ -116,6 +116,34 @@ enum {
 // non-blocking). send() and select() are both allowed in a signal handler.
 // waits is the handler's whole budget of 10 ms waits: a radio that reads
 // nothing must not hold up the shutdown() that follows.
+
+// Debug: SIMPLEDIGI_DUMP=prefix writes prefix-rx.f32 (the mono receive audio
+// handed to the decoder, float32 at the stream's rate), prefix-tx.f32 (the
+// transmit audio sent, float32) and prefix-blocks.csv (one line per block:
+// steady-clock µs, kind, rate, frames, header length, channels, extra).
+struct DebugDump {
+	FILE *rx = nullptr, *tx = nullptr, *log = nullptr;
+	std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	DebugDump()
+	{
+		const char *p = getenv("SIMPLEDIGI_DUMP");
+		if (!p || !*p) return;
+		std::string b = p;
+		rx = fopen((b + "-rx.f32").c_str(), "wb");
+		tx = fopen((b + "-tx.f32").c_str(), "wb");
+		log = fopen((b + "-blocks.csv").c_str(), "w");
+		if (log) fprintf(log, "us,kind,rate,frames,length,ch,extra\n");
+	}
+	void line(const char *kind, unsigned rate, size_t frames, unsigned length, unsigned ch, long long extra)
+	{
+		if (!log) return;
+		long long us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+		fprintf(log, "%lld,%s,%u,%zu,%u,%u,%lld\n", us, kind, rate, frames, length, ch, extra);
+		fflush(log);
+	}
+};
+DebugDump &dbg() { static DebugDump d; return d; }
+
 bool em_send(sock_t s, const char *p, int n, int &waits)
 {
 	int off = 0;
@@ -573,6 +601,11 @@ struct TciClient::Session {
 		// the modem produces (the test server) is held to the modem's pace.
 		// (An abort or a closing lock ends the wait at once.)
 		t.take_audio(tx_buf.data(), frames, 250);
+		if (dbg().tx) {
+			fwrite(tx_buf.data(), sizeof(float), frames, dbg().tx);
+			fflush(dbg().tx);
+			dbg().line("chrono", rate, frames, length, ch, (long long)t.holes.load());
+		}
 		if (!may_transmit() || t.tx_id != keyed_id) { unkey(); return; }   // looked at again: the wait may have been long enough for the next transmission to begin
 
 		const int fmt = rx_fmt, chans = channels == 1 ? 1 : 2;
@@ -897,7 +930,7 @@ struct TciClient::Session {
 			if (c.iq_mode) return;
 			// use line-out only while no receiver audio is arriving
 			time_t now = time(0);
-			if (last_rx_audio != 0 && now - last_rx_audio < 2) return;
+			if (last_rx_audio != 0 && now - last_rx_audio < 2) { dbg().line("lineout-skipped", rate, 0, length, ch, (long long)fmt); return; }
 		} else {
 			return;
 		}
@@ -935,6 +968,11 @@ struct TciClient::Session {
 			char detail[300];
 			snprintf(detail, sizeof detail, "%s:%d", c.server.c_str(), c.port);
 			c.host.audio_status("tci", "running", detail, (int)rate);
+		}
+		if (dbg().rx) {
+			fwrite(mono.data(), sizeof(float), mono.size(), dbg().rx);
+			fflush(dbg().rx);
+			dbg().line(type == TCI_RX_AUDIO ? "rx" : "lineout", rate, frames, length, ch, (long long)fmt);
 		}
 		// time of the block's first sample: now, less its own length
 		c.host.push_audio(source, mono.data(), mono.size(), (int)rate, false, now_ms() - 1000.0 * mono.size() / rate);

@@ -31,7 +31,7 @@ public class HelpTests
     {
         // H7 ends the help: when it is done, change this to demand no stub at all.
         // The sessions still to do: one that is done is taken out, so its topics may not go back to stubs.
-        string[] sessions = ["H3", "H4", "H5", "H6", "H7"];
+        string[] sessions = ["H4", "H5", "H6", "H7"];
         foreach (var topic in HelpLibrary.Embedded.Topics.Where(t => t.StubSession != null))
             Assert.True(sessions.Contains(topic.StubSession), $"{topic.Id}.md: stub names \"{topic.StubSession}\"");
     }
@@ -43,6 +43,41 @@ public class HelpTests
         var section = HelpLibrary.Embedded.Sections.First(s => s.Title == "Getting started");
         Assert.All(section.Topics, t => Assert.True(t.StubSession == null, $"{t.Id}.md is still a stub"));
         Assert.All(section.Topics, t => Assert.True(t.Blocks.Count > 5, $"{t.Id}.md has next to nothing in it"));
+    }
+
+    [Fact]
+    public void MainWindowIsWritten()
+    {
+        // H3: every control of the main window is described, and the Settings and Events windows.
+        var section = HelpLibrary.Embedded.Sections.First(s => s.Title == "The main window");
+        Assert.All(section.Topics, t => Assert.True(t.StubSession == null, $"{t.Id}.md is still a stub"));
+        Assert.All(section.Topics, t => Assert.True(t.Blocks.Count > 5, $"{t.Id}.md has next to nothing in it"));
+    }
+
+    // A help topic's file in docs/help, found from the solution's folder (ui/).
+    private static string HelpFile(string name)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "SimpleDigi.slnx"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return Path.Combine(dir!.Parent!.FullName, "docs", "help", name);
+    }
+
+    [Fact]
+    public void TagReferenceNamesEveryTag()
+    {
+        // H3: the macro tag reference lists every tag in the table SimpleDigi runs by.
+        var text = File.ReadAllText(HelpFile("macro-tags.md"));
+        var missing = new List<string>();
+        foreach (var tag in SimpleDigi.Macros.MacroTags.All)
+        {
+            var name = tag.Prefix.TrimEnd(':', '>');
+            if (name.StartsWith("<!", StringComparison.Ordinal)) continue;   // listed as "tags starting <!"
+            if (name.StartsWith("<CPS_", StringComparison.Ordinal) || name.StartsWith("<WAV_", StringComparison.Ordinal)
+                || name.StartsWith("<GEN_", StringComparison.Ordinal)) continue;   // listed as families
+            if (!text.Contains(name, StringComparison.Ordinal)) missing.Add(tag.Display);
+        }
+        Assert.True(missing.Count == 0, "macro-tags.md does not name " + string.Join(", ", missing));
     }
 
     [Fact]

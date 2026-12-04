@@ -1,5 +1,130 @@
 # Signals heard: RSID, SigID and the signal browser
 
-<!-- stub: H3 -->
+The right side of the main window helps with a busy band: which signals are
+there, what mode each is in, and what they are sending. There are three
+helpers, each switched on its own:
 
-How SimpleDigi names the signals on the waterfall, and decoding many at once.
+| Helper | What it does | Cost |
+|---|---|---|
+| **RSID** | Hears the short burst some stations send to announce their mode, and names it | Very little |
+| **SigID** | Looks at the shape of each signal and guesses its mode, even with no RSID | More computer power; each name is a best guess |
+| **Signal browser** | Decodes every PSK or RTTY signal on the waterfall at once, a line each | Always on in PSK, RTTY and JTTY |
+
+## The Heard list
+
+The upper list, **Heard · click to tune**, names the signals RSID and SigID
+have found, the newest at the top:
+
+```
+14:32:07  RSID MFSK32        1500 Hz
+14:31:50  OLIVIA-8/500 63%    820 Hz
+```
+
+Each line has the time it was heard, the mode, and the audio frequency.
+SigID adds how sure it is, as a percentage. The same names appear as tags
+on the waterfall: pink for RSID, light blue for SigID.
+
+**Click a line, or a tag on the waterfall**, and SimpleDigi changes to that
+mode and tunes to that signal.
+
+A signal is listed once: a new report near the same frequency replaces the
+old line. The list keeps the latest 40.
+
+## RSID
+
+RSID (Reed-Solomon identifier) is a burst of about a second that a station
+sends at the start of a transmission. It names the mode exactly. Many
+programs send it for the less common modes, so it is worth listening for.
+
+Turn it on in [Settings](settings.md), page **RSID**: **Listen for RSID**.
+
+When one is heard, a yellow line appears under the top bar:
+
+```
+RSID heard: MFSK32 at 1500 Hz      [Switch and tune]  [Ignore]
+```
+
+**Switch and tune** changes to that mode and tunes to the station.
+**Ignore** dismisses it; it also goes by itself after 30 seconds. SimpleDigi
+never switches without asking.
+
+Useful settings on the **RSID** page:
+
+| Setting | When to change it |
+|---|---|
+| **Listen for RSID across the whole waterfall** | On to learn the mode of every station that sends one; off (the default) to hear only one close to where you are tuned |
+| **Only tag RSIDs, do not offer to switch** | On when the offers become a nuisance on a busy band |
+| **Keep my frequency when switching for an RSID** | On to change only the mode |
+| **Send RSID at the start of each transmission** | On to announce your own mode to others. It is not sent in CW, BPSK31 or RTTY, which everyone recognises. |
+
+A macro can turn RSID on and off: `<RXRSID:on>`, `<TXRSID:off>`. See
+[Macro tags](macro-tags.md).
+
+## SigID
+
+SigID names signals by their look: how wide they are, how many tones, how
+they move. It needs no help from the other station, so it names signals
+that send no RSID. It is a guess: the percentage says how sure it is
+compared with the next best mode, not a probability, and two modes that
+look alike (Thor and DominoEX, say) can be confused at first.
+
+Turn it on with the **SigID** button above the Heard list, or on the
+**Signal identification (SigID)** page of [Settings](settings.md). It is
+not on at start, because it uses more of the computer's power.
+
+A signal is named only after it has held the same answer for a while, and
+then not again for 5 minutes. The one you are decoding is not named.
+
+| Setting | When to change it |
+|---|---|
+| **Smallest confidence to tag** | Raise it (to 40, say) if you see too many wrong names; lower it to see guesses on weak signals |
+| **Tag look-alikes before they are told apart** | Off to see only names SigID is sure of |
+| **Tag the same signal again after** | Lower it to be reminded more often of a station that stays put |
+
+## Follow
+
+**Follow**, beside **SigID**, moves the decoder by itself to each new
+signal SigID names, in its mode. It is for watching a band unattended, or
+for finding out what is there.
+
+It is careful not to pull you away from a contact. It does not move:
+
+- while transmit is unlocked, by this window or any other;
+- while the signal you are on still prints;
+- for 10 seconds after any move, yours included;
+- to a signal it has already followed.
+
+Turning Follow on turns SigID on too. While it works, a line under the
+Heard title says what it is doing.
+
+## The signal browser
+
+The lower list, **Signal browser (PSK, RTTY) · click to tune**, shows the
+text of every PSK or RTTY signal on the waterfall at once, a line each,
+with its audio frequency. It works in the PSK modes, RTTY and JTTY, in the
+mode chosen in the mode list: in BPSK31 it reads BPSK31 signals only.
+
+Read down it for a CQ, a call you want, or a net, and **click the line** to
+tune the main decoder to it. A line goes away when its signal has been
+quiet for 5 minutes.
+
+On the **All modes** page of [Settings](settings.md):
+
+| Setting | What it does |
+|---|---|
+| **Scanner channels** | How many 100 Hz slots it watches, from the lowest audio frequency up. 30 covers 3000 Hz. |
+| **Clear scanner text after** | How long a quiet signal's line stays |
+| **Lowest audio frequency for a signal** | Where the browser starts |
+
+## When it does not work
+
+| What happens | Try this |
+|---|---|
+| The Heard list stays empty | RSID and SigID are both off: turn on **SigID**, or **Listen for RSID** in Settings |
+| RSID is on, but stations you know send one are not heard | Turn on **Listen for RSID across the whole waterfall**, or tune closer to them |
+| SigID names a signal wrongly | Raise **Smallest confidence to tag**; check the mode by eye with [Reading the waterfall](waterfall-basics.md) |
+| **SigID** and **Follow** cannot be pressed | This window is in monitor-only mode; see [A tour of the main window](main-window.md) |
+| The signal browser is empty | It works only in PSK, RTTY and JTTY, and only for signals in the chosen mode |
+| The decoder keeps jumping | **Follow** is on. Turn it off. |
+
+More help: [Troubleshooting](troubleshooting.md).

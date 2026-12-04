@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 and H2 done; next H3 to H6 in any order)
+## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 to H3 done; next H4 to H6 in any order)
 
 A new session should read this section first.
 
@@ -2327,7 +2327,7 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: H1 and H2 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`); H3 to H7 to do. Help, tooltips and a beginners' guide
+Status: H1 to H3 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`); H4 to H7 to do. Help, tooltips and a beginners' guide
 written to the vault note "Goals for the end user" (plain, practical
 language: the readers are operators, not signal analysts).
 
@@ -2383,6 +2383,28 @@ from going back to stubs. UI tests 203. On screen (test copy, no radio):
 all seven read through in the Help window. For H3 to H6: the reader shows
 one level of list only, so a list inside a list item comes out flat and
 restarts the numbering; use a table or one paragraph instead.
+
+**H3 (2026-12-04).** The eleven stub topics of "The main window" are
+written: `main-window` (a tour, part by part, with the yellow lines and the
+keys), `tuning` (the marks, every way to tune, AFC, SQL, REV, the reports),
+`receive` (colours, picking words, Save, Capture), `signals-heard` (Heard,
+RSID, SigID, Follow, the signal browser), `transmit` (the lock, the buttons,
+the transmit line, the safeguards, identification), `macros`, `macro-tags`
+(every tag of `MacroTags.All`, grouped, with those not carried out and
+why), `messages-pictures`, `recording` (recording, playing, listening, the
+text box to WAV), `settings` (pages, search, hints, import, the settings
+most stations change, where they are kept) and `events` (the reasons a
+transmission ends, reporting a problem). Facts from the code: the main
+window's XAML and view models, the macro expander and runner, the settings
+tables. `HelpTests`: H3 out of the sessions a stub may name;
+`MainWindowIsWritten`; `TagReferenceNamesEveryTag` fails when a tag in
+`MacroTags.All` is not named in `macro-tags.md`. Three stale notes in
+`MacroTags` (S5e, S5h) now name what does the job instead. UI tests 205.
+Not read on screen in the Help window (the reader's subset was checked:
+no nested lists, every table row as wide as its header, links by the
+tests). Noticed for H7: the main window cannot send a picture
+(`tx.picture` has no UI), and FSQ's reply requests are listed but not
+offered to the operator.
 
 ---
 

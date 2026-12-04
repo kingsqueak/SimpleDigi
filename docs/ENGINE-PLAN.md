@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 done; next H2 to H6 in any order)
+## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 and H2 done; next H3 to H6 in any order)
 
 A new session should read this section first.
 
@@ -2327,7 +2327,7 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: H1 done (2026-12-04, branch `h1-help-framework`); H2 to H7 to do. Help, tooltips and a beginners' guide
+Status: H1 and H2 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`); H3 to H7 to do. Help, tooltips and a beginners' guide
 written to the vault note "Goals for the end user" (plain, practical
 language: the readers are operators, not signal analysts).
 
@@ -2369,6 +2369,20 @@ Settings windows, a link, Back, the search, closing the main window with
 Help open. Not checked on screen: F1, Ctrl/Cmd+F, Alt+arrows and Escape
 (the background screen tools cannot send them), and a link to a heading
 inside a topic (no topic has one yet).
+
+**H2 (2026-12-04).** The seven stub topics of "Getting started" are written:
+`welcome`, `connect-radio` (TCI), `sound-card`, `iq-input`, `levels`,
+`waterfall-basics`, `first-contact`. Each says what to do in order, what
+should then be on screen, and has a table of what to try when it is not.
+Facts were taken from the code (the audio panel, the engine settings' own
+help, the waterfall control, the default macros), not from fldigi's manual.
+Left to their own sessions: JTTY's look on the waterfall (H4), the tag
+reference and the Settings window (H3). `HelpTests`: H2 is out of the
+sessions a stub may name, and `GettingStartedIsWritten` keeps the section
+from going back to stubs. UI tests 203. On screen (test copy, no radio):
+all seven read through in the Help window. For H3 to H6: the reader shows
+one level of list only, so a list inside a list item comes out flat and
+restarts the numbering; use a table or one paragraph instead.
 
 ---
 

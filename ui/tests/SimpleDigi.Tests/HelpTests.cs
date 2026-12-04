@@ -30,9 +30,19 @@ public class HelpTests
     public void EveryStubNamesTheSessionThatWritesIt()
     {
         // H7 ends the help: when it is done, change this to demand no stub at all.
-        string[] sessions = ["H2", "H3", "H4", "H5", "H6", "H7"];
+        // The sessions still to do: one that is done is taken out, so its topics may not go back to stubs.
+        string[] sessions = ["H3", "H4", "H5", "H6", "H7"];
         foreach (var topic in HelpLibrary.Embedded.Topics.Where(t => t.StubSession != null))
             Assert.True(sessions.Contains(topic.StubSession), $"{topic.Id}.md: stub names \"{topic.StubSession}\"");
+    }
+
+    [Fact]
+    public void GettingStartedIsWritten()
+    {
+        // H2: a new operator gets from install to a contact from this section alone.
+        var section = HelpLibrary.Embedded.Sections.First(s => s.Title == "Getting started");
+        Assert.All(section.Topics, t => Assert.True(t.StubSession == null, $"{t.Id}.md is still a stub"));
+        Assert.All(section.Topics, t => Assert.True(t.Blocks.Count > 5, $"{t.Id}.md has next to nothing in it"));
     }
 
     [Fact]

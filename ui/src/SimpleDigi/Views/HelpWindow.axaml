@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SimpleDigi.Views.HelpWindow"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Help" Width="1000" Height="720" MinWidth="640" MinHeight="360">
+
+  <!-- The topics are docs/help/*.md, read by SimpleDigi.Help; the text on the
+       right is built from them in the code behind. -->
+  <Grid ColumnDefinitions="290,*" Margin="8">
+    <Grid RowDefinitions="Auto,*" Margin="0,0,8,0">
+      <TextBox Name="SearchBox" PlaceholderText="Search the help"
+               ToolTip.Tip="Type one or more words: the list shows the topics that hold all of them" />
+      <ListBox Grid.Row="1" Name="TopicList" Classes="rows" Margin="0,6,0,0" Background="{StaticResource PanelBg}"
+               SelectionChanged="OnTopicSelected" />
+    </Grid>
+
+    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+        <Button Name="BackButton" Content="◀ Back" Click="OnBack" ToolTip.Tip="The topic you read before this one (Alt+Left)" />
+        <Button Name="ForwardButton" Content="Forward ▶" Click="OnForward" ToolTip.Tip="The topic you came back from (Alt+Right)" />
+        <TextBlock Name="Crumb" Classes="muted" VerticalAlignment="Center" Margin="6,0,0,0" />
+      </StackPanel>
+      <Border Grid.Row="1" Classes="panel" Padding="0">
+        <ScrollViewer Name="Scroller" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Name="Body" MaxWidth="760" HorizontalAlignment="Left" Margin="24,16,24,32" />
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

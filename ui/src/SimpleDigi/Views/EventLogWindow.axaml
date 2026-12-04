@@ -33,7 +33,10 @@
         <Button Content="Engine log file" Click="OnEngineLog" IsVisible="{Binding EngineLogPath, Converter={x:Static ObjectConverters.IsNotNull}}"
                 ToolTip.Tip="The engine's own log, for reporting a problem: opens it in your text editor" />
       </StackPanel>
-      <Button Grid.Column="2" Content="Close" Click="OnClose" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+        <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
+        <Button Content="Close" Click="OnClose" />
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

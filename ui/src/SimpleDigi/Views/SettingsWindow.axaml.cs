@@ -10,6 +10,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        HelpWindow.OnF1(this, SimpleDigi.Help.HelpContext.Settings);
         // Escape closes this window; in the main window it unkeys, and it
         // still does there.
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
@@ -29,4 +30,6 @@ public partial class SettingsWindow : Window
             e.Handled = true;
         }
     }
+
+    private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Settings);
 }

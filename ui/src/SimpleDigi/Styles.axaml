@@ -164,6 +164,15 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
+  <!-- The ? that opens the help at this window's topic -->
+  <Style Selector="Button.help">
+    <Setter Property="MinWidth" Value="30" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+
   <Style Selector="ListBox.rows ListBoxItem">
     <Setter Property="Padding" Value="6,2" />
     <Setter Property="MinHeight" Value="0" />

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The help with no UI toolkit in it: the topics of docs/help (built in as
+       resources), the small Markdown subset they are written in, the table of
+       contents, the search, and the check that every link leads somewhere.
+       The Avalonia app shows it (Views/HelpWindow); the tests check it. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../../docs/help/*.md" LogicalName="help/%(Filename)%(Extension)" Link="Topics/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

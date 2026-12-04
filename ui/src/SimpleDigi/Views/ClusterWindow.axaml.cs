@@ -15,6 +15,7 @@ public partial class ClusterWindow : Window
     public ClusterWindow()
     {
         InitializeComponent();
+        HelpWindow.OnF1(this, SimpleDigi.Help.HelpContext.Cluster);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         var menu = new MenuFlyout();
         foreach (var (host, port, what) in MainViewModel.ClusterServers)
@@ -62,4 +63,6 @@ public partial class ClusterWindow : Window
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
+
+    private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Cluster);
 }

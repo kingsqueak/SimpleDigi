@@ -13,5 +13,6 @@
     <ProjectReference Include="../../src/SimpleDigi.Logbook/SimpleDigi.Logbook.csproj" />
     <ProjectReference Include="../../src/SimpleDigi.Macros/SimpleDigi.Macros.csproj" />
     <ProjectReference Include="../../src/SimpleDigi.Online/SimpleDigi.Online.csproj" />
+    <ProjectReference Include="../../src/SimpleDigi.Help/SimpleDigi.Help.csproj" />
   </ItemGroup>
 </Project>

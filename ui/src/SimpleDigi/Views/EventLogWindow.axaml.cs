@@ -16,6 +16,7 @@ public partial class EventLogWindow : Window
     public EventLogWindow()
     {
         InitializeComponent();
+        HelpWindow.OnF1(this, SimpleDigi.Help.HelpContext.Events);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         DataContextChanged += (_, _) =>
         {
@@ -67,4 +68,6 @@ public partial class EventLogWindow : Window
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
+
+    private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Events);
 }

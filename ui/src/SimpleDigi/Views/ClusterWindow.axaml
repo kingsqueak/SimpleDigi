@@ -109,7 +109,10 @@
       <Button Grid.Column="2" Content="Spot the contact" Command="{Binding SpotContactCommand}" Margin="6,0,0,0"
               ToolTip.Tip="Write a spot of the station in the Call box, on its frequency and in this mode, in the command line. Check it, then press Send: everyone on the cluster sees it." />
       <TextBlock Grid.Column="3" Text="{Binding ClusterCountText}" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="10,0,10,0" />
-      <Button Grid.Column="4" Content="Close" Click="OnClose" ToolTip.Tip="Close this window. The cluster stays connected." />
+      <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+        <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
+        <Button Content="Close" Click="OnClose" ToolTip.Tip="Close this window. The cluster stays connected." />
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

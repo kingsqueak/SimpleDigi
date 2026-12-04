@@ -13,6 +13,7 @@ public partial class LogWindow : Window
     public LogWindow()
     {
         InitializeComponent();
+        HelpWindow.OnF1(this, SimpleDigi.Help.HelpContext.Log);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
     }
 
@@ -124,4 +125,6 @@ public partial class LogWindow : Window
     {
         if (Vm is { } vm) await vm.UpdateCountryFile();
     }
+
+    private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Log);
 }

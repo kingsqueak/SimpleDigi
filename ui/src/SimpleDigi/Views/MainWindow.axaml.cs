@@ -134,6 +134,8 @@ public partial class MainWindow : Window
         if (file?.TryGetLocalPath() is { } path) vm.StartCapture(path);
     }
 
+    private void OnHelp(object? sender, RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Main);
+
     private EventLogWindow? _eventsWindow;
 
     private void OnOpenEvents(object? sender, RoutedEventArgs e)

@@ -9,6 +9,7 @@ windows on one engine always agree.
 | Directory | What |
 |---|---|
 | `src/SimpleDigi.Protocol` | The protocol without any UI toolkit: the WebSocket connection (subprotocol, token, replies by id), binary frames, the text store kept by address, finding and starting the engine. |
+| `src/SimpleDigi.Help` | The help without any UI toolkit: the topics of `docs/help` (built in), the Markdown they are written in, the contents, the search, and the check for dead links. |
 | `src/SimpleDigi` | The Avalonia application. |
 | `tests/SimpleDigi.Tests` | Frame parsing, the text and message stores, and tests against the real engine decoding a corpus recording (skipped when the engine is not built). |
 

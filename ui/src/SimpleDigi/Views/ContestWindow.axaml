@@ -148,7 +148,10 @@
               ToolTip.Tip="Write the Cabrillo file of this contest's contacts, to upload on the contest's web page or email to it" />
       <TextBlock Grid.Column="1" Text="{Binding Notice}" Classes.error="{Binding NoticeIsError}" FontSize="11" TextWrapping="Wrap"
                  VerticalAlignment="Center" Margin="10,0" />
-      <Button Grid.Column="2" Content="Close" Click="OnClose" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+        <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
+        <Button Content="Close" Click="OnClose" />
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

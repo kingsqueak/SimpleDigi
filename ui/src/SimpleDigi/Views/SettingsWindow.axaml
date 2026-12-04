@@ -12,8 +12,10 @@
        the right. Every row is made from the engine's list: see SettingItem. -->
   <Grid ColumnDefinitions="230,*" RowDefinitions="Auto,*,Auto" Margin="8">
 
-    <TextBox Grid.Row="0" Grid.Column="0" Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search all settings"
-             Margin="0,0,8,8" />
+    <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto" Margin="0,0,8,8" VerticalAlignment="Top">
+      <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search all settings" />
+      <Button Grid.Column="1" Content="?" Classes="help" Click="OnHelp" Margin="6,0,0,0" ToolTip.Tip="Help for this window (F1)" />
+    </Grid>
 
     <ListBox Grid.Row="1" Grid.Column="0" Classes="rows" ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedPage}"
              Margin="0,0,8,0" Background="{StaticResource PanelBg}" CornerRadius="6">

@@ -13,6 +13,7 @@ public partial class ContestWindow : Window
     public ContestWindow()
     {
         InitializeComponent();
+        HelpWindow.OnF1(this, SimpleDigi.Help.HelpContext.Contest);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         Closed += (_, _) => (DataContext as MainViewModel)?.SaveContestHeader();
     }
@@ -34,4 +35,6 @@ public partial class ContestWindow : Window
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
+
+    private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Contest);
 }

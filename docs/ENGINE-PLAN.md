@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; next section 7)
+## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 done; next H2 to H6 in any order)
 
 A new session should read this section first.
 
@@ -2327,9 +2327,48 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: not started. Help, tooltips and a beginners' guide written to the
-vault note "Goals for the end user" (plain, practical language). Planned
-when the UI's features stop moving (after S5b at the earliest).
+Status: H1 done (2026-12-04, branch `h1-help-framework`); H2 to H7 to do. Help, tooltips and a beginners' guide
+written to the vault note "Goals for the end user" (plain, practical
+language: the readers are operators, not signal analysts).
+
+**How it is delivered.** The topics are Markdown files in `docs/help/`, one
+per topic, built into the UI as resources. `docs/help/contents.md` is the
+table of contents: its headings are the sections, its links the topics, in
+order. The library `ui/src/SimpleDigi.Help` (no UI toolkit) loads them,
+reads the small Markdown subset they use and searches them; the Help window
+(`Views/HelpWindow`) shows them, and each window has a **?** button (and
+F1) that opens its own topic. A topic not written yet carries the line
+`<!-- stub: Hn -->` naming the session that writes it. The same files can
+later be made into one web or PDF manual.
+
+Sessions, each on its own branch, H2 to H6 in any order, H7 last:
+
+| Session | What | Done when |
+|---|---|---|
+| H1 | Framework: the Help library and window, search, the **?** buttons, the whole outline as stub topics | Every topic opens; a test fails on a broken link, a topic missing from the contents, or a window whose topic does not exist |
+| H2 | Getting started: connecting a radio (TCI, sound card, IQ), levels, reading the waterfall, a first contact | A new operator gets from install to a contact from this alone |
+| H3 | The main window: tuning, AFC/SQL/REV, receive and transmit, RSID and SigID, recording, capture, macros and the tag reference, Settings, Events | Every control of the main window is described |
+| H4 | Modes, part 1: choosing a mode, PSK, RTTY, CW, JTTY | Each has what it is for, when to pick it, and what its options do on the air, with examples |
+| H5 | Modes, part 2: MFSK, Olivia, Contestia, MT63, Thor, DominoEX, Throb, Hell, FSQ, IFKP, SCAMP, Navtex, WEFAX | As H4 |
+| H6 | Logging and online: the log, call lookup, contests and Cabrillo, the DX cluster, alerts, PSK Reporter and the online logs, NBEMS | Each window has its topic |
+| H7 | Tooltips checked against the goals note and the missing ones added, troubleshooting, glossary, a consistency pass | No control lacks a tooltip; no stub is left (the test that counts stubs then demands zero) |
+
+No screenshots for now: they go stale with every UI change.
+
+**H1 (2026-12-04).** `docs/help/`: `contents.md`, 46 topics in 5 sections,
+of which `using-help.md` is written and 45 are stubs. `SimpleDigi.Help`:
+`Markdown` (headings, paragraphs, one level of list, tables, fenced code,
+`>` notes, bold, italic, code, links), `HelpLibrary` (contents, `Search`,
+`Problems`), `HelpContext` (the topic of each window). `HelpWindow`: the
+contents or the search's hits on the left, the topic on the right, Back and
+Forward, links inside the text; it belongs to no window, so it can go
+behind the main window, and it closes with it. **?** in all 8 windows; F1 in
+all but the main one, where F1 to F12 are the macro keys. UI tests 202 (15
+new, `HelpTests`). On screen (test copy, no radio): **?** from the main and
+Settings windows, a link, Back, the search, closing the main window with
+Help open. Not checked on screen: F1, Ctrl/Cmd+F, Alt+arrows and Escape
+(the background screen tools cannot send them), and a link to a heading
+inside a topic (no topic has one yet).
 
 ---
 

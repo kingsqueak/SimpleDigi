@@ -38,6 +38,7 @@
           <Button Content="Settings" Click="OnSettings" ToolTip.Tip="Settings of the engine, of each modem and of this program" />
           <Button Content="Events" Click="OnOpenEvents"
                   ToolTip.Tip="What has happened: connections, the audio source and radio, transmissions, recordings, and every warning or error, with the time" />
+          <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help: how to use SimpleDigi, every mode and every window" />
         </StackPanel>
       </Border>
 

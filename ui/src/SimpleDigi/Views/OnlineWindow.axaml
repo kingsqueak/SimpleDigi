@@ -133,6 +133,7 @@
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
         <Button Content="Save" Command="{Binding SaveOnlineCommand}" FontWeight="SemiBold"
                 ToolTip.Tip="Keep these settings; the passwords and the key go to the system's keychain" />
+        <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
         <Button Content="Close" Click="OnClose" />
       </StackPanel>
     </Grid>

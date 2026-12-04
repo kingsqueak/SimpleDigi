@@ -4369,6 +4369,11 @@ def test_nbems():
                 ta.recording = array.array("f") if rec is not None else None
             if rec:
                 with tb.lock:
+                    # B's radio plays what it has in real time: when it has run dry,
+                    # give it 0.3 s of silence first, or a late hand-over would put
+                    # gaps into the middle of the signal
+                    if tb.rx_pos >= len(tb.rx):
+                        tb.rx.extend(array.array("f", bytes(4 * 14400)))
                     tb.rx.extend(rec)
             time.sleep(0.02)
     ta.start_recording()
@@ -4480,7 +4485,10 @@ def test_nbems():
         recv = os.path.join(home_b, ".nbems", "WRAP", "recv")
         wait_until(lambda: os.path.isdir(recv) and os.listdir(recv), 10, "a file in ~/.nbems/WRAP/recv", a)
         f = os.path.join(recv, os.listdir(recv)[0])
-        check(open(f, "rb").read() == msg.encode() and re.match(r"extract-\d{8}-\d{6}\.wrap$", os.path.basename(f)),
+        saved = open(f, "rb").read()
+        if saved != msg.encode():
+            log("saved %r\nsent  %r" % (saved, msg.encode()))
+        check(saved == msg.encode() and re.match(r"extract-\d{8}-\d{6}\.wrap$", os.path.basename(f)),
               "flmsg not running: the message was saved as fldigi saves it (%s)" % os.path.basename(f))
 
         # ---- more than the transmit queue holds, then main.abort ------------------
@@ -4488,12 +4496,14 @@ def test_nbems():
         n = len(a.events)
         xa.text.add_tx(big)
         xa.main.tx()
-        wait_for(a, is_tx("tx"), 10, "the long transmission to start", n)
+        began = wait_for(a, is_tx("tx"), 10, "the long transmission to start", n)
+        at = next(i for i in range(n, len(a.events)) if a.events[i] is began)   # the previous transmission's last events may come after n
         a.pump(2)
         check(a.tx.get("queued", 0) <= 4000 + 100, "17000 bytes given: the transmit queue is kept at about 4000 (%s)" % a.tx.get("queued"))
         xa.main.abort()
-        ev = wait_for(a, is_tx("rx"), 10, "main.abort to end it", n)
-        check(ev.get("reason") == "aborted" and xa.main.get_trx_state() == "RX", "main.abort ended the transmission")
+        ev = wait_for(a, is_tx("rx"), 10, "main.abort to end it", at + 1)
+        trx = xa.main.get_trx_state()
+        check(ev.get("reason") == "aborted" and trx == "RX", "main.abort ended the transmission (reason %s, %s)" % (ev.get("reason"), trx))
 
         # ---- the holder goes: transmit locks, and NBEMS text is not sent ----------
         n = len(qa.data())

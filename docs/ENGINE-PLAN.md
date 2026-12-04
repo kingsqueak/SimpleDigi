@@ -1191,8 +1191,9 @@ Where things stand:
   S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). S5a is
   done (2026-12-04, branch `s5a-log`), S5b too (2026-12-04, branch
   `s5b-macros`), S5c too (2026-12-04, branch `s5c-online`), S5d too
-  (2026-12-04, branch `s5d-nbems`; its on-air check waits for the user's
-  OK). **Next: S5e**, PSK Reporter and callsign spotting.
+  (2026-12-04, branch `s5d-nbems`; on the air flmsg and flamp passed, flarq
+  needs a second transmitter; occasional PSK decode errors on the
+  Anan→Sun path are still to be explained). **Next: S5e**, PSK Reporter and callsign spotting.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1938,10 +1939,27 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       connected both ways and sent a 1620-byte file, identical, the two
       engines taking turns to transmit. flmsg logs "type error" on
       `main.get_rsid`/`get_txid`: it wants another type than fldigi's own
-      boolean, the same against fldigi. **Not done:** on the air into the
-      dummy load (needs the user's OK); KISS; PSKmail's timed tune;
-      starting flmsg for a received message; `text.clear_rx` does
-      nothing. dotnet 119/119, ctest 38/38.)
+      boolean, the same against fldigi. **On the air** (user's go-ahead,
+      dummy load; `ref-scripts/s5d_nbems_onair.py`): engine A on the Anan
+      (TCI 50001, audio, 14.067 MHz DIGU, −30 dB) sent, engine B on the
+      SunSDR2 DX (TCI 40001) received with its transmit locked throughout.
+      flmsg's radiogram arrived twice (BPSK125), each time with one wrong
+      character (`ed` → 0x88 in a header line; `T` → `S ` in the text);
+      flamp's 3440-byte file (BPSK250) arrived with 51 of 54 blocks, and
+      after resending the missing ones (25, 34, 54, then 25) identical.
+      Engine B's own decoded text has the same errors, so NBEMS passed on
+      what the decoder gave; the same runs over the fake radios were
+      clean: **about one decode error in 300 to 1600 characters on the
+      Anan→Sun path at strong signal, not explained yet** (earlier on-air
+      checks were BPSK31, MFSK32, RTTY). **Not done:** flarq on the air
+      (it needs the receiving station to answer, and the Sun does not
+      transmit on this bench); KISS; PSKmail's timed tune; starting flmsg
+      for a received message; `text.clear_rx` does nothing. The
+      `engine_nbems` test got a 0.3 s cushion in its fake-radio link (a
+      late hand-over put silence into the signal: one bad flmsg file in
+      about nine runs) and looks for the abort's end after the long
+      transmission's own start; 9 runs clean since. dotnet 119/119,
+      ctest 38/38.)
 - [ ] S5e: PSK Reporter and callsign spotting (engine), notifications (UI).
 - [ ] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,
       Field Day class and section.

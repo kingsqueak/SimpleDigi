@@ -48,6 +48,18 @@ public sealed class MacroContext
     public int CounterDigits { get; init; } = 3;
     public bool CounterLeadingZeros { get; init; } = true;
 
+    // Contests (S5f).
+    /// <summary>The exchange received (&lt;XIN&gt;).</summary>
+    public string ExchangeIn { get; init; } = "";
+    /// <summary>The operator's own exchange (&lt;XOUT&gt;, &lt;X1&gt;).</summary>
+    public string MyExchange { get; init; } = "";
+    /// <summary>Field Day: their class and section (&lt;CLASS&gt;, &lt;SECTION&gt;, &lt;FDCLASS&gt;, &lt;FDSECT&gt;).</summary>
+    public string Class { get; init; } = "";
+    public string Section { get; init; } = "";
+    /// <summary>Field Day: the operator's class and section (&lt;MYCLASS&gt;, &lt;MYSECTION&gt;).</summary>
+    public string MyClass { get; init; } = "";
+    public string MySection { get; init; } = "";
+
     public DateTime UtcNow { get; init; } = DateTime.UtcNow;
     public TimeZoneInfo Zone { get; init; } = TimeZoneInfo.Local;
 
@@ -110,6 +122,13 @@ public sealed class MacroPlan
     public string GetLocator { get; set; } = "";
     /// <summary>The contest counter after the macro's &lt;INCR&gt; and &lt;DECR&gt;.</summary>
     public int Counter { get; set; }
+    /// <summary>The serial number the text sends (&lt;CNTR&gt; or &lt;SERNO&gt;), to log
+    /// as the number sent; null when it sends none.</summary>
+    public int? SerialSent { get; set; }
+    /// <summary>What the text sends as the exchange, for the log (STX_STRING): the
+    /// part between &lt;XBEG&gt; and &lt;XEND&gt;, or the whole text with &lt;SAVEXCHG&gt;;
+    /// null when the macro marks none.</summary>
+    public string? SavedExchange { get; set; }
     /// <summary>Done before the text is sent.</summary>
     public List<MacroAction> Now { get; } = [];
     /// <summary>&lt;@...&gt;, &lt;LNW&gt;, &lt;CLRLOG&gt;: done when the transmission
@@ -134,8 +153,8 @@ public static class MacroExpander
     {
         var p = new MacroPlan { Counter = ctx.Counter };
         var s = new StringBuilder(macro);
-        bool expand = true;
-        int idx = 0;
+        bool expand = true, saveAll = false;
+        int idx = 0, xbeg = -1, xend = -1;
         while ((idx = IndexOf(s, '<', idx)) >= 0)
         {
             int end = IndexOf(s, '>', idx);
@@ -150,6 +169,15 @@ public static class MacroExpander
             {
                 p.Skipped.Add(new MacroTags.Unsupported(whole, tag));
                 Substitute(s, ref idx, end, Marker(tag.Prefix), tag.EatsNewline);
+                continue;
+            }
+            if (tag.Prefix is "<XBEG>" or "<XEND>" or "<SAVEXCHG>")
+            {
+                // fldigi: the exchange sent is kept for the log (its MYXCHG).
+                Substitute(s, ref idx, end, "", true);
+                if (tag.Prefix == "<XBEG>") xbeg = idx;
+                else if (tag.Prefix == "<XEND>") xend = idx;
+                else saveAll = true;
                 continue;
             }
             string? value = Value(tag.Prefix, arg, ctx, p);
@@ -172,6 +200,7 @@ public static class MacroExpander
             bool eats = tag.EatsNewline && !(tag.Prefix == "<MODEM:" && !arg.Contains(':'));
             Substitute(s, ref idx, end, replacement, eats);
         }
+        if (xbeg >= 0 && xend > xbeg && xend <= s.Length) p.SavedExchange = Unmark(s.ToString(xbeg, xend - xbeg)).Trim();
         // The control codes fldigi leaves in its transmit text (^r and the rest)
         // have done their part: they kept the newline before the next tag.
         var text = s.ToString().Replace(Mark + "r", "").Replace(Mark + "L", "").Replace(Mark + "C", "")
@@ -187,7 +216,19 @@ public static class MacroExpander
             text = "";
         }
         p.Text = text;
+        if (p.SavedExchange == null && saveAll) p.SavedExchange = text.Trim();
         return p;
+    }
+
+    private static string Unmark(string t)
+    {
+        var sb = new StringBuilder(t.Length);
+        for (int i = 0; i < t.Length; i++)
+        {
+            if (t[i] == Mark) { i++; continue; }
+            sb.Append(t[i]);
+        }
+        return sb.ToString();
     }
 
     // fldigi puts a control code in its transmit text for some tags ("^r" for
@@ -256,10 +297,20 @@ public static class MacroExpander
             case "<QSOTIME>": return (c.TimeOnUtc ?? c.UtcNow).ToString("HHmm", CultureInfo.InvariantCulture);
             case "<QSONBR>": return c.LogCount.ToString(CultureInfo.InvariantCulture);
             case "<NXTNBR>": return (c.LogCount + 1).ToString(CultureInfo.InvariantCulture);
+            // fldigi: <CNTR> and <SERNO> both send the counter (the serial number
+            // field shows it), <LASTNO> one less; nothing when that is 0.
             case "<CNTR>":
-                if (p.Counter == 0) return "";
-                return c.CounterLeadingZeros ? p.Counter.ToString(CultureInfo.InvariantCulture).PadLeft(c.CounterDigits, '0')
-                                             : p.Counter.ToString(CultureInfo.InvariantCulture);
+            case "<SERNO>":
+                if (p.Counter <= 0) return "";
+                p.SerialSent = p.Counter;
+                return Serial(p.Counter, c);
+            case "<LASTNO>": return p.Counter - 1 <= 0 ? "" : Serial(p.Counter - 1, c);
+            case "<XIN>": return c.ExchangeIn;
+            case "<XOUT>": case "<X1>": return c.MyExchange;
+            case "<CLASS>": case "<FDCLASS>": return c.Class;
+            case "<SECTION>": case "<FDSECT>": return c.Section;
+            case "<MYCLASS>": return c.MyClass;
+            case "<MYSECTION>": return c.MySection;
             // Dates and times: the format after ':' (quotes taken off), else fldigi's.
             case "<LDT>": case "<LDT:": return Time(arg, "%x %H:%M %Z", c, utc: false);
             case "<ILDT": return Time(arg, "%Y-%m-%d %H:%M%z", c, utc: false);
@@ -272,6 +323,9 @@ public static class MacroExpander
             default: return null;
         }
     }
+
+    private static string Serial(int n, MacroContext c) =>
+        c.CounterLeadingZeros ? n.ToString(CultureInfo.InvariantCulture).PadLeft(c.CounterDigits, '0') : n.ToString(CultureInfo.InvariantCulture);
 
     private static string Time(string arg, string dflt, MacroContext c, bool utc)
     {
@@ -341,7 +395,10 @@ public static class MacroExpander
                 // <LOG> logs as the macro runs; <LNW> when the transmission it is in has
                 // been sent (fldigi: at that point in the text). ":note" is added to the notes.
                 var note = whole.Contains(':') ? whole[(whole.IndexOf(':') + 1)..^1] : "";
-                (bare == "<LNW" ? p.AfterTx : list).Add(new MacroAction(MacroActionKind.Log, note));
+                // Value: the counter at the tag, the serial number this contact was given
+                // when the text sent none (fldigi logs its serial field as it is then:
+                // "<LOG><INCR>" logs the number before the step).
+                (bare == "<LNW" ? p.AfterTx : list).Add(new MacroAction(MacroActionKind.Log, note, Value: p.Counter));
                 break;
             }
             case "<EQSL":

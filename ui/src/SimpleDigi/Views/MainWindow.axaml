@@ -279,7 +279,7 @@
 
     <!-- ===== The contact being made, and the log ===== -->
     <Border Grid.Row="5" Classes="panel" Margin="0,0,0,6">
-      <Grid ColumnDefinitions="Auto,100,Auto,90,Auto,*,Auto,74,Auto,46,Auto,46,Auto,Auto" RowDefinitions="Auto,Auto">
+      <Grid ColumnDefinitions="Auto,100,Auto,90,Auto,*,Auto,74,Auto,46,Auto,46,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
         <TextBlock Grid.Column="0" Text="Call" Classes="label" />
         <TextBox Grid.Column="1" Name="CallBox" Classes="call" Classes.new="{Binding ContactIsNew}"
                  Classes.dupe="{Binding ContactIsDupe}"
@@ -327,8 +327,29 @@
                   ToolTip.Tip="Add this contact to your log, with the time, frequency and mode, then clear the fields" />
           <Button Content="Clear" Command="{Binding ClearContactCommand}" ToolTip.Tip="Clear the fields without logging" />
           <Button Content="Log…" Click="OnOpenLog" ToolTip.Tip="Your log: the contacts made, and new, open, merge and export" />
+          <Button Content="Contest…" Click="OnOpenContest"
+                  ToolTip.Tip="Contest mode: the contest, your exchange, serial numbers, dupes and the Cabrillo file" />
         </StackPanel>
-        <StackPanel Grid.Row="1" Grid.ColumnSpan="14" Margin="0,4,0,0" Spacing="2">
+        <!-- Contest mode: the exchange received, and what you send -->
+        <StackPanel Grid.Row="1" Grid.ColumnSpan="14" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ContestOn}">
+          <TextBlock Text="Their nr" Classes="label" VerticalAlignment="Center" IsVisible="{Binding ContestShowsSerial}" />
+          <TextBox Text="{Binding ContactSerialRcvd}" Width="64" IsVisible="{Binding ContestShowsSerial}"
+                   ToolTip.Tip="The serial number they sent you" />
+          <TextBlock Text="Their exch" Classes="label" VerticalAlignment="Center" IsVisible="{Binding ContestShowsText}" />
+          <TextBox Text="{Binding ContactExchRcvd}" Width="120" IsVisible="{Binding ContestShowsText}"
+                   ToolTip.Tip="The rest of what they sent: state, zone, name, as the contest asks (macros send it back with &lt;XIN&gt;)" />
+          <TextBlock Text="Class" Classes="label" VerticalAlignment="Center" IsVisible="{Binding ContestShowsClassSection}" />
+          <TextBox Text="{Binding ContactClass}" Width="56" IsVisible="{Binding ContestShowsClassSection}"
+                   ToolTip.Tip="Their Field Day class, as 3A (macros: &lt;CLASS&gt;)" />
+          <TextBlock Text="Section" Classes="label" VerticalAlignment="Center" IsVisible="{Binding ContestShowsClassSection}" />
+          <TextBox Text="{Binding ContactSection}" Width="64" IsVisible="{Binding ContestShowsClassSection}"
+                   ToolTip.Tip="Their ARRL or RAC section, as EMA, or DX (macros: &lt;SECTION&gt;)" />
+          <TextBlock Text="{Binding ContactContestProblem}" Classes="error" FontSize="11" VerticalAlignment="Center"
+                     IsVisible="{Binding ContactContestProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock Text="{Binding ContestSummary}" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0"
+                     ToolTip.Tip="The contest, and the exchange you send now. Change them in Contest…" />
+        </StackPanel>
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="14" Margin="0,4,0,0" Spacing="2">
           <TextBlock Text="{Binding ContactInfo}" Classes="muted" FontSize="11"
                      IsVisible="{Binding ContactInfo, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <TextBlock Text="{Binding ContactLookup}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis"

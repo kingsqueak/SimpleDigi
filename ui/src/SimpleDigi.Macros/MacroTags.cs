@@ -28,7 +28,6 @@ public sealed record MacroTag(string Prefix, TagStatus Status, bool EatsNewline,
 /// </summary>
 public static class MacroTags
 {
-    private const string Contest = "contest exchanges come with contest support (S5f)";
     private const string Instream = "commands run at a point inside the transmission (<!…>) are not in SimpleDigi yet";
     private const string RigFilter = "setting the radio's filter from a macro is not in SimpleDigi yet";
 
@@ -45,7 +44,7 @@ public static class MacroTags
         R("<COMMENT:", true), R("<#", true),
         R("<CALL>"), R("<FREQ>"), R("<BAND>"), R("<TX_PWR>"), R("<LOC>"), R("<MODE>"), R("<NAME>"), R("<QTH>"),
         R("<RST>"), R("<ST>"), R("<PR>"), R("<MYCALL>"), R("<MYLOC>"), R("<MYNAME>"), R("<MYQTH>"), R("<MYRST>"),
-        L("<MYCLASS>", false, Contest), L("<MYSECTION>", false, Contest),
+        R("<MYCLASS>"), R("<MYSECTION>"),
         R("<MYSTATE>"), R("<MYST>"), R("<MYCOUNTY>"), R("<MYCNTY>"), R("<ANTENNA>"),
         R("<QSOTIME>"), R("<QSONBR>"), R("<NXTNBR>"),
         L("<INFO1>", false, "the modem's signal report is not passed to macros yet"),
@@ -60,10 +59,10 @@ public static class MacroTags
         D("<RIGCAT:", true, "raw radio commands are left out: SimpleDigi talks to the radio through TCI or rigctld"),
         D("<FLRIG:", true, "flrig is not used by SimpleDigi"),
         R("<CNTR>"), R("<DECR>", true), R("<INCR>", true),
-        L("<X1>", false, Contest), L("<XIN>", false, Contest), L("<XOUT>", false, Contest),
-        L("<FDCLASS>", false, Contest), L("<FDSECT>", false, Contest), L("<CLASS>", false, Contest), L("<SECTION>", false, Contest),
-        L("<XBEG>", true, Contest), L("<XEND>", true, Contest), L("<SAVEXCHG>", true, Contest),
-        L("<SERNO>", false, Contest), L("<LASTNO>", false, Contest),
+        R("<X1>"), R("<XIN>"), R("<XOUT>"),
+        R("<FDCLASS>"), R("<FDSECT>"), R("<CLASS>"), R("<SECTION>"),
+        R("<XBEG>", true), R("<XEND>", true), R("<SAVEXCHG>", true),
+        R("<SERNO>"), R("<LASTNO>"),
         R("<LOG", true), R("<LNW", true), R("<CLRLOG>", true),
         R("<EQSL", true),
         R("<TIMER:", true),
@@ -137,10 +136,13 @@ public static class MacroTags
     /// would pick it, or null. Case is ignored, as fldigi ignores it.</summary>
     public static MacroTag? At(string s, int i)
     {
-        // expandMacro looks for these two before the table.
-        foreach (var t in All)
-            if ((t.Prefix == "<SAVE" || t.Prefix == "<MACROS:") && string.Compare(s, i, t.Prefix, 0, t.Prefix.Length, StringComparison.OrdinalIgnoreCase) == 0)
-                return t;
+        // expandMacro looks for these two before the table. In fldigi that makes
+        // <SAVEXCHG> save the macro file instead (its "<SAVE" check comes first);
+        // SimpleDigi runs <SAVEXCHG> as fldigi's documentation describes it.
+        if (string.Compare(s, i, "<SAVEXCHG>", 0, 10, StringComparison.OrdinalIgnoreCase) != 0)
+            foreach (var t in All)
+                if ((t.Prefix == "<SAVE" || t.Prefix == "<MACROS:") && string.Compare(s, i, t.Prefix, 0, t.Prefix.Length, StringComparison.OrdinalIgnoreCase) == 0)
+                    return t;
         foreach (var t in All)
             if (string.Compare(s, i, t.Prefix, 0, t.Prefix.Length, StringComparison.OrdinalIgnoreCase) == 0)
                 return t;

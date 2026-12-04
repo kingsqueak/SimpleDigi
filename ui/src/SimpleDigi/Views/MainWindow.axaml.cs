@@ -107,6 +107,18 @@ public partial class MainWindow : Window
         w.Show(this);
     }
 
+    private ContestWindow? _contestWindow;
+
+    private void OnOpenContest(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_contestWindow is { } open) { open.Activate(); return; }
+        var w = new ContestWindow { DataContext = vm };
+        _contestWindow = w;
+        w.Closed += (_, _) => _contestWindow = null;
+        w.Show(this);
+    }
+
     private void OnOpenLog(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm) return;

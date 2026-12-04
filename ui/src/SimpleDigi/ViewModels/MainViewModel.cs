@@ -49,6 +49,7 @@ public sealed partial class MainViewModel : ObservableObject
         _myLocator = settings.MyLocator;
         LoadStation();
         LoadAlerts();
+        LoadContest();
     }
 
     public UiSettings Settings => _settings;

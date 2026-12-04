@@ -74,6 +74,17 @@ public partial class LogWindow : Window
             Vm?.ExportLog(p, "text", Selected);
     }
 
+    private async void OnExportCabrillo(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        var f = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export the contest as Cabrillo (the selected contacts, or the contest's)", SuggestedFileName = vm.CabrilloFileName(),
+            DefaultExtension = "log", FileTypeChoices = [ContestWindow.CabrilloType],
+        });
+        if (f?.TryGetLocalPath() is { } p) vm.ExportCabrillo(p, Selected);
+    }
+
     private void OnDelete(object? sender, RoutedEventArgs e)
     {
         var sel = Selected;

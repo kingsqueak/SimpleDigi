@@ -206,7 +206,7 @@ public class MacroTests(ITestOutputHelper log)
 
         p = Plan("Log QSO", counter: 7);
         Assert.Equal("", p.Text);
-        Assert.Equal([new MacroAction(MacroActionKind.Log, "")], p.Now);
+        Assert.Equal([new MacroAction(MacroActionKind.Log, "", Value: 7)], p.Now);   // logged with the number before <INCR>
         Assert.Equal(8, p.Counter);
 
         p = Plan("CQ @-3+");
@@ -230,21 +230,21 @@ public class MacroTests(ITestOutputHelper log)
         Assert.Empty(MacroTags.Check("<LOG><EQSL><EQSL:Tnx {NAME}>"));
         var p = MacroExpander.Expand("73\n<LOG>\n<EQSL:Tnx fer QSO>", Ctx());
         Assert.Equal("73", p.Text);
-        Assert.Equal([new MacroAction(MacroActionKind.Log, ""), new MacroAction(MacroActionKind.Eqsl, "Tnx fer QSO")], p.Now);
+        Assert.Equal([new MacroAction(MacroActionKind.Log, "", Value: 1), new MacroAction(MacroActionKind.Eqsl, "Tnx fer QSO")], p.Now);
         Assert.Equal([new MacroAction(MacroActionKind.Eqsl, "")], MacroExpander.Expand("<EQSL>", Ctx()).Now);
     }
 
     [Fact]
     public void TagsLeftOutAreMarkedAndTakenOut()
     {
-        var bad = MacroTags.Check("<TX><EXEC>rm -rf</EXEC> <XOUT> <MAPIT> <!WPM:20> <CALL>");
-        Assert.Equal(["<EXEC>", "</EXEC>", "<XOUT>", "<MAPIT>", "<!WPM:20>"], bad.Select(b => b.Text));
+        var bad = MacroTags.Check("<TX><EXEC>rm -rf</EXEC> <INFO1> <MAPIT> <!WPM:20> <CALL>");
+        Assert.Equal(["<EXEC>", "</EXEC>", "<INFO1>", "<MAPIT>", "<!WPM:20>"], bad.Select(b => b.Text));
         Assert.Equal(TagStatus.Dropped, bad[0].Tag.Status);
         Assert.Equal(TagStatus.Later, bad[2].Tag.Status);
-        var p = MacroExpander.Expand("a\n<RIGCAT:x>b <XOUT>c\n<EXEC>d<CALL>", Ctx());
+        var p = MacroExpander.Expand("a\n<RIGCAT:x>b <INFO1>c\n<EXEC>d<CALL>", Ctx());
         Assert.Equal("ab c\ndW1AW", p.Text);   // <RIGCAT:> took the newline before it, as fldigi's action tags do; <EXEC> does not
         Assert.Equal(3, p.Skipped.Count);
-        p = MacroExpander.Expand("a\n<RIGCAT:x>b <XOUT>c<CALL>", Ctx());
+        p = MacroExpander.Expand("a\n<RIGCAT:x>b <INFO1>c<CALL>", Ctx());
         Assert.Equal(2, p.Skipped.Count);
     }
 
@@ -341,6 +341,10 @@ public class MacroTests(ITestOutputHelper log)
         public void FillFromGet(string name, string qth, string locator) { }
         public void SetCounter(int value) => Counter = value;
         public Task<bool> LogContact(string note) { Logged++; return Task.FromResult(true); }
+        public int? LoggedCounter;
+        public (int? serial, string? exchange)? Exchange;
+        public Task<bool> LogContact(string note, int counterAtTag) { LoggedCounter = counterAtTag; return LogContact(note); }
+        public void ExchangeSent(int? serial, string? exchange) => Exchange = (serial, exchange);
         public void Notify(string text, bool error = false) => Notes.Add(text);
     }
 
@@ -480,7 +484,13 @@ public class MacroTests(ITestOutputHelper log)
         var (h, r) = Runner();
         await r.Press("Log", "<LOG><INCR>");
         Assert.Equal(1, h.Logged);
+        Assert.Equal(1, h.LoggedCounter);   // the serial this contact had, before <INCR>
         Assert.Equal(2, h.Counter);
+        Assert.Null(h.Exchange);
+
+        // A contest reply: the number and the exchange it sends are handed over for the log.
+        await r.Press("Rpt", "<CALL> 599 <XBEG><CNTR> NY<XEND> K");
+        Assert.Equal((2, "002 NY"), h.Exchange);
     }
 
     /// <summary>The user's own macro file from TCIdigi, when this computer has one:

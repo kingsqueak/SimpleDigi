@@ -185,6 +185,15 @@ public sealed partial class MainViewModel
         var band = ContactFreqMhz() is { } f ? Bands.Of(f) : "";
         var mode = CurrentAdifShown;
         var w = Log.Worked(call, band, mode);
+        if (ContestOn)
+        {
+            var cp = new List<string>();
+            ContestInfo(call, band, cp);
+            parts.AddRange(cp);
+            if (w.Count > 0) parts.Add($"worked {w.Count}× before");
+            ContactInfo = string.Join("  ·  ", parts);
+            return;
+        }
         if (w.Count == 0)
         {
             parts.Add("not in the log");
@@ -234,11 +243,16 @@ public sealed partial class MainViewModel
         ContactTimeOnText = "";
         ContactInfo = "";
         ContactStatus = "";
+        ClearContestFields();
         ClearLookup();
     }
 
     [RelayCommand]
-    private async Task LogContact()
+    private Task LogContact() => LogContactAt(null);
+
+    /// <summary>Logs the contact. <paramref name="counterAtTag"/>: the contest counter
+    /// as a macro's &lt;LOG&gt; found it (the number this contact was given).</summary>
+    public async Task LogContactAt(int? counterAtTag)
     {
         var call = Callsign.Clean(ContactCall);
         if (call.Length == 0) { Notify("Type the call first", error: true); return; }
@@ -263,6 +277,8 @@ public sealed partial class MainViewModel
         };
         var rec = input.ToRecord();
         if (!rec.Has("MODE")) { Notify("The mode is not known yet: is the engine connected?", error: true); return; }
+        bool dupe = ContestOn && ContactIsDupe;
+        var serial = AddContestFields(rec, counterAtTag);
         try
         {
             Log.Add(rec);
@@ -275,7 +291,9 @@ public sealed partial class MainViewModel
         LogRows.Insert(0, new LogRow(rec));
         LogText = LogSummary();
         var where = rec.Has("BAND") ? $" on {rec.Band}" : " (no frequency: no radio)";
-        Notify($"Logged {call}{where} {rec.ModeShown}");
+        Notify($"Logged {call}{where} {rec.ModeShown}" + (dupe ? " (a dupe in this contest)" : "")
+               + (rec.Has("STX") ? $", number {rec["STX"]}" : ""));
+        StepSerialAfterLog(serial);
         ClearContact();
         _ = SendLogged(rec);   // uploads run on; a macro or the next contact does not wait for them
         ReportLogged(rec);

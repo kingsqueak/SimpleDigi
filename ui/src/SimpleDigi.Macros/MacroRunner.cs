@@ -38,6 +38,12 @@ public interface IMacroHost
     void FillFromGet(string name, string qth, string locator);
     void SetCounter(int value);
     Task<bool> LogContact(string note);
+    /// <summary>&lt;LOG&gt; with the contest counter as it was at the tag.</summary>
+    Task<bool> LogContact(string note, int counterAtTag) => LogContact(note);
+    /// <summary>What the macro sends as a contest exchange: its serial number
+    /// (&lt;CNTR&gt;, &lt;SERNO&gt;) and the text between &lt;XBEG&gt; and &lt;XEND&gt;,
+    /// kept for the contact's log entry. Called only when the macro sends either.</summary>
+    void ExchangeSent(int? serial, string? exchange) { }
     /// <summary>&lt;EQSL&gt;: the contact being made, or the one just logged, goes to eQSL
     /// with this card message ("" for the usual one).</summary>
     Task<bool> SendEqsl(string message) => Task.FromResult(true);
@@ -130,6 +136,7 @@ public sealed class MacroRunner(IMacroHost host)
         }
 
         host.SetCounter(p.Counter);
+        if (p.SerialSent != null || p.SavedExchange != null) host.ExchangeSent(p.SerialSent, p.SavedExchange);
         if (p.Get) { host.FillFromGet(p.GetName, p.GetQth, p.GetLocator); return; }
 
         bool transmits = p.StartTx || p.ToggleTxRx || p.TuneSeconds > 0;
@@ -350,7 +357,8 @@ public sealed class MacroRunner(IMacroHost host)
             case MacroActionKind.ClearRx: host.ClearRx(); await Command(label, "rx.clear"); return true;
             case MacroActionKind.ClearTx: host.ClearTxBox(); return true;
             case MacroActionKind.ClearQso: host.ClearQso(); return true;
-            case MacroActionKind.Log: return await host.LogContact(a.Arg);
+            case MacroActionKind.Log:
+                return double.IsNaN(a.Value) ? await host.LogContact(a.Arg) : await host.LogContact(a.Arg, (int)a.Value);
             case MacroActionKind.Eqsl: return await host.SendEqsl(a.Arg);
             case MacroActionKind.Wait:
                 await Countdown(DateTime.UtcNow.AddSeconds(a.Value), t => $"{label} waits {t}", ct);

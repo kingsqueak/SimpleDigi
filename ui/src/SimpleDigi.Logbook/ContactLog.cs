@@ -131,6 +131,11 @@ public sealed class ContactLog
         return new WorkedBefore(list.Count, onBand, onBandMode, last);
     }
 
+    /// <summary>The contacts with this call, or with it worked from or at another
+    /// place (/P, a prefix): the same base call.</summary>
+    public IReadOnlyList<AdifRecord> WithCall(string call) =>
+        _byCall.TryGetValue(Callsign.Base(call), out var list) ? list : [];
+
     private void Rebuild(List<AdifRecord> records)
     {
         _records.Clear();

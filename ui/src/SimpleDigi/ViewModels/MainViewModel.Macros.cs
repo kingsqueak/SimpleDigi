@@ -66,7 +66,6 @@ public sealed partial class MainViewModel
     partial void OnMyPowerChanged(string value) { _settings.MyPower = value.Trim(); _settings.Save(); }
     partial void OnMyStateChanged(string value) { _settings.MyState = value.Trim(); _settings.Save(); }
     partial void OnMyCountyChanged(string value) { _settings.MyCounty = value.Trim(); _settings.Save(); }
-    partial void OnContestCounterChanged(int value) { _settings.ContestCounter = Math.Max(0, value); _settings.Save(); }
 
     // The call and QTH are the engine's: typed here, they are set there.
     partial void OnStationCallChanged(string value)
@@ -151,6 +150,9 @@ public sealed partial class MainViewModel
             Mode = ModeName,
             LogCount = _log?.Records.Count ?? 0,
             Counter = ContestCounter, CounterDigits = _settings.ContestDigits, CounterLeadingZeros = _settings.ContestLeadingZeros,
+            ExchangeIn = ContactExchRcvd.Trim(), MyExchange = ContestMyExchange.Trim(),
+            Class = ContactClass.Trim().ToUpperInvariant(), Section = ContactSection.Trim().ToUpperInvariant(),
+            MyClass = ContestMyClass.Trim().ToUpperInvariant(), MySection = ContestMySection.Trim().ToUpperInvariant(),
             UtcNow = DateTime.UtcNow,
             ReadFile = ReadMacroFile,
             SkipSked = skipSked,
@@ -305,13 +307,18 @@ public sealed partial class MainViewModel
 
         public void SetCounter(int value) => vm.ContestCounter = value;
 
-        public async Task<bool> LogContact(string note)
+        public Task<bool> LogContact(string note) => LogAt(note, null);
+        public Task<bool> LogContact(string note, int counterAtTag) => LogAt(note, counterAtTag);
+
+        private async Task<bool> LogAt(string note, int? counterAtTag)
         {
             if (Callsign.Clean(vm.ContactCall).Length == 0) { vm.Notify("Macro <LOG>: no call to log", error: true); return false; }
             if (note.Length > 0) vm.ContactNotes = vm.ContactNotes.Length > 0 ? vm.ContactNotes + "\n" + note : note;
-            await vm.LogContact();
+            await vm.LogContactAt(counterAtTag);
             return true;
         }
+
+        public void ExchangeSent(int? serial, string? exchange) => vm.NoteExchangeSent(serial, exchange);
 
         public Task<bool> SendEqsl(string message) => vm.SendEqslFromMacro(message);
 

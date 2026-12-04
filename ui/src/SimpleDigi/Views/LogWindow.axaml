@@ -28,6 +28,7 @@
                 <MenuItem Header="ADIF (for another logger)…" Click="OnExportAdif" />
                 <MenuItem Header="CSV (for a spreadsheet)…" Click="OnExportCsv" />
                 <MenuItem Header="Text (to read or print)…" Click="OnExportText" />
+                <MenuItem Header="Cabrillo (for a contest)…" Click="OnExportCabrillo" />
               </MenuFlyout>
             </Button.Flyout>
           </Button>

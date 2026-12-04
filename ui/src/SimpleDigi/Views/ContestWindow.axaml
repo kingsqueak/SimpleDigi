@@ -1,0 +1,154 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        xmlns:lb="using:SimpleDigi.Logbook"
+        x:Class="SimpleDigi.Views.ContestWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Contest" Width="600" Height="720" MinWidth="500" MinHeight="460">
+
+  <Grid RowDefinitions="*,Auto" Margin="10">
+    <ScrollViewer>
+      <StackPanel Spacing="10">
+        <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
+                   Text="Contest mode adds the exchange to the contact bar, checks each call for dupes by the contest's rules, writes the contest's fields to each contact you log, and makes the Cabrillo file the contest asks you to send in. Changes take effect at once." />
+
+        <!-- The contest -->
+        <Border Classes="panel">
+          <StackPanel Spacing="6">
+            <CheckBox IsChecked="{Binding ContestOn}" Content="Contest mode" FontWeight="SemiBold"
+                      ToolTip.Tip="Turn on for a contest. Off, logging is as usual and nothing here is used." />
+            <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+              <TextBlock Text="Contest" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding ContestList}" SelectedItem="{Binding Contest}" MinWidth="240"
+                        ToolTip.Tip="The contest you are in. Its rules decide the exchange and what counts as a dupe. Pick Other for one not in the list.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="lb:ContestDef">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Grid.Row="1" Text="Cabrillo name" Classes="label" VerticalAlignment="Center" IsVisible="{Binding ContestIsOther}" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ContestOtherName}" IsVisible="{Binding ContestIsOther}"
+                       PlaceholderText="as BARTG-RTTY, from the contest's rules"
+                       ToolTip.Tip="The contest's name as its rules give it for the Cabrillo file (CONTEST:). It is also written to each contact as CONTEST_ID." />
+            </Grid>
+            <TextBlock Text="{Binding ContestHint}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+              <Button Content="Start the contest" Command="{Binding StartContestCommand}"
+                      ToolTip.Tip="Press when the contest begins: dupes are counted from now, the number goes back to its start, and contest mode is turned on" />
+            </StackPanel>
+            <TextBlock Text="{Binding ContestStartText}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- What you send -->
+        <Border Classes="panel">
+          <StackPanel Spacing="6">
+            <TextBlock Text="What you send" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+              <TextBlock Text="My exchange" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Column="1" Text="{Binding ContestMyExchange}" PlaceholderText="as NY, or 05 NY, or CHRIS NY"
+                       ToolTip.Tip="What you send besides the report and the number: your state, zone, name, as the contest asks. Macros send it with &lt;XOUT&gt;." />
+              <TextBlock Grid.Row="1" Text="My class" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ContestMyClass}" PlaceholderText="Field Day: as 2A (or 1H for Winter Field Day)"
+                       ToolTip.Tip="Field Day: the number of transmitters and your category letter. Macros send it with &lt;MYCLASS&gt;." />
+              <TextBlock Grid.Row="2" Text="My section" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ContestMySection}" PlaceholderText="Field Day: as ENY, or DX outside the USA and Canada"
+                       ToolTip.Tip="Field Day: your ARRL or RAC section. Macros send it with &lt;MYSECTION&gt;." />
+            </Grid>
+            <TextBlock Text="{Binding ContestProblem}" Classes="error" FontSize="11" TextWrapping="Wrap"
+                       IsVisible="{Binding ContestProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <TextBlock Text="Serial number" Classes="label" Margin="0,6,0,0" />
+            <Grid ColumnDefinitions="110,Auto,16,Auto,Auto" RowDefinitions="Auto,Auto" RowSpacing="6">
+              <TextBlock Text="Next number" Classes="label" VerticalAlignment="Center" />
+              <NumericUpDown Grid.Column="1" Value="{Binding ContestCounter}" Minimum="0" Maximum="99999" FormatString="0" Width="130"
+                             ToolTip.Tip="The number the next contact is given. It steps on by one each time you log a contact (macros send it with &lt;CNTR&gt;)." />
+              <TextBlock Grid.Column="3" Text="starts at" Classes="label" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <NumericUpDown Grid.Column="4" Value="{Binding ContestStartNumber}" Minimum="0" Maximum="99999" FormatString="0" Width="130"
+                             ToolTip.Tip="Where the number begins when the contest starts (most contests: 1)" />
+              <TextBlock Grid.Row="1" Text="Digits" Classes="label" VerticalAlignment="Center" />
+              <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ContestDigits}" Minimum="1" Maximum="6" FormatString="0" Width="130"
+                             ToolTip.Tip="How many digits the number is sent with: with leading zeros, 3 sends 007" />
+              <CheckBox Grid.Row="1" Grid.Column="3" Grid.ColumnSpan="2" IsChecked="{Binding ContestLeadingZeros}" Content="Leading zeros (007, not 7)"
+                        ToolTip.Tip="Most RTTY contests send 001, 002..." />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Cabrillo -->
+        <Border Classes="panel">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Cabrillo file" FontWeight="SemiBold" />
+            <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
+                       Text="The file contest sponsors take: these details at the top, then one line a contact. It holds the contacts logged in this contest since it began (or those selected in the Log window). Check the contest's rules for the categories." />
+            <Grid ColumnDefinitions="110,*,12,100,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+              <TextBlock Grid.Row="0" Text="Callsign" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding CabHeader.Callsign}" PlaceholderText="your call (from Settings)"
+                       ToolTip.Tip="The call used in the contest. Empty: your call from Settings." />
+              <TextBlock Grid.Row="0" Grid.Column="3" Text="Operators" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="0" Grid.Column="4" Text="{Binding CabHeader.Operators}" PlaceholderText="the callsign"
+                       ToolTip.Tip="The calls of everyone who operated, separated by spaces" />
+
+              <TextBlock Grid.Row="1" Text="Operator" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding CabOperatorList}" SelectedItem="{Binding CabHeader.CategoryOperator}" HorizontalAlignment="Stretch" />
+              <TextBlock Grid.Row="1" Grid.Column="3" Text="Assisted" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="1" Grid.Column="4" ItemsSource="{Binding CabAssistedList}" SelectedItem="{Binding CabHeader.CategoryAssisted}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="ASSISTED when you used spots (a DX cluster, PSK Reporter, a skimmer) to find stations" />
+
+              <TextBlock Grid.Row="2" Text="Band" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding CabBandList}" SelectedItem="{Binding CabHeader.CategoryBand}" HorizontalAlignment="Stretch" />
+              <TextBlock Grid.Row="2" Grid.Column="3" Text="Mode" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="2" Grid.Column="4" ItemsSource="{Binding CabModeList}" SelectedItem="{Binding CabHeader.CategoryMode}" HorizontalAlignment="Stretch" />
+
+              <TextBlock Grid.Row="3" Text="Power" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding CabPowerList}" SelectedItem="{Binding CabHeader.CategoryPower}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="QRP is 5 W or less in most contests; LOW 100 W (150 W in Field Day); HIGH more" />
+              <TextBlock Grid.Row="3" Grid.Column="3" Text="Station" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="3" Grid.Column="4" ItemsSource="{Binding CabStationList}" SelectedItem="{Binding CabHeader.CategoryStation}" HorizontalAlignment="Stretch" />
+
+              <TextBlock Grid.Row="4" Text="Transmitters" Classes="label" VerticalAlignment="Center" />
+              <ComboBox Grid.Row="4" Grid.Column="1" ItemsSource="{Binding CabTransmitterList}" SelectedItem="{Binding CabHeader.CategoryTransmitter}" HorizontalAlignment="Stretch" />
+              <TextBlock Grid.Row="4" Grid.Column="3" Text="Location" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="4" Grid.Column="4" Text="{Binding CabHeader.Location}" PlaceholderText="your ARRL section, or DX"
+                       ToolTip.Tip="ARRL contests ask for your section here (as ENY); others may leave it empty" />
+
+              <TextBlock Grid.Row="5" Text="Name" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding CabHeader.Name}" />
+              <TextBlock Grid.Row="5" Grid.Column="3" Text="Email" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="5" Grid.Column="4" Text="{Binding CabHeader.Email}" />
+
+              <TextBlock Grid.Row="6" Text="Club" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding CabHeader.Club}" ToolTip.Tip="A club whose score yours counts towards, if any" />
+              <TextBlock Grid.Row="6" Grid.Column="3" Text="Locator" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="6" Grid.Column="4" Text="{Binding CabHeader.GridLocator}" PlaceholderText="FN31" />
+
+              <TextBlock Grid.Row="7" Text="Address" Classes="label" VerticalAlignment="Top" />
+              <TextBox Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="4" Text="{Binding CabHeader.Address}" AcceptsReturn="True" Height="54"
+                       ToolTip.Tip="Up to four lines: street and the like" />
+              <TextBlock Grid.Row="8" Text="City" Classes="label" VerticalAlignment="Center" />
+              <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding CabHeader.City}" />
+              <TextBlock Grid.Row="8" Grid.Column="3" Text="State, postcode" Classes="label" VerticalAlignment="Center" />
+              <Grid Grid.Row="8" Grid.Column="4" ColumnDefinitions="*,6,*">
+                <TextBox Text="{Binding CabHeader.StateProvince}" />
+                <TextBox Grid.Column="2" Text="{Binding CabHeader.Postcode}" />
+              </Grid>
+              <TextBlock Grid.Row="9" Text="Soapbox" Classes="label" VerticalAlignment="Top" />
+              <TextBox Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="4" Text="{Binding CabHeader.Soapbox}" AcceptsReturn="True" Height="54"
+                       TextWrapping="Wrap" ToolTip.Tip="A few words about your contest, if you like" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
+      <Button Content="Export Cabrillo…" Click="OnExport"
+              ToolTip.Tip="Write the Cabrillo file of this contest's contacts, to upload on the contest's web page or email to it" />
+      <TextBlock Grid.Column="1" Text="{Binding Notice}" Classes.error="{Binding NoticeIsError}" FontSize="11" TextWrapping="Wrap"
+                 VerticalAlignment="Center" Margin="10,0" />
+      <Button Grid.Column="2" Content="Close" Click="OnClose" />
+    </Grid>
+  </Grid>
+</Window>

@@ -57,6 +57,22 @@ public sealed class UiSettings
     public int ContestDigits { get; set; } = 3;
     public bool ContestLeadingZeros { get; set; } = true;
 
+    // ---- contests (S5f) ----
+    /// <summary>Contest mode: the exchange fields, the contest's dupe check and its log fields.</summary>
+    public bool ContestOn { get; set; }
+    /// <summary>The contest's Cabrillo name (SimpleDigi.Logbook.Contests); "" for another contest.</summary>
+    public string ContestId { get; set; } = "ARRL-FD";
+    /// <summary>The Cabrillo name of a contest not in SimpleDigi's list.</summary>
+    public string ContestOtherName { get; set; } = "";
+    /// <summary>When this contest began: contacts before it are not dupes, nor in its Cabrillo file.</summary>
+    public DateTime? ContestStartUtc { get; set; }
+    /// <summary>What the operator sends besides the report and the number (fldigi's &lt;XOUT&gt;).</summary>
+    public string ContestMyExchange { get; set; } = "";
+    /// <summary>Field Day: the operator's class (2A) and ARRL/RAC section (ENY).</summary>
+    public string ContestMyClass { get; set; } = "";
+    public string ContestMySection { get; set; } = "";
+    public SimpleDigi.Logbook.CabrilloHeader Cabrillo { get; set; } = new();
+
     // ---- online logs and lookups (S5c). Passwords and keys are in the system's
     // keychain (SimpleDigi.Online.SecretStore), never here. ----
     /// <summary>"none", "qrz" or "hamqth".</summary>

@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5e done, next S5f)
+## Resume here (state on 2026-12-04: S5f done, next S5g)
 
 A new session should read this section first.
 
@@ -1197,7 +1197,8 @@ Where things stand:
   `s5e-reporting`; PSK Reporter and spotting passed on the air into a local
   collector; the S5d decode errors on the Anan→Sun path were fixed in
   SimpleHPSDR's engine, the user said, and S5e's on-air text came through
-  clean). **Next: S5f**, contests.
+  clean), S5f too (2026-12-04, branch `s5f-contests`; all UI, checked on
+  screen with the fake radio). **Next: S5g**, the DX cluster panel.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1758,7 +1759,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: in progress (S5a to S5e done 2026-12-04). Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a to S5f done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -2011,8 +2012,61 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       from a real station on pskreporter.info's map (needs an antenna);
       spots are not shown for decoders other than the first in the UI;
       PSK Reporter has no "upload now". dotnet 123/123, ctest 40/40.)
-- [ ] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,
+- [x] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,
       Field Day class and section.
+      (2026-12-04, branch `s5f-contests`. All UI; the engine is unchanged.
+      `ui/src/SimpleDigi.Logbook/Contest.cs`: the contests offered (ARRL
+      Field Day, Winter Field Day, ARRL RTTY Roundup, CQ WPX RTTY, CQ WW
+      RTTY, NAQP RTTY, and Other with its Cabrillo name typed), each with
+      its Cabrillo name, ADIF CONTEST_ID, what is sent and received (report,
+      number, free text, class and section) and its dupe rule (once a band,
+      or once a band in each of CW, phone and digital); the dupe check
+      (the call as sent, so /P is another station; only contacts since the
+      contest's start); ARRL and RAC sections (2024 list, with DX) and the
+      class patterns for a hint; `Cabrillo.Write` (3.0, CRLF, the header
+      categories, one QSO line a contact oldest first, kHz below 30 MHz and
+      the band names from 50 MHz, CW/PH/FM/RY/DG; a macro's kept exchange
+      "599 007 NY" does not send the report and number twice). Macros: the
+      contest tags now run, as fldigi fills them: `<SERNO>` and `<CNTR>`
+      the counter, `<LASTNO>` one less, `<XIN>` the exchange received,
+      `<XOUT>`/`<X1>` mine, `<CLASS>`/`<FDCLASS>`, `<SECTION>`/`<FDSECT>`
+      theirs, `<MYCLASS>`, `<MYSECTION>`; `<XBEG>`…`<XEND>` and
+      `<SAVEXCHG>` keep what was sent for the log (STX_STRING). fldigi's own
+      `<SAVEXCHG>` never runs (its `<SAVE` check comes first and saves the
+      macro file); SimpleDigi runs it as documented. `<LOG>` logs with the
+      counter as it was at the tag, so fldigi's `<LOG><INCR>` logs the
+      number before the step. UI: "Contest…" in the contact bar (the
+      Contest window: contest mode, the contest, my exchange, class and
+      section with a hint when they look wrong, next number, start, digits,
+      leading zeros, "Start the contest" (dupes count from then, the number
+      starts again), the Cabrillo header, "Export Cabrillo…"); in contest
+      mode a second contact-bar row (their number, exchange, or class and
+      section, a hint for an unknown section, and "you send 599 007"); the
+      Call box amber and "DUPE: worked 18:15 on 20m DG in this contest";
+      each contact logged gets CONTEST_ID, STX (the number a macro sent,
+      else the counter at `<LOG>`, else now), STX_STRING, SRX, SRX_STRING,
+      and for Field Day CLASS, ARRL_SECT and MY_ARRL_SECT; the number steps
+      on after a log unless a macro's `<INCR>` already did. Log window:
+      Export ▾ "Cabrillo (for a contest)…" (the selected contacts, else the
+      contest's). Tests: `ContestTests` (tags, kept exchange, dupe rules,
+      mode groups, classes and sections, Cabrillo lines for Field Day, WPX,
+      Roundup and Other), `MacroTests` updated; dotnet 131/131. **On screen**
+      (the `make-dmg.sh` bundle, throwaway settings, the engine on the fake
+      TCI radio at 14.070 MHz, nothing keyed): CQ WPX RTTY with a seeded log:
+      K1ABC amber "DUPE: worked 18:00 on 20m", W2XYZ (worked before the
+      contest's start) new; the Exch macro sent "G4ABC 599 007 K", Log+1
+      (`<LOG><INCR>`) logged STX 7 and the next number became 008, the Log
+      contact button then logged DL9ZZ with STX 8 and next 009; ARRL Field
+      Day: W1FD (worked on 20m PSK) a dupe on RTTY and new once the mode was
+      CW, "Check section XX?" for a wrong section, the class and section
+      tags filled, K2FD logged with CONTEST_ID ARRL-FIELD-DAY, STX_STRING "2A
+      ENY", CLASS 1D, ARRL_SECT EMA. **Not done:** the Cabrillo file written
+      from the app (the save panel could not be confirmed with the
+      background screen tools; the writer itself is tested), the contest
+      list chosen in the window (its drop-down is a popup out of their
+      reach: set in ui.json for the check), a Cabrillo file through a
+      contest's own log checker, scoring and multipliers (left to the
+      sponsor's checker), the networked Field Day logger and WAE QTC (held).)
 - [ ] S5g: DX cluster panel.
 - [ ] S5h: text capture, RX audio to WAV, TX to WAV, audio monitor, event
       log viewer.

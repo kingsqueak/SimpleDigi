@@ -220,6 +220,7 @@ public sealed partial class MainViewModel
         AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
         if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
         ApplyIqAudio(e);
+        TryPendingSpot();
     }
 
     private void ApplyLevel(JsonObject e)

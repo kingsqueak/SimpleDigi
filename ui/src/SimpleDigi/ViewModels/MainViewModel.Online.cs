@@ -30,7 +30,7 @@ public sealed partial class MainViewModel
     private const string QrzApiKeyKey = "qrz.apikey";
     private const string HamQthPasswordKey = "hamqth.password";
     private const string EqslPasswordKey = "eqsl.password";
-    private static readonly string[] SecretNames = [QrzPasswordKey, QrzApiKeyKey, HamQthPasswordKey, EqslPasswordKey];
+    private static readonly string[] SecretNames = [QrzPasswordKey, QrzApiKeyKey, HamQthPasswordKey, EqslPasswordKey, ClusterPasswordKey];
 
     private static ISecretStore MakeSecretStore()
     {

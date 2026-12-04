@@ -1,0 +1,115 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        x:Class="SimpleDigi.Views.ClusterWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · DX cluster" Width="1000" Height="680" MinWidth="760" MinHeight="420">
+
+  <Grid RowDefinitions="Auto,Auto,Auto,*,5,140,Auto" Margin="8">
+
+    <!-- The cluster, the login, connect -->
+    <Border Grid.Row="0" Classes="panel" Margin="0,0,0,6">
+      <StackPanel Spacing="6">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Text="Cluster" Classes="label" VerticalAlignment="Center" />
+          <TextBox Text="{Binding ClusterHostText}" Width="210" PlaceholderText="dxc.ve7cc.net"
+                   ToolTip.Tip="The address of a DX cluster that takes telnet. The ▾ button lists a few that are known to work." />
+          <TextBox Text="{Binding ClusterPortText}" Width="64" PlaceholderText="23" ToolTip.Tip="Its telnet port: 23, 7000, 7300 and 7373 are common" />
+          <Button Name="ServersButton" Content="▾" Padding="6,4" ToolTip.Tip="Clusters known to work" />
+          <TextBlock Text="Login" Classes="label" VerticalAlignment="Center" Margin="8,0,0,0" />
+          <TextBox Text="{Binding ClusterLoginText}" Width="100" PlaceholderText="{Binding StationCall}"
+                   ToolTip.Tip="The call you log in with. Leave empty to use your call from Settings." />
+          <TextBlock Text="Password" Classes="label" VerticalAlignment="Center" />
+          <TextBox Text="{Binding ClusterPasswordText}" Width="100" PasswordChar="•" PlaceholderText="if asked"
+                   ToolTip.Tip="Most clusters ask for none. When one does, it is kept in the system's keychain, not in a settings file." />
+          <ToggleButton IsChecked="{Binding ClusterOn}" Margin="8,0,0,0" MinWidth="96" HorizontalContentAlignment="Center"
+                        ToolTip.Tip="Connect to the cluster, or leave it. A lost connection is tried again by itself.">
+            <Panel>
+              <TextBlock Text="Connect" IsVisible="{Binding !ClusterOn}" />
+              <TextBlock Text="Disconnect" IsVisible="{Binding ClusterOn}" />
+            </Panel>
+          </ToggleButton>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Ellipse Width="10" Height="10" Fill="#3DD68C" IsVisible="{Binding ClusterConnected}" VerticalAlignment="Center" />
+          <Ellipse Width="10" Height="10" Fill="#888888" IsVisible="{Binding !ClusterConnected}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding ClusterStatusText}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- Which spots -->
+    <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,6">
+      <TextBlock Text="Show" Classes="label" VerticalAlignment="Center" Margin="0,0,6,0" />
+      <RadioButton GroupName="clusterFilter" Content="Modes SimpleDigi works" Margin="0,0,10,0" Name="FilterOurs"
+                   ToolTip.Tip="Spots of PSK, RTTY, Olivia, MFSK and the other modes SimpleDigi decodes, and spots with no mode in the part of a band where they are found. FT8, CW and phone are left out." />
+      <RadioButton GroupName="clusterFilter" Content="All digital modes" Margin="0,0,10,0" Name="FilterDigital"
+                   ToolTip.Tip="FT8, FT4, JS8 and the other digital modes too (SimpleDigi cannot decode those)" />
+      <RadioButton GroupName="clusterFilter" Content="Everything" Margin="0,0,16,0" Name="FilterAll"
+                   ToolTip.Tip="Every spot the cluster sends, CW and phone too" />
+      <CheckBox IsChecked="{Binding ClusterBandOnly}" Content="This band only" Margin="0,0,12,0"
+                ToolTip.Tip="Only spots on the band the radio is on now" />
+      <CheckBox IsChecked="{Binding ClusterAlertOn}" Content="Alert for calls I watch for" Margin="0,0,12,0"
+                ToolTip.Tip="A sound and a notice when a station on your watch list (Alerts…, under the received text) is spotted in the spots shown here" />
+      <CheckBox IsChecked="{Binding ClusterFillOn}" Content="Last 30 spots on connecting" Margin="0,0,12,0"
+                ToolTip.Tip="Once logged in, ask the cluster for the latest 30 spots (sh/dx 30), so the list is not empty to begin with" />
+      <CheckBox IsChecked="{Binding ClusterAtStartOn}" Content="Connect when SimpleDigi starts"
+                ToolTip.Tip="Connect to this cluster each time SimpleDigi starts" />
+    </WrapPanel>
+
+    <!-- Column headings -->
+    <Grid Grid.Row="2" ColumnDefinitions="52,80,100,110,64,*,150,100" Margin="10,0,10,4">
+      <TextBlock Grid.Column="0" Text="UTC" Classes="muted" />
+      <TextBlock Grid.Column="1" Text="kHz" Classes="muted" />
+      <TextBlock Grid.Column="2" Text="Call" Classes="muted" />
+      <TextBlock Grid.Column="3" Text="Mode" Classes="muted"
+                 ToolTip.Tip="The mode named in the spot. A question mark: none was named, and the frequency suggests it." />
+      <TextBlock Grid.Column="4" Text="Log" Classes="muted"
+                 ToolTip.Tip="new: not in your log. new band: in your log, not on this band." />
+      <TextBlock Grid.Column="5" Text="Comment" Classes="muted" />
+      <TextBlock Grid.Column="6" Text="Country" Classes="muted" />
+      <TextBlock Grid.Column="7" Text="Spotted by" Classes="muted" />
+    </Grid>
+
+    <ListBox Grid.Row="3" Name="Spots" Classes="rows" ItemsSource="{Binding ClusterSpots}" Background="{StaticResource PanelBg}"
+             SelectionMode="Single" SelectedItem="{Binding SelectedSpot}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:SpotRow">
+          <Grid ColumnDefinitions="52,80,100,110,64,*,150,100" Background="Transparent" ToolTip.Tip="{Binding Tip}" Tapped="OnSpotTapped">
+            <TextBlock Grid.Column="0" Text="{Binding Time}" Classes="muted" />
+            <TextBlock Grid.Column="1" Text="{Binding Freq}" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+            <TextBlock Grid.Column="2" Text="{Binding Call}" FontWeight="SemiBold" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+            <TextBlock Grid.Column="3" Text="{Binding Mode}" />
+            <TextBlock Grid.Column="4" Text="{Binding Status}" Foreground="#3DD68C" FontSize="11" VerticalAlignment="Center" IsVisible="{Binding IsNew}" />
+            <TextBlock Grid.Column="4" Text="{Binding Status}" Foreground="#5EB0EF" FontSize="11" VerticalAlignment="Center" IsVisible="{Binding IsNewBand}" />
+            <TextBlock Grid.Column="5" Text="{Binding Comment}" Classes="muted" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="6" Text="{Binding Country}" Classes="muted" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="7" Text="{Binding Spotter}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <GridSplitter Grid.Row="4" ResizeDirection="Rows" Background="Transparent" />
+
+    <!-- What the cluster says -->
+    <TextBox Grid.Row="5" Name="ClusterLines" Text="{Binding ClusterText}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+             FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="11"
+             ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+             ToolTip.Tip="Everything the cluster sends, and (after &gt;) what was sent to it" />
+
+    <!-- A command, a spot, the list's count -->
+    <Grid Grid.Row="6" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="0,8,0,0">
+      <TextBox Name="Command" Text="{Binding ClusterCommandText}" PlaceholderText="A command for the cluster: sh/dx 20, set/ft8, set/noskimmer, a spot: dx 14070.5 K1ABC PSK31"
+               FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace"
+               ToolTip.Tip="Typed commands go to the cluster as they are. Each kind of cluster has its own: ask it for help." />
+      <Button Grid.Column="1" Content="Send" Command="{Binding SendClusterCommandCommand}" Margin="6,0,0,0" IsDefault="True"
+              ToolTip.Tip="Send the command to the cluster (Return does the same)" />
+      <Button Grid.Column="2" Content="Spot the contact" Command="{Binding SpotContactCommand}" Margin="6,0,0,0"
+              ToolTip.Tip="Write a spot of the station in the Call box, on its frequency and in this mode, in the command line. Check it, then press Send: everyone on the cluster sees it." />
+      <TextBlock Grid.Column="3" Text="{Binding ClusterCountText}" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="10,0,10,0" />
+      <Button Grid.Column="4" Content="Close" Click="OnClose" ToolTip.Tip="Close this window. The cluster stays connected." />
+    </Grid>
+  </Grid>
+</Window>

@@ -119,6 +119,19 @@ public partial class MainWindow : Window
         w.Show(this);
     }
 
+    private ClusterWindow? _clusterWindow;
+
+    private void OnOpenCluster(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_clusterWindow is { } open) { open.Activate(); return; }
+        vm.EnsureLog();
+        var w = new ClusterWindow { DataContext = vm };
+        _clusterWindow = w;
+        w.Closed += (_, _) => _clusterWindow = null;
+        w.Show(this);
+    }
+
     private void OnOpenLog(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm) return;

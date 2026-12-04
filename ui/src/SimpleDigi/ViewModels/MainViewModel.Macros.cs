@@ -91,7 +91,7 @@ public sealed partial class MainViewModel
     {
         switch (key)
         {
-            case "modem.myCall": _engMyCall = v?.GetValue<string>() ?? ""; StationCall = _engMyCall; break;
+            case "modem.myCall": _engMyCall = v?.GetValue<string>() ?? ""; StationCall = _engMyCall; MaybeStartClusterAtStart(); break;
             case "modem.myQth": _engMyQth = v?.GetValue<string>() ?? ""; StationQth = _engMyQth; break;
             case "modem.TransmitRSid": _engTxRsid = v?.GetValue<bool>() ?? false; break;
             case "modem.rsid": _engRxRsid = v?.GetValue<bool>() ?? false; break;

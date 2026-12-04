@@ -105,6 +105,23 @@ public sealed class UiSettings
     /// <summary>Play the system's alert sound; without it alerts only highlight and show in the notice line.</summary>
     public bool AlertSound { get; set; } = true;
 
+    // ---- the DX cluster (S5g) ----
+    /// <summary>The cluster's address and telnet port.</summary>
+    public string ClusterHost { get; set; } = "dxc.ve7cc.net";
+    public int ClusterPort { get; set; } = 23;
+    /// <summary>The call to log in with; empty: the station's call (MYCALL). The password is in the keychain.</summary>
+    public string ClusterLogin { get; set; } = "";
+    /// <summary>Which spots show: "ours" (modes SimpleDigi works), "digital", "all".</summary>
+    public string ClusterFilter { get; set; } = "ours";
+    /// <summary>Only spots on the band the radio is on.</summary>
+    public bool ClusterBandOnly { get; set; }
+    /// <summary>An alert when a call you watch for (Alerts) is spotted.</summary>
+    public bool ClusterAlert { get; set; } = true;
+    /// <summary>Ask for the last 30 spots (sh/dx 30) once logged in.</summary>
+    public bool ClusterFill { get; set; } = true;
+    /// <summary>Connect to the cluster when SimpleDigi starts.</summary>
+    public bool ClusterAtStart { get; set; }
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =

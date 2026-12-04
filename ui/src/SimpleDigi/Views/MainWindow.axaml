@@ -329,6 +329,8 @@
           <Button Content="Log…" Click="OnOpenLog" ToolTip.Tip="Your log: the contacts made, and new, open, merge and export" />
           <Button Content="Contest…" Click="OnOpenContest"
                   ToolTip.Tip="Contest mode: the contest, your exchange, serial numbers, dupes and the Cabrillo file" />
+          <Button Content="Cluster…" Click="OnOpenCluster"
+                  ToolTip.Tip="DX cluster: stations spotted on the air in the digital modes; a click tunes to one and sets the mode" />
         </StackPanel>
         <!-- Contest mode: the exchange received, and what you send -->
         <StackPanel Grid.Row="1" Grid.ColumnSpan="14" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ContestOn}">

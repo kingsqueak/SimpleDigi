@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5f done, next S5g)
+## Resume here (state on 2026-12-04: S5g done, next S5h)
 
 A new session should read this section first.
 
@@ -1198,7 +1198,9 @@ Where things stand:
   collector; the S5d decode errors on the Anan→Sun path were fixed in
   SimpleHPSDR's engine, the user said, and S5e's on-air text came through
   clean), S5f too (2026-12-04, branch `s5f-contests`; all UI, checked on
-  screen with the fake radio). **Next: S5g**, the DX cluster panel.
+  screen with the fake radio), S5g too (2026-12-04, branch `s5g-cluster`; all UI,
+  checked on screen with a fake cluster and the fake radio). **Next: S5h**,
+  receive and transmit extras.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1759,7 +1761,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: in progress (S5a to S5f done 2026-12-04). Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a to S5g done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -2067,7 +2069,53 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       reach: set in ui.json for the check), a Cabrillo file through a
       contest's own log checker, scoring and multipliers (left to the
       sponsor's checker), the networked Field Day logger and WAE QTC (held).)
-- [ ] S5g: DX cluster panel.
+- [x] S5g: DX cluster panel.
+      (2026-12-04. All UI; the engine is unchanged. `ui/src/SimpleDigi.Online`:
+      `DxSpots.cs` reads the live "DX de" line and the lines of sh/dx (DX
+      Spider, AR-Cluster, CC Cluster; a skimmer's "-#", a locator after the
+      time, fldigi's `[nn]` hertz), and finds the mode: a SimpleDigi mode named
+      in the comment (PSK31 is BPSK31, OLIVIA 8/500, MT63, THOR 22, DominoEX 4,
+      RTTY...), another digital mode (FT8, FT4, JS8...), CW or phone, or, with
+      none named, by the frequency (FT8/FT4/JS8 windows, the data parts of the
+      HF bands); RTTY is spotted on its mark, so the decoder goes 85 Hz below.
+      `ClusterClient.cs`: telnet (options refused, IAC taken out), the call at
+      the login prompt, a password at a password prompt, lines handed on,
+      connecting again after a lost connection (30 s, 1, 2, then 5 minutes).
+      UI: "Cluster…" in the contact bar opens the DX cluster window: address,
+      port, a ▾ of five clusters that answered (VE7CC, AE5E, NC7J, W3LPL, RBN),
+      login (empty: MYCALL), password in the keychain (`cluster.password`),
+      Connect; filter "Modes SimpleDigi works" (default) / "All digital modes"
+      / "Everything", "This band only", alerts for watched calls (S5e's list),
+      "Last 30 spots on connecting" (sh/dx 30), "Connect when SimpleDigi
+      starts"; the list (UTC, kHz, call, mode, new / new band from the log,
+      comment, country from cty.dat, spotter; the same call within 1 kHz
+      replaces its older spot; an hour's spots kept; new spots wait while the
+      pointer is on the list); the cluster's text; a command line and "Spot
+      the contact" (writes `dx 14082.9 W2XYZ RTTY`, sent only with Send). A
+      click (or the arrow keys) on a spot: its mode, the call in the Call box
+      with a lookup, and the tuning: an audio source puts the dial on a round
+      100 Hz with the signal at the carrier (kept if the mode fits 300 to 2700
+      Hz there, else 1500), on LSB the other way; an IQ source moves the
+      decoder inside the window, the window inside the stream (the decoder
+      follows at the next `audio` event: the engine moves the window on its
+      own thread and refuses an `rfHz` outside the old one), or the radio's
+      dial beyond the stream, then the window and decoder; refused while
+      transmitting. Tests: `ClusterTests` (parsing, modes, filter, telnet, the
+      client against a loopback cluster: login, password, spots, a command,
+      connecting again, refused); dotnet 187/187. **On screen** (the
+      `make-dmg.sh` bundle, throwaway settings, the engine on the fake TCI
+      radio, a fake cluster on 127.0.0.1, nothing keyed): login N0CALL from
+      MYCALL, sh/dx 30 filled the list, bells gone, FT8/CW/phone hidden and
+      shown by the filter, This band only, new / new band from a seeded log,
+      the watched call's alert, Spot the contact; audio source: K1ABC PSK31
+      14070.6 → dial 14.069 600, carrier 1000; OH2BBB MFSK32 switched the
+      mode; W2XYZ RTTY 14083.0 → dial 14.081 900, carrier 1015; IQ: decoder
+      moved inside the window, window to 14.082 915, and EA8AA Olivia 7072.5
+      retuned the radio to 7.071 000 and the decoder to 7.072 500 in
+      OLIVIA-8/500; a lost connection said so and tried again. **Not done:** a
+      real cluster logged into (only their banners were read, no call sent),
+      the ▾ list (a popup), a real pointer's hold on the list (the screen
+      tools select by accessibility).)
 - [ ] S5h: text capture, RX audio to WAV, TX to WAV, audio monitor, event
       log viewer.
 

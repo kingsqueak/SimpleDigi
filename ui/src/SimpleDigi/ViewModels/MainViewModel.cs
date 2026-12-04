@@ -50,6 +50,7 @@ public sealed partial class MainViewModel : ObservableObject
         LoadStation();
         LoadAlerts();
         LoadContest();
+        LoadCluster();
     }
 
     public UiSettings Settings => _settings;
@@ -252,6 +253,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.ViewHiHz = ViewHiHz;
         _settings.WaterfallRangeDb = WaterfallRangeDb;
         _settings.Save();
+        ShutdownCluster();
         _quit.Cancel();
         var conn = _conn;
         var child = _child;

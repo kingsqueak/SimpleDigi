@@ -25,11 +25,28 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S2e)
+## Resume here (state on 2026-12-03, after S3c's on-air text check)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S3c's last check passed on the air (2026-12-03)**, step 2 of "Next"
+  below. An engine on the Anan through SimpleHPSDR 0.18.2 (released
+  2026-12-02 with its transmit-audio fix) as an I/Q source (768 kHz
+  stream, window centre 14.068 MHz) sent text into the dummy load by RF
+  frequency (`--tx-rf`, -30 dB); a second engine on the SunSDR2 DX
+  (ExpertSDR3, TCI audio, dial 14.067 MHz DIGU) decoded it. Each time
+  the engine moved the Anan's VFO so the tone went out at 1500 Hz
+  (14.068 200 → VFO 14.066 700; 14.068 500 → 14.067 000; 14.068 000 →
+  14.066 500), keyed only after the radio reported that VFO, and unkeyed
+  clean. Decoded word for word: BPSK31, RTTY (45.45/170) and MFSK32. The
+  Sun measured each signal (AFC, during the text) 1.7, 2.5 and 2.0 Hz
+  below the frequency meant: the two radios' clocks (about 0.14 ppm at
+  14 MHz, seen before), all the same way. Script:
+  `ref-scripts/s3c_onair.sh` in the vault. No code changed. Left on the
+  Anan: the 0 to 9000 Hz receive filter the engine asks for at open
+  (`engine.tciFilterHz`); the engine does not put the old one back.
 
 - **S2e (2026-12-03): sound card audio** (branch `s2e-soundcard`, off
   `main` after S2d). Section 2b. `engine/soundcard.{h,cxx}`: PortAudio
@@ -1158,14 +1175,18 @@ Where things stand:
   from local test builds, not yet merged or released. Note:
   "TCI transmit dropouts 2026-12-02" (SimpleHPSDR's).
 - **Next, in this order:**
-  1. The user releases SimpleHPSDR with its transmit fix (the reminder at
-     the end of this document).
-  2. With that SimpleHPSDR, send text again into the dummy load and
-     decode it on the second receiver: the one check of S3c that failed,
-     for a reason outside SimpleDigi. The user has to confirm the dummy
-     load in that session. This can also be done before the release, on
-     the local test build of SimpleHPSDR that is installed here now.
-  3. ~~S4a~~ done (above). Then S4b; it does not wait on 1 or 2.
+  1. ~~The user releases SimpleHPSDR with its transmit fix~~ done:
+     0.18.2, 2026-12-02 (pull request 12 and station-engine pull
+     request 1 merged).
+  2. ~~With that SimpleHPSDR, send text again into the dummy load and
+     decode it on the second receiver~~ done 2026-12-03 (above).
+  3. ~~S4a~~ done (above). ~~S4b~~ done.
+  Still open after these: the Packages workflow run once on GitHub (S3b's
+  Linux and Windows packages, S2e's PortAudio in them; by hand, on the
+  user's word); section 0's TCIdigi baseline (S0b); section 3's "Done
+  when", a real PSK31 or RTTY contact made with the UI (needs an
+  antenna); and the user's choice of which section 5 features come first
+  (open question 3).
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1197,9 +1218,10 @@ Where things stand:
   `-s4a` and `-s4b` are removed. The first checkout `~/src/SimpleDigi` is
   clean, at `main`'s commit with no branch (`main` cannot be checked out
   twice): start new work there with `git switch -c <branch>`.
-- Transmissions into a real radio so far: S3c's, into a dummy load
-  (2026-12-02). Every session that transmits asks the user first whether
-  the radio is on a dummy load.
+- Transmissions into a real radio so far: all into a dummy load (S3c
+  2026-12-02, then the on-air checks of S4b to S4j, S2e and S3c's text
+  check on 2026-12-03). Every session that transmits asks the user first
+  whether the radio is on a dummy load.
 
 **Done in S2c: every finding of the design review fixed.** The user's
 instruction (2026-12-01) was to fix all of them, not a selection.
@@ -1560,9 +1582,10 @@ Status: written and tried on a radio in S3c (2026-12-02), merged into
 `engine_tx_safety` part D, the UI's `WidebandIqWindow`. On the Anan
 through SimpleHPSDR: receive, a dummy-load transmission keyed after the
 VFO report, and the carrier measured by a second receiver within 1.7 Hz.
-Open: text sent through SimpleHPSDR decoded cleanly on the second
-receiver, which waits for SimpleHPSDR's transmit-audio fix (its pull
-request 12).
+Text sent this way (BPSK31, RTTY, MFSK32) decoded word for word on the
+SunSDR2 on 2026-12-03, with SimpleHPSDR 0.18.2's transmit-audio fix; each
+signal within 2.5 Hz of the frequency meant, the two radios' clock
+difference.
 
 The 0 to 4000 Hz audio window comes from fldigi's superhet days: a crystal
 filter of about 3 kHz, and audio offsets near 1500 Hz to keep transmit
@@ -1757,6 +1780,9 @@ New protocols go in as registry modules using `message` events.
 ---
 
 ## Reminder: SimpleHPSDR needs a release (noted 2026-12-02)
+
+Done: SimpleHPSDR 0.18.2 was released on 2026-12-02 with these steps
+(found 2026-12-03). Kept as the record.
 
 For the user to do. It is not SimpleDigi work, but step 2 of "Next" in the
 resume section waits on it: the fix for the dropouts and phase jumps in

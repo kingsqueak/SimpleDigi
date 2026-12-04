@@ -10,6 +10,19 @@
   <Window.KeyBindings>
     <!-- Escape unkeys, from anywhere in the window. -->
     <KeyBinding Gesture="Escape" Command="{Binding AbortCommand}" />
+    <!-- F1 to F12 run the first twelve macros, as in fldigi. -->
+    <KeyBinding Gesture="F1" Command="{Binding RunMacroKeyCommand}" CommandParameter="1" />
+    <KeyBinding Gesture="F2" Command="{Binding RunMacroKeyCommand}" CommandParameter="2" />
+    <KeyBinding Gesture="F3" Command="{Binding RunMacroKeyCommand}" CommandParameter="3" />
+    <KeyBinding Gesture="F4" Command="{Binding RunMacroKeyCommand}" CommandParameter="4" />
+    <KeyBinding Gesture="F5" Command="{Binding RunMacroKeyCommand}" CommandParameter="5" />
+    <KeyBinding Gesture="F6" Command="{Binding RunMacroKeyCommand}" CommandParameter="6" />
+    <KeyBinding Gesture="F7" Command="{Binding RunMacroKeyCommand}" CommandParameter="7" />
+    <KeyBinding Gesture="F8" Command="{Binding RunMacroKeyCommand}" CommandParameter="8" />
+    <KeyBinding Gesture="F9" Command="{Binding RunMacroKeyCommand}" CommandParameter="9" />
+    <KeyBinding Gesture="F10" Command="{Binding RunMacroKeyCommand}" CommandParameter="10" />
+    <KeyBinding Gesture="F11" Command="{Binding RunMacroKeyCommand}" CommandParameter="11" />
+    <KeyBinding Gesture="F12" Command="{Binding RunMacroKeyCommand}" CommandParameter="12" />
   </Window.KeyBindings>
 
   <Grid RowDefinitions="Auto,Auto,260,5,Auto,Auto,*,5,190,Auto" Margin="8">
@@ -411,21 +424,70 @@
                  FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
                  PlaceholderText="Text to send. Ctrl+Enter (⌘+Enter) sends it; Escape unkeys at once."
                  IsEnabled="{Binding Connected}" />
-        <ItemsControl Grid.Row="1" ItemsSource="{Binding Macros}" Margin="0,6,0,0">
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
+        <Button Name="MacrosButton" Content="Macros ▾" Margin="0,0,6,4" VerticalAlignment="Top"
+                ToolTip.Tip="Import fldigi's or TCIdigi's macros, export them, add one, and the station details the macros use">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuItem Header="Import fldigi or TCIdigi macros (.mdf)…" Click="OnImportMacros" />
+              <MenuItem Header="Export as an fldigi macro file (.mdf)…" Click="OnExportMacros" />
+              <MenuItem Header="Add a macro" Command="{Binding AddMacroCommand}" />
+              <Separator />
+              <MenuItem Header="Station details for macros…" Click="OnStationDetails" />
+              <MenuItem Header="Contest counter back to its start" Command="{Binding ResetCounterCommand}" />
+            </MenuFlyout>
+          </Button.Flyout>
+          <FlyoutBase.AttachedFlyout>
+            <Flyout Placement="TopEdgeAlignedLeft">
+              <StackPanel Spacing="6" Width="360">
+                <TextBlock Text="Station details" FontWeight="SemiBold" />
+                <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
+                           Text="What the macro tags &lt;MYCALL&gt;, &lt;MYNAME&gt;, &lt;MYQTH&gt;, &lt;MYLOC&gt;, &lt;ANTENNA&gt;, &lt;TX_PWR&gt;, &lt;MYSTATE&gt; and &lt;MYCOUNTY&gt; send." />
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="4">
+                  <TextBlock Grid.Row="0" Text="Callsign" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding StationCall}" ToolTip.Tip="The engine's setting 'Your callsign'" />
+                  <TextBlock Grid.Row="1" Text="Name" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MyName}" />
+                  <TextBlock Grid.Row="2" Text="QTH" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding StationQth}" ToolTip.Tip="The engine's setting 'Your location'" />
+                  <TextBlock Grid.Row="3" Text="Locator" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding MyLocator}" />
+                  <TextBlock Grid.Row="4" Text="Antenna" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding MyAntenna}" />
+                  <TextBlock Grid.Row="5" Text="Power (W)" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding MyPower}" ToolTip.Tip="Sent by &lt;TX_PWR&gt; when the contact's own power field is empty" />
+                  <TextBlock Grid.Row="6" Text="State" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding MyState}" />
+                  <TextBlock Grid.Row="7" Text="County" Classes="label" VerticalAlignment="Center" />
+                  <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding MyCounty}" />
+                  <TextBlock Grid.Row="8" Text="Counter" Classes="label" VerticalAlignment="Center" />
+                  <NumericUpDown Grid.Row="8" Grid.Column="1" Value="{Binding ContestCounter}" Minimum="0" Maximum="99999" FormatString="0"
+                                 ToolTip.Tip="The contest counter: &lt;CNTR&gt; sends it, &lt;INCR&gt; and &lt;DECR&gt; step it" />
+                </Grid>
+              </StackPanel>
+            </Flyout>
+          </FlyoutBase.AttachedFlyout>
+        </Button>
+        <ItemsControl Grid.Column="1" ItemsSource="{Binding Macros}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:MacroButton">
-              <Button Content="{Binding Label}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
-                      Click="OnMacro" ToolTip.Tip="{Binding Text}">
+              <Button Content="{Binding Shown}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
+                      Click="OnMacro" ToolTip.Tip="{Binding Tip}">
                 <Button.ContextFlyout>
                   <Flyout Closed="OnMacroEdited">
                     <StackPanel Spacing="6" Width="340">
                       <TextBlock Text="Edit this macro (right-click)" FontWeight="SemiBold" />
                       <TextBox Text="{Binding Label}" PlaceholderText="Label" />
-                      <TextBox Text="{Binding Text}" AcceptsReturn="True" TextWrapping="Wrap" Height="110" PlaceholderText="Text it sends"
+                      <TextBox Text="{Binding Text}" AcceptsReturn="True" TextWrapping="Wrap" Height="140" PlaceholderText="Text it sends"
                                FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+                      <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
+                                 Text="fldigi's tags: &lt;TX&gt; transmits, &lt;RX&gt; returns to receive when the text is sent, &lt;CALL&gt; &lt;NAME&gt; &lt;MYCALL&gt; &lt;ZDT&gt; fill in, &lt;TIMER:30&gt; repeats it 30 s after, &lt;LOG&gt; logs the contact. Without &lt;TX&gt; the text goes into the box below the waterfall, or after what is being sent." />
+                      <TextBlock Text="{Binding Unsupported}" Foreground="{StaticResource WarnText}" FontSize="11" TextWrapping="Wrap"
+                                 IsVisible="{Binding HasUnsupported}" />
+                      <Button Content="Remove this macro" Click="OnRemoveMacro" HorizontalAlignment="Right" />
                     </StackPanel>
                   </Flyout>
                 </Button.ContextFlyout>
@@ -433,8 +495,14 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        </Grid>
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="12">
           <TextBlock Text="{Binding TxLine}" Classes="muted" VerticalAlignment="Center" />
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasMacroPending}">
+            <TextBlock Text="{Binding MacroPending}" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
+            <Button Content="Cancel" Command="{Binding CancelMacroCommand}" Padding="6,0"
+                    ToolTip.Tip="Stop the macro's timer or schedule. Abort, Stop, RX, Send and any other macro stop it too." />
+          </StackPanel>
         </StackPanel>
 
         <StackPanel Grid.Column="2" Grid.RowSpan="3" Spacing="6">

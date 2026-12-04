@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace SimpleDigi;
 
-/// <summary>A macro button: a label and the text it sends. No macro language
-/// yet: the text is sent as it is.</summary>
+/// <summary>A macro button: a label and its text, in fldigi's macro language
+/// (&lt;TX&gt;, &lt;CALL&gt;, &lt;RX&gt;...; SimpleDigi.Macros).</summary>
 public sealed class MacroDef
 {
     public string Label { get; set; } = "";
@@ -44,16 +44,31 @@ public sealed class UiSettings
     /// <summary>The operator's own Maidenhead locator, for the log and for distances.</summary>
     public string MyLocator { get; set; } = "";
 
+    // The station, for macros (<MYNAME>, <ANTENNA>, ...). The call and QTH are the engine's.
+    public string MyName { get; set; } = "";
+    public string MyAntenna { get; set; } = "";
+    public string MyPower { get; set; } = "";
+    public string MyState { get; set; } = "";
+    public string MyCounty { get; set; } = "";
+    /// <summary>The contest counter (&lt;CNTR&gt;, &lt;INCR&gt;), as fldigi's: its value,
+    /// where it starts again, its digits and leading zeros.</summary>
+    public int ContestCounter { get; set; } = 1;
+    public int ContestStart { get; set; } = 1;
+    public int ContestDigits { get; set; } = 3;
+    public bool ContestLeadingZeros { get; set; } = true;
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =
     [
-        new() { Label = "CQ", Text = "CQ CQ CQ de N0CALL N0CALL N0CALL pse k\n" },
-        new() { Label = "Answer", Text = "\n de N0CALL N0CALL kn\n" },
-        new() { Label = "Rig", Text = "\nRig here is ... running ... watts into ...\n" },
-        new() { Label = "Over", Text = " btu  kn\n" },
-        new() { Label = "73", Text = "\nTnx for the QSO, 73 es gud DX\n de N0CALL sk\n" },
-        new() { Label = "QRZ?", Text = "QRZ? de N0CALL k\n" },
+        new() { Label = "CQ", Text = "<TX>\nCQ CQ CQ de <MYCALL> <MYCALL> <MYCALL> pse k\n<RX>" },
+        new() { Label = "Answer", Text = "<TX>\n<CALL> <CALL> de <MYCALL> <MYCALL> kn\n<RX>" },
+        new() { Label = "QSO", Text = "<TX>\n<CALL> de <MYCALL>\n" },
+        new() { Label = "Me", Text = "\nName <MYNAME>, QTH <MYQTH>, locator <MYLOC>.\nRig here is ... running <TX_PWR> watts into <ANTENNA>.\n" },
+        new() { Label = "Over", Text = "\nbtu <CALL> de <MYCALL> kn\n<RX>" },
+        new() { Label = "73", Text = "\nTnx for the QSO <NAME>, 73 es gud DX\n<CALL> de <MYCALL> sk\n<RX>" },
+        new() { Label = "Log", Text = "<LOG>" },
+        new() { Label = "T/R", Text = "<TX/RX>" },
     ];
 
     [JsonIgnore] public string? Path { get; private set; }

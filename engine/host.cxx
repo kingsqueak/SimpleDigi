@@ -729,13 +729,14 @@ struct Host::Impl : Shared {
 		v.limit_mode = S().get_bool("vidmodelimit");
 		v.mode_bandwidth = mm()->get_bandwidth();
 		if (S().get_bool("sendtextid") && !S().get_string("strTextid").empty()) txo.video_text(S().get_string("strTextid"), tone, v);
-		if (S().get_bool("sendid") && video_id_mode(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
+		if ((S().get_bool("sendid") || h.tx.once_mode_id) && video_id_mode(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
 	}
 	// After the modem's ending: " DE " and the call in Morse, at the tone the
 	// transmission was sent on. (fldigi's sat one transmit offset lower.)
 	void cw_id_after()
 	{
-		if (!S().get_bool("CWid") || main->cur->mode == MODE_CW || S().get_string("myCall").empty()) return;   // fldigi's cwid_modes: every mode but CW
+		// fldigi's cwid_modes: every mode but CW. <CWID> (tx.start cwId) sends it in any mode.
+		if (!((S().get_bool("CWid") && main->cur->mode != MODE_CW) || h.tx.once_cw_id) || S().get_string("myCall").empty()) return;
 		const std::string text = " DE " + S().get_string("myCall");
 		for (unsigned char c : text) main->text(simpledigi::EventSink::TEXT_ECHO, c, simpledigi::EventSink::STYLE_XMIT);
 		txo.cw_id(text, mm()->get_txfreq_woffset(), S().get_int("CWIDwpm"));

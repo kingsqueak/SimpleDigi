@@ -93,11 +93,13 @@ public sealed partial class MainViewModel
         TxVfoHz = e["vfoHz"]?.GetValue<double>();
         if (TxState == "rx" && Ptt == "off") TxIsSending = false;
         OnPropertyChanged(nameof(CanTune));
+        NoteTxForMacros(e);
     }
 
     [RelayCommand]
     private void ToggleLock()
     {
+        OperatorTookOver();
         if (IsHolder) Send("tx.lock");
         else if (TxLocked) Send("tx.unlock");
     }
@@ -109,13 +111,8 @@ public sealed partial class MainViewModel
     {
         var text = TxInput;
         if (text.Length == 0) return;
+        OperatorTookOver();
         if (Transmit(text)) TxInput = "";
-    }
-
-    [RelayCommand]
-    private void RunMacro(MacroButton? m)
-    {
-        if (m != null && m.Text.Length > 0) Transmit(m.Text);
     }
 
     private bool Transmit(string text)
@@ -145,15 +142,16 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Back to receive after the queued text is sent.</summary>
-    [RelayCommand] private void StopAfterQueue() => Send("tx.stop", new JsonObject { ["afterQueue"] = true });
+    [RelayCommand] private void StopAfterQueue() { OperatorTookOver(); Send("tx.stop", new JsonObject { ["afterQueue"] = true }); }
 
     /// <summary>Stop now, cleanly: the modem sends its ending, queued text is dropped.</summary>
-    [RelayCommand] private void StopNow() => Send("tx.stop", new JsonObject { ["afterQueue"] = false });
+    [RelayCommand] private void StopNow() { OperatorTookOver(); Send("tx.stop", new JsonObject { ["afterQueue"] = false }); }
 
     /// <summary>Unkey at once and empty the queue. Never refused, by any role.</summary>
     [RelayCommand]
     private void Abort()
     {
+        OperatorTookOver();
         var c = _conn;
         if (c == null) return;
         c.Post("tx.abort");
@@ -162,6 +160,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void ToggleTune()
     {
+        OperatorTookOver();
         if (TxState == "tune") Send("tx.tune", new JsonObject { ["on"] = false });
         else if (IsHolder && TxState == "rx") Send("tx.tune", new JsonObject { ["on"] = true });
     }

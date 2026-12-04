@@ -129,6 +129,7 @@ const FieldSpec FIELDS[] = {
 	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false }, { "rig.set", "centerRfHz", F_NUM, false },
 	{ "tx.send", "text", F_STR, true },
 	{ "tx.start", "stopWhenEmpty", F_BOOL, false }, { "tx.start", "rfHz", F_NUM, false },
+	{ "tx.start", "modeId", F_BOOL, false }, { "tx.start", "cwId", F_BOOL, false },
 	{ "tx.stop", "afterQueue", F_BOOL, false },
 	{ "tx.tune", "on", F_BOOL, true }, { "tx.tune", "rfHz", F_NUM, false },
 	{ "tx.set", "levelDb", F_NUM, true },
@@ -1487,7 +1488,8 @@ private:
 				const double rf = rfj.is_num() ? rfj.num() : 0;
 				unsigned txid = 0;
 				std::string why;
-				if (!t.request_start(tune ? TxControl::TUNE : TxControl::TX, c.id, j["stopWhenEmpty"].boolean(true), txid, why)) {
+				if (!t.request_start(tune ? TxControl::TUNE : TxControl::TX, c.id, j["stopWhenEmpty"].boolean(true), txid, why,
+				                     !tune && j["modeId"].boolean(false), !tune && j["cwId"].boolean(false))) {
 					const char *text = why == "tx_locked" ? "transmit is locked: tx.unlock first" : why == "not_holder" ? "another client holds transmit" :
 						why == "busy" ? "already transmitting" : "no radio connected: open a TCI source or a sound card first (with rigctld PTT, rigctld must be running)";
 					send_json(c, reply_fail(cmd, id, why, text));

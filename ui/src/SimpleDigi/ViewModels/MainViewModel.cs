@@ -47,6 +47,7 @@ public sealed partial class MainViewModel : ObservableObject
         _follow = settings.FollowSigid;
         _tciIq = settings.TciIq;
         _myLocator = settings.MyLocator;
+        LoadStation();
     }
 
     public UiSettings Settings => _settings;
@@ -355,6 +356,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["audio"] is JsonObject a) ApplyAudio(a);
         if (s["rig"] is JsonObject r) ApplyRig(r);
         if (s["tx"] is JsonObject t) ApplyTx(t);
+        _ = Task.Run(LoadMacroSettings);
         if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
         {
             if (d["mode"] is JsonObject m) ApplyMode(m);

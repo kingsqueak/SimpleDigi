@@ -57,6 +57,10 @@ public:
 	std::atomic<bool> abort{false};        // stop now; cleared when the next transmission starts
 	std::atomic<int>  stop{STOP_NONE};     // end cleanly
 	std::atomic<bool> stop_when_empty{true};
+	// This transmission only (tx.start modeId, cwId: fldigi's <ID> and <CWID>):
+	// the mode's name on the waterfall before it, the call in Morse after it.
+	std::atomic<bool> once_mode_id{false};
+	std::atomic<bool> once_cw_id{false};
 	std::atomic<bool> producing{false};    // the modem is still making audio (the TCI thread may wait a moment for it)
 	std::atomic<unsigned long long> holes{0};   // samples sent as zeros because the modem was behind (a diagnostic)
 	std::atomic<bool> idle{false};         // ... but has nothing to send just now (CW waiting for text): do not wait for it
@@ -163,7 +167,7 @@ public:
 	// the state is set to STARTING here, at once and under the mutex, before
 	// any work is handed to the modem thread. False (with a word for the
 	// client) when it may not start.
-	bool request_start(State kind, int client, bool when_empty, unsigned &id, std::string &why_not)
+	bool request_start(State kind, int client, bool when_empty, unsigned &id, std::string &why_not, bool mode_id = false, bool cw_id = false)
 	{
 		std::lock_guard<std::mutex> l(m);
 		if (locked) { why_not = "tx_locked"; return false; }
@@ -182,6 +186,8 @@ public:
 		idle = false;
 		producing = false;
 		stop_when_empty = when_empty;
+		once_mode_id = mode_id && kind == TX;
+		once_cw_id = cw_id && kind == TX;
 		ending = false;
 		vfo_want = 0;
 		vfo_ok_id = 0;

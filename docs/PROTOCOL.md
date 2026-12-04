@@ -283,6 +283,8 @@ A command that is refused changes nothing.
 | `tx.send` | `text` | string | yes | 1 to 16,000 bytes, no NUL |
 | `tx.start` | `stopWhenEmpty` | boolean | | default true |
 | | `rfHz` | number | | 10,000 to 25,000,000,000; IQ source: inside the window |
+| | `modeId` | boolean | | default false |
+| | `cwId` | boolean | | default false |
 | `tx.stop` | `afterQueue` | boolean | | default false |
 | `tx.tune` | `on` | boolean | yes | |
 | | `rfHz` | number | | as for `tx.start` |
@@ -663,7 +665,7 @@ since been replaced.
 | `tx.unlock` | | | Allows transmitting and makes this client the holder. `not_holder` if another client holds it. Event `tx`. |
 | `tx.lock` | | | Forbids transmitting. A transmission in progress is aborted. Any client may send it. Event `tx`. |
 | `tx.send` | `text` | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
-| `tx.start` | `stopWhenEmpty`, `rfHz` | `txId` | Sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. With an IQ source it goes out on the decoder's frequency on the air, or on `rfHz`: see "Wideband IQ input". |
+| `tx.start` | `stopWhenEmpty`, `rfHz`, `modeId`, `cwId` | `txId` | Sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. With an IQ source it goes out on the decoder's frequency on the air, or on `rfHz`: see "Wideband IQ input". `modeId` and `cwId` (S5b, fldigi's `<ID>` and `<CWID>` macro tags) are for this transmission only: `modeId` writes the mode's name on the waterfall before it, as `modem.sendid` does for every transmission (and, as it, not in CW, BPSK31 or RTTY); `cwId` sends " DE " and `modem.myCall` in Morse after it, as `modem.CWid` does, in any mode (nothing without a call). |
 | `tx.stop` | `afterQueue` | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. A start that has not begun yet is cancelled. |
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
 | `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |

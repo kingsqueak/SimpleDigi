@@ -2492,6 +2492,25 @@ def test_tx():
         check(took < 1.5 and ev["reason"] == "done" and secs > 4 + 1.8,
               "a 4 s pretone and an RSID: the reply to tx.start came in %.2f s; the transmission (%.1f s) carried both" % (took, secs))
 
+        # ---- tx.start modeId and cwId (S5b: a macro's <ID> and <CWID>) -------
+        # This transmission only, with modem.sendid and modem.CWid off.
+        call_before = c.must("settings.get", key="modem.myCall")["value"]
+        c.must("settings.set", key="modem.myCall", value="N0CALL")
+        def ids_run(**f):
+            fake.start_recording()
+            n = len(c.events)
+            c.must("tx.send", text="id\n")
+            c.must("tx.start", **f)
+            ev = wait_tx_end(c, 60, "the end of a transmission (%r)" % (f,), n)
+            wait_ptt(fake, False, 2, "PTT off")
+            return ev, len(fake.stop_recording()) / 48000.0, echo_since(c, n)
+        ev1, secs1, echo1 = ids_run(modeId=True, cwId=True)
+        ev2, secs2, echo2 = ids_run()
+        c.must("settings.set", key="modem.myCall", value=call_before)
+        check(ev1["reason"] == "done" and "DE N0CALL" in echo1.upper() and "DE N0CALL" not in echo2.upper() and secs1 > secs2 + 3,
+              "tx.start modeId and cwId: the mode's name and the Morse ID go with that transmission only (%.1f s against %.1f s)" % (secs1, secs2))
+        check(err_of(c, "tx.start", modeId="yes") == "bad_request", "tx.start modeId \"yes\" -> bad_request")
+
         # ---- tx.stop ---------------------------------------------------------
         c.must("mode.set", mode="BPSK31")
         n = len(c.events)

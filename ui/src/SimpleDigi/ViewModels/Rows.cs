@@ -44,13 +44,22 @@ public sealed record MessageRow(long Id, string Time, string Protocol, string Ki
     public string HzText => $"{AudioHz:0}";
 }
 
-/// <summary>A macro button bound to its definition in ui.json.</summary>
+/// <summary>A macro button bound to its definition in ui.json. Tags SimpleDigi
+/// does not carry out are listed, and the button is marked.</summary>
 public sealed partial class MacroButton : ObservableObject
 {
     public MacroDef Def { get; }
-    public MacroButton(MacroDef def) { Def = def; _label = def.Label; _text = def.Text; }
-    [ObservableProperty] private string _label;
+    public MacroButton(MacroDef def) { Def = def; _label = def.Label; _text = def.Text; Check(); }
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Shown))] private string _label;
     [ObservableProperty] private string _text;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasUnsupported), nameof(Shown))] private string _unsupported = "";
+    public bool HasUnsupported => Unsupported.Length > 0;
+    /// <summary>The label, with ⚠ when a tag will be left out.</summary>
+    public string Shown => HasUnsupported ? "⚠ " + Label : Label;
+    public string Tip => (HasUnsupported ? "Left out when it runs:\n" + Unsupported + "\n\n" : "") + Text;
     partial void OnLabelChanged(string value) => Def.Label = value;
-    partial void OnTextChanged(string value) => Def.Text = value;
+    partial void OnTextChanged(string value) { Def.Text = value; Check(); OnPropertyChanged(nameof(Tip)); }
+
+    private void Check() =>
+        Unsupported = string.Join("\n", SimpleDigi.Macros.MacroTags.Check(Text).Select(u => $"{u.Text}: {u.Tag.Note}"));
 }

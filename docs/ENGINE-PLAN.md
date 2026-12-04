@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5a done, next S5b)
+## Resume here (state on 2026-12-04: S5b done, next S5c)
 
 A new session should read this section first.
 
@@ -1189,7 +1189,8 @@ Where things stand:
   (2026-12-04)** from the user's answers to the review note
   `Projects/SimpleDigi/Section 5 review 2026-12-03.md`: sessions S5a to
   S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). S5a is
-  done (2026-12-04, branch `s5a-log`). **Next: S5b**, macros.
+  done (2026-12-04, branch `s5a-log`), S5b too (2026-12-04, branch
+  `s5b-macros`). **Next: S5c**, QRZ logbook, eQSL and lookups.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1750,7 +1751,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: in progress (S5a done 2026-12-04). Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a and S5b done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -1826,7 +1827,44 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       done:** the import into another logger (the "Done when"), the
       right-click menu and typing in the Call box by keyboard were not tried
       on screen (the screen tools work in the background).)
-- [ ] S5b: macros, with `.mdf` import.
+- [x] S5b: macros, with `.mdf` import.
+      (2026-12-04. A new UI library `ui/src/SimpleDigi.Macros`: `Mdf`
+      (fldigi's `.mdf` read and write, the old 12-slot layout, FLTK `@`
+      label symbols shown as ▶| and the like), `MacroTags` (fldigi's whole
+      tag table, each tag marked runs, later or dropped as the review note's
+      group 2 says), `MacroExpander` (fldigi's `expandMacro` rules, the
+      newline an action tag takes with it included, `strftime` in the C
+      locale for the date tags) and `MacroRunner` (actions become engine
+      commands: `<TX>`/`<RX>`, `<IDLE:>`, `<WAIT:>`, `<TUNE:>`, `<TIMER:>`,
+      `<SKED:>`, `<ID>`, `<CWID>`, `<MODEM:>`, `<GOFREQ>`, `<QSY:>`, `<AFC>`,
+      `<SQL>`, `<REV>`, the RsID tags, `<@…>` after the transmission,
+      `<FILE:>` from `macros/` beside the settings). Nothing keys without the
+      TX unlock; any operator action (Send, Stop, Abort, Tune, lock) cancels
+      a waiting or repeating macro; a timer repeats only after a normal end.
+      Engine: `tx.start` gains `modeId` and `cwId` (one-off mode ID and CW
+      ID for that transmission). UI: a "Macros ▾" menu (import and export
+      `.mdf`, add, station details, contest counter reset), F1–F12, ⚠ on a
+      macro with tags it cannot run and the list in its edit flyout, a
+      waiting/repeating line with Cancel. Import also reads name, locator,
+      antenna and the contest counter settings from `fldigi_def.xml` beside
+      the file. Tests: `MacroTests` (the user's macro layout with generic
+      values, expansions compared with fldigi's rules), `MacroEngineTests`
+      (the real engine on the fake TCI server: echo exact, RsID, timer and
+      Cancel, idle and ID), e2e `ids_run`. On the air (2026-12-04, dummy
+      load; `MacroEngineTests.OnAir`, run only with `SIMPLEDIGI_ONAIR=1`):
+      an engine on the Anan (TCI 50001, I/Q, 14.068 500 MHz, -30 dB) sent 12
+      macros, 10 of them from the user's own `~/.tcidigi/macros/macros.mdf`
+      (RsID CQ, ANS, Test, SlwCQ, the contest replies with `<CNTR>`, CW-CQ,
+      CQ + with `<IDLE:>`, CQ-ID with `<ID>`); each echo matched the text
+      TCIdigi's rules give, and an engine on the SunSDR2 DX (TCI 40001, dial
+      14.067 MHz DIGU, BPSK31) decoded each word for word.
+      **Not done:** `<REPEAT>`, `<UNTIL>`, `<AFTER>`, `<LOCK>`, `<PAUSE>`,
+      the in-stream `<!…>` tags (shown with ⚠ and left out); contest tags
+      (`<CNTR>` runs, the exchanges wait for S5f). On screen (the
+      `make-dmg.sh` bundle, throwaway settings): the macro row, ▶| labels, ⚠
+      and the Macros menu looked at; the edit flyout and station details
+      were not opened (Avalonia's popups are out of reach of the background
+      screen tools). dotnet 95/95, ctest 37/37.)
 - [ ] S5c: QRZ logbook and eQSL logging, QRZ and HamQTH lookup, UDP to
       loggers, logins in the keychain.
 - [ ] S5d: NBEMS (ARQ socket and XML-RPC subset) for flmsg, flamp, flarq.

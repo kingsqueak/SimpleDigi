@@ -116,6 +116,39 @@ public partial class MainWindow : Window
 
     private void OnMacroEdited(object? sender, EventArgs e) => Vm?.SaveMacros();
 
+    private void OnRemoveMacro(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: MacroButton m }) Vm?.RemoveMacro(m);
+    }
+
+    private static readonly FilePickerFileType MdfType = new("fldigi macros") { Patterns = ["*.mdf"] };
+
+    private async void OnImportMacros(object? sender, RoutedEventArgs e)
+    {
+        var start = MainViewModel.FldigiMacroFolder() is { } d ? await StorageProvider.TryGetFolderFromPathAsync(d) : null;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import fldigi or TCIdigi macros (they replace these)", AllowMultiple = false,
+            FileTypeFilter = [MdfType, FilePickerFileTypes.All], SuggestedStartLocation = start,
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } p) Vm?.ImportMdf(p);
+    }
+
+    private async void OnExportMacros(object? sender, RoutedEventArgs e)
+    {
+        var f = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export the macros as an fldigi macro file", SuggestedFileName = "simpledigi.mdf", DefaultExtension = "mdf", FileTypeChoices = [MdfType],
+        });
+        if (f?.TryGetLocalPath() is { } p) Vm?.ExportMdf(p);
+    }
+
+    // The station flyout hangs on the Macros button.
+    private void OnStationDetails(object? sender, RoutedEventArgs e)
+    {
+        if (this.FindControl<Button>("MacrosButton") is { } b) Avalonia.Controls.Primitives.FlyoutBase.ShowAttachedFlyout(b);
+    }
+
     private void OnZoom(object? sender, RoutedEventArgs e)
     {
         Vm?.ZoomAroundCarrier();

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Macros with no UI toolkit in it: fldigi's .mdf files, the tag language,
+       and the runner that turns a macro into engine commands. The Avalonia app
+       and the tests both use it. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+</Project>

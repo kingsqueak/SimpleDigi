@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5d done, next S5e)
+## Resume here (state on 2026-12-04: S5e done, next S5f)
 
 A new session should read this section first.
 
@@ -1193,7 +1193,11 @@ Where things stand:
   `s5b-macros`), S5c too (2026-12-04, branch `s5c-online`), S5d too
   (2026-12-04, branch `s5d-nbems`; on the air flmsg and flamp passed, flarq
   needs a second transmitter; occasional PSK decode errors on the
-  Anan→Sun path are still to be explained). **Next: S5e**, PSK Reporter and callsign spotting.
+  Anan→Sun path are still to be explained), S5e too (2026-12-04, branch
+  `s5e-reporting`; PSK Reporter and spotting passed on the air into a local
+  collector; the S5d decode errors on the Anan→Sun path were fixed in
+  SimpleHPSDR's engine, the user said, and S5e's on-air text came through
+  clean). **Next: S5f**, contests.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1754,7 +1758,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: in progress (S5a, S5b, S5c and S5d done 2026-12-04). Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a to S5e done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -1960,7 +1964,53 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       about nine runs) and looks for the abort's end after the long
       transmission's own start; 9 runs clean since. dotnet 119/119,
       ctest 38/38.)
-- [ ] S5e: PSK Reporter and callsign spotting (engine), notifications (UI).
+- [x] S5e: PSK Reporter and callsign spotting (engine), notifications (UI).
+      (2026-12-04, branch `s5e-reporting`. **Spotting**: `engine/spotter.h`,
+      fldigi's rule (DE, CQ or QRZ, then a call, then the same call within
+      32 characters), the UI's callsign pattern; each decoder's received
+      text gives `rx.message` protocol `spot`, kind `callsign` (call,
+      after, confirmed 0/1, start/end in characters of the text, the
+      modem's S/N and IMD when it shows them, rfHz). **PSK Reporter**:
+      `engine/pskreporter.{h,cxx}` in the server loop, a sending thread of
+      its own; IPFIX over UDP as https://pskreporter.info/pskdev gives it:
+      receiver callsign, locator, decoding software, antenna, rig and a
+      persistent identifier (kept in `pskreporter-id` beside the
+      settings); per sender call, 5-byte frequency, sNR, iMD (when it is
+      more than the noise floor), mode (ADIF submode), sender locator
+      (logged contacts), information source (1 automatic, 2 log, 3
+      manual) and flowStartSeconds. Not sent: messageBits, deltaT and
+      fractionalFrequency (slot modes only) and the 0x80 test flag.
+      Confirmed spots with a known RF frequency, once a call a band in 30
+      minutes (again when a locator or the log adds to it); every 5
+      minutes from when it is turned on; formats in the first three
+      datagrams then every 30 minutes; the sequence counts records; what
+      waits is sent at stop. Settings `engine.pskReporter` (off),
+      `engine.pskReporterServer` (report.pskreporter.info:4739),
+      `engine.locator`, `engine.antenna`, `engine.rig`; command
+      `spot.report` (a logged contact); event `pskreporter`; capabilities
+      `spots`, `pskreporter`. **UI**: calls spotted in the receive pane
+      underlined, a click puts one in the Call box (and looks it up);
+      alerts (Alerts window: my call, watched calls, a new CQ not in the
+      log, words or patterns; a highlight, a 🔔 notice, the system's
+      sound, once in 2 minutes each); the Online window's PSK Reporter
+      panel (switch, "Your radio", status); locator and antenna kept the
+      same in the window and the engine; a logged contact goes to PSK
+      Reporter as source 2. Tests `engine_spot` (spotter, datagrams byte
+      for byte), `engine_spots` (e2e, a local collector), UI AlertTests.
+      **On the air** (dummy load; `ref-scripts/s5e_onair.py` in the vault):
+      engine A on the Anan sent BPSK31 at −30 dB, engine B on the Sun
+      (myCall N1RX, PSK Reporter to a collector on 127.0.0.1, never to
+      pskreporter.info) decoded it word for word, spotted N0CALL and
+      K0TEST (intro then confirmed, rf 14.068 498 MHz, S/N 29–33 dB) and
+      sent two datagrams with every receiver field, sNR, mode PSK31,
+      source 1, sequence 0 then 1. Then the app on the Sun's audio: the
+      calls underlined, K0TEST (watched), "sked" (pattern) and N1RX (my
+      call) highlighted with the notice and sound, a click on K0TEST
+      filled the Call box; the panel said "Reporting: 0 sent, 2 waiting"
+      and the quit flushed one 368-byte datagram. **Not done:** a spot
+      from a real station on pskreporter.info's map (needs an antenna);
+      spots are not shown for decoders other than the first in the UI;
+      PSK Reporter has no "upload now". dotnet 123/123, ctest 40/40.)
 - [ ] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,
       Field Day class and section.
 - [ ] S5g: DX cluster panel.

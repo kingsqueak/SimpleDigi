@@ -14,7 +14,9 @@ namespace SimpleDigi.Controls;
 /// end while the view is at the bottom; scrolled back, it stays where it is.
 /// Text arriving between two frames is gathered and added once.
 /// A double-click on a word, or the right-click menu, puts it into a contact
-/// field (<see cref="WordPicked"/>).
+/// field (<see cref="WordPicked"/>). Calls the engine spotted are underlined
+/// (<see cref="MarkCall"/>), and a click on one picks it; what an alert
+/// matched is highlighted (<see cref="Highlight"/>).
 /// </summary>
 public sealed class TextLog : UserControl
 {
@@ -38,6 +40,16 @@ public sealed class TextLog : UserControl
         _scroll = new ScrollViewer { Content = _block, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Content = _scroll;
 
+        _block.Tapped += (_, e) =>
+        {
+            if (_block.SelectedText is { Length: > 0 }) return;   // the end of a selection, not a click
+            if (RunAt(e.GetPosition(_block)) is MarkRun { Call.Length: > 0 } m) WordPicked?.Invoke("call", m.Call);
+        };
+        _block.PointerMoved += (_, e) =>
+        {
+            bool over = RunAt(e.GetPosition(_block)) is MarkRun { Call.Length: > 0 };
+            if (over != _handCursor) { _handCursor = over; _block.Cursor = over ? new Cursor(StandardCursorType.Hand) : Cursor.Default; }
+        };
         _block.DoubleTapped += (_, e) =>
         {
             var w = WordAt(e.GetPosition(_block));
@@ -79,6 +91,96 @@ public sealed class TextLog : UserControl
     public event Action<string, string>? WordPicked;
 
     private string _menuWord = "";
+    private bool _handCursor;
+
+    /// <summary>The run of text under a point, or null.</summary>
+    private Run? RunAt(Point p)
+    {
+        try
+        {
+            int i = _block.TextLayout.HitTestPoint(p).TextPosition;
+            int at = 0;
+            foreach (var r in _block.Inlines!.OfType<Run>())
+            {
+                int n = r.Text?.Length ?? 0;
+                if (i >= at && i < at + n) return r;
+                at += n;
+            }
+        }
+        catch (InvalidOperationException) { }
+        return null;
+    }
+
+    /// <summary>A call the engine spotted: its latest appearance in the recent
+    /// text is underlined and can be clicked (alert: highlighted as well).</summary>
+    public void MarkCall(string call, bool alert) => Mark(call, call, alert);
+
+    /// <summary>What an alert matched: its latest appearance in the recent text is highlighted.</summary>
+    public void Highlight(string text) => Mark(text, "", true);
+
+    private void Mark(string word, string call, bool alert)
+    {
+        if (word.Length == 0) return;
+        Flush();   // the text the spot points at may still be waiting
+        var inl = _block.Inlines!;
+        var text = string.Concat(inl.OfType<Run>().Select(r => r.Text));
+        static bool Part(char c) => char.IsLetterOrDigit(c) || c == '/';
+        // the latest whole-word appearance in the last 600 characters that is not marked yet
+        int from = Math.Max(0, text.Length - 600), found = -1;
+        for (int i = text.LastIndexOf(word, StringComparison.OrdinalIgnoreCase); i >= from; i = i > 0 ? text.LastIndexOf(word, i - 1, StringComparison.OrdinalIgnoreCase) : -1)
+        {
+            bool whole = (i == 0 || !Part(text[i - 1])) && (i + word.Length >= text.Length || !Part(text[i + word.Length]));
+            if (whole && (call.Length == 0 || RunOf(i) is not MarkRun)) { found = i; break; }
+        }
+        if (found < 0) return;
+        // split the run that holds it (a word across two runs is left as it is)
+        int at = 0;
+        for (int k = 0; k < inl.Count; k++)
+        {
+            if (inl[k] is not Run r) continue;
+            int n = r.Text?.Length ?? 0;
+            if (found >= at && found + word.Length <= at + n)
+            {
+                if (r is MarkRun old)
+                {
+                    // already a call: an alert only adds the highlight
+                    if (alert) { old.Background = AlertBg; old.FontWeight = FontWeight.SemiBold; }
+                    return;
+                }
+                var kind = r is KindRun kr ? kr.Kind : TextKind.Rx;
+                string before = r.Text![..(found - at)], mid = r.Text.Substring(found - at, word.Length), after = r.Text[(found - at + word.Length)..];
+                var mark = new MarkRun(mid)
+                {
+                    Call = call, Foreground = call.Length > 0 ? CallBrush : r.Foreground,
+                    TextDecorations = call.Length > 0 ? TextDecorations.Underline : null,
+                    Background = alert ? AlertBg : null, FontWeight = alert ? FontWeight.SemiBold : FontWeight.Normal,
+                };
+                var parts = new List<Inline>();
+                if (before.Length > 0) parts.Add(new KindRun(before) { Kind = kind, Foreground = r.Foreground, FontStyle = r.FontStyle });
+                parts.Add(mark);
+                if (after.Length > 0) parts.Add(new KindRun(after) { Kind = kind, Foreground = r.Foreground, FontStyle = r.FontStyle });
+                inl.RemoveAt(k);
+                for (int j = 0; j < parts.Count; j++) inl.Insert(k + j, parts[j]);
+                return;
+            }
+            at += n;
+        }
+    }
+
+    private Run? RunOf(int index)
+    {
+        int at = 0;
+        foreach (var r in _block.Inlines!.OfType<Run>())
+        {
+            int n = r.Text?.Length ?? 0;
+            if (index >= at && index < at + n) return r;
+            at += n;
+        }
+        return null;
+    }
+
+    private static readonly IBrush CallBrush = new SolidColorBrush(Color.FromRgb(124, 196, 255));
+    private static readonly IBrush AlertBg = new SolidColorBrush(Color.FromRgb(110, 84, 0));
 
     /// <summary>The selection when there is a short one, else the word right-clicked.</summary>
     private string Picked()
@@ -159,6 +261,14 @@ public sealed class TextLog : UserControl
         TextKind.Gap => new SolidColorBrush(Color.FromRgb(242, 169, 59)),
         _ => new SolidColorBrush(Color.FromRgb(230, 232, 235)),
     };
+}
+
+/// <summary>A marked piece of the received text: a spotted call (Call set:
+/// a click picks it) or what an alert matched. Text that follows is never
+/// added to it.</summary>
+internal sealed class MarkRun(string text) : Run(text)
+{
+    public string Call { get; init; } = "";
 }
 
 /// <summary>A run that remembers what kind of text it holds, so the next piece

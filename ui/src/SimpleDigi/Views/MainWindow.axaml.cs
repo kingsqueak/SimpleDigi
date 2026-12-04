@@ -27,6 +27,8 @@ public partial class MainWindow : Window
         vm.TextArrived += RxLog.Append;
         vm.TextCleared += RxLog.Clear;
         RxLog.WordPicked += vm.PickWord;
+        vm.CallSpotted += RxLog.MarkCall;
+        vm.AlertMatched += RxLog.Highlight;
         vm.SpectrumArrived += Waterfall.PushRow;
         vm.SpectrumCleared += Waterfall.Clear;
         vm.ImageStarted += Picture.Start;
@@ -93,6 +95,18 @@ public partial class MainWindow : Window
     private LogWindow? _logWindow;
 
     /// <summary>One log window; a second click brings it to the front.</summary>
+    private AlertsWindow? _alertsWindow;
+
+    private void OnOpenAlerts(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_alertsWindow is { } open) { open.Activate(); return; }
+        var w = new AlertsWindow { DataContext = vm };
+        _alertsWindow = w;
+        w.Closed += (_, _) => _alertsWindow = null;
+        w.Show(this);
+    }
+
     private void OnOpenLog(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm) return;

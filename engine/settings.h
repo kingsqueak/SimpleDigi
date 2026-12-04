@@ -65,6 +65,13 @@ struct EngineSettings {
 	bool        nbems = false;
 	int         nbemsArqPort = 7322;
 	int         nbemsXmlrpcPort = 7362;
+	// The station, for PSK Reporter (the call is modem.myCall).
+	std::string locator;
+	std::string antenna;
+	std::string rig;
+	// Report the stations heard to PSK Reporter (engine/pskreporter.h). Off unless turned on.
+	bool        pskReporter = false;
+	std::string pskReporterServer = "report.pskreporter.info:4739";
 };
 
 namespace simpledigi { class SettingsStore; }

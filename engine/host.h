@@ -33,6 +33,11 @@ public:
 	// The settings as loaded, for the thread that called start(): the live
 	// copy (settings::engine) belongs to the modem thread from then on.
 	const EngineSettings &startup() const { return at_start; }
+	const std::string &startup_call() const { return at_start_call; }   // modem.myCall as loaded
+	const std::string &settings_path() const { return path; }
+	// A mode's name as PSK Reporter and a log want it: its ADIF SUBMODE, else
+	// its ADIF MODE ("BPSK31" -> "PSK31"); "" for no such mode. Any thread.
+	static std::string adif_name(const std::string &mode);
 
 	void post(std::function<void()> fn);
 
@@ -176,6 +181,7 @@ private:
 
 	EventQueue &events;
 	EngineSettings at_start;
+	std::string at_start_call;
 	std::string path;
 	bool verbose;
 

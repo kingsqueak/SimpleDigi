@@ -309,6 +309,11 @@ class Client:
                 self.out.flush()
             elif self.show_status:
                 self.note("[%s] %s" % (j.get("channel"), j.get("text", "")))
+        elif ev == "rx.message" and j.get("protocol") == "spot":
+            # a call spotted in the text: the text itself already has it
+            if self.show_status:
+                f = j.get("fields", {})
+                self.note("[spot] %s after %s%s" % (f.get("call"), f.get("after"), ", confirmed" if f.get("confirmed") == "1" else ""))
         elif ev == "rx.message":
             print("%s %6.1f Hz %+5.1f dB  %s" % (time.strftime("%H:%M:%S", time.gmtime(j.get("timeMs", 0) / 1000)),
                   j.get("audioHz", 0), j.get("snrDb") or 0, j.get("text", "")), file=self.out, flush=True)

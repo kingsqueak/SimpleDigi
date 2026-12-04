@@ -3,6 +3,7 @@ add_executable(simpledigi-engine
   main.cxx
   server.cxx
   nbems.cxx
+  pskreporter.cxx
   host.cxx
   settings.cxx
   fldigi_import.cxx

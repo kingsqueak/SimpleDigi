@@ -139,6 +139,7 @@ public sealed partial class MainViewModel
     {
         _settings.MyLocator = value.Trim();
         _settings.Save();
+        PushStation("engine.locator", _settings.MyLocator);
         RefreshContactInfo();
     }
 
@@ -277,6 +278,7 @@ public sealed partial class MainViewModel
         Notify($"Logged {call}{where} {rec.ModeShown}");
         ClearContact();
         _ = SendLogged(rec);   // uploads run on; a macro or the next contact does not wait for them
+        ReportLogged(rec);
     }
 
     /// <summary>The operator's call, from the engine's settings (fldigi's MYCALL).</summary>

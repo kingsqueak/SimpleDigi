@@ -242,6 +242,11 @@ const std::vector<EngEntry> &engine_table()
 		E("nbems", "Work with flmsg, flamp and flarq", "Lets the NBEMS message programs flmsg, flamp and flarq use SimpleDigi as they use fldigi, on this computer only. They can then send through your radio, but only while transmit is unlocked in SimpleDigi. Close fldigi first: the two cannot share the ports.", K_BOOL, &e.nbems, &d.nbems),
 		L(E("nbemsArqPort", "ARQ port for flarq and flamp", "The port flarq, flamp and flmsg use for text to and from the radio. 7322 is what they expect unless you changed it in them.", K_INT, &e.nbemsArqPort, &d.nbemsArqPort), 1, 65535, 1024, 65535, ""),
 		L(E("nbemsXmlrpcPort", "XML-RPC port for flmsg and flamp", "The port flmsg and flamp use to control the modem. 7362 is what they expect unless you changed it in them.", K_INT, &e.nbemsXmlrpcPort, &d.nbemsXmlrpcPort), 1, 65535, 1024, 65535, ""),
+		E("locator", "Your locator", "Your Maidenhead grid locator, such as FN42 or FN42hn. PSK Reporter puts you on its map with it; the window also uses it for distances.", K_STRING, &e.locator, &d.locator),
+		E("antenna", "Your antenna", "A few words about your antenna, such as \"Dipole at 10 m\". PSK Reporter shows it beside your reports. May be left empty.", K_STRING, &e.antenna, &d.antenna),
+		E("rig", "Your radio", "Your radio, such as \"ANAN-7000\". PSK Reporter keeps it with your reports. May be left empty.", K_STRING, &e.rig, &d.rig),
+		E("pskReporter", "Report stations to PSK Reporter", "Sends the calls you decode to pskreporter.info every 5 minutes, so the stations can see on its map where they are heard. Each call is reported once a band in 30 minutes, only when the radio's frequency is known, and only when a call is sent twice (\"de K2ABC K2ABC\"), as fldigi does. Needs your callsign and locator. Keeps running with the window closed.", K_BOOL, &e.pskReporter, &d.pskReporter),
+		E("pskReporterServer", "PSK Reporter server", "Where reports go, as host:port. Leave it at report.pskreporter.info:4739.", K_STRING, &e.pskReporterServer, &d.pskReporterServer),
 	};
 	return t;
 }

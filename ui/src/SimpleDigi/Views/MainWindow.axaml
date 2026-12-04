@@ -345,9 +345,12 @@
             <Border Background="{StaticResource PanelBg}" CornerRadius="6">
               <c:TextLog Name="RxLog" />
             </Border>
-            <Button Grid.Column="1" Content="Clear" Command="{Binding ClearRxCommand}" VerticalAlignment="Top"
-                    Margin="4,0,0,0" Padding="8,2" FontSize="11"
-                    ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
+            <StackPanel Grid.Column="1" Spacing="4" Margin="4,0,0,0" VerticalAlignment="Top">
+              <Button Content="Clear" Command="{Binding ClearRxCommand}" Padding="8,2" FontSize="11"
+                      ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
+              <Button Content="Alerts…" Click="OnOpenAlerts" Padding="8,2" FontSize="11"
+                      ToolTip.Tip="A sound and a highlight when your call, a station you watch for or a word turns up" />
+            </StackPanel>
           </Grid>
         </TabItem>
         <TabItem Header="Messages">

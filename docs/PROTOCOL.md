@@ -139,6 +139,9 @@ The engine sends two text frames as soon as the WebSocket opens:
   "Decoders"). `tx.picture` means the command of that name works (see
   "Sending a picture"). `nbems` means the engine can stand in for fldigi
   for flmsg, flamp and flarq (see "flmsg, flamp and flarq (NBEMS)").
+  `spots` means calls are spotted in the received text (see "Spotted
+  callsigns"); `pskreporter` means the engine can report them to PSK
+  Reporter, and `spot.report` works.
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
 - `role`: see "Who may connect".
@@ -295,6 +298,11 @@ A command that is refused changes nothing.
 | | `format` | string | | `rgb8` (default) or `gray8` |
 | | `data` | string | yes | base64 (standard alphabet, padded, no spaces or line breaks) of `width` x `height` pixels, rows top to bottom: 3 bytes a pixel (R, G, B) for `rgb8`, 1 for `gray8` |
 | | `grey` | boolean | | send it in grey; default true for `gray8`, false for `rgb8` |
+| `spot.report` | `call` | string | yes | looks like a callsign |
+| | `rfHz` | number | yes | 10,000 or more |
+| | `mode` | string | yes | a name from `mode.list`, or an ADIF mode name |
+| | `locator`, `source` | string | | 4, 6 or 8 character locator; `log` (default) or `manual` |
+| | `timeMs`, `snrDb` | number | | |
 
 `ping`, `state.get`, `engine.quit`, `rx.clear`, `mode.list`, `audio.close`,
 `settings.save`, `tx.unlock`, `tx.lock`, `tx.abort`, `decoder.destroy` and
@@ -984,6 +992,7 @@ Every `rx.*` and `image.*` event also carries:
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for; `rigWarning` when the radio did not follow the last `rig.set` | Rig state as the radio reports it. |
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `picture` (the picture waiting for the modem: `width`, `height`, `grey`; null when none), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
+| `pskreporter` | `enabled`, `ready`, `problem`, `server`, `queued`, `sent`, `lastSendMs`, `error` | Reporting to PSK Reporter changed. See "Spotted callsigns". |
 | `nbems` | `enabled`, `listening`, `arqPort`, `xmlrpcPort`, `error`, `arqClients`, `xmlrpcClients`, `flmsgOnline`, `note`, `noteTimeMs`, `noteIsProblem` | The NBEMS listener for flmsg, flamp and flarq changed, or has something to say. See "flmsg, flamp and flarq (NBEMS)". |
 | `settings` | `key`, `value` | A setting changed: by a `settings.set`, by a command that keeps an `engine.` setting up to date, or by the engine itself (RSID; see "Settings"). |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
@@ -1149,6 +1158,75 @@ sends it once more as one `rx.message`:
   signal with no header and no trailer, so nothing marks where a message
   starts or ends: its text arrives only as `rx.text`.
 
+### Spotted callsigns
+
+(S5e, capability `spots`) Every decoder looks for calls in its received
+text (channel `rx`) as fldigi's spotter does, and sends each one it finds
+as an `rx.message` with `protocol` `spot` and `kind` `callsign`, just after
+the `rx.text` that completed it:
+
+```json
+{"event":"rx.message","decoder":0,"messageId":12,"protocol":"spot","kind":"callsign","mode":"BPSK31",
+ "audioHz":1000,"rfHz":14071000,"text":"K1ABC",
+ "fields":{"call":"K1ABC","after":"de","confirmed":"1","start":"15","end":"20","snr":"24","imd":"-28"}, ...}
+```
+
+- A call is a word that looks like an amateur callsign (letters and
+  digits, a digit not at the end, an optional `/` prefix or suffix: K1ABC,
+  9A1AA, PA/K2ABC, W1AW/P), not `599` or `TNX`.
+- **Introduced**: the call comes right after `DE`, `CQ` or `QRZ` (any
+  case) on the same line. A spot with `confirmed` `"0"`.
+- **Confirmed**: the same call again within 32 characters of that keyword
+  (`DE K1ABC K1ABC`, `DE K1ABC PSE K1ABC`). A second spot, `confirmed`
+  `"1"`, pointing at the repeat. This is fldigi's rule for PSK Reporter;
+  a call is confirmed once.
+- `start` and `end` are the call's character offsets in the decoder's
+  `rx` stream (end not included), as `offset` in `rx.text`: a client can
+  mark both appearances. `after` is the keyword, in lower case.
+- `snr` and `imd` (dB) are what the modem's status lines showed then (its
+  "S/N" and PSK's "IMD"), when they show a number. They are the modem's own
+  measure, not the 2500 Hz SNR of `snrDb`.
+- `text` is the call. Spots are kept with the other messages
+  (`rx.history` `kind` `messages`). Text from fldigi's in-modem scanner
+  (`rx.channelText`) is not looked at.
+
+**PSK Reporter** (capability `pskreporter`; `engine/pskreporter.h`). With
+the setting `engine.pskReporter` on, the engine sends the confirmed spots
+of every decoder whose RF frequency is known, and the contacts a client
+gives with `spot.report`, to pskreporter.info, as fldigi does, keeping on
+with no client connected.
+
+- Needs `modem.myCall` and `engine.locator` (4, 6 or 8 characters); sends
+  `engine.antenna` and `engine.rig` too, the engine's name and version, and
+  a random identifier made once and kept in `pskreporter-id` beside the
+  settings file. `engine.pskReporterServer` (`host:port`) is where the
+  datagrams go: `report.pskreporter.info:4739`.
+- For each station: the call, the RF frequency (Hz, 5 bytes), the mode
+  as ADIF names it (SUBMODE, else MODE: `PSK31`, `RTTY`, `OLIVIA 8/500`),
+  `snr` and `imd` when the spot has them (IMD only when it is above the
+  noise: PSK's reading of minus the S/N means it measured nothing), the
+  locator when known (from the log), where the report came from (1
+  automatic, 2 log, 3 manual) and when it was heard.
+- Each call is reported once a band in 30 minutes, unless the newer report
+  adds the locator or comes from the log; your own call is never
+  reported. Reports are sent every 5 minutes from when reporting was
+  turned on (not lined up with the clock), from one UDP port, and what is
+  waiting is sent when the engine stops. The record formats go in the
+  first three datagrams and every 30 minutes.
+
+`spot.report` (control) gives the engine a station to report: `call`,
+`rfHz`, `mode` (a mode name of `mode.list`, or an ADIF name) required;
+`locator`, `timeMs`, `snrDb`, `source` (`log`, the default, or `manual`)
+optional. Answered `not_reported` (with `message` saying why) when
+reporting is off or not ready, the frequency is missing, or the call was
+reported on that band in the last 30 minutes.
+
+The `pskreporter` event, and `pskReporter` in the snapshot: `enabled`,
+`ready` (on, with what it needs), `problem` (why not ready), `server`,
+`queued` (waiting for the next send), `sent` (stations sent since the
+engine started), `lastSendMs`, `error` (the last send's error, empty when
+it went). Sent when any of these change.
+
 ### Pictures
 
 `image.start` opens a picture and `image.end` closes it. Between the two,
@@ -1217,6 +1295,8 @@ everything needed to draw the whole display without having seen an event:
 - Received text itself is not in the snapshot; ask for it with
   `rx.history`.
 - `nbems` (an engine with that capability) is what the `nbems` event
+  last held.
+- `pskReporter` (capability `pskreporter`) is what the `pskreporter` event
   last held.
 
 ### Reconnecting, and joining late
@@ -1698,3 +1778,8 @@ version 2 client relied on changed)
   `nbems` event and snapshot field, the settings `engine.nbems`,
   `engine.nbemsArqPort` and `engine.nbemsXmlrpcPort`. See "flmsg, flamp
   and flarq (NBEMS)".
+- Spotted calls and PSK Reporter (S5e, 2026-12-04): capabilities `spots`
+  and `pskreporter`, `rx.message` protocol `spot`, the command
+  `spot.report`, the `pskreporter` event and snapshot field, the settings
+  `engine.pskReporter`, `engine.pskReporterServer`, `engine.locator`,
+  `engine.antenna` and `engine.rig`. See "Spotted callsigns".

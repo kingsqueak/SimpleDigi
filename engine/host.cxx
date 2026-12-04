@@ -25,6 +25,7 @@
 #include "settings_store.h"
 #include "fldigi_import.h"
 #include "iq.h"
+#include "spotter.h"
 
 // The modem settings, which the host reads too (the IDs, RSID, SigID).
 static const simpledigi::SettingsStore &S() { return settings::modem(); }
@@ -156,6 +157,7 @@ struct Dec : simpledigi::EventSink {
 	Utf8 utf[3];
 	std::string raw;                    // received bytes not yet in an event (utf[0] holds the start of a character)
 	std::bitset<128> scan_text;         // scanner channels that have shown text since their last clear
+	Spotter spotter;                    // callsigns in the receive text (engine/spotter.h)
 
 	Dec(Shared &s, int n) : o(s), number(n)
 	{
@@ -190,6 +192,7 @@ struct Dec : simpledigi::EventSink {
 		modem->set_freq(carrier);
 		modem->rx_init();            // fldigi's receive loop calls it each time it starts receiving
 		scan_text.reset();
+		spotter.reset();
 		freq = modem->get_freq();
 		for (int i = 0; i < 4; i++) { last_status[i].clear(); last_timeout[i] = -1; }
 		if (modem_src) { src_delete(modem_src); modem_src = 0; }
@@ -266,8 +269,10 @@ struct Dec : simpledigi::EventSink {
 		if (!o.batch.empty()) {
 			Event &last = o.batch.back();
 			if (last.type == Event::TEXT && last.a == channel && last.b == style && last.time_ms == t && last.x == freq && last.disc == o.disc && last.decoder == number) {
+				const unsigned long long at = text_next[channel];
 				last.s += out; count_text(channel, out);
 				if (channel == TEXT_RX) { last.bytes.insert(last.bytes.end(), raw.begin(), raw.end()); raw.clear(); }
+				if (channel == TEXT_RX) spot(out, at, style);
 				return;
 			}
 		}
@@ -277,7 +282,46 @@ struct Dec : simpledigi::EventSink {
 		e.x = freq; e.rf = o.rf_of(freq);
 		e.n = text_next[channel];
 		add(std::move(e));
+		const unsigned long long at = text_next[channel];
 		count_text(channel, out);
+		if (channel == TEXT_RX) spot(out, at, style);
+	}
+	// Calls in the receive text, each as an rx.message (protocol "spot",
+	// kind "callsign"; docs/PROTOCOL.md "Spotted callsigns"), with the
+	// signal-to-noise and IMD the modem shows on its status lines then.
+	void spot(const std::string &out, unsigned long long at, int style)
+	{
+		std::vector<Spot> found;
+		spotter.feed(out, at, style == 2 || style == 3, found);
+		for (const Spot &sp : found) {
+			std::string start = std::to_string(sp.start), end = std::to_string(sp.end);
+			std::string snr, imd;
+			for (const std::string &st : last_status) {
+				if (snr.empty()) snr = status_db(st, "s/n");
+				if (imd.empty()) imd = status_db(st, "imd");
+			}
+			std::vector<const char *> f = { "call", sp.call.c_str(), "after", sp.after.c_str(),
+				"confirmed", sp.confirmed ? "1" : "0", "start", start.c_str(), "end", end.c_str() };
+			if (!snr.empty()) { f.push_back("snr"); f.push_back(snr.c_str()); }
+			if (!imd.empty()) { f.push_back("imd"); f.push_back(imd.c_str()); }
+			message("spot.callsign", sp.call.c_str(), f.data(), (int)f.size() / 2);
+		}
+	}
+	// "S/N 12 dB", "s/n: -3.5 dB", "IMD -25 dB" -> "12", "-4", "-25"; "" when the line has no number after the name.
+	static std::string status_db(const std::string &line, const char *name)
+	{
+		std::string low;
+		for (char c : line) low += (char)tolower((unsigned char)c);
+		size_t at = low.find(name);
+		if (at == std::string::npos) return "";
+		const char *p = low.c_str() + at + strlen(name);
+		while (*p == ':' || *p == ' ') p++;
+		char *end = 0;
+		double v = strtod(p, &end);
+		if (end == p || !std::isfinite(v)) return "";
+		while (*end == ' ') end++;
+		if (strncmp(end, "db", 2) != 0) return "";
+		return std::to_string((long)lround(v));
 	}
 	// The offsets of the text streams are counted here, where the text is
 	// made: an event that never reaches a client still moved its stream on.
@@ -808,11 +852,19 @@ Host::Host(EventQueue &q, const std::string &settings_path, bool v)
 
 Host::~Host() { stop(); delete d; }
 
+std::string Host::adif_name(const std::string &mode)
+{
+	const simpledigi::mode_entry *m = simpledigi::find_mode(mode.c_str());
+	if (!m) return "";
+	return m->adif_submode && *m->adif_submode ? m->adif_submode : m->adif_mode ? m->adif_mode : "";
+}
+
 bool Host::start(std::string &err)
 {
 	if (!settings::load(path, err)) return false;
 	gain_db = settings::engine.gainDb;
 	at_start = settings::engine;
+	at_start_call = settings::modem().get_string("myCall");
 	{ std::lock_guard<std::mutex> l(swap_m); swap_list = settings::engine.iqSwapServers; }
 	double lv = settings::engine.txLevelDb;
 	tx.level_db = lv > 0 ? 0 : lv < -60 ? -60 : lv;

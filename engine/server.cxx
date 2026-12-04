@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "auth.h"
 #include "nbems.h"
+#include "pskreporter.h"
 
 #include <cctype>
 #include <cmath>
@@ -22,6 +23,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <random>
 #include <thread>
 
 namespace {
@@ -81,6 +83,7 @@ const CommandInfo COMMANDS[] = {
 	{ "settings.set", true }, { "settings.save", true }, { "settings.import", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
+	{ "spot.report", true },
 	// reserved: defined in the protocol, answered with not_implemented
 	{ "audio.buffer", false, true }, { "audio.export", true, true },
 	{ "tx.schedule", true, true }, { "tx.cancel", false, true },
@@ -137,6 +140,9 @@ const FieldSpec FIELDS[] = {
 	{ "tx.picture", "width", F_INT, true }, { "tx.picture", "height", F_INT, true },
 	{ "tx.picture", "format", F_STR, false }, { "tx.picture", "data", F_STR, true },
 	{ "tx.picture", "grey", F_BOOL, false },
+	{ "spot.report", "call", F_STR, true }, { "spot.report", "rfHz", F_NUM, true }, { "spot.report", "mode", F_STR, true },
+	{ "spot.report", "locator", F_STR, false }, { "spot.report", "timeMs", F_NUM, false }, { "spot.report", "source", F_STR, false },
+	{ "spot.report", "snrDb", F_NUM, false },
 };
 const double MAX_WHOLE = 9007199254740992.0;   // 2^53: whole numbers up to here are exact in JSON
 bool whole(const Json &v) { return v.is_num() && v.num() == std::floor(v.num()) && std::fabs(v.num()) <= MAX_WHOLE; }
@@ -202,7 +208,8 @@ public:
 		: host(h), events(q), opt(o), stop(st), tci(h, q), sound(h, q),
 		  nbems(h, Nbems::Engine{
 			  [this](bool tune, bool when_empty, std::string &why) { return nbems_start(tune, when_empty, why); },
-			  [this](const Json &j) { nbems_publish(j); } }, o.verbose) {}
+			  [this](const Json &j) { nbems_publish(j); } }, o.verbose),
+		  pskr([this](const Json &j) { pskr_publish(j); }, o.verbose) {}
 
 	int run()
 	{
@@ -237,6 +244,13 @@ public:
 		nb_arq = host.startup().nbemsArqPort;
 		nb_rpc = host.startup().nbemsXmlrpcPort;
 		nbems.configure(nb_on, nb_arq, nb_rpc);
+		{
+			const EngineSettings &e = host.startup();
+			ps_on = e.pskReporter; ps_server = e.pskReporterServer;
+			ps_station.call = host.startup_call(); ps_station.locator = e.locator;
+			ps_station.antenna = e.antenna; ps_station.rig = e.rig;
+			pskr_configure();
+		}
 
 		while (!stop && !quit) {
 			fd_set rd, wr;
@@ -264,6 +278,7 @@ public:
 			host.tx.expire_start();
 			watch_holder();
 			nbems.tick();
+			pskr.tick();
 			for (Client &c : clients) flush(c);
 			reap();
 		}
@@ -281,6 +296,7 @@ public:
 			net::close(c.s);
 		}
 		nbems.close();
+		pskr.close();   // what is waiting goes now
 		tci.close();
 		sound.close();
 		host.stop();
@@ -299,6 +315,11 @@ private:
 	SoundCard sound;
 	// flmsg, flamp and flarq (engine.nbems): their listeners live in this loop.
 	Nbems nbems;
+	// PSK Reporter (engine.pskReporter): fed by the spotter's messages and spot.report.
+	PskReporter pskr;
+	bool ps_on = false;
+	std::string ps_server;
+	PskReporter::Station ps_station;
 	bool nb_on = false;
 	int nb_arq = Nbems::ARQ_PORT, nb_rpc = Nbems::XMLRPC_PORT;
 	sock_t lsock = SOCK_NONE, wake_rd = SOCK_NONE, wake_wr = SOCK_NONE;
@@ -588,6 +609,7 @@ private:
 		j["rig"] = cached("rig");
 		j["tx"] = cached("tx");
 		j["nbems"] = cached("nbems");
+		j["pskReporter"] = cached("pskreporter");
 		Json all = Json::array();
 		for (const auto &one : decs) {
 			Json dec = Json::object();
@@ -615,7 +637,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems", "spots", "pskreporter" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -744,6 +766,7 @@ private:
 				broadcast(j);
 				dc.messages.push_back(j);
 				if (dc.messages.size() > 500) dc.messages.pop_front();
+				pskr_spot(e.json);
 				break;
 			case Event::STATUS:
 				from_decoder("rx.status");
@@ -825,7 +848,7 @@ private:
 				else if (e.s == "audio" || e.s == "rig" || e.s == "tx" || e.s == "audio.timeline") cache[e.s] = e.json;
 				if (of_decoder || e.s == "audio" || e.s == "rig" || e.s == "tx") j["rev"] = (double)++rev;   // the snapshot is another one from here on
 				broadcast(j);
-				if (e.s == "settings") nbems_setting(e.json["key"].str(), e.json["value"]);
+				if (e.s == "settings") { nbems_setting(e.json["key"].str(), e.json["value"]); pskr_setting(e.json["key"].str(), e.json["value"]); }
 				if (e.s == "decoder.destroyed" && e.decoder != 0) decs.erase(e.decoder);   // dc is gone with it
 				break;
 			}
@@ -876,6 +899,71 @@ private:
 		else if (key == "engine.nbemsXmlrpcPort") nb_rpc = (int)v.num(nb_rpc);
 		else return;
 		nbems.configure(nb_on, nb_arq, nb_rpc);
+	}
+
+	// ---- PSK Reporter (engine/pskreporter.h) ------------------------------
+	void pskr_configure()
+	{
+		PskReporter::Station st = ps_station;
+		st.software = std::string("SimpleDigi ") + SIMPLEDIGI_ENGINE_VERSION;
+		st.id = pskr_identifier();
+		pskr.configure(ps_on, st, ps_server);
+	}
+	// persistentIdentifier: 8 random characters made once, kept beside the settings file
+	std::string pskr_identifier()
+	{
+		if (!ps_on) return "";
+		static std::string id;
+		if (!id.empty()) return id;
+		std::string p = host.settings_path();
+		size_t slash = p.find_last_of("/\\");
+		p = (slash == std::string::npos ? std::string() : p.substr(0, slash + 1)) + "pskreporter-id";
+		if (FILE *f = fopen(p.c_str(), "rb")) {
+			char b[16] = { 0 };
+			size_t n = fread(b, 1, 8, f);
+			fclose(f);
+			if (n == 8) { id.assign(b, 8); return id; }
+		}
+		std::random_device rd;
+		static const char A[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+		for (int i = 0; i < 8; i++) id += A[rd() % (sizeof A - 1)];
+		if (FILE *f = fopen(p.c_str(), "wb")) { fwrite(id.data(), 1, id.size(), f); fclose(f); }
+		return id;
+	}
+	void pskr_publish(const Json &state)
+	{
+		cache["pskreporter"] = state;
+		Json j = Json::object();
+		j["event"] = "pskreporter";
+		for (const auto &kv : state.items()) j[kv.first] = kv.second;
+		broadcast(j);
+	}
+	void pskr_setting(const std::string &key, const Json &v)
+	{
+		if (key == "engine.pskReporter") ps_on = v.boolean(ps_on);
+		else if (key == "engine.pskReporterServer") ps_server = v.str(ps_server);
+		else if (key == "engine.locator") ps_station.locator = v.str("");
+		else if (key == "engine.antenna") ps_station.antenna = v.str("");
+		else if (key == "engine.rig") ps_station.rig = v.str("");
+		else if (key == "modem.myCall") ps_station.call = v.str("");
+		else return;
+		pskr_configure();
+	}
+	// A confirmed spot from any decoder whose RF frequency is known.
+	void pskr_spot(const Json &m)
+	{
+		if (m["protocol"].str("") != "spot" || m["kind"].str("") != "callsign") return;
+		const Json &f = m["fields"];
+		if (f["confirmed"].str("") != "1" || !m["rfHz"].is_num()) return;
+		PskReporter::Report r;
+		r.call = f["call"].str("");
+		r.rf_hz = (unsigned long long)(m["rfHz"].num() + 0.5);
+		r.mode = Host::adif_name(m["mode"].str(""));
+		if (f["snr"].is_str()) r.snr = atoi(f["snr"].str().c_str());
+		if (f["imd"].is_str()) r.imd = atoi(f["imd"].str().c_str());
+		r.source = PskReporter::AUTOMATIC;
+		std::string why;
+		pskr.add(r, why);
 	}
 
 	void send_spectrum(const Event &e)
@@ -1429,6 +1517,22 @@ private:
 				std::string err;
 				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
 			});
+		} else if (cmd == "spot.report") {
+			PskReporter::Report r;
+			r.call = j["call"].str("");
+			r.rf_hz = j["rfHz"].num() > 0 ? (unsigned long long)(j["rfHz"].num() + 0.5) : 0;
+			std::string mode = j["mode"].str("");
+			r.mode = Host::adif_name(mode);
+			if (r.mode.empty()) r.mode = mode;   // an ADIF name already, as a log has it
+			r.locator = j["locator"].str("");
+			if (j["timeMs"].is_num()) r.time = (time_t)(j["timeMs"].num() / 1000);
+			if (j["snrDb"].is_num()) r.snr = (int)lround(j["snrDb"].num());
+			const std::string src = j["source"].str("log");
+			if (src != "log" && src != "manual") { send_json(c, reply_fail(cmd, id, "bad_request", "source is log or manual")); return; }
+			r.source = src == "log" ? PskReporter::LOG : PskReporter::MANUAL;
+			std::string why;
+			if (pskr.add(r, why)) send_json(c, reply_ok(cmd, id));
+			else send_json(c, reply_fail(cmd, id, "not_reported", why));
 		} else if (cmd == "rig.set") {
 			const Json &f = j["frequencyHz"], &md = j["modulation"], &ce = j["centerRfHz"];
 			if (f.is_null() && md.is_null() && ce.is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "rig.set needs frequencyHz, modulation or centerRfHz")); return; }

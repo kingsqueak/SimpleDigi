@@ -77,6 +77,18 @@ public sealed class UiSettings
     public string UdpHost { get; set; } = "127.0.0.1";
     public int UdpPort { get; set; } = SimpleDigi.Online.WsjtxUdp.DefaultPort;
 
+    // ---- alerts (S5e): a sound and a highlight when something turns up in the received text ----
+    /// <summary>Your own call in the received text.</summary>
+    public bool AlertMyCall { get; set; } = true;
+    /// <summary>Calls to watch for, separated by spaces or commas: an alert when one is spotted.</summary>
+    public string AlertCalls { get; set; } = "";
+    /// <summary>A station calling CQ that is not in the log yet.</summary>
+    public bool AlertNewCq { get; set; }
+    /// <summary>Words or patterns (regular expressions), one a line, matched without regard to case.</summary>
+    public string AlertPatterns { get; set; } = "";
+    /// <summary>Play the system's alert sound; without it alerts only highlight and show in the notice line.</summary>
+    public bool AlertSound { get; set; } = true;
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =

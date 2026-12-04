@@ -48,6 +48,7 @@ public sealed partial class MainViewModel : ObservableObject
         _tciIq = settings.TciIq;
         _myLocator = settings.MyLocator;
         LoadStation();
+        LoadAlerts();
     }
 
     public UiSettings Settings => _settings;
@@ -314,6 +315,7 @@ public sealed partial class MainViewModel : ObservableObject
                 case "image.end": ImageEnded?.Invoke(e); break;
                 case "settings": OnSettingEvent(e); break;
                 case "nbems": OnNbems(e, fresh: true); break;
+                case "pskreporter": OnPskReporter(e); break;
             }
         }
         finally { _applying = false; }
@@ -343,6 +345,7 @@ public sealed partial class MainViewModel : ObservableObject
             Channels.Clear();
             Tags.Clear();
             TextCleared?.Invoke();
+            _textAlerts.Reset();
         }
         Role = e["role"]?.GetValue<string>() ?? "";
         ClientId = e["clientId"]?.GetValue<long>();
@@ -358,7 +361,9 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["rig"] is JsonObject r) ApplyRig(r);
         if (s["tx"] is JsonObject t) ApplyTx(t);
         if (s["nbems"] is JsonObject nb) OnNbems(nb, fresh: false);
+        if (s["pskReporter"] is JsonObject pr) OnPskReporter(pr);
         _ = Task.Run(LoadMacroSettings);
+        _ = Task.Run(SyncStation);
         if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
         {
             if (d["mode"] is JsonObject m) ApplyMode(m);
@@ -442,6 +447,7 @@ public sealed partial class MainViewModel : ObservableObject
             },
         };
         TextArrived?.Invoke(add.Text, kind);
+        if (kind == TextKind.Rx && ch == "rx") CheckTextAlerts(add.Text);
     }
 
     private void OnRxCleared(JsonObject e)
@@ -457,10 +463,16 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<MessageRow> Messages { get; } = [];
     [ObservableProperty] private bool _hasPicture;
 
-    private void OnMessage(JsonObject e) => AddMessage(e);
+    private void OnMessage(JsonObject e)
+    {
+        // Spotted calls mark the received text; they would bury the other messages in the list.
+        if (e["protocol"]?.GetValue<string>() == "spot") { OnSpot(e); return; }
+        AddMessage(e);
+    }
 
     private void AddMessage(JsonObject e)
     {
+        if (e["protocol"]?.GetValue<string>() == "spot") return;
         if (!_messages.Add(e, out var replaced)) return;
         if (replaced is { } r)
             for (int i = 0; i < Messages.Count; i++)

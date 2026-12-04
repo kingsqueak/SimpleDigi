@@ -62,7 +62,7 @@ public sealed partial class MainViewModel
     }
 
     partial void OnMyNameChanged(string value) { _settings.MyName = value.Trim(); _settings.Save(); }
-    partial void OnMyAntennaChanged(string value) { _settings.MyAntenna = value.Trim(); _settings.Save(); }
+    partial void OnMyAntennaChanged(string value) { _settings.MyAntenna = value.Trim(); _settings.Save(); PushStation("engine.antenna", _settings.MyAntenna); }
     partial void OnMyPowerChanged(string value) { _settings.MyPower = value.Trim(); _settings.Save(); }
     partial void OnMyStateChanged(string value) { _settings.MyState = value.Trim(); _settings.Save(); }
     partial void OnMyCountyChanged(string value) { _settings.MyCounty = value.Trim(); _settings.Save(); }

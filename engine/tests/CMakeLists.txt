@@ -14,6 +14,13 @@ target_link_libraries(wav8k PRIVATE PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
 add_executable(iq_test iq_test.cxx ../iq.cxx)
 add_test(NAME engine_iq_dsp COMMAND iq_test)
 
+# The callsign spotter and PSK Reporter's datagrams (S5e; no engine, no network).
+add_executable(spot_test spot_test.cxx ../pskreporter.cxx ../net.cxx)
+if(WIN32)
+  target_link_libraries(spot_test PRIVATE ws2_32)
+endif()
+add_test(NAME engine_spot COMMAND spot_test)
+
 set(e2e
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e2e.py
   --engine $<TARGET_FILE:simpledigi-engine>
@@ -41,6 +48,9 @@ add_test(NAME engine_tx_watchdog COMMAND ${e2e} watchdog)
 # The transmit-safety findings of the design review (2026-12-01): delayed starts, rig commands, a stalled radio.
 add_test(NAME engine_tx_safety COMMAND ${e2e} safety)
 add_test(NAME engine_nbems COMMAND ${e2e} nbems)
+# Spotted calls and PSK Reporter (S5e), to a collector on loopback.
+add_test(NAME engine_spots COMMAND ${e2e} spots)
+set_tests_properties(engine_spots PROPERTIES TIMEOUT 300)
 set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TIMEOUT 300)
 # Wideband IQ over TCI (S3c): the window, its spectrum, the centre, iq.swap,
 # decoding by RF frequency, and transmitting on the frequency received on.

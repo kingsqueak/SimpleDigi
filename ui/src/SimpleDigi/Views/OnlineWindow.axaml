@@ -105,6 +105,22 @@
           </StackPanel>
         </Border>
 
+        <!-- PSK Reporter (the engine's) -->
+        <Border Classes="panel">
+          <StackPanel Spacing="6">
+            <TextBlock Text="PSK Reporter" FontWeight="SemiBold" />
+            <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
+                       Text="Sends the calls you decode to pskreporter.info every 5 minutes, so stations can see on its map where they are heard. A call is reported once a band in 30 minutes, only when it is sent twice (de K2ABC K2ABC) and the radio's frequency is known. Logged contacts go too, with their locator. It needs your callsign and locator (Station details); the engine does the reporting, so it goes on with this window closed. The switch works at once." />
+            <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto,6,Auto">
+              <CheckBox Grid.ColumnSpan="2" IsChecked="{Binding PskReporterOn}" Content="Report the stations I hear to PSK Reporter" />
+              <TextBlock Grid.Row="2" Text="Your radio" Classes="label" />
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding StationRigText}" PlaceholderText="ANAN-7000, IC-7300 ..."
+                       ToolTip.Tip="Shown with your reports. Your antenna comes from Station details. Kept when you press Save." />
+              <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Text="{Binding PskReporterText}" FontSize="12" TextWrapping="Wrap" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
         <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap" Text="{Binding SecretStoreText}" />
       </StackPanel>
     </ScrollViewer>

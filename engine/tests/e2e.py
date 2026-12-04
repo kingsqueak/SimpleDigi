@@ -1274,14 +1274,14 @@ def test_decoders():
         # SITOR-B has no header or trailer and sends none. audioHz is where
         # the decoder is when the bulletin ends: NAVTEX's AFC wanders within
         # its 170 Hz shift.
-        ms = [j for j in c.events[n:] if j.get("event") == "rx.message"]
+        ms = [j for j in c.events[n:] if j.get("event") == "rx.message" and j.get("protocol") != "spot"]
         b = ms[0] if ms else {}
         check(len(ms) == 1 and b["decoder"] == 0 and b["protocol"] == "navtex" and b["kind"] == "bulletin" and b["mode"] == "NAVTEX"
               and b["text"] == ntext1 and abs(b["audioHz"] - 1000) < 85
               and b["fields"] == {"id": "ZI01", "origin": "Z", "subject": "I", "subjectText": "Not used", "number": "01",
                                   "lostHeader": "0", "lostTrailer": "0", "timedOut": "0"},
               "NAVTEX: the bulletin is one rx.message (navtex bulletin) with the header's fields; SITOR-B sends none")
-        check(c.must("rx.history", kind="messages")["messages"] == ms, "NAVTEX: the bulletin is in rx.history")
+        check([m for m in c.must("rx.history", kind="messages")["messages"] if m.get("protocol") != "spot"] == ms, "NAVTEX: the bulletin is in rx.history")
         c.ws.close()
     finally:
         eng.stop()
@@ -3562,6 +3562,7 @@ def test_v2():
         check(slot["complete"] is True and slot["lastMessageId"] == b["messageId"] and slot["slot"] == sl and slot["protocol"] == "slottest"
               and slot["seq"] > b["seq"], "rx.slot says the slot is complete, after its messages")
         hist = c.must("rx.history", kind="messages")
+        hist["messages"] = [m for m in hist["messages"] if m.get("protocol") != "spot"]   # calls spotted in the recording before
         check(hist["messages"] == ms and hist["last"] == b["messageId"] and c.must("rx.history", kind="messages", max=1)["messages"] == [b]
               and c.must("state.get")["state"]["decoders"][0]["messages"]["last"] == b["messageId"]
               and err_of(c, "rx.history", kind="pictures") == "bad_request",
@@ -4533,6 +4534,180 @@ def test_nbems():
         tb.stop()
 
 
+def parse_pskreporter(d):
+    """A PSK Reporter datagram (IPFIX, https://pskreporter.info/pskdev) taken apart:
+    header, templates {id: [(element, length, enterprise)]}, and the data sets as lists of fields by name."""
+    import struct
+    ver, length, t, seq, dom = struct.unpack(">HHIII", d[:16])
+    out = {"version": ver, "length": length, "time": t, "sequence": seq, "domain": dom, "templates": {}, "receiver": [], "senders": []}
+    names = {1: "senderCallsign", 2: "receiverCallsign", 3: "senderLocator", 4: "receiverLocator", 5: "frequency", 6: "sNR",
+             7: "iMD", 8: "decodingSoftware", 9: "antennaInformation", 10: "mode", 11: "informationSource",
+             12: "persistentIdentifier", 13: "rigInformation", 150: "flowStartSeconds"}
+    at = 16
+    while at + 4 <= len(d):
+        sid, slen = struct.unpack(">HH", d[at:at + 4])
+        assert slen >= 4 and slen % 4 == 0 and at + slen <= len(d), "set %d length %d" % (sid, slen)
+        body = d[at + 4:at + slen]
+        if sid in (2, 3):
+            p = 0
+            while p + 4 <= len(body):
+                tid, count = struct.unpack(">HH", body[p:p + 4]); p += 4
+                if tid == 0:
+                    break
+                if sid == 3:
+                    p += 2   # scope field count
+                fields = []
+                for _ in range(count):
+                    eid, flen = struct.unpack(">HH", body[p:p + 4]); p += 4
+                    ent = None
+                    if eid & 0x8000:
+                        ent = struct.unpack(">I", body[p:p + 4])[0]; p += 4
+                        eid &= 0x7FFF
+                    fields.append((eid, flen, ent))
+                out["templates"][tid] = fields
+        else:
+            tmpl = out["templates"].get(sid) or TEMPLATES_SEEN.get(sid)
+            assert tmpl, "data set %d before its template" % sid
+            p = 0
+            while p < len(body) and body[p] != 0 or (p < len(body) and sid == 0x5344 and not out["receiver"]):
+                rec = {}
+                for eid, flen, ent in tmpl:
+                    if flen == 0xFFFF:
+                        n = body[p]; p += 1
+                        rec[names[eid]] = body[p:p + n].decode(); p += n
+                    else:
+                        v = int.from_bytes(body[p:p + flen], "big", signed=eid in (6, 7)); p += flen
+                        rec[names[eid]] = v
+                (out["receiver"] if sid == 0x5344 else out["senders"]).append(rec)
+                if sid == 0x5344:
+                    break
+        at += slen
+    assert at == len(d) == length, "the sets fill the datagram"
+    TEMPLATES_SEEN.update(out["templates"])
+    return out
+
+
+TEMPLATES_SEEN = {}
+
+
+def test_spots():
+    """S5e: calls spotted in the received text as rx.message (protocol spot), and
+    PSK Reporter's datagrams, sent to a local collector (never to pskreporter.info)."""
+    sd = load_client_module()
+    text = "CQ CQ de K1ABC K1ABC pse k\nKC2RGW de W1AW W1AW kn\nde 599 599 de N0CALL N0CALL\n"
+    rec = make_psk_recording(sd, text)
+    silence = array.array("f", bytes(4 * 48000))
+    fake = start_fake()
+    fake.rx = silence + rec + silence
+    collector = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    collector.bind(("127.0.0.1", 0))
+    collector.settimeout(0.2)
+    got = []
+    def collect():
+        while not stop["on"]:
+            try:
+                d, _ = collector.recvfrom(2000)
+                got.append(d)
+            except socket.timeout:
+                pass
+            except OSError:
+                return
+    stop = {"on": False}
+    threading.Thread(target=collect, daemon=True).start()
+    settings = {"engine": {"mode": "BPSK31", "carrierHz": 1000, "afc": False, "squelch": False,
+                           "pskReporter": True, "pskReporterServer": "127.0.0.1:%d" % collector.getsockname()[1],
+                           "locator": "FN42hn", "antenna": "Dipole", "rig": "Test rig"},
+                "modem": {"myCall": "N0CALL"}}
+    eng = Engine("spots", settings=settings, env={"SIMPLEDIGI_TEST_PSKR_INTERVAL": "3"})
+    try:
+        c = make_client(sd, eng.url)
+        check("spots" in c.hello["capabilities"] and "pskreporter" in c.hello["capabilities"], "hello lists spots and pskreporter")
+        st = c.must("state.get")["state"]["pskReporter"]
+        check(st.get("enabled") is True and st.get("ready") is True and st.get("problem") == "", "PSK Reporter on and ready: %r" % st)
+        n = len(c.events)
+        open_radio(c, fake)
+        spots = []
+        end = time.time() + 60
+        while time.time() < end and len([s for s in spots if s["fields"]["confirmed"] == "1"]) < 3:
+            c.pump(0.2)
+            spots = [j for j in c.events[n:] if j.get("event") == "rx.message" and j.get("protocol") == "spot"]
+        log("spots: " + ", ".join("%s(%s)" % (s["fields"]["call"], s["fields"]["confirmed"]) for s in spots))
+        calls = [(s["fields"]["call"], s["fields"]["confirmed"]) for s in spots]
+        check(calls[:6] == [("K1ABC", "0"), ("K1ABC", "1"), ("W1AW", "0"), ("W1AW", "1"), ("N0CALL", "0"), ("N0CALL", "1")],
+              "each call after DE or CQ is spotted, then confirmed when it is sent again; 599 is no call")
+        hist = c.must("rx.history", fromOffset=0)
+        start = int(hist.get("offset", 0))
+        full = hist.get("text", "")
+        for s in spots[:6]:
+            f = s["fields"]
+            a, b = int(f["start"]) - start, int(f["end"]) - start
+            check(full[a:b] == f["call"], "the spot's offsets (%s-%s) point at %s in the received text" % (f["start"], f["end"], f["call"]))
+            check(s["mode"] == "BPSK31" and abs(s["rfHz"] - 14071000) < 5 and s["kind"] == "callsign" and s["text"] == f["call"],
+                  "the spot has the mode, the RF frequency and the call")
+        check(any("snr" in s["fields"] for s in spots), "BPSK31's S/N from its status line goes with a spot")
+        # a contact from the log, with a locator
+        r = c.command("spot.report", call="DL1XYZ", rfHz=14071500, mode="BPSK31", locator="JO62qm", source="log")
+        check(r.get("ok") is True, "spot.report takes a logged contact: %r" % r)
+        r = c.command("spot.report", call="DL1XYZ", rfHz=14071500, mode="BPSK31", source="log")
+        check(r.get("ok") is False and r.get("error") == "not_reported", "the same call again on the band within 30 minutes is not reported")
+        r = c.command("spot.report", call="DL1ABC", rfHz=0, mode="BPSK31")
+        check(r.get("ok") is False, "no report without the frequency")
+        # the datagrams
+        end = time.time() + 15
+        while time.time() < end:
+            senders = []
+            for d in got:
+                senders += parse_pskreporter(d)["senders"]
+            TEMPLATES_SEEN.clear()
+            if len(senders) >= 3:
+                break
+            c.pump(0.5)
+        TEMPLATES_SEEN.clear()
+        parsed = [parse_pskreporter(d) for d in got]
+        check(parsed, "PSK Reporter datagrams arrived: %d" % len(parsed))
+        first = parsed[0]
+        check(first["version"] == 10 and 0x5344 in first["templates"] and 0x5345 in first["templates"] and 0x5347 in first["templates"],
+              "the first datagram has version 10 and the record formats")
+        rcv = first["receiver"][0]
+        check(rcv["receiverCallsign"] == "N0CALL" and rcv["receiverLocator"] == "FN42hn" and rcv["antennaInformation"] == "Dipole"
+              and rcv["rigInformation"] == "Test rig" and rcv["decodingSoftware"].startswith("SimpleDigi ") and len(rcv["persistentIdentifier"]) == 8,
+              "the receiver: call, locator, antenna, rig, software, identifier: %r" % rcv)
+        senders = [s for p in parsed for s in p["senders"]]
+        log("reported: %r" % senders)
+        by = {s["senderCallsign"]: s for s in senders}
+        check(set(by) == {"K1ABC", "W1AW", "DL1XYZ"}, "reported: the two confirmed calls and the logged one, not our own call")
+        k = by["K1ABC"]
+        check(k["mode"] == "PSK31" and abs(k["frequency"] - 14071000) < 5 and k["informationSource"] == 1 and abs(k["flowStartSeconds"] - time.time()) < 120,
+              "K1ABC: mode PSK31 (ADIF), RF frequency, automatic, when")
+        check("sNR" in k, "K1ABC: with the signal-to-noise ratio")
+        check(all("iMD" not in s or s["iMD"] > -s["sNR"] for s in senders), "no IMD where PSK31 measured only the noise floor")
+        dl = by["DL1XYZ"]
+        check(dl["informationSource"] == 2 and dl["senderLocator"] == "JO62qm", "DL1XYZ: from the log, with its locator")
+        seqs = [p["sequence"] for p in parsed]
+        check(seqs[0] == 0 and all(seqs[i + 1] == seqs[i] + len(parsed[i]["senders"]) for i in range(len(parsed) - 1)),
+              "the sequence number counts records: %r" % seqs)
+        check(len({p["domain"] for p in parsed}) == 1, "one observation domain for the session")
+        # what is waiting goes when the engine stops
+        r = c.command("spot.report", call="VK2ABC", rfHz=14072000, mode="RTTY", source="manual")
+        check(r.get("ok") is True, "a manual report")
+        before = len(got)
+        eng.stop()
+        end = time.time() + 5
+        while len(got) == before and time.time() < end:
+            time.sleep(0.1)
+        TEMPLATES_SEEN.clear()
+        for d in got[:before]:
+            parse_pskreporter(d)
+        last = [parse_pskreporter(d) for d in got[before:]]
+        check(last and last[0]["senders"][0]["senderCallsign"] == "VK2ABC" and last[0]["senders"][0]["mode"] == "RTTY"
+              and last[0]["senders"][0]["informationSource"] == 3, "the waiting report is sent as the engine stops")
+    finally:
+        stop["on"] = True
+        eng.stop()
+        fake.stop()
+        collector.close()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -4541,11 +4716,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": test_spots}[A.test]()
     log("PASS")
 
 

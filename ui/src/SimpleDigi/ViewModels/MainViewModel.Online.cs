@@ -115,6 +115,7 @@ public sealed partial class MainViewModel
         HamQthPasswordText = Secret(HamQthPasswordKey);
         EqslPasswordText = Secret(EqslPasswordKey);
         OnPropertyChanged(nameof(SecretStoreText));
+        _ = SyncStation();   // the radio's description, fresh from the engine
         OnlineSay("");
     }
 
@@ -142,6 +143,7 @@ public sealed partial class MainViewModel
         s.UdpHost = UdpHostText.Trim().Length > 0 ? UdpHostText.Trim() : "127.0.0.1";
         s.UdpPort = port;
         s.Save();
+        PushStation("engine.rig", StationRigText.Trim());
         var want = new Dictionary<string, string>
         {
             [QrzPasswordKey] = QrzPasswordText, [QrzApiKeyKey] = QrzApiKeyText.Trim(),
@@ -164,6 +166,7 @@ public sealed partial class MainViewModel
         if (s.QrzUpload) on.Add("send to the QRZ logbook");
         if (s.EqslUpload) on.Add("send to eQSL");
         if (s.UdpLog) on.Add($"UDP to {s.UdpHost}:{s.UdpPort}");
+        if (PskReporterOn) on.Add("report to PSK Reporter");
         OnlineSay("Saved" + (on.Count > 0 ? ": " + string.Join(", ", on) : "; nothing is sent online") + ".");
     }
 

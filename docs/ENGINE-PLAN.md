@@ -55,7 +55,7 @@ Where things stand:
   TS-590SG (USB CODEC, rigctld PTT) into the dummy load, decoded word for
   word by the SunSDR2; the 590's input needs `txLevelDb` about −30 dB
   (the −6 dB default pinned the ALC). **Not done:** the package builds
-  with PortAudio; the UI panel on screen.
+  with PortAudio. The UI panel was looked at on screen: good.
 
 - **S2d (2026-12-03): fldigi's and TCIdigi's settings come over**
   (branch `s2d-fldigi-import`). Section 2's import box. `host/fldigi_tags.inc`
@@ -1461,7 +1461,7 @@ and `engine.soundGainDb`. Receive the other way round (the Anan sending,
 the 590's card receiving): decoded word for word; with the 590's AGC off
 its USB output clipped the card at 0 dBFS, with AGC on it peaked at
 −7 dBFS. **Open:** the package builds with PortAudio (FetchContent of PortAudio 19.7.0,
-written, never run); the UI panel not yet looked at on screen.
+written, never run). The UI panel looked at by the user 2026-12-03: good.
 
 For a radio without TCI (a TS-590SG, an IC-7300, any rig with a USB sound
 card or an interface such as a SignaLink). Asked 2026-12-03: is a sound

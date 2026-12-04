@@ -32,7 +32,7 @@
 namespace sigid {
 
 enum family {
-	// One keyed carrier: CW, SCAMP OOK.
+	// One keyed carrier: CW, SCAMP slow OOK.
 	FAM_OOK,
 	// Hell sent as on-off keying: Feld, Slow, X5, X9.
 	FAM_HELL_OOK,

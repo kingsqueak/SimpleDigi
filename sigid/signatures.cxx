@@ -33,7 +33,6 @@ namespace sigid {
 const signature signatures[] = {
 // One keyed carrier. CW's rate is dots per second at 20 WPM.
 	{ MODE_CW, "CW", FAM_OOK, 1, 0.0, 16.666667, 150.0, 0, 0 },
-	{ MODE_SCAMPOOK, "SCAMPOOK", FAM_OOK, 1, 0.0, 31.25, 62.5, 0, 0 },
 	{ MODE_SCOOKSLW, "SCOOKSLW", FAM_OOK, 1, 0.0, 13.888889, 27.78, 0, 0 },
 
 // Hell as on-off keying. Rate: columns per second.
@@ -48,7 +47,6 @@ const signature signatures[] = {
 	{ MODE_NAVTEX, "NAVTEX", FAM_FSK2, 2, 170.0, 100.0, 170.0, 0, 1 },
 	{ MODE_SITORB, "SITORB", FAM_FSK2, 2, 170.0, 100.0, 170.0, 0, 1 },
 	{ MODE_SCAMPFSK, "SCAMPFSK", FAM_FSK2, 2, 66.667, 33.333333, 133.33, 0, 0 },
-	{ MODE_SCFSKFST, "SCFSKFST", FAM_FSK2, 2, 166.667, 83.333333, 333.33, 0, 0 },
 	{ MODE_SCFSKSLW, "SCFSKSLW", FAM_FSK2, 2, 41.667, 13.888889, 69.44, 0, 0 },
 	{ MODE_SCFSKVSL, "SCFSKVSL", FAM_FSK2, 2, 20.833, 6.944444, 34.72, 0, 0 },
 	{ MODE_FSKH245, "FSKH245", FAM_FSK2, 2, 122.5, 245.0, 122.5, 0, 0 },

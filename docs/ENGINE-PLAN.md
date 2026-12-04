@@ -31,6 +31,18 @@ A new session should read this section first.
 
 Where things stand:
 
+- **2026-12-04: SCAMPOOK and SCFSKFST removed** (branch
+  `drop-scamp-ook-fst`). Both decoded nothing, not even their own
+  transmission, since S1a, and are little used: dropped rather than
+  fixed. Gone from `globals.h` (`NUM_MODES` 168), SCAMP's registry and
+  `restart()`, the SigID signatures, `tests/baseline.json`, `check.py`
+  and e2e's `TX_KNOWN_POOR` (now empty). SCAMP's protocol code is kept
+  (the slow OOK mode uses it). The recordings stay in
+  `~/src/sigid-corpus`; `score_class.py` skips a mode with no signature,
+  so `sigid_full` scores 154 clips a set (no other clip's result changed,
+  compared clip by clip). `--check-registry` 159 modes, 0 mismatched;
+  ctest 45/45.
+
 - **S6b (2026-12-04): JTTY transmit** (on branch `s6a-jtty`, after S6a).
   Section 6a. `modems/jtty/jtty_tx.{h,cxx}`: WSJT-X beta11's transmit
   path (text preparation, segments, the commit rule for typed text, the
@@ -1048,7 +1060,8 @@ Where things stand:
   GitHub's Linux and Windows jobs.
   **Known and not changed: SCAMPOOK and SCFSKFST decode nothing**, not even
   their own transmission (the corpus baseline has 0 for both since it was
-  made). A fix is its own change.
+  made). (Both removed on 2026-12-04: little used, not worth a fix. See
+  the resume section.)
 
 - **S4b for RTTY is done (2026-12-02) and in `main`** (`4a99528`,
   pushed; branch `s4b-modernise-rtty`, which can be deleted). RTTY uses no global: settings in `modems/rtty/rtty_settings.h`,

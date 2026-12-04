@@ -111,24 +111,6 @@ void scamp::restart()
 	        shift = 66.66666666;
 	        channel_bandwidth = 33.33333333;
 			break;
-	   case MODE_SCAMPOOK:
-			protocol = PROTOCOL_SCAMP_OOK;
-	        scamp_fsk_mode = false;
-	        circbuffer_samples = 64*(samplerate/2000);
-	        shift_freq = 0;
-	        mode_bandwidth = 2*31.25;
-	        channel_bandwidth = 31.25;
-	        shift = 0.0;
-			break;
-	   case MODE_SCFSKFST:
-			protocol = PROTOCOL_SCAMP_FSK_FAST;
-	        scamp_fsk_mode = true;
-	        circbuffer_samples = 24*(samplerate/2000);
-	        shift_freq = (0.5*TWOPI)*166.6666666/((double)samplerate);
-	        mode_bandwidth = 166.66666666 + 2*83.33333333;
-	        shift = 83.3333333333;
-	        channel_bandwidth = 83.333333333;
-			break;
 	   case MODE_SCFSKSLW:
 			protocol = PROTOCOL_SCAMP_FSK_SLOW;
 	        scamp_fsk_mode = true;

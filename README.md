@@ -213,7 +213,8 @@ are zero only because of its squelch 30 (every Contestia mode but 4/125,
 4/500 and 4/1K; OLIVIA-16/500, 32/1K, 8/250 at some levels; MFSK11 and MFSK22
 clean) and are no reference for those modes: SimpleDigi decodes them. Group A, 332 pairs: 360,282
 against 247,849; lower: DOMEX4 clean/3 dB and DOMEXM 3/0 dB (DominoEX
-acquisition, see `known_poor`), SCFSKFST (decodes nothing, known-poor).
+acquisition, see `known_poor`). SCAMPOOK and SCFSKFST decoded nothing and were
+removed on 2026-12-04.
 
 ## Mode registry
 

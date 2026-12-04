@@ -30,7 +30,7 @@ MODES = ["BPSK31", "QPSK31", "BPSK63", "PSK125R",
          "DOMEXM", "DOMEX4", "DOMEX5", "DOMEX8", "DOMX11", "DOMX16", "DOMX22", "DOMX44", "DOMX88",
          "THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
          "NAVTEX", "SITORB",
-         "SCAMPFSK", "SCAMPOOK", "SCFSKFST", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL",
+         "SCAMPFSK", "SCFSKSLW", "SCOOKSLW", "SCFSKVSL",
          "RTTY",
          "MFSK4", "MFSK8", "MFSK11", "MFSK16", "MFSK22", "MFSK31", "MFSK32", "MFSK64", "MFSK64L",
          "MFSK128", "MFSK128L"]
@@ -61,7 +61,7 @@ CHANNELS = ["clean", "awgn10", "awgn3", "awgn0"]
 
 # Modes with an upper-case-only alphabet: compare without regard to case.
 UPPER_ONLY = {"THROB1", "THROB2", "THROB4", "THRBX1", "THRBX2", "THRBX4",
-              "NAVTEX", "SITORB", "RTTY", "SCAMPFSK", "SCAMPOOK", "SCFSKFST",
+              "NAVTEX", "SITORB", "RTTY", "SCAMPFSK",
               "SCFSKSLW", "SCOOKSLW", "SCFSKVSL", "CW"} | set(CONTESTIA) | set(HELL)
 
 MATCH_SLACK = 1.0       # points

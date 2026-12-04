@@ -317,9 +317,9 @@ mode: it listens beside decoder 0 and is the host's.
   (`ScampResync`, `ScampRepeat`) change the frames sent, not the decode, so
   its reference sends each mode with each, and `modern_alone` checks that
   the transmitter given them sends a longer signal than one without.
-- Keep what does not work as it is. SCAMPOOK and SCFSKFST decode nothing,
-  not even their own transmission (the corpus baseline has 0 for both).
-  The reference holds that too; a fix is a change of its own, made after,
+- Keep what does not work as it is. SCAMPOOK and SCFSKFST decoded nothing,
+  not even their own transmission (the corpus baseline had 0 for both;
+  both were removed on 2026-12-04). The reference holds that too; a fix is a change of its own, made after,
   with its own reference. The reference must say what decodes, not only
   that the output repeats: look at it before trusting the diff.
 - A fault fixed in passing that the reference cannot see is named in the

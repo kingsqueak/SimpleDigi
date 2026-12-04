@@ -57,6 +57,9 @@ def scan_folder(scan, folder, files):
 
 def score(scan, folder, sig, show, rows_out):
     entries = [json.loads(line) for line in open(os.path.join(folder, "manifest.jsonl"))]
+    # SimpleDigi: the corpus still holds recordings of modes SimpleDigi dropped
+    # (SCAMPOOK and SCFSKFST, 2026-12-04); a mode with no signature is not scored.
+    entries = [e for e in entries if e["mode"] in sig]
     if not entries:
         sys.exit("%s: manifest.jsonl is empty" % folder)
     found = scan_folder(scan, folder, [e["file"] for e in entries])

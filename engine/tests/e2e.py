@@ -854,10 +854,8 @@ TX_HELL = {"FELDHELL", "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105", "HE
 # WEFAX sends pictures only: tx.start with no picture waiting is refused
 # (no_picture). test_txpicture sends pictures in it.
 TX_PICTURES_ONLY = {"WEFAX576", "WEFAX288"}
-TX_KNOWN_POOR = {
-    "SCAMPOOK": "decodes nothing from its own transmission in modem_decode either",
-    "SCFSKFST": "decodes nothing from its own transmission in modem_decode either (known poor since S1a)",
-}
+# None since SCAMPOOK and SCFSKFST were removed (2026-12-04).
+TX_KNOWN_POOR = {}
 
 
 def mix_wavs(out, paths, lead_s=0.5, tail_s=1.0, starts=None):

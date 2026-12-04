@@ -72,6 +72,11 @@ struct EngineSettings {
 	// Report the stations heard to PSK Reporter (engine/pskreporter.h). Off unless turned on.
 	bool        pskReporter = false;
 	std::string pskReporterServer = "report.pskreporter.info:4739";
+	// The audio monitor (engine/monitor.h): the receive audio on a sound card
+	// output, by name (empty: the system's default). Off unless turned on.
+	bool        monitor = false;
+	std::string monitorOutput;
+	double      monitorLevelDb = -12.0;
 };
 
 namespace simpledigi { class SettingsStore; }

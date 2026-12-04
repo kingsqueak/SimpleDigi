@@ -51,6 +51,10 @@ add_test(NAME engine_nbems COMMAND ${e2e} nbems)
 # Spotted calls and PSK Reporter (S5e), to a collector on loopback.
 add_test(NAME engine_spots COMMAND ${e2e} spots)
 set_tests_properties(engine_spots PROPERTIES TIMEOUT 300)
+# Receive and transmit extras (S5h): tx.wav, audio.record and the audio
+# monitor (the engine's test output; no sound card is opened, nothing keyed).
+add_test(NAME engine_extras COMMAND ${e2e} extras)
+set_tests_properties(engine_extras PROPERTIES TIMEOUT 300)
 set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TIMEOUT 300)
 # Wideband IQ over TCI (S3c): the window, its spectrum, the centre, iq.swap,
 # decoding by RF frequency, and transmitting on the frequency received on.

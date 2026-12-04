@@ -36,6 +36,8 @@
           <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" MaxWidth="230" TextTrimming="CharacterEllipsis"
                      ToolTip.Tip="{Binding ConnectionText}" />
           <Button Content="Settings" Click="OnSettings" ToolTip.Tip="Settings of the engine, of each modem and of this program" />
+          <Button Content="Events" Click="OnOpenEvents"
+                  ToolTip.Tip="What has happened: connections, the audio source and radio, transmissions, recordings, and every warning or error, with the time" />
         </StackPanel>
       </Border>
 
@@ -92,11 +94,33 @@
                   </StackPanel>
                   <Button Content="Open a recording…" Click="OnOpenWav" />
                   <Separator />
+                  <TextBlock Text="Record and listen" FontWeight="SemiBold" />
+                  <Button Content="Record the received audio…" Click="OnStartRecording" IsVisible="{Binding !Recording}" IsEnabled="{Binding CanRecord}"
+                          ToolTip.Tip="Saves what the decoder hears to a WAV file, until you stop it: to decode it again later (Open a recording), to share a signal, or to report a problem. About 1 MB a minute." />
+                  <Button Content="Stop recording" Command="{Binding StopRecordingCommand}" IsVisible="{Binding Recording}"
+                          ToolTip.Tip="{Binding RecordPath}" />
+                  <CheckBox IsChecked="{Binding MonitorOn}" IsEnabled="{Binding HasMonitor}"
+                            ToolTip.Tip="Plays the received audio on a speaker or headphones, so you can hear the band while you watch the waterfall. Silent while you transmit.">
+                    <TextBlock TextWrapping="Wrap" Text="Listen to the received audio" />
+                  </CheckBox>
+                  <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto" IsVisible="{Binding MonitorOn}">
+                    <TextBlock Grid.Row="0" Text="On" VerticalAlignment="Center" Classes="muted" />
+                    <ComboBox Grid.Row="0" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding SoundOutputs}" SelectedItem="{Binding MonitorOutput}"
+                              ToolTip.Tip="Where to play it. Pick headphones or a second output to keep it apart from the radio's audio." />
+                    <TextBlock Grid.Row="2" Text="Volume" VerticalAlignment="Center" Classes="muted" />
+                    <Slider Grid.Row="2" Grid.Column="2" Minimum="-40" Maximum="0" Value="{Binding MonitorLevelDb}"
+                            ToolTip.Tip="{Binding MonitorLevelDb, StringFormat='Listening volume {0:0} dB (-12 suits most speakers)'}" />
+                  </Grid>
+                  <TextBlock Text="{Binding MonitorError}" Classes="error" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding HasMonitorError}" />
+                  <Separator />
                   <Button Content="Close the audio source" Command="{Binding CloseAudioCommand}" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
           </Button>
+          <Button Content="{Binding RecordText}" IsVisible="{Binding Recording}" Command="{Binding StopRecordingCommand}" VerticalAlignment="Center"
+                  Foreground="{StaticResource TxRed}" Padding="6,2"
+                  ToolTip.Tip="{Binding RecordPath, StringFormat='Recording the received audio to {0}. Click to stop.'}" />
           <ToggleButton Classes="seg" Content="I/Q swap" IsChecked="{Binding IqSwap}" IsVisible="{Binding IsIq}" VerticalAlignment="Center"
                         ToolTip.Tip="Swaps I and Q, for a radio whose IQ stream is mirrored. Check it with a station you know: tune the radio's dial below it and the station must show above the dial on the waterfall, at its own frequency. If it shows below, turn this on. Remembered for this TCI server." />
           <StackPanel VerticalAlignment="Center" Width="130" Spacing="2" ToolTip.Tip="The level the modem gets (after the gain)">
@@ -373,6 +397,13 @@
                       ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
               <Button Content="Alerts…" Click="OnOpenAlerts" Padding="8,2" FontSize="11"
                       ToolTip.Tip="A sound and a highlight when your call, a station you watch for or a word turns up" />
+              <Button Content="Save…" Click="OnSaveRxText" Padding="8,2" FontSize="11"
+                      ToolTip.Tip="Save the received text shown here to a text file" />
+              <Button Content="Capture…" Click="OnStartCapture" Padding="8,2" FontSize="11" IsVisible="{Binding !CaptureOn}"
+                      ToolTip.Tip="Keep adding everything received to a text file, from now on, with the time, frequency and mode at each change. Stays on until you stop it, also after a restart." />
+              <Button Content="■ Capture" Command="{Binding StopCaptureCommand}" Padding="8,2" FontSize="11" IsVisible="{Binding CaptureOn}"
+                      Foreground="{StaticResource Accent}"
+                      ToolTip.Tip="{Binding CapturePath, StringFormat='Received text is being added to {0}. Click to stop.'}" />
             </StackPanel>
           </Grid>
         </TabItem>
@@ -469,6 +500,9 @@
               <Separator />
               <MenuItem Header="Station details for macros…" Click="OnStationDetails" />
               <MenuItem Header="Contest counter back to its start" Command="{Binding ResetCounterCommand}" />
+              <Separator />
+              <MenuItem Header="Send the text box to a WAV file…" Click="OnTxToWav" IsEnabled="{Binding CanTxWav}"
+                        ToolTip.Tip="Makes the sound of sending the text box, in the mode and at the carrier in use, into a WAV file instead of the radio. Nothing is transmitted. For testing a decoder, or a sample to share." />
             </MenuFlyout>
           </Button.Flyout>
           <FlyoutBase.AttachedFlyout>

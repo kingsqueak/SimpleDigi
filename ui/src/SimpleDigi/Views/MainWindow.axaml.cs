@@ -63,6 +63,89 @@ public partial class MainWindow : Window
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Vm?.OpenWav(path);
     }
 
+    // ---- receive and transmit extras (S5h) ----
+
+    private async Task<IStorageFolder?> AudioFolder() =>
+        Vm?.AudioFolder is { Length: > 0 } d ? await StorageProvider.TryGetFolderFromPathAsync(d) : null;
+
+    private async void OnStartRecording(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Record the received audio to",
+            SuggestedFileName = $"simpledigi-rx-{DateTime.UtcNow:yyyyMMdd-HHmmss}Z.wav",
+            DefaultExtension = "wav",
+            SuggestedStartLocation = await AudioFolder(),
+            FileTypeChoices = [new FilePickerFileType("WAV recordings") { Patterns = ["*.wav"] }],
+        });
+        if (file?.TryGetLocalPath() is { } path) vm.StartRecording(path);
+    }
+
+    private async void OnTxToWav(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (vm.TxInput.Trim().Length == 0) { vm.Notify("Type the text to put in the file in the transmit box first", error: true); return; }
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Send the text box to a WAV file",
+            SuggestedFileName = $"simpledigi-tx-{vm.ModeName.Replace('/', '-')}-{DateTime.UtcNow:yyyyMMdd-HHmmss}Z.wav",
+            DefaultExtension = "wav",
+            SuggestedStartLocation = await AudioFolder(),
+            FileTypeChoices = [new FilePickerFileType("WAV recordings") { Patterns = ["*.wav"] }],
+        });
+        if (file?.TryGetLocalPath() is { } path) await vm.TxToWav(path);
+    }
+
+    private async void OnSaveRxText(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        var text = RxLog.AllText;
+        if (text.Trim().Length == 0) { vm.Notify("There is no received text to save"); return; }
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save the received text",
+            SuggestedFileName = $"simpledigi-rx-{DateTime.UtcNow:yyyyMMdd-HHmmss}Z.txt",
+            DefaultExtension = "txt",
+            FileTypeChoices = [new FilePickerFileType("Text") { Patterns = ["*.txt"] }],
+        });
+        if (file?.TryGetLocalPath() is not { } path) return;
+        try
+        {
+            File.WriteAllText(path, text.Replace("\n", Environment.NewLine));
+            vm.Notify("Received text saved: " + path);
+        }
+        catch (Exception x) { vm.Notify("Not saved: " + x.Message, error: true); }
+    }
+
+    private async void OnStartCapture(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        var last = vm.CapturePath;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Capture the received text to (added to the end of the file)",
+            SuggestedFileName = last.Length > 0 ? Path.GetFileName(last) : "simpledigi-capture.txt",
+            DefaultExtension = "txt",
+            SuggestedStartLocation = last.Length > 0 && Path.GetDirectoryName(last) is { Length: > 0 } d ? await StorageProvider.TryGetFolderFromPathAsync(d) : null,
+            ShowOverwritePrompt = false,
+            FileTypeChoices = [new FilePickerFileType("Text") { Patterns = ["*.txt"] }],
+        });
+        if (file?.TryGetLocalPath() is { } path) vm.StartCapture(path);
+    }
+
+    private EventLogWindow? _eventsWindow;
+
+    private void OnOpenEvents(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_eventsWindow is { } open) { open.Activate(); return; }
+        var w = new EventLogWindow { DataContext = vm };
+        _eventsWindow = w;
+        w.Closed += (_, _) => _eventsWindow = null;
+        w.Show(this);
+    }
+
     private async void OnSavePicture(object? sender, RoutedEventArgs e)
     {
         if (Picture.Snapshot() is not { } bmp) return;

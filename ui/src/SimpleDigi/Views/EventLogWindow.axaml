@@ -1,0 +1,39 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        x:Class="SimpleDigi.Views.EventLogWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Events" Width="760" Height="480" MinWidth="480" MinHeight="260">
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="10">
+    <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8">
+      <CheckBox Content="Problems only" IsChecked="{Binding EventLogErrorsOnly}"
+                ToolTip.Tip="Show only warnings and errors" />
+      <TextBlock Classes="muted" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
+                 Text="Since SimpleDigi started: the connection, the audio source and radio, transmissions, recordings, and every notice. Problems are in red." />
+    </StackPanel>
+
+    <ListBox Grid.Row="1" Name="List" Classes="rows" ItemsSource="{Binding EventLogShown}" Background="{StaticResource PanelBg}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:EventLogRow">
+          <Grid ColumnDefinitions="70,*">
+            <TextBlock Text="{Binding TimeText}" Classes="muted" />
+            <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" Classes.error="{Binding Error}" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button Content="Copy" Click="OnCopy" ToolTip.Tip="Copy the lines shown, to paste into a message or a report" />
+        <Button Content="Save…" Click="OnSave" ToolTip.Tip="Save the lines shown to a text file" />
+        <Button Content="Clear" Command="{Binding ClearEventLogCommand}" />
+        <Button Content="Engine log file" Click="OnEngineLog" IsVisible="{Binding EngineLogPath, Converter={x:Static ObjectConverters.IsNotNull}}"
+                ToolTip.Tip="The engine's own log, for reporting a problem: opens it in your text editor" />
+      </StackPanel>
+      <Button Grid.Column="2" Content="Close" Click="OnClose" />
+    </Grid>
+  </Grid>
+</Window>

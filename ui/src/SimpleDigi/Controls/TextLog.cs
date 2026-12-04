@@ -217,6 +217,10 @@ public sealed class TextLog : UserControl
         Dispatcher.UIThread.Post(Flush, DispatcherPriority.Background);
     }
 
+    /// <summary>All the text in the pane, as shown (the oldest may have been dropped: the engine keeps more).</summary>
+    public string AllText =>
+        string.Concat(_block.Inlines!.OfType<Run>().Select(r => r.Text)) + string.Concat(_pending.Select(p => p.text));
+
     public void Clear()
     {
         _pending.Clear();

@@ -136,6 +136,22 @@ public:
 	// tx.picture: the picture waits in tx for the transmission, once decoder
 	// 0's modem has said it takes a picture of that size in this mode.
 	bool tx_picture(TxControl::Picture &&p, Err &err);
+	// ---- receive and transmit extras (S5h) ----------------------------------
+	// audio.record: the 8 kHz audio decoder 0 hears (after the gain; with an
+	// IQ source, its channel) into a 16-bit WAV file, until on is false. The
+	// time spent transmitting is left out. Event audio.record.
+	bool record(bool on, const std::string &path, bool overwrite, Err &err);
+	// tx.wav: text in decoder 0's mode as a transmission would send it (the
+	// level, the soft start, the IDs and RSID as the settings say) into a WAV
+	// file instead of the radio, faster than real time. Nothing is keyed.
+	// rate 0: the modem's own. reply gains seconds, sampleRate, samples.
+	bool tx_wav(const std::string &text, const std::string &path, int rate, bool overwrite,
+	            bool mode_id, bool cw_id, Json &reply, Err &err);
+	// engine.monitor, engine.monitorOutput and engine.monitorLevelDb into
+	// force: the receive audio on a sound card output. Event audio.monitor.
+	void apply_monitor();
+	Json record_json();
+	Json monitor_json();
 	Json mode_json(int decoder = 0);
 	Json rx_json(int decoder = 0);
 	void emit(Event &&e);   // stamped with the audio clock as it is now
@@ -178,6 +194,7 @@ private:
 	bool tx_fits_filter(unsigned tx_id, double tone, Err &err);   // the signal at tone inside the radio's transmit filter
 	void iq_block(Chunk &c);
 	void apply_levels();                // the gain and level of the source in use, into force            // the window's spectrum, and the decoder's channel as 8 kHz audio
+	void record_stop(const char *why);  // close the recording and say why
 
 	EventQueue &events;
 	EngineSettings at_start;

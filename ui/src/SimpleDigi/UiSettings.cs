@@ -122,6 +122,13 @@ public sealed class UiSettings
     /// <summary>Connect to the cluster when SimpleDigi starts.</summary>
     public bool ClusterAtStart { get; set; }
 
+    // ---- receive and transmit extras (S5h) ----
+    /// <summary>Received text is appended to this file while CaptureOn (fldigi's text capture).</summary>
+    public string CapturePath { get; set; } = "";
+    public bool CaptureOn { get; set; }
+    /// <summary>Where the last recording or transmit-to-file went, to start the next file dialog there.</summary>
+    public string LastAudioFolder { get; set; } = "";
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =

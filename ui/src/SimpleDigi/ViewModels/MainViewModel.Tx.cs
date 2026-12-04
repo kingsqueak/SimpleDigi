@@ -78,7 +78,12 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(LockText));
     }
 
-    partial void OnRoleChanged(string value) => OnPropertyChanged(nameof(CanUnlock));
+    partial void OnRoleChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanUnlock));
+        OnPropertyChanged(nameof(CanRecord));
+        OnPropertyChanged(nameof(CanTxWav));
+    }
 
     private void ApplyTx(JsonObject e)
     {
@@ -92,6 +97,7 @@ public sealed partial class MainViewModel
         TxRfHz = e["rfHz"]?.GetValue<double>();
         TxVfoHz = e["vfoHz"]?.GetValue<double>();
         if (TxState == "rx" && Ptt == "off") TxIsSending = false;
+        LogTx(TxState, Ptt, TxReason, TxRfHz);
         OnPropertyChanged(nameof(CanTune));
         NoteTxForMacros(e);
     }

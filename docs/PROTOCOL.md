@@ -417,6 +417,7 @@ some other client has made one.
 | `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0) and `kind` (`audio`, the default, or `iq`); or `"soundcard"` with `input` and `output` (device names; not given: `engine.soundInput` and `engine.soundOutput`); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A sound card: see "Sound card". A TCI source that drops is retried every 3 seconds, and is remembered with its `kind`: the engine reconnects to it the next time it starts. A recording is not remembered. `kind` `iq`: see "Wideband IQ input". |
 | `audio.close` | | Event `audio` with state `closed`. |
 | `audio.devices` | | Reply has `devices`: a list of `{"name","input","output","defaultInput","defaultOutput","api"}`, the sound devices PortAudio sees (`api`: Core Audio, ALSA, WASAPI and so on; a device may appear once for each). Any client. |
+| `audio.record` | `on`; with `on` true, `path` and `overwrite` | Records the receive audio decoder 0 hears (8 kHz, after the gain; with an IQ source, its channel of the window) into a 16-bit WAV file at `path` on the engine's machine, until `audio.record` with `on` false, the engine stops, or 24 hours. The time spent transmitting is left out (nothing is received then). `path` must be a whole path ending in `.wav`; a file that is there already answers `busy` unless `overwrite` is true. `busy` while recording already; `on` false with nothing recording is `bad_request`. Event `audio.record`. Capability `audio.record` (S5h). A recording plays back as a source (`audio.open` `wav`). |
 | `audio.set` | `gainDb`, `iqSwap` (either or both) | `gainDb`: gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). `iqSwap`: see "Wideband IQ input". |
 
 ### Sound card
@@ -459,6 +460,21 @@ keyed ends the transmission (`reason` `radio`, `ptt` `lost`: the radio
 may still be transmitting). A card that takes no audio for 3 s ends the
 transmission (`reason` `radio`). The engine sends `T 0`, or drops the
 serial line, when it stops or crashes while keyed.
+
+### The audio monitor
+
+The engine can play the receive audio decoder 0 hears (as `audio.record`
+records it) on a sound output, so the operator can listen to the band:
+fldigi's monitor (S5h, capability `audio.monitor`). Three settings, which
+work at once when changed and are kept: `engine.monitor` (on or off),
+`engine.monitorOutput` (the device, named as `audio.devices` names it;
+empty: the system's default) and `engine.monitorLevelDb` (−60 to 0,
+default −12). The audio plays about a fifth of a second late; nothing
+plays while transmitting. An output that cannot be opened leaves the
+monitor off with `error` in the `audio.monitor` event; `settings.set`
+itself succeeds. It is independent of the audio source: it plays a TCI
+radio's, a sound card's or a recording's audio alike (a recording played
+`fast` is played in pieces, at real time).
 
 ### Wideband IQ input
 
@@ -679,6 +695,7 @@ since been replaced.
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
 | `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
 | `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`; with a sound card `engine.soundTxLevelDb`). Event `tx`. |
+| `tx.wav` | `text`, `path`, `sampleRate`, `overwrite`, `modeId`, `cwId` | `path`, `sampleRate`, `samples`, `seconds` | Writes `text` as decoder 0's mode would transmit it into a 16-bit WAV file at `path` on the engine's machine, **instead of the radio**: the transmit level in force, the soft start, the IDs and RSID as the settings say (and `modeId`, `cwId` as for `tx.start`). Made faster than real time; the reply comes when the file is written, and receive pauses meanwhile (a long Olivia or MT63 text takes a few seconds). Nothing is keyed, so neither the lock nor a radio is needed (it is a `control` command all the same). `sampleRate` 8000 to 192000; left out: the modem's own (8000 for most modes). `path` as for `audio.record`. `busy` while a transmission is starting or running; `not_implemented` in WEFAX (pictures only); `out_of_range` past 16,000 bytes of text or 1800 seconds of audio. Capability `tx.wav` (S5h). |
 | `tx.picture` | `width`, `height`, `format`, `data`, `grey` | | A picture for the modem to send, waiting like the text queue: at the start of the next transmission, or during one at the modem's next chance. See "Sending a picture". Event `tx` (`picture`). |
 
 `tx.send`, `tx.picture`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
@@ -992,6 +1009,8 @@ Every `rx.*` and `image.*` event also carries:
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for; `rigWarning` when the radio did not follow the last `rig.set` | Rig state as the radio reports it. |
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `picture` (the picture waiting for the modem: `width`, `height`, `grey`; null when none), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
+| `audio.record` | `recording`, `path`, `sampleRate` (8000), `seconds`; `reason` when it stopped (`stopped`, `limit`, `error`, `engine_exit`) | A recording (`audio.record`) started or stopped. |
+| `audio.monitor` | `on` (the setting `engine.monitor`), `playing`, `output` (the device playing, or the one set), `levelDb`, `error` (why it is not playing when it should) | The audio monitor was turned on or off, or its output or level changed. See "The audio monitor". |
 | `pskreporter` | `enabled`, `ready`, `problem`, `server`, `queued`, `sent`, `lastSendMs`, `error` | Reporting to PSK Reporter changed. See "Spotted callsigns". |
 | `nbems` | `enabled`, `listening`, `arqPort`, `xmlrpcPort`, `error`, `arqClients`, `xmlrpcClients`, `flmsgOnline`, `note`, `noteTimeMs`, `noteIsProblem` | The NBEMS listener for flmsg, flamp and flarq changed, or has something to say. See "flmsg, flamp and flarq (NBEMS)". |
 | `settings` | `key`, `value` | A setting changed: by a `settings.set`, by a command that keeps an `engine.` setting up to date, or by the engine itself (RSID; see "Settings"). |
@@ -1296,6 +1315,8 @@ everything needed to draw the whole display without having seen an event:
   `rx.history`.
 - `nbems` (an engine with that capability) is what the `nbems` event
   last held.
+- `record` and `monitor` (capabilities `audio.record`, `audio.monitor`)
+  are what the `audio.record` and `audio.monitor` events last held.
 - `pskReporter` (capability `pskreporter`) is what the `pskreporter` event
   last held.
 
@@ -1783,3 +1804,8 @@ version 2 client relied on changed)
   `spot.report`, the `pskreporter` event and snapshot field, the settings
   `engine.pskReporter`, `engine.pskReporterServer`, `engine.locator`,
   `engine.antenna` and `engine.rig`. See "Spotted callsigns".
+- Receive and transmit extras (S5h, 2026-12-04): capabilities
+  `audio.record`, `audio.monitor` and `tx.wav`; the commands
+  `audio.record` and `tx.wav`; the events `audio.record` and
+  `audio.monitor` and the snapshot's `record` and `monitor`; the settings
+  `engine.monitor`, `engine.monitorOutput` and `engine.monitorLevelDb`.

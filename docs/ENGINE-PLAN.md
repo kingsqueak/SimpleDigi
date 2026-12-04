@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5g done, next S5h)
+## Resume here (state on 2026-12-04: S5h done, section 5 complete; next S6a)
 
 A new session should read this section first.
 
@@ -1199,8 +1199,12 @@ Where things stand:
   SimpleHPSDR's engine, the user said, and S5e's on-air text came through
   clean), S5f too (2026-12-04, branch `s5f-contests`; all UI, checked on
   screen with the fake radio), S5g too (2026-12-04, branch `s5g-cluster`; all UI,
-  checked on screen with a fake cluster and the fake radio). **Next: S5h**,
-  receive and transmit extras.
+  checked on screen with a fake cluster and the fake radio), S5h too
+  (2026-12-04, branch `s5h-extras`: recording, the audio monitor, transmit
+  to a WAV file, text capture, the event log). Section 5's sessions are all
+  done; its "Done when" (a real contact worked, logged, uploaded, and an
+  flmsg message passed, TCIdigi closed) needs the air. **Next: S6a**, JTTY
+  receive.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -2116,8 +2120,35 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       real cluster logged into (only their banners were read, no call sent),
       the ▾ list (a popup), a real pointer's hold on the list (the screen
       tools select by accessibility).)
-- [ ] S5h: text capture, RX audio to WAV, TX to WAV, audio monitor, event
-      log viewer.
+- [x] S5h: text capture, RX audio to WAV, TX to WAV, audio monitor, event
+      log viewer. (2026-12-04, branch `s5h-extras`. Engine: `audio.record`
+      (the 8 kHz audio decoder 0 hears, after the gain, into a 16-bit WAV;
+      the time spent transmitting left out; 24 h at most; a file that is
+      there only with `overwrite`), `tx.wav` (text in decoder 0's mode as a
+      transmission would send it, level, soft start, IDs and RSID as the
+      settings say, into a WAV at the modem's rate or `sampleRate`, faster
+      than real time; nothing keyed, no lock or radio needed), the audio
+      monitor `engine/monitor.{h,cxx}` (PortAudio output fed from `block()`,
+      200 ms jitter buffer, drops rather than waits; settings
+      `engine.monitor`, `monitorOutput`, `monitorLevelDb`; test device
+      `SIMPLEDIGI_TEST_MONITOR`); events `audio.record`, `audio.monitor`,
+      snapshot `record`, `monitor`, capabilities of the same names and
+      `tx.wav`. Test `engine_extras`. UI: "Record and listen" in the audio
+      source panel and a ● REC button that stops it; Save… and Capture… by
+      the received text (capture appends with a time, frequency and mode
+      line at each change, kept on across restarts, `ui.json`
+      `CapturePath`/`CaptureOn`); "Send the text box to a WAV file…" in
+      Macros ▾; an Events window (connection, audio source, radio,
+      transmissions with why they ended, RSID, recordings, every notice;
+      problems in red; copy, save, the engine's log file). **On screen**
+      (the `make-dmg.sh` bundle, throwaway settings, a WAV source): REC and
+      its stop, the recording decodes, the Events window, the monitor's
+      error in the notice line, capture resumed at start and wrote the text.
+      The monitor opened this Mac's default output and played, not listened
+      to. **Not done:** the save dialogs and the audio panel's popup clicked
+      (the screen tools cannot reach them in the background); the carrier
+      defaults against fldigi's sweet spot (listed in section 5's
+      proposal) were not looked at.)
 
 Done when: the user can work and log a contact, upload it to the QRZ
 logbook and eQSL, and pass a message with flmsg through SimpleDigi, with

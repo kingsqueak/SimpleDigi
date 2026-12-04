@@ -26,6 +26,7 @@
 #include "fldigi_import.h"
 #include "iq.h"
 #include "spotter.h"
+#include "monitor.h"
 
 // The modem settings, which the host reads too (the IDs, RSID, SigID).
 static const simpledigi::SettingsStore &S() { return settings::modem(); }
@@ -41,7 +42,7 @@ double now_ms()
 
 namespace {
 
-enum { BLOCK = 512, BASE_RATE = 8000 };
+enum { BLOCK = 512, BASE_RATE = 8000, RECORD_MAX_S = 24 * 3600 };   // RECORD_MAX_S: one audio.record (1.4 GB)
 
 // fldigi hands text over a byte at a time. Bytes that form UTF-8 are kept as
 // they are; any other byte above 127 is taken as Latin-1, which is what the
@@ -724,6 +725,13 @@ struct Host::Impl : Shared {
 	simpledigi::TxOutput txo;
 	bool tx_ended = false;              // the text of this transmission has ended
 
+	// ---- receive and transmit extras (S5h) ---------------------------------
+	Monitor monitor;                    // the receive audio on a sound card output
+	std::string mon_error;              // why it is not playing, when it should
+	SNDFILE *rec = 0;                   // audio.record: the 8 kHz receive audio
+	std::string rec_path;
+	long long rec_frames = 0;
+
 	// Transmit text source (TxText). The rule: the
 	// text, ETX once, then NODATA for ever.
 	int next() override
@@ -768,28 +776,30 @@ struct Host::Impl : Shared {
 			return vid;
 		}
 	}
-	void ids_before()
+	void ids_before() { ids_before(txo, mm(), h.tx.once_mode_id); }
+	void ids_before(simpledigi::TxOutput &txo, simpledigi::Modem *m, bool once_mode_id)
 	{
-		const double tone = mm()->get_txfreq_woffset();
+		const double tone = m->get_txfreq_woffset();
 		if (S().get_double("pretone") > 0.2) txo.pretone(S().get_double("pretone"), tone);
 		simpledigi::TxOutput::Video v;
 		v.small_font = S().get_bool("ID_SMALL");
 		v.chars_per_row = S().get_int("videowidth");
 		v.limit_500 = S().get_bool("vidlimit");
 		v.limit_mode = S().get_bool("vidmodelimit");
-		v.mode_bandwidth = mm()->get_bandwidth();
+		v.mode_bandwidth = m->get_bandwidth();
 		if (S().get_bool("sendtextid") && !S().get_string("strTextid").empty()) txo.video_text(S().get_string("strTextid"), tone, v);
-		if ((S().get_bool("sendid") || h.tx.once_mode_id) && video_id_mode(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
+		if ((S().get_bool("sendid") || once_mode_id) && video_id_mode(main->cur->mode)) txo.video_text(mode_id_text(), tone, v);
 	}
 	// After the modem's ending: " DE " and the call in Morse, at the tone the
 	// transmission was sent on. (fldigi's sat one transmit offset lower.)
-	void cw_id_after()
+	void cw_id_after() { cw_id_after(txo, mm(), h.tx.once_cw_id, true); }
+	void cw_id_after(simpledigi::TxOutput &txo, simpledigi::Modem *m, bool once_cw_id, bool echo)
 	{
 		// fldigi's cwid_modes: every mode but CW. <CWID> (tx.start cwId) sends it in any mode.
-		if (!((S().get_bool("CWid") && main->cur->mode != MODE_CW) || h.tx.once_cw_id) || S().get_string("myCall").empty()) return;
+		if (!((S().get_bool("CWid") && main->cur->mode != MODE_CW) || once_cw_id) || S().get_string("myCall").empty()) return;
 		const std::string text = " DE " + S().get_string("myCall");
-		for (unsigned char c : text) main->text(simpledigi::EventSink::TEXT_ECHO, c, simpledigi::EventSink::STYLE_XMIT);
-		txo.cw_id(text, mm()->get_txfreq_woffset(), S().get_int("CWIDwpm"));
+		if (echo) for (unsigned char c : text) main->text(simpledigi::EventSink::TEXT_ECHO, c, simpledigi::EventSink::STYLE_XMIT);
+		txo.cw_id(text, m->get_txfreq_woffset(), S().get_int("CWIDwpm"));
 	}
 
 	// To the audio ring at the radio's rate, in pieces of 512 samples, each
@@ -1143,6 +1153,7 @@ void Host::run()
 		set_mode(0, "BPSK31", e);
 	}
 	emit_rx(0);
+	apply_monitor();
 	push_batch();
 
 	for (;;) {
@@ -1181,6 +1192,9 @@ void Host::run()
 		push_batch();
 	}
 	if (d->tx_active) { tx.abort_with("engine_exit"); tx_finish("engine_exit"); }
+	record_stop("engine_exit");
+	d->monitor.close();
+	push_batch();
 
 	std::string err;
 	if (!save_settings(err)) fprintf(stderr, "simpledigi-engine: %s\n", err.c_str());
@@ -1398,6 +1412,11 @@ void Host::block(double *buf, int n)
 		else kv.second->feed(buf, n, [](const double *, int) {});
 	}
 	d->spectrum.feed(buf, n);
+	if (d->rec) {
+		if (sf_write_double(d->rec, buf, n) != n) record_stop("error");
+		else if ((d->rec_frames += n) >= (long long)BASE_RATE * RECORD_MAX_S) record_stop("limit");
+	}
+	d->monitor.feed(buf, n);
 	d->blocks++;
 	const double block_ms = d->clock_ms;
 	if (d->blocks % 156 == 0) d->timeline("periodic");   // every ten seconds of audio: where the clock is (it follows the source's)
@@ -1778,6 +1797,7 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 	j["key"] = key;
 	j["value"] = value;
 	emit(Event::state("settings", j));
+	if (key.compare(0, 14, "engine.monitor") == 0) apply_monitor();
 	// A modem reads some settings only when it starts.
 	if (key.compare(0, 6, "modem.") == 0) {
 		for (auto &kv : d->decs) {
@@ -2291,5 +2311,209 @@ bool Host::tx_samples(const std::string &text, unsigned long long &samples, int 
 		if (still > 100000) { err = { "failed", std::string(mi->name) + " did not end the transmission" }; return false; }
 	}
 	samples = count.n;
+	return true;
+}
+
+// ---- receive and transmit extras (S5h) -------------------------------------------
+
+// A WAV file the engine is asked to write: a whole path, ending in .wav, in a
+// folder that exists, and not a file that is there already unless overwrite.
+static bool wav_path_ok(const std::string &p, bool overwrite, Err &err)
+{
+	const bool whole = (!p.empty() && (p[0] == '/' || p[0] == '\\')) || (p.size() > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'));
+	if (!whole) { err = { "bad_request", "path must be a whole path (from the root of the disk)" }; return false; }
+	std::string ext = p.size() >= 4 ? p.substr(p.size() - 4) : "";
+	for (char &c : ext) c = (char)tolower((unsigned char)c);
+	if (ext != ".wav") { err = { "bad_request", "path must end in .wav" }; return false; }
+	if (!overwrite) {
+		if (FILE *f = fopen(p.c_str(), "rb")) { fclose(f); err = { "busy", "there is a file of that name already (overwrite: true replaces it)" }; return false; }
+	}
+	return true;
+}
+
+Json Host::record_json()
+{
+	Json j = Json::object();
+	j["recording"] = d->rec != 0;
+	j["path"] = d->rec_path;
+	j["sampleRate"] = (int)BASE_RATE;
+	j["seconds"] = (double)d->rec_frames / BASE_RATE;
+	return j;
+}
+
+bool Host::record(bool on, const std::string &file, bool overwrite, Err &err)
+{
+	if (!on) {
+		if (!d->rec) { err = { "bad_request", "nothing is being recorded" }; return false; }
+		record_stop("stopped");
+		return true;
+	}
+	if (d->rec) { err = { "busy", "already recording to " + d->rec_path + " (stop it first)" }; return false; }
+	if (!wav_path_ok(file, overwrite, err)) return false;
+	SF_INFO si;
+	memset(&si, 0, sizeof si);
+	si.samplerate = BASE_RATE; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+	d->rec = sf_open(file.c_str(), SFM_WRITE, &si);
+	if (!d->rec) { err = { "failed", "cannot write " + file + ": " + sf_strerror(0) }; return false; }
+	sf_command(d->rec, SFC_SET_CLIPPING, 0, SF_TRUE);   // a loud block clips rather than wraps round
+	d->rec_path = file;
+	d->rec_frames = 0;
+	emit(Event::state("audio.record", record_json()));
+	return true;
+}
+
+void Host::record_stop(const char *why)
+{
+	if (!d->rec) return;
+	sf_close(d->rec);
+	d->rec = 0;
+	Json j = record_json();
+	j["reason"] = why;
+	emit(Event::state("audio.record", j));
+}
+
+Json Host::monitor_json()
+{
+	const EngineSettings &e = settings::engine;
+	Json j = Json::object();
+	j["on"] = e.monitor;
+	j["playing"] = d->monitor.running();
+	j["output"] = d->monitor.running() ? d->monitor.device_name() : e.monitorOutput;
+	j["levelDb"] = e.monitorLevelDb;
+	if (!d->mon_error.empty()) j["error"] = d->mon_error;
+	return j;
+}
+
+void Host::apply_monitor()
+{
+	const EngineSettings &e = settings::engine;
+	std::string err;
+	if (d->monitor.configure(e.monitor, e.monitorOutput, e.monitorLevelDb, err)) d->mon_error.clear();
+	else {
+		d->mon_error = err;
+		fprintf(stderr, "simpledigi-engine: audio monitor: %s\n", err.c_str());
+	}
+	emit(Event::state("audio.monitor", monitor_json()));
+}
+
+bool Host::tx_wav(const std::string &text, const std::string &file, int rate, bool overwrite,
+                  bool mode_id, bool cw_id, Json &reply, Err &err)
+{
+	const simpledigi::mode_entry *mi = d->main->cur;
+	if (!mi || !d->mm()) { err = { "failed", "no modem" }; return false; }
+	// RSID's tones go through the one listener the transmission uses, and a
+	// start on its way could begin while this runs: neither may overlap.
+	if (tx.state != TxControl::RX || d->pending) { err = { "busy", "not while transmitting" }; return false; }
+	const trx_mode md = d->mm()->get_mode();
+	if (md == MODE_WEFAX_576 || md == MODE_WEFAX_288) { err = { "not_implemented", std::string(mi->name) + " sends pictures only" }; return false; }
+	if (rate != 0 && (rate < 8000 || rate > 192000)) { err = { "out_of_range", "sampleRate must be from 8000 to 192000" }; return false; }
+	if (!wav_path_ok(file, overwrite, err)) return false;
+
+	struct Src : simpledigi::TxText {
+		const std::string &s;
+		size_t at = 0;
+		bool etx = false;
+		explicit Src(const std::string &t) : s(t) {}
+		int next() override
+		{
+			if (at < s.size()) return (unsigned char)s[at++];
+			if (!etx) { etx = true; return ETX; }
+			return NODATA;
+		}
+	} src(text);
+	simpledigi::EventSink quiet;                 // its echo and status go nowhere
+	simpledigi::RxControls rx = d->main->rx;
+	simpledigi::ModemContext ctx;
+	ctx.settings = &settings::modem();
+	ctx.rx = &rx;
+	ctx.events = &quiet;
+	ctx.tx_text = &src;
+
+	// What the transmission makes, at the modem's rate, resampled when
+	// another rate was asked for, into the file.
+	SNDFILE *f = 0;
+	SRC_STATE *rs = 0;
+	int mrate = 0, frate = 0;
+	unsigned long long written = 0, cap = 0;
+	bool failed = false;
+	std::vector<float> fin, fout;
+	auto put = [&](const double *s, size_t n, bool last) {
+		if (failed || !f) return;
+		fin.resize(n);
+		for (size_t i = 0; i < n; i++) fin[i] = (float)(s[i] > 1 ? 1 : s[i] < -1 ? -1 : s[i]);
+		const float *o = fin.data();
+		size_t k = n;
+		if (rs) {
+			fout.resize(n * (size_t)frate / (size_t)mrate + 256);
+			SRC_DATA sd; memset(&sd, 0, sizeof sd);
+			sd.data_in = fin.data(); sd.input_frames = (long)n;
+			sd.data_out = fout.data(); sd.output_frames = (long)fout.size();
+			sd.src_ratio = (double)frate / mrate;
+			sd.end_of_input = last ? 1 : 0;
+			if (src_process(rs, &sd) != 0) { failed = true; return; }
+			o = fout.data(); k = (size_t)sd.output_frames_gen;
+		}
+		if (k && sf_writef_float(f, o, (sf_count_t)k) != (sf_count_t)k) { failed = true; return; }
+		written += k;
+		if (written > cap) failed = true;
+	};
+	simpledigi::TxOutput out([&](const double *s, size_t n) { put(s, n, false); });
+	ctx.tx_audio = &out;
+	std::unique_ptr<simpledigi::Modem> m(mi->make(mi->mode, ctx));
+	if (!m) { err = { "failed", "no modem" }; return false; }
+	m->init();
+	m->set_freq(d->mm()->get_freq());
+	mrate = m->get_samplerate();
+	frate = rate ? rate : mrate;
+	cap = (unsigned long long)frate * TxControl::MAX_SECONDS;
+	if (frate != mrate) {
+		int e = 0;
+		rs = src_new(SRC_SINC_MEDIUM_QUALITY, 1, &e);
+		if (!rs) { err = { "failed", "no resampler" }; return false; }
+	}
+	SF_INFO si;
+	memset(&si, 0, sizeof si);
+	si.samplerate = frate; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+	f = sf_open(file.c_str(), SFM_WRITE, &si);
+	if (!f) { if (rs) src_delete(rs); err = { "failed", "cannot write " + file + ": " + sf_strerror(0) }; return false; }
+
+	// As tx_start and tx_step do: the level and soft start, the IDs before,
+	// tx_init and the opening RSID, the modem to its end, CW ID and the closing RSID.
+	out.level_db = tx.level_db;
+	out.soft_start_ms = S().get_int("SoftStart");
+	out.stopped = [&] { return failed; };
+	out.begin(mrate);
+	simpledigi::TxAudio *was = d->listener.tx_audio;
+	d->listener.tx_audio = &out;
+	const bool rsid_on = d->rsid && S().get_bool("TransmitRSid") && d->rsid->assigned(md);
+	d->ids_before(out, m.get(), mode_id);
+	m->tx_init();
+	if (rsid_on) d->rsid->send(true);
+	int still = 0;
+	unsigned long long before = written;
+	while (!failed) {
+		if (m->tx_process() < 0) break;
+		still = written == before ? still + 1 : 0;
+		before = written;
+		if (still > 100000) { failed = true; err = { "failed", std::string(mi->name) + " did not end the transmission" }; }
+	}
+	if (!failed) {
+		d->cw_id_after(out, m.get(), cw_id, false);
+		if (rsid_on && S().get_bool("rsid_post")) d->rsid->send(false);
+		std::vector<double> tail((size_t)mrate / 20, 0.0);
+		put(tail.data(), tail.size(), true);   // the last of it out of the resampler
+	}
+	d->listener.tx_audio = was;
+	if (rs) src_delete(rs);
+	sf_close(f);
+	if (failed) {
+		remove(file.c_str());
+		if (err.code.empty()) err = written > cap ? Err{ "out_of_range", "longer than the longest transmission" } : Err{ "failed", "cannot write " + file };
+		return false;
+	}
+	reply["path"] = file;
+	reply["sampleRate"] = frate;
+	reply["samples"] = (double)written;
+	reply["seconds"] = (double)written / frate;
 	return true;
 }

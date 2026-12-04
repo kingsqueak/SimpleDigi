@@ -218,6 +218,7 @@ public sealed partial class MainViewModel
             _ => "No audio",
         };
         AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
+        LogAudio(AudioSource, AudioState, detail);
         if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
         ApplyIqAudio(e);
         TryPendingSpot();
@@ -333,6 +334,7 @@ public sealed partial class MainViewModel
         RefreshTxFilterWarning();
         RigFrequencyText = RigConnected && RigFrequencyHz > 0 ? (RigFrequencyHz / 1e6).ToString("0.000000", CultureInfo.InvariantCulture) : "";
         RigText = RigConnected ? (e["device"]?.GetValue<string>() ?? "radio") : "No radio";
+        LogRig(RigConnected, RigText);
         RefreshWaterfall();
     }
 
@@ -401,6 +403,7 @@ public sealed partial class MainViewModel
         var mode = e["mode"]?.GetValue<string>() ?? "";
         var tag = new SignalTag("rsid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 100, DateTime.Now);
         AddTag(tag);
+        LogEvent($"RSID heard: {mode} at {e["audioHz"]?.GetValue<double>() ?? 0:0} Hz");
         // The engine changes nothing on an RSID: offering the switch is ours.
         if (e["switchRequested"]?.GetValue<bool>() == true && !(e["endOfTransmission"]?.GetValue<bool>() ?? false))
         {

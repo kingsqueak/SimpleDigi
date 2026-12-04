@@ -4708,6 +4708,112 @@ def test_spots():
         collector.close()
 
 
+def test_extras():
+    """S5h (docs/ENGINE-PLAN.md section 5): tx.wav writes a transmission to a
+    WAV file instead of the radio (nothing keyed, no radio needed, the lock
+    stays shut) and modem_decode reads the text back from it, at the modem's
+    rate and at 48 kHz; audio.record records what the decoder hears and the
+    recording decodes; the audio monitor (engine.monitor, the engine's test
+    device SIMPLEDIGI_TEST_MONITOR) plays the same audio; the refusals: a
+    path that is not whole or not .wav, a file that is there, recording
+    twice, stopping nothing, an output that is not there; the snapshot's
+    record and monitor."""
+    sd = load_client_module()
+    work = os.path.join(A.work, "e2e-extras")
+    os.makedirs(work, exist_ok=True)
+    txw, txw48, rec, mon = (os.path.join(work, n) for n in ("tx.wav", "tx48.wav", "rec.wav", "mon.wav"))
+    for f in (txw, txw48, rec, mon):
+        if os.path.exists(f):
+            os.remove(f)
+    text = "CQ CQ de SD5H SD5H transmit to a file test pse k"
+    eng = Engine("extras", env={"SIMPLEDIGI_TEST_MONITOR": mon})
+    try:
+        c = make_client(sd, eng.url)
+        caps = c.hello.get("capabilities", [])
+        check(all(k in caps for k in ("audio.record", "audio.monitor", "tx.wav")), "the capabilities audio.record, audio.monitor and tx.wav are announced")
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1000)
+
+        # ---- tx.wav
+        check(err_of(c, "tx.wav", text=text, path="tx.wav") == "bad_request", "tx.wav: a path that is not whole is refused")
+        check(err_of(c, "tx.wav", text=text, path=os.path.join(work, "tx.txt")) == "bad_request", "tx.wav: a path not ending in .wav is refused")
+        check(err_of(c, "tx.wav", text=text, path=txw, sampleRate=1000) == "out_of_range", "tx.wav: a sample rate below 8000 is refused")
+        n = len(c.events)
+        r = c.must("tx.wav", text=text, path=txw)
+        check(r["sampleRate"] == 8000 and 5 < r["seconds"] < 60 and r["samples"] == round(r["seconds"] * 8000), "tx.wav: %.1f s at the modem's 8000 Hz" % r["seconds"])
+        c.pump(0.3)
+        check(not any(j.get("event") == "tx" and j.get("state") != "rx" for j in c.events[n:]), "tx.wav: no transmission started (no radio, the lock shut)")
+        check(c.must("state.get")["state"]["tx"]["locked"], "tx.wav: transmit is still locked")
+        got = reference("BPSK31", 1000, txw)
+        check(text in got, "modem_decode reads the text from the file: %r" % got)
+        check(err_of(c, "tx.wav", text=text, path=txw) == "busy", "tx.wav: a file that is there is not replaced")
+        check(c.command("tx.wav", text=text, path=txw, overwrite=True).get("ok"), "tx.wav overwrite: replaced")
+        c.must("settings.set", key="modem.myCall", value="SD5H")
+        rcw = c.must("tx.wav", text=text, path=os.path.join(work, "txcw.wav"), overwrite=True, cwId=True)
+        check(rcw["seconds"] > r["seconds"] + 2, "tx.wav cwId: the call in Morse after it (%.1f s against %.1f)" % (rcw["seconds"], r["seconds"]))
+        r48 = c.must("tx.wav", text=text, path=txw48, sampleRate=48000)
+        check(r48["sampleRate"] == 48000 and abs(r48["seconds"] - r["seconds"]) < 0.05, "tx.wav at 48000 Hz: as long as at 8000 (%.2f s)" % r48["seconds"])
+        a48, rate48 = read_float_wav(txw48)
+        check(rate48 == 48000 and abs(tone_hz(a48, 1000, 48000, square=True) - 1000) < 0.5, "the 48 kHz file carries the signal at 1000 Hz")
+        peak = max(abs(v) for v in a48)
+        check(0.3 < peak < 0.6, "at the transmit level (-6 dB): peak %.2f" % peak)
+
+        # ---- the monitor and the recorder, on the file played as the source
+        n = len(c.events)
+        c.must("settings.set", key="engine.monitorOutput", value="no such output here")
+        c.must("settings.set", key="engine.monitor", value=True)
+        ev = wait_for(c, lambda j: j.get("event") == "audio.monitor" and j.get("on") and "error" in j, 5, "the monitor's error", n)
+        check(not ev["playing"] and "no sound output" in ev["error"], "an output that is not there: the monitor says so: %r" % ev["error"])
+        n = len(c.events)
+        c.must("settings.set", key="engine.monitorOutput", value="test")
+        ev = wait_for(c, lambda j: j.get("event") == "audio.monitor" and j.get("playing"), 5, "the monitor to play", n)
+        check(ev["output"] == "test" and "error" not in ev, "the monitor plays on the test output")
+        check(err_of(c, "audio.record", on=False) == "bad_request", "audio.record off with nothing recording is refused")
+        check(err_of(c, "audio.record", on=True) == "bad_request", "audio.record on without a path is refused")
+        check(err_of(c, "audio.record", on=True, path=txw) == "busy", "audio.record: a file that is there is not replaced")
+        n = len(c.events)
+        c.must("audio.record", on=True, path=rec)
+        ev = wait_for(c, lambda j: j.get("event") == "audio.record" and j.get("recording"), 5, "the recording to start", n)
+        check(ev["path"] == rec and ev["sampleRate"] == 8000, "audio.record: recording at 8000 Hz")
+        check(err_of(c, "audio.record", on=True, path=os.path.join(work, "second.wav")) == "busy", "audio.record twice is refused")
+        st = c.must("state.get")["state"]
+        check(st["record"].get("recording") and st["monitor"].get("playing"), "the snapshot has record and monitor")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=txw, pace="realtime")
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 90, "the file to play out", n)
+        heard = rx_since(c, n)
+        check(text in norm(heard), "the engine decoded the file: %r" % norm(heard))
+        n = len(c.events)
+        c.must("audio.record", on=False)
+        ev = wait_for(c, lambda j: j.get("event") == "audio.record" and not j.get("recording"), 5, "the recording to stop", n)
+        check(ev["reason"] == "stopped" and ev["seconds"] >= r["seconds"], "audio.record off: %.1f s recorded" % ev["seconds"])
+        got = reference("BPSK31", 1000, rec)
+        check(text in got, "the recording decodes: %r" % got)
+        c.must("settings.set", key="engine.monitor", value=False)
+        ev = wait_for(c, lambda j: j.get("event") == "audio.monitor" and not j.get("on"), 5, "the monitor to stop", n)
+        check(not ev["playing"], "the monitor stops")
+        am, ratem = read_float_wav(mon)
+        check(ratem == 48000 and len(am) >= 6 * 8000 * r["seconds"] * 0.95, "the monitor played it all at 48 kHz (%.1f s)" % (len(am) / 48000.0))
+        check(abs(tone_hz(am, 1000, 48000, square=True) - 1000) < 0.5, "the monitor played the signal at 1000 Hz")
+        mp = max(abs(v) for v in am)
+        check(0.05 < mp < 0.3, "at the monitor level (-12 dB): peak %.2f" % mp)
+        mon8 = os.path.join(work, "mon8k.wav")
+        to_8k(mon, mon8)
+        got = reference("BPSK31", 1000, mon8)
+        check(text in got, "what the monitor played decodes: %r" % got)
+        # the setting is kept: a new engine on the same file starts the monitor at once
+        c.must("settings.set", key="engine.monitor", value=True)
+        c.must("settings.save")
+        eng.stop()
+        eng.start()
+        c = make_client(sd, eng.url)
+        st = c.must("state.get")["state"]
+        check(st["monitor"].get("playing") and st["monitor"].get("output") == "test", "engine.monitor is kept: playing at the next start")
+        check(st["record"].get("recording") is not True, "a recording is not resumed at the next start")
+    finally:
+        eng.stop()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -4716,11 +4822,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": test_spots}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": test_spots, "extras": test_extras}[A.test]()
     log("PASS")
 
 

@@ -247,6 +247,9 @@ const std::vector<EngEntry> &engine_table()
 		E("rig", "Your radio", "Your radio, such as \"ANAN-7000\". PSK Reporter keeps it with your reports. May be left empty.", K_STRING, &e.rig, &d.rig),
 		E("pskReporter", "Report stations to PSK Reporter", "Sends the calls you decode to pskreporter.info every 5 minutes, so the stations can see on its map where they are heard. Each call is reported once a band in 30 minutes, only when the radio's frequency is known, and only when a call is sent twice (\"de K2ABC K2ABC\"), as fldigi does. Needs your callsign and locator. Keeps running with the window closed.", K_BOOL, &e.pskReporter, &d.pskReporter),
 		E("pskReporterServer", "PSK Reporter server", "Where reports go, as host:port. Leave it at report.pskreporter.info:4739.", K_STRING, &e.pskReporterServer, &d.pskReporterServer),
+		E("monitor", "Listen to the received audio", "Plays the audio the decoder hears on a speaker or headphones, so you can listen to the band as you watch the waterfall. Nothing is played while you transmit.", K_BOOL, &e.monitor, &d.monitor),
+		E("monitorOutput", "Listen on", "The sound output to play the received audio on. Leave it empty for the computer's usual output; pick headphones or a second output to keep it apart from the radio's audio.", K_STRING, &e.monitorOutput, &d.monitorOutput),
+		L(E("monitorLevelDb", "Listening volume", "How loud the received audio plays. -12 dB suits most speakers; the computer's own volume control works as well.", K_DOUBLE, &e.monitorLevelDb, &d.monitorLevelDb), -60, 0, -30, -3, "dB"),
 	};
 	return t;
 }

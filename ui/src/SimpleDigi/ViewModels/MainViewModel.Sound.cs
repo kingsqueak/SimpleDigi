@@ -53,6 +53,7 @@ public partial class MainViewModel
         Replace(SoundOutputs, outs);
         SoundInput = inName == "" ? DefaultDevice : inName;
         SoundOutput = outName == "" ? DefaultDevice : outName;
+        RestoreMonitorOutput();
         var ptt = (await Get("engine.pttMethod"))?.GetValue<string>() ?? "vox";
         PttMethodIndex = Math.Max(0, Array.IndexOf(PttMethods, ptt));
         PttPort = (await Get("engine.pttPort"))?.GetValue<string>() ?? "";

@@ -51,6 +51,7 @@ public sealed partial class MainViewModel : ObservableObject
         LoadAlerts();
         LoadContest();
         LoadCluster();
+        LoadCapture();
     }
 
     public UiSettings Settings => _settings;
@@ -122,6 +123,7 @@ public sealed partial class MainViewModel : ObservableObject
                     if (_conn == conn) _conn = null;
                     Connected = false;
                     ConnectionText = "Engine connection lost: " + why;
+                    LogEvent(ConnectionText, error: true);
                     TxIsSending = false;
                 });
                 await conn.DisposeAsync();
@@ -221,6 +223,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void Notify(string text, bool error = false)
     {
+        if (text != Notice) LogEvent(text, error);
         Notice = text;
         NoticeIsError = error;
         _noticeUntil = DateTime.Now.AddSeconds(error ? 10 : 5);
@@ -242,6 +245,7 @@ public sealed partial class MainViewModel : ObservableObject
         for (int i = Channels.Count - 1; i >= 0; i--)
             if ((now - Channels[i].LastHeard).TotalMinutes > 5) Channels.RemoveAt(i);
         if (RsidPrompt != null && now > _rsidUntil) RsidPrompt = null;
+        if (Recording) OnPropertyChanged(nameof(RecordText));
         TryFollow();
     }
 
@@ -254,6 +258,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.WaterfallRangeDb = WaterfallRangeDb;
         _settings.Save();
         ShutdownCluster();
+        StopCapture(save: false);
         _quit.Cancel();
         var conn = _conn;
         var child = _child;
@@ -319,6 +324,8 @@ public sealed partial class MainViewModel : ObservableObject
                 case "settings": OnSettingEvent(e); break;
                 case "nbems": OnNbems(e, fresh: true); break;
                 case "pskreporter": OnPskReporter(e); break;
+                case "audio.record": OnRecordEvent(e, fresh: true); break;
+                case "audio.monitor": OnMonitorEvent(e, fresh: true); break;
             }
         }
         finally { _applying = false; }
@@ -355,7 +362,11 @@ public sealed partial class MainViewModel : ObservableObject
         EngineVersion = e["engine"]?.GetValue<string>() ?? "";
         _caps = (e["capabilities"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToHashSet() ?? [];
         HasTxCapability = _caps.Contains("tx");
+        OnPropertyChanged(nameof(CanRecord));
+        OnPropertyChanged(nameof(CanTxWav));
+        OnPropertyChanged(nameof(HasMonitor));
         ConnectionText = $"Engine {EngineVersion} at {EngineUri.Authority}" + (Role == "monitor" ? " (monitor)" : "");
+        LogEvent("Connected: " + ConnectionText);
     }
 
     private void OnState(EngineConnection c, JsonObject s)
@@ -365,6 +376,8 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["tx"] is JsonObject t) ApplyTx(t);
         if (s["nbems"] is JsonObject nb) OnNbems(nb, fresh: false);
         if (s["pskReporter"] is JsonObject pr) OnPskReporter(pr);
+        if (s["record"] is JsonObject rec && rec.Count > 0) OnRecordEvent(rec, fresh: false);
+        if (s["monitor"] is JsonObject mon && mon.Count > 0) OnMonitorEvent(mon, fresh: false);
         _ = Task.Run(LoadMacroSettings);
         _ = Task.Run(SyncStation);
         if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
@@ -451,6 +464,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         TextArrived?.Invoke(add.Text, kind);
         if (kind == TextKind.Rx && ch == "rx") CheckTextAlerts(add.Text);
+        if (ch == "rx" && kind == TextKind.Rx) CaptureText(add.Text, e["rfHz"]?.GetValue<double>());
     }
 
     private void OnRxCleared(JsonObject e)

@@ -84,6 +84,7 @@ const CommandInfo COMMANDS[] = {
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
 	{ "spot.report", true },
+	{ "audio.record", true }, { "tx.wav", true },
 	// reserved: defined in the protocol, answered with not_implemented
 	{ "audio.buffer", false, true }, { "audio.export", true, true },
 	{ "tx.schedule", true, true }, { "tx.cancel", false, true },
@@ -132,6 +133,9 @@ const FieldSpec FIELDS[] = {
 	{ "settings.import", "keys", F_ANY, false },
 	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false }, { "rig.set", "centerRfHz", F_NUM, false },
 	{ "tx.send", "text", F_STR, true },
+	{ "audio.record", "on", F_BOOL, true }, { "audio.record", "path", F_STR, false }, { "audio.record", "overwrite", F_BOOL, false },
+	{ "tx.wav", "text", F_STR, true }, { "tx.wav", "path", F_STR, true }, { "tx.wav", "sampleRate", F_INT, false },
+	{ "tx.wav", "overwrite", F_BOOL, false }, { "tx.wav", "modeId", F_BOOL, false }, { "tx.wav", "cwId", F_BOOL, false },
 	{ "tx.start", "stopWhenEmpty", F_BOOL, false }, { "tx.start", "rfHz", F_NUM, false },
 	{ "tx.start", "modeId", F_BOOL, false }, { "tx.start", "cwId", F_BOOL, false },
 	{ "tx.stop", "afterQueue", F_BOOL, false },
@@ -610,6 +614,8 @@ private:
 		j["tx"] = cached("tx");
 		j["nbems"] = cached("nbems");
 		j["pskReporter"] = cached("pskreporter");
+		j["record"] = cached("audio.record");
+		j["monitor"] = cached("audio.monitor");
 		Json all = Json::array();
 		for (const auto &one : decs) {
 			Json dec = Json::object();
@@ -637,7 +643,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems", "spots", "pskreporter" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems", "spots", "pskreporter", "audio.record", "audio.monitor", "tx.wav" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -845,7 +851,7 @@ private:
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
 				if (e.s == "mode") { dc.mode = e.json; if (e.decoder == 0) nbems.mode(e.json["mode"].str()); }
 				else if (e.s == "rx") dc.rx = e.json;
-				else if (e.s == "audio" || e.s == "rig" || e.s == "tx" || e.s == "audio.timeline") cache[e.s] = e.json;
+				else if (e.s == "audio" || e.s == "rig" || e.s == "tx" || e.s == "audio.timeline" || e.s == "audio.record" || e.s == "audio.monitor") cache[e.s] = e.json;
 				if (of_decoder || e.s == "audio" || e.s == "rig" || e.s == "tx") j["rev"] = (double)++rev;   // the snapshot is another one from here on
 				broadcast(j);
 				if (e.s == "settings") { nbems_setting(e.json["key"].str(), e.json["value"]); pskr_setting(e.json["key"].str(), e.json["value"]); }
@@ -1516,6 +1522,25 @@ private:
 			host.post([h, cid, cmd, id] {
 				std::string err;
 				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
+			});
+		} else if (cmd == "audio.record") {
+			const bool on = j["on"].boolean();
+			const std::string path = j["path"].str("");
+			const bool over = j["overwrite"].boolean(false);
+			if (on && path.empty()) { send_json(c, reply_fail(cmd, id, "bad_request", "audio.record on needs path")); return; }
+			host.post([h, cid, cmd, id, on, path, over] {
+				Err e;
+				h->emit(Event::reply(cid, h->record(on, path, over, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+			});
+		} else if (cmd == "tx.wav") {
+			const std::string text = j["text"].str(""), path = j["path"].str("");
+			if (text.size() > TxControl::MAX_TEXT) { send_json(c, reply_fail(cmd, id, "out_of_range", "text is longer than " + std::to_string((int)TxControl::MAX_TEXT) + " bytes")); return; }
+			const int rate = j["sampleRate"].is_num() ? (int)j["sampleRate"].num() : 0;
+			const bool over = j["overwrite"].boolean(false), mid = j["modeId"].boolean(false), cid_ = j["cwId"].boolean(false);
+			host.post([h, cid, cmd, id, text, path, rate, over, mid, cid_] {
+				Err e;
+				Json r = reply_ok(cmd, id);
+				h->emit(Event::reply(cid, h->tx_wav(text, path, rate, over, mid, cid_, r, e) ? r : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "spot.report") {
 			PskReporter::Report r;

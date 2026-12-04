@@ -1183,7 +1183,7 @@ Where things stand:
   3. ~~S4a~~ done (above). ~~S4b~~ done.
   Still open after these: the Packages workflow run once on GitHub (S3b's
   Linux and Windows packages, S2e's PortAudio in them; by hand, on the
-  user's word); section 0's TCIdigi baseline (S0b); section 3's "Done
+  user's word); section 3's "Done
   when", a real PSK31 or RTTY contact made with the UI (needs an
   antenna); and the user's choice of which section 5 features come first
   (open question 3).
@@ -1383,7 +1383,7 @@ slot-based protocols be added later without bending the core.
 
 ## 0. Repository, build and regression harness
 
-Status: in progress (only the TCIdigi baseline, session S0b, is open).
+Status: done (S0 and S0b, 2026-12-01).
 Estimate: 1 week.
 
 - [x] New repository, GPL-3.0-or-later, CMake, C++17.
@@ -1397,8 +1397,12 @@ Estimate: 1 week.
 - [x] CI on GitHub Actions for Linux, macOS and Windows from the first
       commit. Windows is the unknown: fldigi's code assumes MinGW there.
       (Green on all three 2026-12-01, kingsqueak/SimpleDigi.)
-- [ ] Record the same corpus through the Qt TCIdigi once, so the baseline
+- [x] Record the same corpus through the Qt TCIdigi once, so the baseline
       is "what TCIdigi decodes today" and not "what the engine decodes".
+      (S0b, 2026-12-01: `~/src/sigid-corpus/baseline-tcidigi.json`, made
+      by TCIdigi's `scripts/sigid/baseline_corpus.py`; SimpleDigi is
+      compared with it by `tests/compare_tcidigi.py`. Box ticked
+      2026-12-03.)
 
 Done when: PSK builds and passes on all three systems in CI.
 

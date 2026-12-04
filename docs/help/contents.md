@@ -57,7 +57,7 @@
 - [The DX cluster](cluster.md)
 - [Alerts](alerts.md)
 - [Online logs and PSK Reporter](online.md)
-- [NBEMS: flmsg and flarq](nbems.md)
+- [NBEMS: flmsg, flamp and flarq](nbems.md)
 
 ## When something is wrong
 

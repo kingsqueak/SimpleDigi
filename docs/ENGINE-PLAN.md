@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 to H3 done; next H4 to H6 in any order)
+## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 to H6 done; next H7)
 
 A new session should read this section first.
 
@@ -2327,7 +2327,7 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: H1 to H5 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`, `h5-help-modes-2`); H6 and H7 to do. Help, tooltips and a beginners' guide
+Status: H1 to H6 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`, `h5-help-modes-2`, `h6-help-logging-online`); H7 to do. Help, tooltips and a beginners' guide
 written to the vault note "Goals for the end user" (plain, practical
 language: the readers are operators, not signal analysts).
 
@@ -2501,6 +2501,54 @@ a later session, none of it changed here:
    review 2026-12-03.md`; written into sections 5 and 6.)
 4. Windows: is it a release target from the start, or after macOS and
    Linux work?
+**H6 (2026-12-04).** The seven topics of "Logging and online" are written,
+so only H7's two stubs (`troubleshooting`, `glossary`) are left: `log` (the
+contact row, picking from the text, worked before, the Log window, where
+the file is, merging and exporting), `lookup` (the country and distance
+line, QRZ and HamQTH, what a lookup fills), `contest` (before the contest,
+the seven contests, the serial number, dupes, macros, JTTY, the Cabrillo
+file and what to check in it), `cluster` (connecting, the list, the Show
+choices, tuning to a spot, spotting, commands), `alerts` (the four kinds,
+watching for stations and words, the two-minute rule), `online` (the QRZ
+logbook, eQSL, UDP to another logger, sending again after a failure, PSK
+Reporter) and `nbems` (turning it on, sending with transmit unlocked,
+receiving, where messages are saved). `nbems` is now titled "NBEMS: flmsg,
+flamp and flarq": flamp works too. Facts from the code, gathered by three
+read-only Explore agents and spot-checked. From memory, not from the code:
+the flmsg side (AutoSend, its checksum error), the cluster commands
+`sh/dx 30`, `help` and `bye`, the usual NBEMS modes by path, and what a
+free QRZ account returns. `HelpTests`: H6 out of the sessions a stub may
+name; `LoggingAndOnlineIsWritten` (no stub in the section; each window's
+topic names the button that opens it). UI tests 208. Table shapes checked
+by script; not read on screen in the Help window.
+
+Noticed in the code while writing H6, none of it changed:
+
+- **Clear** leaves **Their power**: `ClearContact` resets every contact
+  field but `ContactPower`, so it carries into the next contact.
+- **Look up** is enabled with "Look up with" at Nothing (it then says to
+  choose one).
+- The Log window has no search, no sorting and no editing of a contact.
+- New-band and new-mode calls have no colour of their own, only the text.
+- An unreadable log file sends contacts to `simpledigi-unsaved.adi` in the
+  temporary folder for the session, with one notice; nothing offers to
+  merge it back.
+- A lookup's failure shows only on the lookup line, not in Events.
+- The Online window opens only from the Log window, and PSK Reporter and
+  the UDP link sit behind a tooltip that names neither.
+- Contest dupes ignore `CONTEST_ID`: any contact since the start counts.
+  Winter Field Day gets no JTTY exchange. No cut numbers. Cabrillo's
+  `ADDRESS-COUNTRY` has no field; `CLAIMED-SCORE` is always empty.
+- fldigi's import can bring `CONTESTDIGITS` up to 9; the window allows 6.
+- PSK Reporter's "locator is not set" text says 4 or 6 characters; 8 is
+  taken too.
+- The Engine page's note says changes there are for the next start, but
+  the NBEMS and PSK Reporter settings apply at once.
+- NBEMS has no status anywhere in the UI (the engine's `nbems` event
+  carries listening, the ports and the clients); a message program's text
+  is dropped, not held, while transmit is locked.
+- `settings.md` names "flmsg and flarq" on the Engine page: flamp too (H7).
+
 
 ---
 

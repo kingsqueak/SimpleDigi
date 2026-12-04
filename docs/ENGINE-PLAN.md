@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S3c's on-air text check)
+## Resume here (state on 2026-12-04: section 5 planned, next S5a)
 
 A new session should read this section first.
 
@@ -1185,11 +1185,11 @@ Where things stand:
   Linux and Windows packages, S2e's PortAudio in them; by hand, on the
   user's word); section 3's "Done
   when", a real PSK31 or RTTY contact made with the UI (needs an
-  antenna); and the user's choice of which section 5 features come first
-  (open question 3). **Pending (2026-12-03):** the section 5 review is in
-  the vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md`,
-  waiting for the user's comments and answers; a new session continues
-  from them.
+  antenna, and the contact fields and log of S5a). **Section 5 is planned
+  (2026-12-04)** from the user's answers to the review note
+  `Projects/SimpleDigi/Section 5 review 2026-12-03.md`: sessions S5a to
+  S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). **Next:
+  S5a**, the contact fields and the local ADIF log.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1748,29 +1748,151 @@ What S4a built, and where:
   are on the page "general" of `settings.list`, not "psk" (PSK no longer
   reads them; the host does).
 
-## 5. Parity and new protocols
+## 5. Parity
 
-Status: not started. **On hold, waiting for the user's answers (2026-12-03).**
-The review of everything fldigi and TCIdigi do besides the modems, with a
-proposal for each group, a proposed order of sessions (S5a to S5i) and eight
-questions, is the vault note `Projects/SimpleDigi/Section 5 review
-2026-12-03.md`. The user comments and answers there; the next session reads
-that note, then rewrites this section and adds its sessions to
-`ENGINE-SESSIONS.md`. The list below is the original one, kept until then;
-the review found it short (no local logbook, notifications, contest support,
-WAV recording, audio monitor, or decision on Packet, FMT, WWV, DTMF and SSB).
+Status: not started. Planned 2026-12-04 from the user's answers in the
+vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
+of everything fldigi and TCIdigi do besides the modems). New protocols
+moved to section 6, so this section is parity only.
 
-Features of today's TCIdigi that are not modems. Each needs a decision:
-carry over, rewrite in the UI, or drop.
+**Where each feature lives.** Engine: whatever needs the audio, the decoded
+text or the radio, must keep running with no window open, or serves other
+programs. UI: whatever is for the operator: the log, lookups, macros, the
+DX cluster.
 
-- Logbook, ADIF, QRZ and eQSL upload, callsign lookup
-- PSK Reporter and spotting, DX cluster
-- NBEMS: the XML-RPC and ARQ sockets that flmsg, flamp and flarq use
-- KISS and packet I/O
-- Macros (the language is large; a subset may be enough)
-- Hamlib and serial CAT, for radios without TCI
+What the user decided (2026-12-04):
 
-New protocols go in as registry modules using `message` events.
+- **Logging** (UI). Contact fields, a local ADIF log, worked-before,
+  country from `cty.dat`. The user's own log is the **QRZ logbook**, so
+  logging straight to it comes first among the online parts, then
+  **eQSL** (popular with digital-mode operators). QRZ and HamQTH lookup.
+  Each logged contact also goes out as **WSJT-X-style UDP** ("logged
+  ADIF"), which Log4OM, MacLoggerDX, N1MM, Wavelog, Cloudlog and
+  GridTracker take; that and the ADIF file cover every other logger.
+  Logins in the system keychain, not a text file. **No LoTW or TQSL.**
+- **Contests** (UI). The user does not contest, but others do, so it is
+  supported: serial numbers, exchanges, dupe check, Cabrillo export,
+  Field Day class and section. Held, not planned: fldigi's networked
+  Field Day logger and WAE QTC.
+- **Macros** (UI). As proposed: a macro engine in the UI whose actions
+  become engine commands, reading fldigi's `.mdf` files and marking the
+  tags it cannot run. The carry-over and drop lists in the review note
+  stand as written (no `<EXEC>`, `<RIGCAT:>`, `<FLRIG:>`, `<TALK:>`,
+  `<WX>`, `<MAPIT>`, `<ALERT:>` and the rest of that list).
+- **Reporting** as proposed: PSK Reporter and callsign spotting in the
+  engine (spots as a `message` event, so the UI can make calls in the
+  received text clickable); notifications in the UI (sound or highlight;
+  no "run a program"); a DX cluster panel in the UI over telnet, filtered
+  to digital-mode spots, click to tune and set the mode.
+- **Radio control.** rigctld as it is (S2e) is enough. **No flrig, no
+  linked Hamlib**, no SimpleDigi-started rigctld. Dropped: rigcat's XML
+  rig files, C-Media and GPIO PTT (the keyers went in S4).
+- **NBEMS** (engine). flmsg, flamp and flarq must work with SimpleDigi:
+  the ARQ socket (port 7322) and the part of XML-RPC those programs call,
+  as an engine listener, off by default and loopback only (XML-RPC has no
+  authentication). SimpleDigi's own message programs may come later.
+- **KISS and the Packet modem: held, out of this plan.** The user may
+  write a packet terminal and engine as a program of its own.
+- **Receive and transmit extras** as proposed: save received text to a
+  file (UI); record received audio to WAV, write a transmission to WAV,
+  and later an audio monitor to a sound card output (engine); check that
+  the per-mode carrier defaults cover fldigi's sweet spot. Dropped: KML,
+  WX/METAR, WWV, FMT, DTMF, SSB, test-signal generation.
+- **General.** An event log viewer in the UI. Help, written to the vault
+  note "Goals for the end user", is large enough to be a section of its
+  own (section 7). Check for updates goes with release work; translations
+  and a touch layout are later.
+
+Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
+"Done when": a real contact made and logged with the UI.
+
+- [ ] S5a: contact fields, local ADIF log, worked-before, `cty.dat`.
+- [ ] S5b: macros, with `.mdf` import.
+- [ ] S5c: QRZ logbook and eQSL logging, QRZ and HamQTH lookup, UDP to
+      loggers, logins in the keychain.
+- [ ] S5d: NBEMS (ARQ socket and XML-RPC subset) for flmsg, flamp, flarq.
+- [ ] S5e: PSK Reporter and callsign spotting (engine), notifications (UI).
+- [ ] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,
+      Field Day class and section.
+- [ ] S5g: DX cluster panel.
+- [ ] S5h: text capture, RX audio to WAV, TX to WAV, audio monitor, event
+      log viewer.
+
+Done when: the user can work and log a contact, upload it to the QRZ
+logbook and eQSL, and pass a message with flmsg through SimpleDigi, with
+TCIdigi closed.
+
+## 6. New protocols
+
+Status: not started. The engine is ready for them: `message` and
+`message-slot` events, the audio clock (UTC of each block), and
+`tx.schedule` (designed; answers `not_implemented`). No FT8, FT4 or JS8:
+WSJT-X and JS8Call already do those (user, 2026-12-04).
+
+### 6a. JTTY
+
+Asked for by the user (2026-12-04). JTTY is the keyboard mode new in the
+WSJT-X 3.3.0 betas (source: `github.com/WSJTX/wsjtx`, `lib/jtty/`; a
+local checkout is `~/src/wsjtx`, the user's fork, at beta2; upstream was
+at `v3.3.0-beta11`, 2026-11-26, when this was written). It suits
+SimpleDigi because, unlike the other WSJT modes, it has no T/R periods:
+a transmission starts whenever the operator keys and lasts as long as
+there is text, like RTTY.
+
+What it is (from `lib/jtty/jtty_design.md` and
+`jtty_source_encoding.txt`):
+
+- 4-GFSK at 31.25 baud, 127 Hz wide; 1.888 s frames, each carrying one
+  "source atom" protected by a CRC and a tail-biting convolutional code
+  (list decoder), with an end-of-message bit. Diddle frames keep a
+  transmission going when the operator stops typing.
+- Source coding packs text into atoms: compact callsign atoms, typed
+  exchange atoms (STRUCT30: serials, states, grids, Field Day
+  class/section, control phrases such as TU, AGN?) and five-character
+  TEXT5 atoms; the encoder picks the fewest frames. Exchange profiles:
+  unknown, Field Day, RTTY Roundup. Text is upper case; characters
+  outside the set become `#`.
+- Receive decodes every signal in the passband, frame by frame, with
+  signal subtraction and adaptive decoding for overlaps and fading.
+- WSJT-X's code is Fortran (about 7,000 lines in `lib/jtty/`, the two
+  decoders about 2,900 of them) with C++ glue. Its licence is GPLv3, as
+  SimpleDigi's is.
+
+The plan:
+
+- A C++ port as a modem module in `modems/jtty/`, written to the
+  modernised pattern (section 4), not Fortran linked in: a Fortran
+  compiler in every package build (macOS, Linux, Windows) costs more than
+  the port. Each decoded frame is a `message` event (the line grows a
+  frame at a time, as in WSJT-X); the "All decodes" view is the signal
+  browser, the "QSO frequency" view decoder 0.
+- Checked bit for bit against WSJT-X: the golden vectors in
+  `jtty_source_encoding.txt`, the encoder against `sjtty`'s waveforms,
+  the decoder against `jtty` on WSJT-X's sample WAVs and on corpus files
+  made with `sjtty` and `sjtty_qrm` (noise, fading, overlapping signals).
+- Transmit: text typed ahead, sent a frame at a time, diddle frames when
+  the buffer runs dry, PTT toggled as WSJT-X's F9. The native function
+  keys (F1 to F8, typed call and exchange atoms) become macros (S5b).
+- **Risk: the protocol is still in beta.** A breaking change to the codec
+  went in between beta2 and beta11 (`feat(codec)!`). The port follows a
+  named WSJT-X tag, and the module says which; it is re-checked against
+  each new tag until WSJT-X releases 3.3.0.
+
+Sessions:
+
+- [ ] S6a: JTTY receive (source codec, list decoder, multi-signal decode,
+      subtraction), checked against WSJT-X.
+- [ ] S6b: JTTY transmit (encoder, waveform, type-ahead and diddle), then
+      on the air against WSJT-X's beta on the other radio.
+
+Done when: SimpleDigi and WSJT-X's beta copy each other's JTTY on the
+air, both ways, word for word.
+
+## 7. Help
+
+Status: not started. Help, tooltips and a beginners' guide written to the
+vault note "Goals for the end user" (plain, practical language). Planned
+when the UI's features stop moving (after S5b at the earliest).
 
 ---
 
@@ -1779,7 +1901,10 @@ New protocols go in as registry modules using `message` events.
 - **Windows.** Untested. Found out in milestone 0, not at the end.
 - **The heavy modems.** Group C may take longer than all of A and B.
 - **Parity is the long tail.** The modems are about 56,000 lines; the
-  features in milestone 5 are most of the rest of the program.
+  features in section 5 are most of the rest of the program. Smaller since
+  the 2026-12-04 decisions: no LoTW, flrig, Hamlib, KISS or Packet.
+- **JTTY is in beta.** Its codec changed between betas; section 6a
+  follows a named WSJT-X tag.
 - **Two programs for a while.** Fixes to the Qt TCIdigi and work on the
   engine will compete for time.
 
@@ -1787,9 +1912,8 @@ New protocols go in as registry modules using `message` events.
 
 1. (Answered: SimpleDigi.)
 2. Engine repository on GitHub, SourceForge, or both as now?
-3. Which milestone 5 features matter for your own operating, so they come
-   first? (Asked in detail in the vault note `Projects/SimpleDigi/Section 5
-   review 2026-12-03.md`, waiting for the answers.)
+3. (Answered 2026-12-04 in the vault note `Projects/SimpleDigi/Section 5
+   review 2026-12-03.md`; written into sections 5 and 6.)
 4. Windows: is it a release target from the start, or after macOS and
    Linux work?
 

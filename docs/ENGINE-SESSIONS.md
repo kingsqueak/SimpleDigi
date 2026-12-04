@@ -26,7 +26,16 @@ Models are picked by what the work needs:
 | S3c | 3b. Wideband IQ input, tuning and transmitting by RF frequency | Fable 5.2 | S3b |
 | S4a | 4. Modernise PSK (sets the pattern) | Fable 5.2 | S1b, S2a |
 | S4b | 4. Modernise each further modem | Opus 5.5 | S4a, one session per modem |
-| - | 5. Parity features | not delegated | your decisions first |
+| S5a | 5. Contact fields, local ADIF log, worked-before, cty.dat | Opus 5.5 | S3c |
+| S5b | 5. Macros and `.mdf` import | Opus 5.5 | S5a |
+| S5c | 5. QRZ logbook, eQSL, lookups, UDP to loggers, keychain | Opus 5.5 | S5a |
+| S5d | 5. NBEMS: ARQ socket and XML-RPC subset | Fable 5.2 | S5a |
+| S5e | 5. PSK Reporter, callsign spotting, notifications | Sonnet 5.5 | S5a |
+| S5f | 5. Contests | Sonnet 5.5 | S5b |
+| S5g | 5. DX cluster panel | Sonnet 5.5 | S5a |
+| S5h | 5. Text capture, WAV record, TX to WAV, audio monitor, event log | Opus 5.5 | S3c |
+| S6a | 6a. JTTY receive | Fable 5.2 | S4 |
+| S6b | 6a. JTTY transmit, on the air against WSJT-X | Fable 5.2 | S6a, S5b |
 
 Reviews: at the end of each session, a Grok or Kimi review of the diff is
 worth the wait for S2a, S2b and S4a, where a design mistake is expensive.
@@ -261,3 +270,109 @@ Done when: PSK corpus scores are unchanged and two decoders run at once.
 Needs S4a. One session per modem, following `docs/MODERNISING.md`. RTTY
 first. Done when that modem's corpus scores are unchanged and it no
 longer touches a global.
+
+## S5a. Contact fields and the local log (Opus 5.5)
+
+Needs S3c. Read section 5 of `ENGINE-PLAN.md`. All UI; no engine change
+unless a field needs the engine (the RF frequency and the ADIF mode and
+submode come from it already: `rig` events, `mode.list`).
+
+- Contact fields (call, name, QTH, locator, RST sent and received, state,
+  county, power, notes), filled by hand or from a click on a call.
+- A local ADIF log: new, open, merge, export (ADIF; text and CSV), a
+  "Log contact" button that writes the time on and off, the RF frequency,
+  band, mode and submode.
+- Worked before: a call already in the log is flagged (band and mode).
+- Country, CQ and ITU zone from `cty.dat`, offline. Settle where the file
+  comes from (bundled, or fetched from country-files.com by the user's
+  action) and its licence before shipping it.
+
+Done when: a contact logged from the UI reads back in another logger's
+ADIF import unchanged.
+
+## S5b. Macros (Opus 5.5)
+
+Needs S5a. A macro engine in the UI; its actions become engine commands.
+Reads fldigi's `.mdf` files and marks the tags it cannot run. The tags to
+carry over and drop are in the vault note `Projects/SimpleDigi/Section 5
+review 2026-12-03.md`, group 2. Contest tags (`<CNTR>`, `<SERNO>`,
+`<XOUT>`…) are parsed here and filled by S5f. Timed tags (`<WAIT:>`,
+`<REPEAT>`, `<SKED:>`) key the transmitter: tests on the fake TCI server
+only.
+
+Done when: the user's own macro file from TCIdigi imports, and each
+macro the engine can run produces the same transmitted text as TCIdigi.
+
+## S5c. Online logs and lookups (Opus 5.5)
+
+Needs S5a. QRZ logbook first (the user's log), then eQSL: each logged
+contact uploaded, with the result shown. QRZ XML and HamQTH lookups fill
+the contact fields. Each logged contact sent as WSJT-X's "logged ADIF"
+UDP message to a host and port the user sets. Logins in the system
+keychain (macOS Keychain, Linux Secret Service, Windows Credential
+Manager), never in a settings file; TCIdigi's `tcidigi.ini` logins move
+only on the user's OK. No LoTW. Test uploads go to the user's account
+only with their OK in that session.
+
+Done when: a contact logged in SimpleDigi appears in the QRZ logbook and
+eQSL, and in a logger listening for the UDP message.
+
+## S5d. NBEMS (Fable 5.2)
+
+Needs S5a. Fable, because flarq and flamp key the transmitter through it.
+An engine listener for flmsg, flamp and flarq: the ARQ socket (port 7322)
+and the XML-RPC methods those programs call (find the list from their
+source, not all 168 of fldigi's). Off by default, loopback only. Their
+transmit requests go through the engine's transmit safety rules.
+
+Done when: flmsg, flamp and flarq each pass a message through two
+SimpleDigi engines (two machines, or WAV/loopback), and on the air
+into the dummy load with the user's OK.
+
+## S5e. Reporting and notifications (Sonnet 5.5)
+
+Needs S5a. PSK Reporter in the engine (all decoders, RF frequency, keeps
+running with no window), callsign spotting in received text as `message`
+events, clickable calls in the UI, notifications (sound or highlight on a
+call, your own call, or a pattern). No "run a program".
+
+## S5f. Contests (Sonnet 5.5)
+
+Needs S5b. Serial numbers, exchanges, dupe check, Cabrillo export, Field
+Day class and section; the contest macro tags filled. Not the networked
+Field Day logger or WAE QTC (held).
+
+## S5g. DX cluster (Sonnet 5.5)
+
+Needs S5a. A panel over telnet, filtered to digital-mode spots; a click
+tunes the radio and sets the mode.
+
+## S5h. Receive and transmit extras (Opus 5.5)
+
+Needs S3c. Save received text to a file (UI); record received audio to
+WAV and write a transmission to WAV instead of the radio (engine); an
+audio monitor to a sound card output (engine); an event log viewer (UI).
+
+## S6a. JTTY receive (Fable 5.2)
+
+Needs S4. Read section 6a of `ENGINE-PLAN.md`. Pick the WSJT-X tag to
+follow (the newest 3.3.0 beta or the release) and fetch it into
+`~/src/wsjtx` without changing that repository's branches. Port the
+source codec, frame sync, the tail-biting list decoder, multi-signal
+decode and subtraction to C++ in `modems/jtty/`, modernised pattern.
+Check the codec against the golden vectors, and the decoder against
+WSJT-X's `jtty` on its sample WAVs and on corpus files made with `sjtty`
+and `sjtty_qrm`; add those files to `~/src/sigid-corpus`.
+
+Done when: every frame WSJT-X decodes in those files, SimpleDigi decodes
+to the same text, and it runs in real time beside the other decoders.
+
+## S6b. JTTY transmit (Fable 5.2)
+
+Needs S6a and S5b. Encoder (minimum-frame packing, exchange profiles,
+native function-key atoms), waveform matching `sjtty` sample for sample,
+type-ahead, diddle frames, PTT toggle. Fake TCI server first; on the air
+only with the user's confirmation of the dummy load in that session:
+SimpleDigi on one radio, WSJT-X's beta on the other.
+
+Done when: as section 6a of the plan.

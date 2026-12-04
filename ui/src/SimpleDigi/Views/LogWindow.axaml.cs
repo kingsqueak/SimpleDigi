@@ -91,6 +91,24 @@ public partial class LogWindow : Window
 
     private DateTime? _deleteArmed;
 
+    private OnlineWindow? _online;
+
+    private void OnOnline(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_online is { } open) { open.Activate(); return; }
+        vm.LoadOnline();
+        var w = new OnlineWindow { DataContext = vm };
+        _online = w;
+        w.Closed += (_, _) => _online = null;
+        w.Show(this);
+    }
+
+    private async void OnSendSelected(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm) await vm.SendSelected(Selected);
+    }
+
     private async void OnUpdateCty(object? sender, RoutedEventArgs e)
     {
         if (Vm is { } vm) await vm.UpdateCountryFile();

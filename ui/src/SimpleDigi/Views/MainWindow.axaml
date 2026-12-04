@@ -319,13 +319,21 @@
           </Button.Flyout>
         </Button>
         <StackPanel Grid.Column="13" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
+          <Button Content="Look up" Command="{Binding LookUpContactCommand}"
+                  ToolTip.Tip="Look the call up on QRZ or HamQTH (chosen in the Log window, Online…) and fill the fields still empty" />
+          <Button Content="QRZ ↗" Command="{Binding OpenQrzPageCommand}" Padding="6,4"
+                  ToolTip.Tip="Open the call's page on QRZ.com in your web browser" />
           <Button Content="Log contact" Command="{Binding LogContactCommand}" FontWeight="SemiBold"
                   ToolTip.Tip="Add this contact to your log, with the time, frequency and mode, then clear the fields" />
           <Button Content="Clear" Command="{Binding ClearContactCommand}" ToolTip.Tip="Clear the fields without logging" />
           <Button Content="Log…" Click="OnOpenLog" ToolTip.Tip="Your log: the contacts made, and new, open, merge and export" />
         </StackPanel>
-        <TextBlock Grid.Row="1" Grid.ColumnSpan="14" Text="{Binding ContactInfo}" Classes="muted" FontSize="11" Margin="0,4,0,0"
-                   IsVisible="{Binding ContactInfo, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <StackPanel Grid.Row="1" Grid.ColumnSpan="14" Margin="0,4,0,0" Spacing="2">
+          <TextBlock Text="{Binding ContactInfo}" Classes="muted" FontSize="11"
+                     IsVisible="{Binding ContactInfo, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock Text="{Binding ContactLookup}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis"
+                     IsVisible="{Binding ContactLookup, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </StackPanel>
       </Grid>
     </Border>
 

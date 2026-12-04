@@ -22,6 +22,12 @@ public sealed class LogRow(AdifRecord record)
     public string Name => r["NAME"];
     public string Qth => r["QTH"];
     public string Country => r["COUNTRY"];
+    /// <summary>Where it was sent: the QRZ logbook, eQSL.</summary>
+    public string Online => string.Join(" ", new[]
+    {
+        SimpleDigi.Online.UploadMarks.SentToQrz(r) ? "QRZ" : "",
+        SimpleDigi.Online.UploadMarks.SentToEqsl(r) ? "eQSL" : "",
+    }.Where(x => x.Length > 0));
 }
 
 /// <summary>
@@ -118,6 +124,7 @@ public sealed partial class MainViewModel
     {
         var up = value.ToUpperInvariant();
         if (up != value) { ContactCall = up; return; }
+        if (_lookedUpCall.Length > 0 && Callsign.Clean(up) != _lookedUpCall) ClearLookup();
         if (up.Trim().Length > 0 && _contactTimeOn == null)
         {
             _contactTimeOn = DateTime.UtcNow;
@@ -201,13 +208,13 @@ public sealed partial class MainViewModel
         if (word.Length == 0) return;
         switch (field)
         {
-            case "call": ContactCall = Callsign.Clean(word); break;
+            case "call": ContactCall = Callsign.Clean(word); LookUpPicked(); break;
             case "name": ContactName = Capitalise(word); break;
             case "qth": ContactQth = ContactQth.Length > 0 && ContactQth.EndsWith(' ') ? ContactQth + Capitalise(word) : Capitalise(word); break;
             case "locator": ContactLocator = Locator.Normalise(word); break;
             case "rst": ContactRstRcvd = word; break;
             case "auto":
-                if (Callsign.LooksLikeCall(word)) ContactCall = Callsign.Clean(word);
+                if (Callsign.LooksLikeCall(word)) { ContactCall = Callsign.Clean(word); LookUpPicked(); }
                 else if (Locator.IsValid(word)) ContactLocator = Locator.Normalise(word);
                 break;
         }
@@ -226,6 +233,7 @@ public sealed partial class MainViewModel
         ContactTimeOnText = "";
         ContactInfo = "";
         ContactStatus = "";
+        ClearLookup();
     }
 
     [RelayCommand]
@@ -268,6 +276,7 @@ public sealed partial class MainViewModel
         var where = rec.Has("BAND") ? $" on {rec.Band}" : " (no frequency: no radio)";
         Notify($"Logged {call}{where} {rec.ModeShown}");
         ClearContact();
+        _ = SendLogged(rec);   // uploads run on; a macro or the next contact does not wait for them
     }
 
     /// <summary>The operator's call, from the engine's settings (fldigi's MYCALL).</summary>

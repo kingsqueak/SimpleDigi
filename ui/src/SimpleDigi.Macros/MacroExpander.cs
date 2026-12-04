@@ -64,7 +64,7 @@ public enum MacroActionKind
     TxRsid, RxRsid, Afc, Squelch, SquelchLevel, Reverse,
     CwWpm, CwRise, CwPre, CwPost, TxAtten,
     Mode, GoFreq, GoHome, Qsy, SearchUp, SearchDown, RigMode, Push, Pop,
-    ClearRx, ClearTx, ClearQso, Log, LogFieldsClear,
+    ClearRx, ClearTx, ClearQso, Log, Eqsl, LogFieldsClear,
     Wait, Tune,
 }
 
@@ -344,6 +344,11 @@ public static class MacroExpander
                 (bare == "<LNW" ? p.AfterTx : list).Add(new MacroAction(MacroActionKind.Log, note));
                 break;
             }
+            case "<EQSL":
+                // fldigi's <EQSL> and <EQSL:message>: the contact goes to eQSL too
+                // (with that card message), whether it is logged before or after.
+                list.Add(new MacroAction(MacroActionKind.Eqsl, whole.Contains(':') ? whole[(whole.IndexOf(':') + 1)..^1] : ""));
+                break;
             case "<CLRLOG>": p.AfterTx.Add(new MacroAction(MacroActionKind.ClearQso)); break;
             case "<CLRRX>": list.Add(new MacroAction(MacroActionKind.ClearRx)); break;
             case "<CLRTX>": list.Add(new MacroAction(MacroActionKind.ClearTx)); break;

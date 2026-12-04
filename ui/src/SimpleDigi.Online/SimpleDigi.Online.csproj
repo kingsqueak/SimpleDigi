@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The online parts of the log, with no UI toolkit in it: QRZ and HamQTH
+       lookups, the QRZ logbook and eQSL uploads, WSJT-X's UDP messages to other
+       loggers, and the logins in the system's keychain. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SimpleDigi.Logbook/SimpleDigi.Logbook.csproj" />
+  </ItemGroup>
+</Project>

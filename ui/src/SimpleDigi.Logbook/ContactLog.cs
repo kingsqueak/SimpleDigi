@@ -80,6 +80,10 @@ public sealed class ContactLog
         WriteAll();
     }
 
+    /// <summary>Writes the whole file again, after contacts in it were changed
+    /// (an upload marked on them).</summary>
+    public void Save() => WriteAll();
+
     public sealed record MergeResult(int Added, int Duplicates, int Skipped);
 
     /// <summary>Adds the contacts of another ADIF file that are not already in this

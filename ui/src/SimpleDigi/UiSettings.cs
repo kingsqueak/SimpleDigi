@@ -57,6 +57,26 @@ public sealed class UiSettings
     public int ContestDigits { get; set; } = 3;
     public bool ContestLeadingZeros { get; set; } = true;
 
+    // ---- online logs and lookups (S5c). Passwords and keys are in the system's
+    // keychain (SimpleDigi.Online.SecretStore), never here. ----
+    /// <summary>"none", "qrz" or "hamqth".</summary>
+    public string LookupService { get; set; } = "none";
+    /// <summary>Look the call up when it is picked from the received text.</summary>
+    public bool LookupOnPick { get; set; } = true;
+    public string QrzUser { get; set; } = "";
+    public string HamQthUser { get; set; } = "";
+    /// <summary>Send each logged contact to the QRZ logbook.</summary>
+    public bool QrzUpload { get; set; }
+    /// <summary>Send each logged contact to eQSL.</summary>
+    public bool EqslUpload { get; set; }
+    public string EqslUser { get; set; } = "";
+    public string EqslNickname { get; set; } = "";
+    public string EqslMessage { get; set; } = "Tnx {NAME} for the {MODE} QSO, 73";
+    /// <summary>Send each logged contact as WSJT-X's UDP messages, for other loggers.</summary>
+    public bool UdpLog { get; set; }
+    public string UdpHost { get; set; } = "127.0.0.1";
+    public int UdpPort { get; set; } = SimpleDigi.Online.WsjtxUdp.DefaultPort;
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =

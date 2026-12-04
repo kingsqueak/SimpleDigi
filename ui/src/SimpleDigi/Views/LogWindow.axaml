@@ -4,7 +4,7 @@
         x:Class="SimpleDigi.Views.LogWindow"
         x:DataType="vm:MainViewModel"
         Icon="avares://SimpleDigi/Assets/icon.png"
-        Title="SimpleDigi · Log" Width="980" Height="560" MinWidth="700" MinHeight="300">
+        Title="SimpleDigi · Log" Width="1100" Height="560" MinWidth="760" MinHeight="300">
 
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
     <!-- The file and what can be done with it -->
@@ -18,6 +18,10 @@
           <Button Content="New…" Click="OnNew" ToolTip.Tip="Start a new, empty log file and use it from now on" />
           <Button Content="Open…" Click="OnOpen" ToolTip.Tip="Use another ADIF log file from now on" />
           <Button Content="Merge…" Click="OnMerge" ToolTip.Tip="Add the contacts of another ADIF file to this log. Contacts already in it are left out." />
+          <Button Content="Online…" Click="OnOnline"
+                  ToolTip.Tip="QRZ and HamQTH lookups, the QRZ logbook, eQSL, and UDP to another logging program" />
+          <Button Content="Send selected" Click="OnSendSelected"
+                  ToolTip.Tip="Send the selected contacts to the QRZ logbook and eQSL (those you have a login for). Contacts already sent there are skipped." />
           <Button Content="Export ▾">
             <Button.Flyout>
               <MenuFlyout>
@@ -32,7 +36,7 @@
     </Border>
 
     <!-- Column headings -->
-    <Grid Grid.Row="1" ColumnDefinitions="130,110,56,90,80,50,50,110,*,150" Margin="10,0,10,4">
+    <Grid Grid.Row="1" ColumnDefinitions="130,110,56,90,80,50,50,110,*,150,80" Margin="10,0,10,4">
       <TextBlock Grid.Column="0" Text="UTC" Classes="muted" />
       <TextBlock Grid.Column="1" Text="Call" Classes="muted" />
       <TextBlock Grid.Column="2" Text="Band" Classes="muted" />
@@ -43,13 +47,14 @@
       <TextBlock Grid.Column="7" Text="Name" Classes="muted" />
       <TextBlock Grid.Column="8" Text="QTH" Classes="muted" />
       <TextBlock Grid.Column="9" Text="Country" Classes="muted" />
+      <TextBlock Grid.Column="10" Text="Sent to" Classes="muted" ToolTip.Tip="Where each contact was sent: the QRZ logbook, eQSL" />
     </Grid>
 
     <ListBox Grid.Row="2" Name="Rows" Classes="rows" ItemsSource="{Binding LogRows}" SelectionMode="Multiple"
              Background="{StaticResource PanelBg}">
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="vm:LogRow">
-          <Grid ColumnDefinitions="130,110,56,90,80,50,50,110,*,150">
+          <Grid ColumnDefinitions="130,110,56,90,80,50,50,110,*,150,80">
             <TextBlock Grid.Column="0" Text="{Binding When}" Classes="muted" />
             <TextBlock Grid.Column="1" Text="{Binding Call}" FontWeight="SemiBold" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
             <TextBlock Grid.Column="2" Text="{Binding Band}" />
@@ -60,6 +65,7 @@
             <TextBlock Grid.Column="7" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Column="8" Text="{Binding Qth}" TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Column="9" Text="{Binding Country}" Classes="muted" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="10" Text="{Binding Online}" Classes="muted" FontSize="11" Margin="6,0,0,0" />
           </Grid>
         </DataTemplate>
       </ListBox.ItemTemplate>

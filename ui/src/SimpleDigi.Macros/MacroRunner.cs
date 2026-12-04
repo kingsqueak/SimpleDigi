@@ -38,6 +38,9 @@ public interface IMacroHost
     void FillFromGet(string name, string qth, string locator);
     void SetCounter(int value);
     Task<bool> LogContact(string note);
+    /// <summary>&lt;EQSL&gt;: the contact being made, or the one just logged, goes to eQSL
+    /// with this card message ("" for the usual one).</summary>
+    Task<bool> SendEqsl(string message) => Task.FromResult(true);
     void Notify(string text, bool error = false);
 }
 
@@ -348,6 +351,7 @@ public sealed class MacroRunner(IMacroHost host)
             case MacroActionKind.ClearTx: host.ClearTxBox(); return true;
             case MacroActionKind.ClearQso: host.ClearQso(); return true;
             case MacroActionKind.Log: return await host.LogContact(a.Arg);
+            case MacroActionKind.Eqsl: return await host.SendEqsl(a.Arg);
             case MacroActionKind.Wait:
                 await Countdown(DateTime.UtcNow.AddSeconds(a.Value), t => $"{label} waits {t}", ct);
                 return !ct.IsCancellationRequested;

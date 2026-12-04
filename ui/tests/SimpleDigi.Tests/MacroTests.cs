@@ -225,6 +225,16 @@ public class MacroTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public void EqslRunsWithItsMessage()
+    {
+        Assert.Empty(MacroTags.Check("<LOG><EQSL><EQSL:Tnx {NAME}>"));
+        var p = MacroExpander.Expand("73\n<LOG>\n<EQSL:Tnx fer QSO>", Ctx());
+        Assert.Equal("73", p.Text);
+        Assert.Equal([new MacroAction(MacroActionKind.Log, ""), new MacroAction(MacroActionKind.Eqsl, "Tnx fer QSO")], p.Now);
+        Assert.Equal([new MacroAction(MacroActionKind.Eqsl, "")], MacroExpander.Expand("<EQSL>", Ctx()).Now);
+    }
+
+    [Fact]
     public void TagsLeftOutAreMarkedAndTakenOut()
     {
         var bad = MacroTags.Check("<TX><EXEC>rm -rf</EXEC> <XOUT> <MAPIT> <!WPM:20> <CALL>");

@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="src/SimpleDigi.Logbook/SimpleDigi.Logbook.csproj" />
   <Project Path="src/SimpleDigi.Macros/SimpleDigi.Macros.csproj" />
+  <Project Path="src/SimpleDigi.Online/SimpleDigi.Online.csproj" />
   <Project Path="src/SimpleDigi.Protocol/SimpleDigi.Protocol.csproj" />
   <Project Path="src/SimpleDigi/SimpleDigi.csproj" />
   <Project Path="tests/SimpleDigi.Tests/SimpleDigi.Tests.csproj" />

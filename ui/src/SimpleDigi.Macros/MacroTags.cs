@@ -65,7 +65,7 @@ public static class MacroTags
         L("<XBEG>", true, Contest), L("<XEND>", true, Contest), L("<SAVEXCHG>", true, Contest),
         L("<SERNO>", false, Contest), L("<LASTNO>", false, Contest),
         R("<LOG", true), R("<LNW", true), R("<CLRLOG>", true),
-        L("<EQSL", true, "eQSL comes with the online logs (S5c)"),
+        R("<EQSL", true),
         R("<TIMER:", true),
         L("<AFTER:", true, "<AFTER:> is not in SimpleDigi yet; <TIMER:> is"),
         R("<IDLE:", true), R("<TUNE:", true), R("<WAIT:", true),

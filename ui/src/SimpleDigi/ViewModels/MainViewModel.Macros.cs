@@ -313,6 +313,8 @@ public sealed partial class MainViewModel
             return true;
         }
 
+        public Task<bool> SendEqsl(string message) => vm.SendEqslFromMacro(message);
+
         public void Notify(string text, bool error = false) => vm.Notify(text, error);
     }
 }

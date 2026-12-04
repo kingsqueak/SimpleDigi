@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5b done, next S5c)
+## Resume here (state on 2026-12-04: S5c done, next S5d)
 
 A new session should read this section first.
 
@@ -1190,7 +1190,9 @@ Where things stand:
   `Projects/SimpleDigi/Section 5 review 2026-12-03.md`: sessions S5a to
   S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). S5a is
   done (2026-12-04, branch `s5a-log`), S5b too (2026-12-04, branch
-  `s5b-macros`). **Next: S5c**, QRZ logbook, eQSL and lookups.
+  `s5b-macros`), S5c too (2026-12-04, branch `s5c-online`).
+  **Next: S5d**, NBEMS (the ARQ socket and XML-RPC for flmsg, flamp,
+  flarq).
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1751,7 +1753,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: in progress (S5a and S5b done 2026-12-04). Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a, S5b and S5c done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -1865,8 +1867,52 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       and the Macros menu looked at; the edit flyout and station details
       were not opened (Avalonia's popups are out of reach of the background
       screen tools). dotnet 95/95, ctest 37/37.)
-- [ ] S5c: QRZ logbook and eQSL logging, QRZ and HamQTH lookup, UDP to
+- [x] S5c: QRZ logbook and eQSL logging, QRZ and HamQTH lookup, UDP to
       loggers, logins in the keychain.
+      (2026-12-04. A new UI library `ui/src/SimpleDigi.Online`: `QrzLookup`
+      (xmldata.qrz.com, session kept, logs in again when it ends; the name
+      is the first word of `fname`), `HamQthLookup` (hamqth.com/xml.php,
+      the nickname), `QrzLogbook` (logbook.qrz.com/api: INSERT with the
+      record's ADIF, STATUS to test the key; QRZ's "duplicate" counts as
+      sent), `EqslUpload` (importADIF.cfm by GET, as fldigi and TCIdigi
+      send it; the card message with {CALL} {NAME} {MODE}), `WsjtxUdp`
+      (WSJT-X's "QSO Logged" type 5 and "Logged ADIF" type 12, schema 2,
+      both sent as WSJT-X does; default 127.0.0.1:2237, multicast works),
+      `SecretStore` (macOS Keychain through the Security framework, Windows
+      Credential Manager, Linux `secret-tool` with the secret on stdin;
+      items `qrz.password`, `qrz.apikey`, `hamqth.password`,
+      `eqsl.password` under the service "SimpleDigi"), `OldLogins`
+      (TCIdigi's `tcidigi.ini` over its `fldigi_def.xml`, Qt's INI quoting).
+      UI: Log window, "Online…" (a window, not a flyout: lookups, QRZ,
+      HamQTH, eQSL, UDP; "From TCIdigi…" fills the fields and Save puts the
+      secrets in the keychain; tests of the API key and the lookup);
+      contact bar "Look up" (fills only empty fields; the result on a line
+      under them) and "QRZ ↗" (the call's qrz.com page); a call picked from
+      the text is looked up at once (a switch). Each logged contact goes to
+      UDP, the QRZ logbook and eQSL as set, in the background (a macro does
+      not wait); the results in the status line; an upload that worked is
+      marked in the ADIF (`QRZCOM_QSO_UPLOAD_STATUS`/`_DATE`,
+      `EQSL_QSL_SENT`/`EQSL_QSLSDATE`) and in the Log window's "Sent to"
+      column; "Send selected" sends the chosen contacts not sent yet.
+      fldigi's `<EQSL>` and `<EQSL:message>` macro tags now run. Tests:
+      `OnlineTests` (fake HTTP answers, a UDP listener decoding both
+      messages, the INI reader, the real Keychain), dotnet 119/119.
+      **Done when, met on 2026-12-04** (with the user's OK to move the
+      logins and upload one test contact): the logins came over from
+      `~/.tcidigi/tcidigi.ini` into the Keychain with "From TCIdigi…"
+      (`ui.json` holds none); the API key test answered "logbook of KC2RGW",
+      the QRZ lookup of KC2RGW gave the full record. The Anan (engine on TCI
+      50001, I/Q, -30 dB, dummy load) sent a BPSK31 exchange from "N0CALL"
+      at 14.068 500 MHz; the UI on the SunSDR2 (TCI 40001, dial 14.067 DIGU)
+      decoded it; a double-click on N0CALL filled the call and the lookup
+      said "Not found"; Log contact sent it to the QRZ logbook (fetched back
+      by the API: log id 1540077546, 20m PSK31, 15:43 UTC), to eQSL
+      (accepted) and by UDP to a listener that decoded both messages field
+      by field. **The user deletes that test contact from the QRZ logbook
+      and the eQSL outbox.** Not tried: a real logger on the UDP (none is
+      installed here), HamQTH with a login (the user has none), Windows and
+      Linux keyrings (code only), the eQSL upload of a contact with a
+      non-ASCII field.)
 - [ ] S5d: NBEMS (ARQ socket and XML-RPC subset) for flmsg, flamp, flarq.
 - [ ] S5e: PSK Reporter and callsign spotting (engine), notifications (UI).
 - [ ] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,

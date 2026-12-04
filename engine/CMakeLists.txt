@@ -6,12 +6,13 @@ add_executable(simpledigi-engine
   settings.cxx
   fldigi_import.cxx
   tci.cxx
+  soundcard.cxx
   iq.cxx
   auth.cxx
   ws.cxx
   net.cxx
 )
-target_link_libraries(simpledigi-engine PRIVATE simpledigi_modems)
+target_link_libraries(simpledigi-engine PRIVATE simpledigi_modems ${SIMPLEDIGI_PORTAUDIO_LIBS})
 
 # The settings page of each modem setting (host/settings_table.inc), found
 # from which modem's source reads it (tools/settings_groups.py). Written again when a source changes.

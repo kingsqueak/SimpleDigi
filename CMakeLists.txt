@@ -44,11 +44,27 @@ if(SIMPLEDIGI_PACKAGE)
   set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
   FetchContent_MakeAvailable(sndfile samplerate)
   set(SIMPLEDIGI_AUDIO_LIBS sndfile samplerate)
+  # PortAudio for sound cards (engine/soundcard.cxx), static. On Linux it
+  # needs ALSA's headers to build and libasound at run time.
+  # Not yet run in a package build (S2e): check it on the first one.
+  set(PA_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+  set(PA_BUILD_STATIC ON CACHE BOOL "" FORCE)
+  set(PA_USE_JACK OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(portaudio
+    URL https://files.portaudio.com/archives/pa_stable_v190700_20210406.tgz
+    URL_HASH SHA256=47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def)
+  FetchContent_MakeAvailable(portaudio)
+  FetchContent_GetProperties(portaudio SOURCE_DIR portaudio_src)
+  target_include_directories(portaudio_static INTERFACE ${portaudio_src}/include)
+  set(SIMPLEDIGI_PORTAUDIO_LIBS portaudio_static)
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
   pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
   set(SIMPLEDIGI_AUDIO_LIBS PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
+  # Sound cards (engine/soundcard.cxx, docs/ENGINE-PLAN.md section 2b).
+  pkg_check_modules(PORTAUDIO REQUIRED IMPORTED_TARGET portaudio-2.0)
+  set(SIMPLEDIGI_PORTAUDIO_LIBS PkgConfig::PORTAUDIO)
 endif()
 
 # compat/config.h.in -> <build>/generated/config.h

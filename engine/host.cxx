@@ -579,6 +579,7 @@ struct Host::Impl : Shared {
 	// always upper sideband) for an IQ window. The radio's own report is in radio.
 	Host::RigInfo radio;
 	bool iq = false;                    // the source is an IQ window
+	bool sound = false;                 // the source is a sound card (its own gain and level)
 	double center = 0;                  // the window's centre on the air; 0: not known
 	double chan_dial = 0;               // RF frequency of the decoder channel's 0 Hz; 0: not placed yet
 	iq::IqSpectrum spec;
@@ -1650,8 +1651,8 @@ bool Host::search(int n, bool up, bool &moved, Err &err)
 bool Host::set_gain(double db, Err &err)
 {
 	if (!(db >= -60 && db <= 60)) { err = { "out_of_range", "gainDb must be from -60 to 60" }; return false; }
-	settings::engine.gainDb = db;
-	engine_setting_changed("gainDb");
+	if (d->sound) settings::engine.soundGainDb = db; else settings::engine.gainDb = db;
+	engine_setting_changed(d->sound ? "soundGainDb" : "gainDb");
 	gain_db = db;
 	audio_status(0, 0, "", 0);
 	return true;
@@ -1663,9 +1664,10 @@ void Host::set_rig(const RigInfo &ri)
 	d->update_ref();
 }
 
-void Host::set_source_kind(bool iq_source)
+void Host::set_source_kind(bool iq_source, bool sound)
 {
 	d->iq = iq_source;
+	if (d->sound != sound) { d->sound = sound; apply_levels(); }
 	d->center = 0;
 	d->chan_dial = 0;
 	d->spec.reset();
@@ -1697,9 +1699,15 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 		f[k] = value;
 		return set_rx(0, f, err);
 	}
-	if (key == "engine.gainDb") {
-		if (!value.is_num()) { err = { "bad_request", "wrong type: engine.gainDb is double" }; return false; }
+	// The gain and level of the source in use work at once; the other
+	// source's are only kept (in force when that kind of source is opened).
+	if (key == (d->sound ? "engine.soundGainDb" : "engine.gainDb")) {
+		if (!value.is_num()) { err = { "bad_request", "wrong type: " + key + " is double" }; return false; }
 		return set_gain(value.num(), err);
+	}
+	if (key == (d->sound ? "engine.soundTxLevelDb" : "engine.txLevelDb")) {
+		if (!value.is_num()) { err = { "bad_request", "wrong type: " + key + " is double" }; return false; }
+		return set_tx_level(value.num(), err);
 	}
 	std::string msg;
 	if ((d->tx_active || d->pending) && key.compare(0, 6, "modem.") == 0) { err = { "busy", "modem settings cannot change while transmitting" }; return false; }
@@ -1722,6 +1730,17 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 		}
 	}
 	return true;
+}
+
+void Host::apply_levels()
+{
+	auto clamp = [](double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; };
+	const EngineSettings &e = settings::engine;
+	gain_db = clamp(d->sound ? e.soundGainDb : e.gainDb, -60, 60);
+	const double lv = clamp(d->sound ? e.soundTxLevelDb : e.txLevelDb, -60, 0);
+	d->txo.level_db = lv;
+	tx.set_level(lv);
+	audio_status(0, 0, "", 0);
 }
 
 bool Host::save_settings(std::string &err)
@@ -2152,8 +2171,8 @@ void Host::tx_poll()
 bool Host::set_tx_level(double db, Err &err)
 {
 	if (!(db >= -60 && db <= 0)) { err = { "out_of_range", "levelDb must be from -60 to 0" }; return false; }
-	settings::engine.txLevelDb = db;
-	engine_setting_changed("txLevelDb");
+	if (d->sound) settings::engine.soundTxLevelDb = db; else settings::engine.txLevelDb = db;
+	engine_setting_changed(d->sound ? "soundTxLevelDb" : "txLevelDb");
 	d->txo.level_db = db;
 	tx.set_level(db);
 	return true;

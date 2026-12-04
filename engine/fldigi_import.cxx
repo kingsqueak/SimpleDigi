@@ -37,6 +37,13 @@ const std::vector<Row> &rows()
 	t.push_back({ "engine.tciPort", "TCI_PORT", { "40001" }, 1.0 });
 	t.push_back({ "engine.tciReceiver", "TCI_RX", { "0" }, 1.0 });
 	t.push_back({ "engine.txMaxSeconds", "TX_TIMEOUT", { "5" }, 60.0 });
+	// The sound card (S2e): devices by name, the clock corrections, the PTT
+	// port. The PTT line itself is worked out below (TTYPTT with RTSPTT or DTRPTT).
+	t.push_back({ "engine.soundInput", "PORTINDEVICE", { "" }, 1.0 });
+	t.push_back({ "engine.soundOutput", "PORTOUTDEVICE", { "" }, 1.0 });
+	t.push_back({ "engine.rxPpm", "RXCORR", { "0" }, 1.0 });
+	t.push_back({ "engine.txPpm", "TXCORR", { "0" }, 1.0 });
+	t.push_back({ "engine.pttPort", "PTTDEV", { "/dev/ttyS0", "/dev/ttyd0", "/dev/tty00", "COM1", "/dev/ptt" }, 1.0 });
 	return t;
 }
 
@@ -203,6 +210,18 @@ bool plan(const std::string &path, Plan &out, std::string &err)
 		std::string why;
 		if (!settings::check(r.key, v, why)) { out.refused.push_back({ r.key, r.tag, it->second, why }); continue; }
 		out.changes.push_back({ r.key, r.tag, now, v });
+	}
+	// PTT on a serial line: fldigi's "use separate serial port PTT" with RTS
+	// or DTR ticked becomes engine.pttMethod rts or dtr.
+	{
+		auto on = [&](const char *tag) { auto it = el.find(tag); return it != el.end() && (trim(it->second) == "1" || trim(it->second) == "true"); };
+		if (on("TTYPTT") && (on("RTSPTT") || on("DTRPTT"))) {
+			Json v(std::string(on("RTSPTT") ? "rts" : "dtr")), now;
+			settings::get("engine.pttMethod", now);
+			std::string why;
+			if (equal(now, v)) out.same++;
+			else if (settings::check("engine.pttMethod", v, why)) out.changes.push_back({ "engine.pttMethod", on("RTSPTT") ? "RTSPTT" : "DTRPTT", now, v });
+		}
 	}
 	for (const Left &l : LEFT) {
 		auto it = el.find(l.tag);

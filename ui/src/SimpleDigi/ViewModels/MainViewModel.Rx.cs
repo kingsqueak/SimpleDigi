@@ -214,6 +214,7 @@ public sealed partial class MainViewModel
             "tci" when e["kind"]?.GetValue<string>() == "iq" => "TCI IQ " + detail,
             "tci" => "TCI " + detail,
             "wav" => Path.GetFileName(detail),
+            "soundcard" => "Sound card",
             _ => "No audio",
         };
         AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
@@ -292,6 +293,7 @@ public sealed partial class MainViewModel
     partial void OnCarrierHzChanged(double value) => RefreshTxFilterWarning();
     partial void OnBandwidthHzChanged(double value) => RefreshTxFilterWarning();
     partial void OnIsIqChanged(bool value) => RefreshTxFilterWarning();
+    partial void OnAudioSourceChanged(string value) => RefreshTxFilterWarning();
 
     /// <summary>What the engine checks before a transmission (PROTOCOL.md "The
     /// receive filter"): the signal must fit where the radio's receive and
@@ -308,6 +310,10 @@ public sealed partial class MainViewModel
             if (CarrierHz - BandwidthHz / 2 < lo || CarrierHz + BandwidthHz / 2 > hi)
                 w = $"The carrier at {CarrierHz:0} Hz is outside the radio's filter ({lo} to {hi} Hz): it cannot be transmitted there. Move it inside, or widen the filter on the radio.";
         }
+        // A sound card: the radio's filters are not known. Most SSB transmit
+        // filters pass about 300 to 2700 Hz; outside that the signal is weak or cut.
+        else if (AudioSource == "soundcard" && !IsIq && (CarrierHz - BandwidthHz / 2 < 300 || CarrierHz + BandwidthHz / 2 > 2700))
+            w = $"The carrier at {CarrierHz:0} Hz may be outside the radio's transmit filter (usually about 300 to 2700 Hz): move it towards the middle of the waterfall.";
         TxFilterWarning = w;
     }
 

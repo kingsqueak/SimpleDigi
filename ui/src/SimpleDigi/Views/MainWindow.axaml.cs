@@ -44,6 +44,9 @@ public partial class MainWindow : Window
         }
     }
 
+    // The sound devices and the engine's sound card settings, fresh each time the panel opens.
+    private void OnSourceFlyoutOpened(object? sender, EventArgs e) => Vm?.RefreshSoundDevicesCommand.Execute(null);
+
     private async void OnOpenWav(object? sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions

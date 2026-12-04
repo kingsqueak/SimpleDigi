@@ -56,6 +56,9 @@ set_tests_properties(engine_search PROPERTIES TIMEOUT 300)
 # fldigi's and TCIdigi's settings (S2d): settings.import and --import-fldigi.
 add_test(NAME engine_import COMMAND ${e2e} import)
 set_tests_properties(engine_import PROPERTIES TIMEOUT 120)
+# Sound cards (S2e): the engine's test device and a fake rigctld; no real card is opened.
+add_test(NAME engine_soundcard COMMAND ${e2e} soundcard)
+set_tests_properties(engine_soundcard PROPERTIES TIMEOUT 300)
 # Sending pictures (S4g): tx.picture in MFSK, THOR, IFKP, FSQ and WEFAX through
 # the fake radio, received by a second engine; tx.stop in the middle of a fax.
 add_test(NAME engine_tx_picture COMMAND ${e2e} txpicture)

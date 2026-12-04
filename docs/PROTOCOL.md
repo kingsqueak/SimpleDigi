@@ -117,7 +117,7 @@ The engine sends two text frames as soon as the WebSocket opens:
 ```json
 {"event":"hello","protocol":"simpledigi","version":2,"engine":"0.1.0",
  "sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"clientId":3,"role":"control",
- "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","settings","decoders","tx.picture"]}
+ "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","audio.soundcard","settings","decoders","tx.picture"]}
 {"event":"state", ...}
 ```
 
@@ -253,7 +253,7 @@ A command that is refused changes nothing.
 | | `scope` | object | | `enabled`: boolean |
 | | `images` | object | | `enabled`: boolean |
 | | `events`, `decoders` | any | | `not_implemented` |
-| `audio.open` | `source` | string | yes | `tci`, `wav` |
+| `audio.open` | `source` | string | yes | `tci`, `soundcard`, `wav` |
 | | `kind` | string | | `audio` (default), `iq` (with `tci`; with `wav` it is `not_implemented`) |
 | | `host` | string | | 1 to 253 bytes |
 | | `port` | whole number | | 1 to 65535 |
@@ -261,6 +261,7 @@ A command that is refused changes nothing.
 | | `path` | string | for `wav` | |
 | | `pace` | string | | `realtime` (default), `fast` |
 | | `loop` | boolean | | |
+| | `input`, `output` | string | | with `soundcard`: device names from `audio.devices`, 256 bytes at most; empty: the system's default |
 | `audio.set` | `gainDb` | number | one of the two | -60 to 60 |
 | | `iqSwap` | boolean | one of the two | an open IQ source |
 | `mode.set` | `mode` | string | yes | a name from `mode.list` |
@@ -402,9 +403,51 @@ some other client has made one.
 
 | Command | Fields | Does |
 |---|---|---|
-| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0) and `kind` (`audio`, the default, or `iq`); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A TCI source that drops is retried every 3 seconds, and is remembered with its `kind`: the engine reconnects to it the next time it starts. A recording is not remembered. `kind` `iq`: see "Wideband IQ input". |
+| `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0) and `kind` (`audio`, the default, or `iq`); or `"soundcard"` with `input` and `output` (device names; not given: `engine.soundInput` and `engine.soundOutput`); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A sound card: see "Sound card". A TCI source that drops is retried every 3 seconds, and is remembered with its `kind`: the engine reconnects to it the next time it starts. A recording is not remembered. `kind` `iq`: see "Wideband IQ input". |
 | `audio.close` | | Event `audio` with state `closed`. |
+| `audio.devices` | | Reply has `devices`: a list of `{"name","input","output","defaultInput","defaultOutput","api"}`, the sound devices PortAudio sees (`api`: Core Audio, ALSA, WASAPI and so on; a device may appear once for each). Any client. |
 | `audio.set` | `gainDb`, `iqSwap` (either or both) | `gainDb`: gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). `iqSwap`: see "Wideband IQ input". |
+
+### Sound card
+
+`audio.open` with `source` `soundcard` takes receive audio from a sound
+input and sends transmit audio to a sound output (docs/ENGINE-PLAN.md
+section 2b). The devices are named as `audio.devices` names them; a name
+that is not there is `not_found`. The card runs at 48 kHz where it can,
+else 44.1 kHz; the `audio` event gives the input's rate and, in
+`detail`, both devices. The window is 0 to 4000 Hz audio, as for TCI
+audio: what reaches the card is what the radio's filter passes. `kind`
+`iq` is `not_implemented`.
+
+The rest comes from the settings, read when the card is opened:
+
+- `engine.pttMethod`: `vox` (the engine only plays audio; the radio
+  keys on it), `rigctld` (hamlib's rigctld, `T 1` and `T 0`), `rts` or
+  `dtr` (a line of the serial port `engine.pttPort`). A serial port that
+  cannot be opened fails the `audio.open`. `engine.pttDelayMs`: from PTT
+  on to the first audio.
+- `engine.rigControl` `rigctld`: the VFO and mode are read twice a second
+  (`rig` events with `protocol` `rigctld`, `filterLoHz` and `filterHiHz`
+  0: not known) and `rig.set` goes to rigctld (`frequencyHz` as `F`,
+  `modulation` as `M`, TCI's `DIGU` and `DIGL` as hamlib's `PKTUSB` and
+  `PKTLSB`). PTT through rigctld does the same. Without either, `rig.set`
+  is `no_radio` and the engine knows only audio Hz. `engine.rigctldHost`, `engine.rigctldPort` (4532).
+- `engine.rxPpm`, `engine.txPpm`: the sample-rate correction, as fldigi's
+  RX and TX correction; they apply at once when changed.
+- `engine.soundGainDb` and `engine.soundTxLevelDb` (default −30 dB): the
+  receive gain and transmit level while a sound card is the source, kept
+  apart from `engine.gainDb` and `engine.txLevelDb` (a radio's USB input
+  is often far hotter: a TS-590SG's ALC is pinned at −6 dB). `audio.set
+  gainDb` and `tx.set levelDb` change those of the source in use; the
+  `audio` and `tx` events give the values in force.
+
+Transmit follows the rules of "Transmit" unchanged. With `rigctld` PTT the
+radio counts as connected (`no_radio` otherwise) while rigctld answers;
+nothing but `T 0` is sent to it while keyed; rigctld closing the link while
+keyed ends the transmission (`reason` `radio`, `ptt` `lost`: the radio
+may still be transmitting). A card that takes no audio for 3 s ends the
+transmission (`reason` `radio`). The engine sends `T 0`, or drops the
+serial line, when it stops or crashes while keyed.
 
 ### Wideband IQ input
 
@@ -605,7 +648,7 @@ setting. Nothing is listed by hand.
 
 | Command | Fields | Does |
 |---|---|---|
-| `rig.set` | either or both of `frequencyHz` and `modulation` (a name the radio knows, such as `DIGU`) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`. The reply says only that the request was accepted; the change arrives as a `rig` event when the radio reports it. A radio that has not reported the frequency or mode 2 s after the engine sent it (ExpertSDR3 with its VFO locked takes the command and does nothing) gets `rigWarning` in `rig`, a sentence for the user that names what was asked and what the radio reports, and for a frequency asks whether the radio's VFO is locked; it goes at the next `rig.set` or when the radio's frequency or mode changes. `no_radio` without a connected TCI server, `busy` from the moment a `tx.start` or `tx.tune` is accepted until the transmission is over. |
+| `rig.set` | either or both of `frequencyHz` and `modulation` (a name the radio knows, such as `DIGU`) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`; with a sound card through rigctld (see "Sound card"). The reply says only that the request was accepted; the change arrives as a `rig` event when the radio reports it. A radio that has not reported the frequency or mode 2 s after the engine sent it (ExpertSDR3 with its VFO locked takes the command and does nothing) gets `rigWarning` in `rig`, a sentence for the user that names what was asked and what the radio reports, and for a frequency asks whether the radio's VFO is locked; it goes at the next `rig.set` or when the radio's frequency or mode changes. `no_radio` without a connected TCI server or a sound card with rigctld, `busy` from the moment a `tx.start` or `tx.tune` is accepted until the transmission is over. |
 
 `rig.set` does not need the transmit lock opened: changing frequency does
 not key the radio. **A rig command never reaches a keyed radio.** One that
@@ -624,7 +667,7 @@ since been replaced.
 | `tx.stop` | `afterQueue` | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. A start that has not begun yet is cancelled. |
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
 | `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
-| `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`). Event `tx`. |
+| `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`; with a sound card `engine.soundTxLevelDb`). Event `tx`. |
 | `tx.picture` | `width`, `height`, `format`, `data`, `grey` | | A picture for the modem to send, waiting like the text queue: at the start of the next transmission, or during one at the modem's next chance. See "Sending a picture". Event `tx` (`picture`). |
 
 `tx.send`, `tx.picture`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
@@ -879,7 +922,7 @@ Every `rx.*` and `image.*` event also carries:
 | `rx.frequency` | `audioHz`, `bandwidthHz`, `rfHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second; also when the radio's dial moved. |
 | `rx.channelText` | `channel`, `audioHz`, `rfHz`, `text` | Text from the multi-signal scanner. |
 | `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text since it was last cleared. |
-| `audio` | `source` (`none`, `tci`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `kind` (`audio`, `iq`), `rev`; with `kind` `iq` also `centerRfHz` (null until known), `centerMinHz` and `centerMaxHz` (once the stream has started), `spanHz`, `iqSwap` | The audio source changed state, or (IQ) its centre or swap changed. `ended` means a file was played to its end and the decoder has been flushed. |
+| `audio` | `source` (`none`, `tci`, `soundcard`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `kind` (`audio`, `iq`), `rev`; with `kind` `iq` also `centerRfHz` (null until known), `centerMinHz` and `centerMaxHz` (once the stream has started), `spanHz`, `iqSwap` | The audio source changed state, or (IQ) its centre or swap changed. `ended` means a file was played to its end and the decoder has been flushed. |
 | `audio.timeline` | `discontinuity`, `sample`, `sampleRate`, `timeMs`, `reason` (`source`, `gap`, `periodic`) | Ties sample numbers to time. See "Time". |
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for; `rigWarning` when the radio did not follow the last `rig.set` | Rig state as the radio reports it. |

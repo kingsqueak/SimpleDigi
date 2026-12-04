@@ -5,6 +5,7 @@
 #include "ws.h"
 #include "host.h"
 #include "tci.h"
+#include "soundcard.h"
 #include "iq.h"
 #include "settings.h"
 #include "auth.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <list>
 #include <map>
 #include <memory>
@@ -74,7 +76,7 @@ const CommandInfo COMMANDS[] = {
 	{ "engine.quit", true }, { "rx.clear", true }, { "mode.set", true }, { "rx.set", true },
 	{ "rx.search", true },
 	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
-	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true },
+	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true }, { "audio.devices", false },
 	{ "settings.set", true }, { "settings.save", true }, { "settings.import", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
@@ -110,6 +112,7 @@ const FieldSpec FIELDS[] = {
 	{ "audio.open", "source", F_STR, true }, { "audio.open", "kind", F_STR, false }, { "audio.open", "host", F_STR, false },
 	{ "audio.open", "port", F_INT, false }, { "audio.open", "receiver", F_INT, false }, { "audio.open", "path", F_STR, false },
 	{ "audio.open", "pace", F_STR, false }, { "audio.open", "loop", F_BOOL, false },
+	{ "audio.open", "input", F_STR, false }, { "audio.open", "output", F_STR, false },
 	{ "audio.set", "gainDb", F_NUM, false }, { "audio.set", "iqSwap", F_BOOL, false },
 	{ "mode.set", "mode", F_STR, true },
 	{ "decoder.create", "mode", F_STR, true }, { "decoder.create", "carrierHz", F_NUM, false }, { "decoder.create", "rfHz", F_NUM, false },
@@ -194,7 +197,7 @@ void binary_header(std::string &o, int type, int header_len, uint32_t seq, const
 class Server {
 public:
 	Server(Host &h, EventQueue &q, const ServerOptions &o, std::atomic<bool> &st)
-		: host(h), events(q), opt(o), stop(st), tci(h, q) {}
+		: host(h), events(q), opt(o), stop(st), tci(h, q), sound(h, q) {}
 
 	int run()
 	{
@@ -266,6 +269,7 @@ public:
 			net::close(c.s);
 		}
 		tci.close();
+		sound.close();
 		host.stop();
 		net::close(lsock);
 		net::close(wake_rd);
@@ -279,6 +283,7 @@ private:
 	ServerOptions opt;
 	std::atomic<bool> &stop;
 	TciClient tci;
+	SoundCard sound;
 	sock_t lsock = SOCK_NONE, wake_rd = SOCK_NONE, wake_wr = SOCK_NONE;
 	std::list<Client> clients;
 	int next_id = 1;
@@ -592,7 +597,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "settings", "decoders", "tx.picture" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -917,6 +922,7 @@ private:
 	{
 		host.tx.source_changed();   // a transmission, or a start on its way, does not outlive its radio connection
 		tci.close();
+		sound.close();
 		host.close_wav();
 		host.audio_begin();   // drop audio still waiting
 	}
@@ -926,7 +932,7 @@ private:
 		std::string source = j["source"].str();
 		const std::string kind = j["kind"].str("audio");
 		if (kind != "audio" && kind != "iq") { code = "bad_request"; message = "kind is audio or iq"; return false; }
-		if (kind == "iq" && source != "tci") { code = "not_implemented"; message = "an IQ source is a TCI server's IQ stream; recordings are audio"; return false; }
+		if (kind == "iq" && source != "tci") { code = "not_implemented"; message = "an IQ source is a TCI server's IQ stream; recordings and sound cards are audio"; return false; }
 		if (source == "tci") {
 			std::string h = j["host"].str("127.0.0.1");
 			double port = j["port"].num(50001), rx = j["receiver"].num(0);
@@ -950,6 +956,42 @@ private:
 			});
 			return true;
 		}
+		if (source == "soundcard") {
+			if (host.tx.state != TxControl::RX) { code = "busy"; message = "not while transmitting"; return false; }
+			// The sound card settings, read where the settings live.
+			std::promise<SoundCard::Config> p;
+			std::future<SoundCard::Config> fut = p.get_future();
+			host.post([&p] {
+				const EngineSettings &e = settings::engine;
+				SoundCard::Config sc;
+				sc.input = e.soundInput; sc.output = e.soundOutput;
+				sc.ptt = e.pttMethod; sc.ptt_port = e.pttPort; sc.ptt_delay_ms = e.pttDelayMs;
+				sc.rigctld = e.rigControl == "rigctld";
+				sc.rig_host = e.rigctldHost; sc.rig_port = e.rigctldPort;
+				sc.rx_ppm = e.rxPpm; sc.tx_ppm = e.txPpm;
+				p.set_value(sc);
+			});
+			if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) { code = "busy"; message = "the engine is busy: try again"; return false; }
+			SoundCard::Config sc = fut.get();
+			if (!j["input"].is_null()) sc.input = j["input"].str();
+			if (!j["output"].is_null()) sc.output = j["output"].str();
+			if (sc.input.size() > 256 || sc.output.size() > 256) { code = "bad_request"; message = "a device name is 256 bytes at most"; return false; }
+			close_sources();
+			host.audio_kind(false);
+			host.post([h = &host] { h->set_source_kind(false, true); });
+			if (!sound.open(sc, code, message)) {
+				host.audio_status("soundcard", "error", message, 0);
+				return false;
+			}
+			const std::string in = sc.input, out = sc.output;
+			host.post([hst = &host, in, out] {
+				settings::engine.audioSource = "soundcard";
+				settings::engine.soundInput = in;
+				settings::engine.soundOutput = out;
+				for (const char *k : { "audioSource", "soundInput", "soundOutput" }) hst->engine_setting_changed(k);
+			});
+			return true;
+		}
 		if (source == "wav") {
 			std::string path = j["path"].str();
 			std::string pace = j["pace"].str("realtime");
@@ -970,7 +1012,7 @@ private:
 			return true;
 		}
 		code = "bad_request";
-		message = "source must be tci or wav";
+		message = "source must be tci, soundcard or wav";
 		return false;
 	}
 
@@ -985,7 +1027,7 @@ private:
 		if (es.audioSource == "tci") j["kind"] = es.tciKind == "iq" ? "iq" : "audio";
 		j["path"] = es.wavPath;
 		std::string code, message;
-		if (es.audioSource == "tci" || es.audioSource == "wav") {
+		if (es.audioSource == "tci" || es.audioSource == "wav" || es.audioSource == "soundcard") {
 			if (!open_source(j, code, message))
 				fprintf(stderr, "simpledigi-engine: saved audio source: %s\n", message.c_str());
 		} else {
@@ -1183,6 +1225,13 @@ private:
 			// it does not quietly open ordinary audio instead.
 			if (open_source(j, code, message)) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, code, message));
+		} else if (cmd == "audio.devices") {
+			Json list;
+			std::string err;
+			if (!SoundCard::devices(list, err)) { send_json(c, reply_fail(cmd, id, "failed", "the sound system did not answer: " + err)); return; }
+			Json r = reply_ok(cmd, id);
+			r["devices"] = list;
+			send_json(c, r);
 		} else if (cmd == "audio.close") {
 			close_sources();
 			host.audio_kind(false);
@@ -1288,9 +1337,10 @@ private:
 		} else if (cmd == "settings.set") {
 			std::string key = j["key"].str("");
 			Json value = j["value"];
-			host.post([h, cid, cmd, id, key, value] {
+			host.post([h, s = &sound, cid, cmd, id, key, value] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_setting(key, value, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				s->set_ppm(settings::engine.rxPpm, settings::engine.txPpm);   // the clock corrections apply at once
 			});
 		} else if (cmd == "settings.import") {
 			// Only a file named as fldigi names it: the engine may listen on
@@ -1307,10 +1357,11 @@ private:
 				if (ok) for (const Json &k : j["keys"].elems()) { ok = ok && k.is_str(); if (ok) keys.push_back(k.str()); }
 				if (!ok || keys.empty()) { send_json(c, reply_fail(cmd, id, "bad_request", "keys is a list of setting keys (\"modem.myCall\", ...)")); return; }
 			}
-			host.post([h, cid, cmd, id, path, apply, keys] {
+			host.post([h, s = &sound, cid, cmd, id, path, apply, keys] {
 				Err e;
 				Json out;
 				if (!h->import_fldigi(path, apply, keys, out, e)) { h->emit(Event::reply(cid, reply_fail(cmd, id, e.code, e.message))); return; }
+				s->set_ppm(settings::engine.rxPpm, settings::engine.txPpm);
 				Json r = reply_ok(cmd, id);
 				for (const auto &kv : out.items()) r[kv.first] = kv.second;
 				h->emit(Event::reply(cid, r));
@@ -1334,9 +1385,12 @@ private:
 			for (char ch : m) name_ok = name_ok && (isalnum((unsigned char)ch) || ch == '-' || ch == '_');
 			if (!name_ok) { send_json(c, reply_fail(cmd, id, "bad_request", "modulation: letters, digits, - and _, 16 at most")); return; }
 			if (host.tx.state != TxControl::RX) { send_json(c, reply_fail(cmd, id, "busy", "not while transmitting")); return; }
-			if (!host.tx.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source first")); return; }
+			if (!host.tx.radio_up) { send_json(c, reply_fail(cmd, id, "no_radio", "no radio connected: open a TCI source or a sound card first")); return; }
 			bool sent = true;
-			if (!f.is_null() || !md.is_null()) sent = tci.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m);
+			if (sound.is_open()) {
+				std::string why;
+				if (!sound.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m, why)) { send_json(c, reply_fail(cmd, id, "no_radio", why)); return; }
+			} else if (!f.is_null() || !md.is_null()) sent = tci.set_rig(f.is_num() ? (unsigned long long)(f.num() + 0.5) : 0, m);
 			if (sent && ce.is_num()) {
 				std::string code, message;
 				if (!tci.set_center((unsigned long long)(ce.num() + 0.5), code, message)) { send_json(c, reply_fail(cmd, id, code, message)); return; }
@@ -1435,7 +1489,7 @@ private:
 				std::string why;
 				if (!t.request_start(tune ? TxControl::TUNE : TxControl::TX, c.id, j["stopWhenEmpty"].boolean(true), txid, why)) {
 					const char *text = why == "tx_locked" ? "transmit is locked: tx.unlock first" : why == "not_holder" ? "another client holds transmit" :
-						why == "busy" ? "already transmitting" : "no radio connected: open a TCI source first";
+						why == "busy" ? "already transmitting" : "no radio connected: open a TCI source or a sound card first (with rigctld PTT, rigctld must be running)";
 					send_json(c, reply_fail(cmd, id, why, text));
 					return;
 				}

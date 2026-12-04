@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "auth.h"
 #include "fldigi_import.h"
+#include "soundcard.h"
 
 #include <atomic>
 #include <csignal>
@@ -36,6 +37,7 @@ static void on_signal(int) { stop_flag = true; }
 static void on_crash(int sig)
 {
 	tci_emergency_unkey();
+	soundcard_emergency_unkey();
 	signal(sig, SIG_DFL);
 	raise(sig);
 }
@@ -104,6 +106,7 @@ int main(int argc, char **argv)
 	// Code copied from fldigi may still call exit() (NAVTEX's self-test does).
 	// Whatever ends the process: unkey first.
 	atexit(tci_emergency_unkey);
+	atexit(soundcard_emergency_unkey);
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	signal(SIGSEGV, on_crash);

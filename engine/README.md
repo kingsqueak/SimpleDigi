@@ -56,6 +56,29 @@ level the modem is given.
 lets you type `mode RTTY`, `carrier 1500`, `afc off` and so on while it
 prints decodes.
 
+## Sound card
+
+For a radio without TCI: its USB sound card, or an interface such as a
+SignaLink. `--devices` lists what the engine sees.
+
+```bash
+python3 clients/sdcli.py --devices
+python3 clients/sdcli.py --soundcard --input "USB Audio CODEC" --output "USB Audio CODEC" -s     # receive
+# PTT through hamlib's rigctld (start it first, for example for a TS-590SG:
+#   rigctld -m 2037 -r /dev/cu.usbserial-XXXX -s 115200), which also gives the dial frequency:
+python3 clients/sdcli.py --soundcard --ptt rigctld --rigctld 127.0.0.1:4532 -s
+python3 clients/sdcli.py --soundcard --ptt rts --ptt-port /dev/cu.usbserial-XXXX -s   # PTT on RTS
+```
+
+The devices, the PTT method and the rigctld address are saved in the
+settings (`engine.soundInput`, `engine.pttMethod`, ...) and used the next
+time the sound card is opened. VOX (`--ptt vox`, the default) keys
+nothing: the radio keys itself on the audio. A card whose clock is off
+slants received fax and Hell pictures: `--rx-ppm` and `--tx-ppm` correct it,
+as fldigi's RX and TX correction (and the import brings fldigi's values
+over). Set the transmit level (`--tx-level`, or the card's own output
+level) so the radio's ALC barely moves.
+
 ## Transmit
 
 ```bash

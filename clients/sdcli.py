@@ -19,10 +19,14 @@ levels, rig state, replies) goes to stderr. Python standard library only.
     sdcli.py --tci 127.0.0.1:50001 --iq --rf 14071500 -s
                                                wideband IQ: decode the signal at 14.0715 MHz
     sdcli.py --tci 127.0.0.1:50001 --iq --center 14074000 --iq-swap on --wideband -s
+    sdcli.py --devices                         list the sound devices
+    sdcli.py --soundcard --input "USB Audio CODEC" --output "USB Audio CODEC" \
+             --ptt rigctld --rigctld 127.0.0.1:4532 -s
+                                               a radio's sound card, keyed through hamlib's rigctld
 
 With -i, lines on stdin are commands: mode NAME, carrier HZ, afc on|off,
 sql on|off|LEVEL, rev on|off, gain DB, modes, state, history, tci HOST:PORT,
-wav PATH, close, json {...}, quit (leave), shutdown (stop the engine);
+wav PATH, soundcard (the devices in the settings), devices, close, json {...}, quit (leave), shutdown (stop the engine);
 for the radio: freq HZ, rigmode NAME; with an IQ source (iq HOST:PORT):
 rf HZ (tune the decoder by RF frequency), center HZ (move the window),
 swap on|off (iq.swap); and to transmit: unlock, lock, send TEXT (queue
@@ -515,6 +519,12 @@ def interactive_line(c, line):
             r = c.command("audio.set", iqSwap=on_off(arg))
         elif verb == "wav":
             r = c.command("audio.open", source="wav", path=arg)
+        elif verb == "soundcard":
+            r = c.command("audio.open", source="soundcard")
+        elif verb == "devices":
+            r = c.command("audio.devices")
+            for d in r.get("devices", []):
+                c.note(device_line(d))
         elif verb == "close":
             r = c.command("audio.close")
         elif verb == "gain":
@@ -554,6 +564,13 @@ def interactive_line(c, line):
     return True
 
 
+def device_line(d):
+    """One line of audio.devices: direction, name, API, default marks."""
+    io = ("in " if d.get("input") else "   ") + ("out" if d.get("output") else "   ")
+    marks = [m for m, k in (("default input", "defaultInput"), ("default output", "defaultOutput")) if d.get(k)]
+    return "%s  %s  [%s]%s" % (io, d.get("name", ""), d.get("api", ""), ("  (" + ", ".join(marks) + ")") if marks else "")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog="See the top of this file for examples.")
     ap.add_argument("--url", default="ws://127.0.0.1:52701", help="engine address (default %(default)s)")
@@ -579,6 +596,15 @@ def main():
     ap.add_argument("--tx-rf", type=float, metavar="HZ", help="IQ source: with --tx or --tune, send on this RF frequency instead of the decoder's")
     ap.add_argument("--wav", metavar="PATH", help="play this recording as the audio source (path as the engine sees it)")
     ap.add_argument("--fast", action="store_true", help="with --wav: as fast as the decoder goes, not real time")
+    ap.add_argument("--devices", action="store_true", help="list the sound devices and leave")
+    ap.add_argument("--soundcard", action="store_true", help="take audio from a sound card (--input and --output, else the ones in the settings)")
+    ap.add_argument("--input", metavar="NAME", help="with --soundcard: the sound input, by name (--devices lists them)")
+    ap.add_argument("--output", metavar="NAME", help="with --soundcard: the sound output, by name")
+    ap.add_argument("--ptt", choices=["vox", "rigctld", "rts", "dtr"], help="with --soundcard: how to key the radio (saved as engine.pttMethod)")
+    ap.add_argument("--ptt-port", metavar="PATH", help="with --ptt rts or dtr: the serial port")
+    ap.add_argument("--rigctld", metavar="HOST:PORT", help="with --soundcard: read and set the radio's VFO and mode through hamlib's rigctld")
+    ap.add_argument("--rx-ppm", type=int, metavar="PPM", help="sound card input clock correction")
+    ap.add_argument("--tx-ppm", type=int, metavar="PPM", help="sound card output clock correction")
     ap.add_argument("--close-audio", action="store_true", help="close the audio source")
     ap.add_argument("--spectrum", action="store_true", help="ask for spectrum rows (summarised with -s)")
     ap.add_argument("--modes", action="store_true", help="list modes and leave")
@@ -614,6 +640,10 @@ def main():
     code = 0
     try:
         c.pump(0.2)   # hello and state
+        if a.devices:
+            for d in c.must("audio.devices")["devices"]:
+                print(device_line(d))
+            return 0
         if a.modes:
             for m in c.must("mode.list")["modes"]:
                 print(m["name"])
@@ -656,6 +686,27 @@ def main():
         if a.tci:
             h, p = host_port(a.tci)
             c.must("audio.open", source="tci", host=h, port=p, receiver=a.receiver, **({"kind": "iq"} if a.iq else {}))
+        sc = {}
+        if a.ptt:
+            sc["engine.pttMethod"] = a.ptt
+        if a.ptt_port is not None:
+            sc["engine.pttPort"] = a.ptt_port
+        if a.rigctld:
+            h, p = host_port(a.rigctld, 4532)
+            sc.update({"engine.rigControl": "rigctld", "engine.rigctldHost": h, "engine.rigctldPort": p})
+        if a.rx_ppm is not None:
+            sc["engine.rxPpm"] = a.rx_ppm
+        if a.tx_ppm is not None:
+            sc["engine.txPpm"] = a.tx_ppm
+        for k, v in sc.items():
+            c.must("settings.set", key=k, value=v)
+        if a.soundcard:
+            dev = {}
+            if a.input is not None:
+                dev["input"] = a.input
+            if a.output is not None:
+                dev["output"] = a.output
+            c.must("audio.open", source="soundcard", **dev)
         if a.wav:
             c.audio_state = None
             c.must("audio.open", source="wav", path=os.path.abspath(a.wav), pace="fast" if a.fast else "realtime")

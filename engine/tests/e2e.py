@@ -3913,6 +3913,356 @@ def test_iq():
         fake.stop()
 
 
+class FakeRigctld:
+    """hamlib's rigctld as far as the engine uses it (f, m, F, M, T, t), on
+    127.0.0.1. Keeps every command with its time; kill() drops the link and
+    stops listening, as rigctld does when it dies."""
+
+    def __init__(self):
+        self.lsock = socket.socket()
+        self.lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.lsock.bind(("127.0.0.1", 0))
+        self.lsock.listen(4)
+        self.port = self.lsock.getsockname()[1]
+        self.freq, self.mode, self.ptt = 14070000, "PKTUSB", False
+        self.cmds = []          # (time, command)
+        self.conns = []
+        self.dead = False
+        self.lock = threading.Lock()
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while not self.dead:
+            try:
+                s, _ = self.lsock.accept()
+            except OSError:
+                return
+            self.conns.append(s)
+            threading.Thread(target=self.serve, args=(s,), daemon=True).start()
+
+    def serve(self, s):
+        buf = b""
+        while not self.dead:
+            try:
+                d = s.recv(4096)
+            except OSError:
+                return
+            if not d:
+                return
+            buf += d
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                cmd = line.decode().strip()
+                with self.lock:
+                    self.cmds.append((time.monotonic(), cmd))
+                    w = cmd.split()
+                    if cmd == "f":
+                        out = "%d\n" % self.freq
+                    elif cmd == "m":
+                        out = "%s\n3000\n" % self.mode
+                    elif cmd == "t":
+                        out = "%d\n" % self.ptt
+                    elif w and w[0] == "F" and len(w) == 2:
+                        self.freq, out = int(w[1]), "RPRT 0\n"
+                    elif w and w[0] == "M" and len(w) >= 2:
+                        self.mode, out = w[1], "RPRT 0\n"
+                    elif w and w[0] == "T" and len(w) == 2:
+                        self.ptt, out = w[1] == "1", "RPRT 0\n"
+                    else:
+                        out = "RPRT -1\n"
+                try:
+                    s.sendall(out.encode())
+                except OSError:
+                    return
+
+    def since(self, t0=0):
+        with self.lock:
+            return [c for t, c in self.cmds if t >= t0]
+
+    def kill(self):
+        self.dead = True
+        for s in [self.lsock] + self.conns:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+
+
+def read_float_wav(path):
+    """A mono WAV as a list of floats (32-bit float or 16-bit) and its rate."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pos, fmt, rate, bits = 12, 1, 48000, 16
+    while pos + 8 <= len(data):
+        cid, size = data[pos:pos + 4], struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = data[pos + 8:pos + 8 + size]
+        if cid == b"fmt ":
+            fmt, _, rate = struct.unpack("<HHI", body[:8])
+            bits = struct.unpack("<H", body[14:16])[0]
+        elif cid == b"data":
+            if size == 0 or pos + 8 + size > len(data):   # still being written
+                body = data[pos + 8:]
+            if fmt == 3 or (fmt == 0xFFFE and bits == 32):
+                a = array.array("f")
+                a.frombytes(body[:len(body) // 4 * 4])
+            else:
+                a = array.array("h")
+                a.frombytes(body[:len(body) // 2 * 2])
+                a = array.array("f", (v / 32768.0 for v in a))
+            if sys.byteorder != "little":
+                a.byteswap()
+            return list(a), rate
+        pos += 8 + size + (size & 1)
+    fail("no audio in " + path)
+
+
+def to_8k(src, dst):
+    r = subprocess.run([A.wav8k, src, dst], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    if r.returncode != 0:
+        fail("wav8k failed: " + r.stderr.decode("utf-8", "replace"))
+
+
+def wait_ptt_off_after(c, ev, timeout=5):
+    """PTT off in a tx event after the event ev (the end of a transmission)."""
+    at = next(i for i in range(len(c.events) - 1, -1, -1) if c.events[i] is ev)
+    if ev.get("ptt") == "off":
+        return ev
+    return wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "off", timeout, "PTT off after the end", at + 1)
+
+
+def test_soundcard():
+    """S2e (docs/ENGINE-PLAN.md section 2b): a sound card as the audio source,
+    through the engine's test device (SIMPLEDIGI_TEST_SOUNDCARD; no real
+    sound card is opened, nothing is keyed but a fake rigctld). audio.devices;
+    a device that is not there; VOX: a transmission recorded by the device
+    decodes; the recording played back as the input decodes; txPpm moves the
+    tone as fldigi's TX correction does; rigctld: PTT on and off around the
+    audio, no rig polling while keyed, rig.set, the dial in the rig event;
+    rigctld dying while keyed ends the transmission; tx.lock unkeys; a card
+    that stops taking audio is noticed (stall); the engine stopped while
+    keyed sends T 0."""
+    sd = load_client_module()
+    work = os.path.join(A.work, "e2e-soundcard")
+    os.makedirs(work, exist_ok=True)
+    text = "CQ CQ de SD2E sound card test k"
+    rec1 = os.path.join(work, "vox.wav")
+    for f in (rec1,):
+        if os.path.exists(f):
+            os.remove(f)
+
+    # ---- 1. VOX: devices, a missing device, a transmission into the card
+    eng = Engine("soundcard-vox", env={"SIMPLEDIGI_TEST_SOUNDCARD": "out=" + rec1})
+    try:
+        c = make_client(sd, eng.url)
+        check("audio.soundcard" in c.hello.get("capabilities", []), "the capability audio.soundcard is announced")
+        devs = c.must("audio.devices")["devices"]
+        check(any(d["name"] == "test" and d["input"] and d["output"] for d in devs), "audio.devices lists the test device")
+        check(err_of(c, "audio.open", source="soundcard", input="no such card here", output="test") == "not_found", "a sound input that is not there: not_found")
+        check(err_of(c, "audio.open", source="soundcard", kind="iq") == "not_implemented", "kind iq with a sound card: not_implemented")
+        # fldigi's sound card settings come over (S2d's import, S2e's rows)
+        xd = os.path.join(work, "fldigi")
+        os.makedirs(xd, exist_ok=True)
+        with open(os.path.join(xd, "fldigi_def.xml"), "w") as f:
+            f.write("<FLDIGI_DEFS>\n<PORTINDEVICE>USB Audio CODEC</PORTINDEVICE>\n<PORTOUTDEVICE>USB Audio CODEC</PORTOUTDEVICE>\n"
+                    "<RXCORR>-12</RXCORR>\n<TXCORR>0</TXCORR>\n<TTYPTT>1</TTYPTT>\n<RTSPTT>0</RTSPTT>\n<DTRPTT>1</DTRPTT>\n"
+                    "<PTTDEV>/dev/cu.usbserial-1420</PTTDEV>\n</FLDIGI_DEFS>\n")
+        r = c.must("settings.import", path=os.path.join(xd, "fldigi_def.xml"))
+        ch = {x["key"]: x["to"] for x in r["changes"]}
+        check(ch == {"engine.soundInput": "USB Audio CODEC", "engine.soundOutput": "USB Audio CODEC", "engine.rxPpm": -12,
+                     "engine.pttPort": "/dev/cu.usbserial-1420", "engine.pttMethod": "dtr"},
+              "fldigi's devices, RX correction and DTR PTT on its port come over (TXCORR 0 is fldigi's default): %s" % ch)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        st = c.must("state.get")["state"]
+        check(st["audio"]["source"] == "soundcard" and st["audio"]["state"] == "running", "the state says a sound card is running: %r" % st["audio"])
+        check(c.must("settings.get", key="engine.audioSource")["value"] == "soundcard", "the sound card is remembered as the start-up source")
+        # Its own receive gain and transmit level (engine.soundGainDb, engine.soundTxLevelDb)
+        c.pump(0.3)
+        st = c.must("state.get")["state"]
+        check(st["tx"]["levelDb"] == -30 and st["audio"]["gainDb"] == 0, "a sound card transmits at its own level, -30 dB, and receives at its own gain: %r %r" % (st["tx"]["levelDb"], st["audio"]["gainDb"]))
+        c.must("tx.unlock")   # tx.set needs the lock open
+        c.must("tx.set", levelDb=-33)
+        c.must("audio.set", gainDb=-4)
+        check(c.must("settings.get", key="engine.soundTxLevelDb")["value"] == -33 and c.must("settings.get", key="engine.txLevelDb")["value"] == -6,
+              "tx.set with a sound card open changes engine.soundTxLevelDb, not txLevelDb")
+        check(c.must("settings.get", key="engine.soundGainDb")["value"] == -4 and c.must("settings.get", key="engine.gainDb")["value"] == 0,
+              "audio.set gainDb with a sound card open changes engine.soundGainDb, not gainDb")
+        c.must("settings.set", key="engine.txLevelDb", value=-9)
+        check(c.must("state.get")["state"]["tx"]["levelDb"] == -33, "the TCI level set meanwhile is kept, not put in force")
+        c.must("audio.close")
+        c.pump(0.3)
+        st = c.must("state.get")["state"]
+        check(st["tx"]["levelDb"] == -9 and st["audio"]["gainDb"] == 0, "with the sound card closed, txLevelDb and gainDb are in force again: %r %r" % (st["tx"]["levelDb"], st["audio"]["gainDb"]))
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        c.pump(0.3)
+        st = c.must("state.get")["state"]
+        check(st["tx"]["levelDb"] == -33 and st["audio"]["gainDb"] == -4, "reopened, the sound card's own level and gain are back: %r %r" % (st["tx"]["levelDb"], st["audio"]["gainDb"]))
+        c.must("tx.set", levelDb=-30)
+        c.must("audio.set", gainDb=0)
+        check(err_of(c, "rig.set", frequencyHz=14070000) == "no_radio", "rig.set without rigctld: no_radio")
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1500)
+        c.must("tx.unlock")
+        n = len(c.events)
+        c.must("tx.send", text=text)
+        c.must("tx.start")
+        ev = wait_tx_end(c, 60, "the VOX transmission to end", n)
+        check(ev.get("reason") == "done", "the VOX transmission ended by itself: %r" % ev.get("reason"))
+        wait_ptt_off_after(c, ev)
+        c.must("audio.close")
+        w8 = os.path.join(work, "vox8k.wav")
+        to_8k(rec1, w8)
+        got = reference("BPSK31", 1500, w8)
+        check(norm(text) in got, "the card's recording decodes to the text sent: %r" % got)
+    finally:
+        eng.stop()
+
+    # ---- 2. the recording as the card's input: receive
+    eng = Engine("soundcard-rx", env={"SIMPLEDIGI_TEST_SOUNDCARD": "in=" + rec1})
+    try:
+        c = make_client(sd, eng.url)
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1500)
+        n = len(c.events)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        end = time.time() + 30
+        while time.time() < end and norm(text) not in norm(rx_since(c, n)):
+            c.pump(0.2)
+        check(norm(text) in norm(rx_since(c, n)), "the card's input decodes: %r" % rx_since(c, n))
+    finally:
+        eng.stop()
+
+    # ---- 3. txPpm: the card plays at its rate * (1 + ppm/1e6), as fldigi's TX correction
+    rec2 = os.path.join(work, "ppm.wav")
+    if os.path.exists(rec2):
+        os.remove(rec2)
+    eng = Engine("soundcard-ppm", env={"SIMPLEDIGI_TEST_SOUNDCARD": "out=" + rec2})
+    try:
+        c = make_client(sd, eng.url)
+        c.must("settings.set", key="engine.txPpm", value=10000)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1500)
+        c.must("tx.unlock")
+        n = len(c.events)
+        c.must("tx.tune", on=True)
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "on", 5, "PTT on for the tune", n)
+        c.pump(3.0)
+        c.must("tx.tune", on=False)
+        wait_tx_end(c, 10, "the tune to end", n)
+        c.must("audio.close")
+        rec, rate = read_float_wav(rec2)
+        f = tone_hz(rec[:rate * 2], 1500 / 1.01, rate)
+        check(abs(f - 1500 / 1.01) < 1.0, "txPpm 10000: the 1500 Hz tune carrier plays at %.2f Hz (1500 / 1.01 = %.2f)" % (f, 1500 / 1.01))
+    finally:
+        eng.stop()
+
+    # ---- 4. rigctld: PTT, no polling while keyed, rig.set, the dial
+    rig = FakeRigctld()
+    eng = Engine("soundcard-rig", env={"SIMPLEDIGI_TEST_SOUNDCARD": ""}, keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        for k, v in (("engine.pttMethod", "rigctld"), ("engine.rigControl", "rigctld"),
+                     ("engine.rigctldHost", "127.0.0.1"), ("engine.rigctldPort", rig.port), ("engine.pttDelayMs", 100)):
+            c.must("settings.set", key=k, value=v)
+        n = len(c.events)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        ev = wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected") and j.get("frequencyHz") == 14070000, 5, "the rig event with rigctld's VFO", n)
+        check(ev.get("protocol") == "rigctld" and ev.get("sideband") == "usb", "the rig event names rigctld and the sideband: %r" % ev)
+        c.must("rig.set", frequencyHz=7070000, modulation="digu")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7070000, 5, "the rig event after rig.set", n)
+        check("F 7070000" in rig.since() and "M PKTUSB 0" in rig.since(), "rig.set became F and M for rigctld (digu as PKTUSB): %r" % rig.since()[-6:])
+        c.must("mode.set", mode="BPSK31")
+        c.must("rx.set", carrierHz=1500)
+        c.must("tx.unlock")
+        n = len(c.events)
+        t0 = time.monotonic()
+        c.must("tx.send", text="SD2E rigctld")
+        c.must("tx.start")
+        ev = wait_tx_end(c, 60, "the rigctld transmission to end", n)
+        check(ev.get("reason") == "done", "the rigctld transmission ended by itself: %r" % ev.get("reason"))
+        wait_ptt_off_after(c, ev)
+        cmds = rig.since(t0)
+        check("T 1" in cmds and "T 0" in cmds and cmds.index("T 1") < cmds.index("T 0"), "T 1, then T 0: %r" % cmds)
+        between = cmds[cmds.index("T 1") + 1:cmds.index("T 0")]
+        check(not between, "nothing but PTT is sent to rigctld while keyed: %r" % between)
+        check(not rig.ptt, "the fake radio is unkeyed")
+
+        # ---- 5. tx.lock while keyed: T 0 at once
+        long_text = "the quick brown fox jumps over the lazy dog " * 6
+        n = len(c.events)
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "on", 10, "PTT on", n)
+        c.pump(1.0)
+        t1 = time.monotonic()
+        c.must("tx.lock")
+        end = time.monotonic() + 3
+        while time.monotonic() < end and rig.ptt:
+            c.pump(0.02)
+        check(not rig.ptt and time.monotonic() - t1 < 1.0, "tx.lock: rigctld got T 0 within %.2f s" % (time.monotonic() - t1))
+        c.must("tx.unlock")
+
+        # ---- 6. rigctld dies while keyed: the transmission ends with reason radio
+        n = len(c.events)
+        c.must("tx.send", text=long_text)
+        c.must("tx.start")
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "on", 10, "PTT on", n)
+        c.pump(1.0)
+        rig.kill()
+        ev = wait_tx_end(c, 5, "the transmission to end after rigctld died", n)
+        check(ev.get("reason") == "radio", "rigctld closing the link while keyed ends the transmission, reason radio: %r" % ev.get("reason"))
+        wait_for(c, lambda j: j.get("event") == "rig" and not j.get("connected") and j.get("rigWarning"), 5, "a rig event saying rigctld is gone", n)
+        n = len(c.events)
+        c.must("tx.send", text="should not go")
+        check(err_of(c, "tx.start") is not None, "no transmission starts while rigctld is gone (PTT cannot be keyed)")
+        check(c.must("state.get")["state"]["tx"]["ptt"] == "lost", "PTT is lost after rigctld died: the radio may still be keyed")
+    finally:
+        eng.stop()
+        rig.kill()
+
+    # ---- 7. a card that stops taking audio (stall): the transmission ends, reason radio
+    eng = Engine("soundcard-stall", env={"SIMPLEDIGI_TEST_SOUNDCARD": "stall=1000"}, keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        c.must("mode.set", mode="BPSK31")
+        c.must("tx.unlock")
+        n = len(c.events)
+        c.must("tx.send", text="the quick brown fox jumps over the lazy dog " * 4)
+        c.must("tx.start")
+        ev = wait_tx_end(c, 15, "the transmission to end when the card stalls", n)
+        check(ev.get("reason") == "radio", "a stalled card ends the transmission with reason radio: %r" % ev.get("reason"))
+    finally:
+        eng.stop()
+
+    # ---- 8. the engine stopped while keyed through rigctld: T 0 on the way out
+    rig = FakeRigctld()
+    eng = Engine("soundcard-stop", env={"SIMPLEDIGI_TEST_SOUNDCARD": ""})
+    try:
+        c = make_client(sd, eng.url)
+        for k, v in (("engine.pttMethod", "rigctld"), ("engine.rigctldPort", rig.port)):
+            c.must("settings.set", key=k, value=v)
+        n = len(c.events)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 5, "rigctld connected", n)
+        c.must("mode.set", mode="BPSK31")
+        c.must("tx.unlock")
+        n = len(c.events)
+        c.must("tx.send", text="the quick brown fox jumps over the lazy dog " * 4)
+        c.must("tx.start")
+        wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "on", 10, "PTT on", n)
+        check(rig.ptt, "keyed through rigctld")
+        eng.stop()
+        end = time.monotonic() + 3
+        while time.monotonic() < end and rig.ptt:
+            time.sleep(0.02)
+        check(not rig.ptt, "the engine stopped while keyed: rigctld got T 0")
+    finally:
+        eng.stop()
+        rig.kill()
+
+
 def sd_fake_mod():
     spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
     mod = importlib.util.module_from_spec(spec)
@@ -3928,11 +4278,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard}[A.test]()
     log("PASS")
 
 

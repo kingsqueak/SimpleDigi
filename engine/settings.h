@@ -24,7 +24,7 @@ struct EngineSettings {
 	double      squelchLevel = 5.0;
 	bool        reverse = false;
 	double      gainDb = 0.0;
-	std::string audioSource = "none";   // none, tci, wav: opened when the engine starts
+	std::string audioSource = "none";   // none, tci, soundcard, wav: opened when the engine starts
 	std::string tciHost = "127.0.0.1";
 	int         tciPort = 50001;
 	int         tciReceiver = 0;
@@ -33,6 +33,24 @@ struct EngineSettings {
 	// Set with audio.set iqSwap while connected; applied whenever that server is opened.
 	std::string iqSwapServers;
 	std::string wavPath;
+	// A sound card (docs/ENGINE-PLAN.md section 2b): devices by name, empty
+	// for the system's default; sample-rate correction in ppm, as fldigi's.
+	std::string soundInput;
+	std::string soundOutput;
+	int         rxPpm = 0;
+	int         txPpm = 0;
+	// PTT with a sound card: vox, rigctld, rts or dtr (pttPort the serial port).
+	std::string pttMethod = "vox";
+	std::string pttPort;
+	int         pttDelayMs = 50;
+	// Receive gain and transmit level while a sound card is the source, kept
+	// apart from gainDb and txLevelDb: a radio's USB input is often far hotter.
+	double      soundGainDb = 0.0;
+	double      soundTxLevelDb = -30.0;
+	// The radio's VFO and mode with a sound card: none or rigctld (hamlib).
+	std::string rigControl = "none";
+	std::string rigctldHost = "127.0.0.1";
+	int         rigctldPort = 4532;
 	// Transmit. The two limits are read each time a transmission starts and
 	// are cut to TxControl::MAX_SECONDS / MAX_TUNE_SECONDS (engine/tx.h).
 	int         txMaxSeconds = 300;

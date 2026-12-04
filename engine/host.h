@@ -83,6 +83,7 @@ public:
 	bool decoder_create(const std::string &mode, const Json &fields, int &number, Err &err);
 	bool decoder_destroy(int decoder, Err &err);
 	Json decoder_list();
+	// The receive gain of the source in use (engine.soundGainDb with a sound card, else engine.gainDb).
 	bool set_gain(double db, Err &err);
 	// Tells the clients (a settings event) that the engine changed its own
 	// setting engine.NAME.
@@ -99,8 +100,10 @@ public:
 		unsigned long long dds_hz = 0;      // IQ: the radio's DDC centre (the stream's centre); 0 not known
 	};
 	void set_rig(const RigInfo &ri);
-	// The source is (iq) or is not a TCI IQ window. Network thread, through post.
-	void set_source_kind(bool iq);
+	// The source is (iq) or is not a TCI IQ window; sound: a sound card, which
+	// has its own receive gain and transmit level (engine.soundGainDb,
+	// engine.soundTxLevelDb). Network thread, through post.
+	void set_source_kind(bool iq, bool sound = false);
 	bool set_setting(const std::string &key, const Json &value, Err &err);
 	bool save_settings(std::string &err);
 	// settings.import: fldigi's or TCIdigi's settings (engine/fldigi_import.h).
@@ -118,6 +121,7 @@ public:
 	// puts the transmission on the decoder's RF frequency (rf_hz > 0: on that
 	// frequency instead). done is called once, on the modem thread, with the outcome.
 	void tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<void(bool, const Err &)> done);
+	// The transmit level of the source in use (engine.soundTxLevelDb with a sound card, else engine.txLevelDb).
 	bool set_tx_level(double db, Err &err);
 	// tx.picture: the picture waits in tx for the transmission, once decoder
 	// 0's modem has said it takes a picture of that size in this mode.
@@ -160,7 +164,8 @@ private:
 	void tx_poll();                     // a start waiting for the radio's VFO: begin it, or give up
 	bool tx_place(unsigned tx_id, double rf_hz, Err &err);   // work out the VFO and the tone; ask for the VFO
 	bool tx_fits_filter(unsigned tx_id, double tone, Err &err);   // the signal at tone inside the radio's transmit filter
-	void iq_block(Chunk &c);            // the window's spectrum, and the decoder's channel as 8 kHz audio
+	void iq_block(Chunk &c);
+	void apply_levels();                // the gain and level of the source in use, into force            // the window's spectrum, and the decoder's channel as 8 kHz audio
 
 	EventQueue &events;
 	EngineSettings at_start;

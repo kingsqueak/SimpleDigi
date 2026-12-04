@@ -20,7 +20,7 @@ if [ -n "${ENGINE_DOCKER_IMAGE:-}" ]; then
   docker run --rm -v "$PWD":/src -w /src "$ENGINE_DOCKER_IMAGE" sh -c "
     set -e
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends cmake ninja-build g++ python3 xz-utils ca-certificates binutils >/dev/null
+    apt-get install -y -qq --no-install-recommends cmake ninja-build g++ python3 xz-utils ca-certificates binutils libasound2-dev >/dev/null
     scripts/build-engine.sh '$out' '$arch'
     chown -R $(id -u):$(id -g) '$out' build-package-$arch"
   exit 0

@@ -25,11 +25,37 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-03, after S2d)
+## Resume here (state on 2026-12-03, after S2e)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S2e (2026-12-03): sound card audio** (branch `s2e-soundcard`, off
+  `main` after S2d). Section 2b. `engine/soundcard.{h,cxx}`: PortAudio
+  input and output by device name (48 kHz, else 44.1), polled, no
+  callbacks; a control thread that keys by VOX, rigctld (`T 1`/`T 0`) or
+  a serial line (RTS/DTR), with the TCI thread's rules (keys only for its
+  own radio session, unkeys first, its own time-limit watchdog, a stall
+  watchdog on the card, rigctld closing the link while keyed ends the
+  transmission, `soundcard_emergency_unkey()` at a crash or exit); rigctld
+  polled for VFO and mode (`rig` events, the host's dial) and `rig.set`
+  through it; `engine.rxPpm`/`txPpm` as fldigi's RX/TX correction (sign
+  checked: txPpm 10000 plays 1500 Hz at 1485.15). Command `audio.devices`,
+  `audio.open source soundcard input output`, capability
+  `audio.soundcard`; new engine settings `soundInput`, `soundOutput`,
+  `rxPpm`, `txPpm`, `pttMethod`, `pttPort`, `pttDelayMs`, `rigControl`,
+  `rigctldHost`, `rigctldPort`; the import takes `PORTINDEVICE`,
+  `PORTOUTDEVICE`, `RXCORR`, `TXCORR`, `PTTDEV` and `TTYPTT` with
+  `RTSPTT`/`DTRPTT`. Test device `SIMPLEDIGI_TEST_SOUNDCARD` (test only).
+  `sdcli.py --devices`, `--soundcard --input --output --ptt --ptt-port
+  --rigctld --rx-ppm --tx-ppm`. UI: a "Sound card" part in the audio
+  source panel (devices, PTT, port, rigctld) and a carrier warning
+  outside 300 to 2700 Hz. Test `engine_soundcard`. On the air: the
+  TS-590SG (USB CODEC, rigctld PTT) into the dummy load, decoded word for
+  word by the SunSDR2; the 590's input needs `txLevelDb` about −30 dB
+  (the −6 dB default pinned the ALC). **Not done:** the package builds
+  with PortAudio; the UI panel on screen.
 
 - **S2d (2026-12-03): fldigi's and TCIdigi's settings come over**
   (branch `s2d-fldigi-import`). Section 2's import box. `host/fldigi_tags.inc`
@@ -1415,10 +1441,92 @@ Estimate: 3-4 weeks.
 - [x] A command-line client for testing: watch decodes, change mode and
       frequency, send text. (`clients/sdcli.py`; send text since S2b:
       `--unlock --tx TEXT`.)
-- [ ] Sound card audio (PortAudio) after TCI works.
+- [x] Sound card audio (PortAudio) after TCI works. Section 2b, session S2e
+      (on the air 2026-12-03 with the TS-590SG into the dummy load).
 
 Done when: the engine decodes live from the radio and sends a test
 transmission into a dummy load, driven from the command line.
+
+## 2b. Sound card audio (S2e)
+
+Status: written and tested in S2e (2026-12-03, branch `s2e-soundcard`)
+against the engine's test device and a fake rigctld (`engine_soundcard`);
+**on the air 2026-12-03**: the TS-590SG through its USB Audio CODEC, PTT
+and dial through rigctld (`-m 2037`, 115200), BPSK31 at 1500 Hz into the
+dummy load, decoded word for word by the SunSDR2 over TCI at 1500 Hz;
+tune and unkey clean (`ref-scripts/s2e_onair.sh` in the vault). The 590's
+USB input is hot: the default `txLevelDb` of −6 dB pinned its ALC, −30 dB
+was right, so a sound card now has its own `engine.soundTxLevelDb` (−30)
+and `engine.soundGainDb`. Receive the other way round (the Anan sending,
+the 590's card receiving): decoded word for word; with the 590's AGC off
+its USB output clipped the card at 0 dBFS, with AGC on it peaked at
+−7 dBFS. **Open:** the package builds with PortAudio (FetchContent of PortAudio 19.7.0,
+written, never run); the UI panel not yet looked at on screen.
+
+For a radio without TCI (a TS-590SG, an IC-7300, any rig with a USB sound
+card or an interface such as a SignaLink). Asked 2026-12-03: is a sound
+card accurate enough, now that everything was built on I/Q? Yes. What a
+sound card carries is audio the radio has already demodulated, the same
+0 to 4000 Hz path as TCI audio and WAV recordings (section 3b: "Audio
+sources stay as they are"). The decoders do not know which source feeds
+them. What limits a sound card source is the radio, not the card:
+
+- **Width.** The radio's receive filter (2.4 to 3 kHz on most SSB/DATA
+  filters) decides what reaches the card; the card at 48 kHz would carry
+  20 kHz. A sound card source has a waterfall of about 3 kHz that follows
+  the VFO, as in fldigi. The 9 kHz window is for TCI IQ only.
+- **AGC.** The radio's AGC acts on the whole passband: one strong signal
+  pumps the gain for the weak ones. Only IQ avoids that.
+
+Decided 2026-12-03:
+
+- [x] **PortAudio input and output**, chosen by device name (as fldigi
+      saves them; an index changes when a device is plugged in). A
+      command `audio.devices` lists them; `audio.open` with
+      `source: "soundcard"`, `input` and `output` (names; empty: the
+      system's default). The card is opened at 48 kHz (44.1 kHz where it
+      will not do 48) and the engine resamples to 8 kHz as it does for
+      TCI audio. Remembered as the start-up source like TCI.
+- [x] **Sample-rate correction** (`engine.rxPpm`, `engine.txPpm`), as
+      fldigi's RX and TX correction. A card's clock may be tens to a few
+      hundred ppm off its nominal rate. On frequency that does not matter
+      (100 ppm at 1500 Hz is 0.15 Hz, and the RF frequency comes from the
+      radio's VFO), but on timing it does: WEFAX and Hell pictures slant,
+      long MFSK and THOR pictures skew. Separate input and output devices
+      have separate clocks, so the two are set apart. Applied to sound
+      card sources only (over TCI the radio's clock is the only one).
+      The import (S2d) brings fldigi's `RXCORR` and `TXCORR` over.
+- [x] **PTT** (`engine.pttMethod`): `vox` (the engine only plays audio;
+      the radio keys on it), `rigctld` (hamlib's `rigctld` over TCP,
+      `T 1` and `T 0`), `rts` or `dtr` on a serial port (`engine.pttPort`).
+      The safety rules of S2b hold unchanged: locked at start, the holder,
+      the time limit with the transmit thread's own watchdog, the card that
+      stops taking audio (stall), and the unkey when the engine crashes or
+      stops (rigctld: `T 0` written to the socket; serial: the lines
+      dropped). The import brings `PTTDEV` with `RTSPTT` or `DTRPTT` over.
+- [x] **Rig control through rigctld** (`engine.rigctldHost`,
+      `engine.rigctldPort`): the VFO and mode are read twice a second and
+      set by `rig.set`, so `rfHz`, the dial in the UI and logging work.
+      Rig commands are never sent while keyed, as with TCI. Without
+      rigctld the engine knows only audio Hz, as fldigi does without CAT.
+- [x] **The radio's filters are not known** with a sound card: the
+      transmit check (`tx_filter`) passes, and the UI warns while the
+      carrier sits outside 300 to 2700 Hz, a usual SSB transmit filter.
+- [x] **Drive level**: the help for the sound card source tells the
+      operator to set the output so the radio's ALC barely moves.
+- [x] UI: "Sound card" beside TCI and recording, with the two devices,
+      the PTT method and its port or rigctld address.
+
+Later, not in S2e: **I/Q from a stereo sound card** (SoftRock-style
+receivers, older Flex and Elecraft setups). At 48 kHz that is ±24 kHz,
+enough for the 9 kHz window, and the channelizer of section 3b takes it
+unchanged; but a card's I/Q needs image (gain and phase) and DC
+correction that TCI's does not.
+
+Done when: the engine decodes from the radio's sound card and sends a
+test transmission into a dummy load keyed through rigctld, driven from
+the command line; tests with a fake rigctld cover PTT, the watchdog and
+the stall.
 
 ## 3. Avalonia UI
 

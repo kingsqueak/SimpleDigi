@@ -31,8 +31,8 @@
           <Button MinWidth="150" MaxWidth="180" ToolTip.Tip="{Binding AudioText}">
             <TextBlock Text="{Binding AudioText}" TextTrimming="CharacterEllipsis" />
             <Button.Flyout>
-              <Flyout Placement="BottomEdgeAlignedLeft">
-                <StackPanel Spacing="8" Width="300">
+              <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnSourceFlyoutOpened">
+                <StackPanel Spacing="8" Width="320">
                   <TextBlock Text="TCI server (the radio)" FontWeight="SemiBold" />
                   <Grid ColumnDefinitions="*,8,80" RowDefinitions="Auto,6,Auto">
                     <TextBox Grid.Column="0" Text="{Binding TciHost}" PlaceholderText="host" />
@@ -46,6 +46,31 @@
                   <CheckBox IsChecked="{Binding TciIq}">
                     <TextBlock TextWrapping="Wrap" Text="Wideband IQ: a 9 kHz window around the radio's centre, tuned by frequency. A transmission moves the radio's dial to the decoder's frequency." />
                   </CheckBox>
+                  <Separator />
+                  <TextBlock Text="Sound card (a radio without TCI)" FontWeight="SemiBold" />
+                  <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto,6,Auto,6,Auto">
+                    <TextBlock Grid.Row="0" Text="Input" VerticalAlignment="Center" Classes="muted" />
+                    <ComboBox Grid.Row="0" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding SoundInputs}" SelectedItem="{Binding SoundInput}"
+                              ToolTip.Tip="Where the radio's receive audio comes in: often USB Audio CODEC for a radio with a built-in sound card." />
+                    <TextBlock Grid.Row="2" Text="Output" VerticalAlignment="Center" Classes="muted" />
+                    <ComboBox Grid.Row="2" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding SoundOutputs}" SelectedItem="{Binding SoundOutput}"
+                              ToolTip.Tip="Where the transmit audio goes to the radio. Set its level so the radio's ALC barely moves." />
+                    <TextBlock Grid.Row="4" Text="PTT" VerticalAlignment="Center" Classes="muted" />
+                    <ComboBox Grid.Row="4" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding PttMethodNames}" SelectedIndex="{Binding PttMethodIndex}"
+                              ToolTip.Tip="How SimpleDigi switches the radio to transmit. VOX: the radio keys itself on the audio. rigctld: through hamlib's rigctld and the radio's CAT port. RTS or DTR: a line of a serial port, as many interfaces use." />
+                    <TextBlock Grid.Row="6" Text="Port" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding PttNeedsPort}" />
+                    <TextBox Grid.Row="6" Grid.Column="2" Text="{Binding PttPort}" PlaceholderText="/dev/cu.usbserial-… or COM3" IsVisible="{Binding PttNeedsPort}"
+                             ToolTip.Tip="The serial port whose RTS or DTR line keys the radio." />
+                  </Grid>
+                  <CheckBox IsChecked="{Binding UseRigctld}"
+                            ToolTip.Tip="Reads and sets the radio's frequency and mode through hamlib's rigctld, so the dial and the log show real frequencies. Start rigctld first.">
+                    <TextBlock TextWrapping="Wrap" Text="Radio's dial through rigctld" />
+                  </CheckBox>
+                  <TextBox Text="{Binding RigctldAddress}" PlaceholderText="127.0.0.1:4532" IsVisible="{Binding UseRigctld}"
+                           ToolTip.Tip="Where rigctld listens: host:port, 127.0.0.1:4532 unless you started it otherwise." />
+                  <TextBlock Classes="muted" TextWrapping="Wrap" FontSize="11"
+                             Text="The waterfall shows what the radio's filter passes, about 3 kHz. Set the transmit level so the radio's ALC barely moves." />
+                  <Button Content="Open the sound card" Command="{Binding OpenSoundCardCommand}" />
                   <Separator />
                   <TextBlock Text="A recording (WAV)" FontWeight="SemiBold" />
                   <StackPanel Orientation="Horizontal" Spacing="12">

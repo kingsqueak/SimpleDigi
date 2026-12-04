@@ -23,7 +23,7 @@ What lands here:
 | FSQ | Messages sent to you or to all stations, requests (a reply, a file), and the stations heard, with their signal reports |
 | IFKP | The stations heard, with their signal reports |
 | NAVTEX and SITOR-B | Each bulletin whole, from its header to its end, with its station, subject and number |
-| WEFAX | A line for each fax received and saved |
+| WEFAX | A line for each fax that came in clearly |
 | JTTY | Each message, as WSJT-X lists them. A message still being received is updated in place as more arrives. |
 
 The list keeps the latest 500 messages. The text of a message also appears
@@ -45,8 +45,8 @@ line at the top says what it is, its size, and whether it is still
 
 | Mode | What you see |
 |---|---|
-| MFSK (MFSK16 to MFSK128), Thor, IFKP | Pictures in colour or grey, sent between text |
-| Feld Hell | The Hell text as a long paper strip, as it is printed; it goes on for as long as you receive |
+| MFSK (MFSK16 to MFSK128), Thor, IFKP, FSQ | Pictures in colour or grey, sent between text |
+| Hellschreiber (every Hell mode) | The Hell text as a long paper strip, as it is printed; it goes on for as long as you receive |
 | WEFAX | Weather maps and satellite pictures, one fax line at a time |
 
 A new picture replaces the last one in the tab. **Save as PNG…** keeps the

@@ -31,7 +31,7 @@ public class HelpTests
     {
         // H7 ends the help: when it is done, change this to demand no stub at all.
         // The sessions still to do: one that is done is taken out, so its topics may not go back to stubs.
-        string[] sessions = ["H5", "H6", "H7"];
+        string[] sessions = ["H6", "H7"];
         foreach (var topic in HelpLibrary.Embedded.Topics.Where(t => t.StubSession != null))
             Assert.True(sessions.Contains(topic.StubSession), $"{topic.Id}.md: stub names \"{topic.StubSession}\"");
     }
@@ -70,6 +70,25 @@ public class HelpTests
         string choosing = File.ReadAllText(HelpFile("choosing-a-mode.md"));
         var modes = help.Sections.First(s => s.Title == "Modes").Topics.Where(t => t.Id != "choosing-a-mode");
         Assert.All(modes, t => Assert.True(choosing.Contains($"({t.Id}.md)"), $"choosing-a-mode.md has no link to {t.Id}.md"));
+    }
+
+    [Fact]
+    public void ModesPartTwoIsWritten()
+    {
+        // H5: the rest of the modes. With H4 that is the whole section: no stub is left in it.
+        var section = HelpLibrary.Embedded.Sections.First(s => s.Title == "Modes");
+        Assert.All(section.Topics, t => Assert.True(t.StubSession == null, $"{t.Id}.md is still a stub"));
+        Assert.All(section.Topics, t => Assert.True(t.Blocks.Count > 15, $"{t.Id}.md has next to nothing in it"));
+        // Each says where its settings are, by the page's name in the Settings window (tools/settings_groups.py).
+        var pages = new Dictionary<string, string>
+        {
+            ["mode-mfsk"] = "MFSK", ["mode-olivia"] = "Olivia", ["mode-contestia"] = "Contestia", ["mode-mt63"] = "MT63",
+            ["mode-thor"] = "Thor", ["mode-dominoex"] = "DominoEX", ["mode-throb"] = "All modes", ["mode-hell"] = "Feld Hell",
+            ["mode-fsq"] = "FSQ", ["mode-ifkp"] = "IFKP", ["mode-scamp"] = "SCAMP", ["mode-navtex"] = "NAVTEX and SITOR-B",
+            ["mode-wefax"] = "Weather fax",
+        };
+        foreach (var (id, page) in pages)
+            Assert.True(File.ReadAllText(HelpFile(id + ".md")).Contains($"**{page}** page"), $"{id}.md does not name the {page} page");
     }
 
     // A help topic's file in docs/help, found from the solution's folder (ui/).

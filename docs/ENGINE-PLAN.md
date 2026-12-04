@@ -2327,7 +2327,7 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: H1 to H4 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`); H5 to H7 to do. Help, tooltips and a beginners' guide
+Status: H1 to H5 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`, `h5-help-modes-2`); H6 and H7 to do. Help, tooltips and a beginners' guide
 written to the vault note "Goals for the end user" (plain, practical
 language: the readers are operators, not signal analysts).
 
@@ -2428,6 +2428,56 @@ screen in the Help window. Noticed for H7: the signal browser's title says
 "(PSK, RTTY)" though JTTY uses it; RTTY's **Show the real mark and space on
 the scope** is a setting with no scope in the UI to show it; in CW and JTTY
 AFC and REV (and SQL in JTTY) do nothing and stay enabled.
+
+**H5 (2026-12-04).** The other thirteen topics of "Modes" are written, so
+the section has no stub left: `mode-mfsk`, `mode-olivia`, `mode-contestia`,
+`mode-mt63`, `mode-thor`, `mode-dominoex`, `mode-throb`, `mode-hell`,
+`mode-fsq`, `mode-ifkp`, `mode-scamp`, `mode-navtex`, `mode-wefax`. Each
+has which mode of the family to pick (speed, width, what for), tuning,
+what AFC, SQL and REV do in it, receiving, sending, its settings by the
+labels the Settings window shows, and a table of what to try. Facts from
+the code (the registers, the modems, `settings_table.inc`, the host and the
+UI); speeds in words a minute are worked out from the symbol rates or are
+the figures commonly given, and are marked as rough. Points worth knowing:
+AFC does nothing in Olivia, Contestia, MT63, Thor, DominoEX, Hell, FSQ,
+IFKP and SCAMP; FSQ always sends at 1500 Hz and a click moves only the
+receiver; SimpleDigi answers no FSQ query by itself, the answer is an
+`fsq reply` row for the operator to send; IFKP prints only above the SQL
+slider, SQL on or off; Hell text is in the Picture tab only; nothing saves
+a fax or a picture but **Save as PNG…**. Four setting texts promised files
+or said there is no log, and are put right in `host/settings_table.inc`:
+`add_fsq_msg_dt`, `always_append`, `WEFAX_MaxRows`, `WEFAX_AdifLog`.
+`messages-pictures` gained FSQ pictures and lost "saved" for faxes.
+`HelpTests`: H5 out of the sessions a stub may name;
+`ModesPartTwoIsWritten` (no stub in the section, and each topic names its
+Settings page). Not read on screen in the Help window. Noticed for H7 or
+a later session, none of it changed here:
+
+- AFC, SQL and REV stay enabled in modes where they do nothing (the engine
+  does not tell clients a mode's capabilities).
+- IFKP: the squelch level gates printing with SQL off (`ch_sqlch_open` is
+  never set); its heard list never ages.
+- FSQ: `fsq.file` and `fsq.fileRequest` are only Messages rows, nothing
+  keeps or sends a file; there is no heard-list view; a picture is sent
+  around the receive carrier, not at 1500 Hz.
+- Plain Throb sends `-` as the pair its receiver reads as `=`.
+- `WEFAX_Shift` may be set from 10 to 1500 in the table, but the modem
+  takes only 100 to 1000 and uses 800 otherwise; REV is offered and does
+  nothing; a `wefax log` message reaches no log.
+- `THOR_BW` and `DOMINOEX_BW` say "raise it if the signal drifts", and the
+  default 2.0 is already the most allowed.
+- Thor: pictures land shifted in most of the modes that can send them;
+  picture tones follow the receive carrier, not the transmit one.
+- DominoEX with FEC on: the idles at the start and end look as if they
+  print `_` at the other station (read from the code, not tested).
+- Navtex: no list of bulletins already received (`PROTOCOL.md` says a
+  receiver keeps one), so repeats are listed again.
+- The Picture tab does not come to the front when a picture or Hell text
+  starts.
+- `UiSettings` lists the recent mode "OLIVIA 8/500"; the mode is
+  "OLIVIA-8/500".
+- `PROTOCOL.md` says a fax is sent at 120 lines a minute; the modem uses
+  the setting (60 for IOC 288).
 
 ---
 

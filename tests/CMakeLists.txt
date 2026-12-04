@@ -15,6 +15,21 @@ add_test(NAME corpus_full COMMAND ${check})
 set_tests_properties(corpus_subset corpus_full PROPERTIES
   SKIP_RETURN_CODE 77 TIMEOUT 900)
 
+# JTTY (WSJT-X 3.3): the source codec and the frame decoder against results
+# WSJT-X's Fortran gave (tests/jtty), and the receiver against WSJT-X's rjtty
+# on the corpus recordings (skipped when absent). The vectors are made with
+# integer arithmetic and sqrtf only; built without fused multiply-add so the
+# frame decoder adds as it did when they were made, on every machine.
+add_executable(jtty_test jtty_test.cxx
+  ${PROJECT_SOURCE_DIR}/modems/jtty/jtty_codec.cxx
+  ${PROJECT_SOURCE_DIR}/modems/jtty/jtty_fec.cxx)
+target_include_directories(jtty_test PRIVATE ${PROJECT_SOURCE_DIR}/modems/jtty)
+target_compile_options(jtty_test PRIVATE -ffp-contract=off)
+add_test(NAME jtty_vectors COMMAND jtty_test ${CMAKE_CURRENT_SOURCE_DIR}/jtty)
+add_test(NAME jtty_corpus
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/jtty_check.py --decoder $<TARGET_FILE:jtty_decode>)
+set_tests_properties(jtty_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
 # Every registered mode builds and reports the bandwidth its registry entry gives.
 add_test(NAME registry COMMAND modem_decode --check-registry)
 
@@ -117,6 +132,7 @@ set(MODERNISED_DIRS
   ${PROJECT_SOURCE_DIR}/modems/feld
   ${PROJECT_SOURCE_DIR}/modems/fsq
   ${PROJECT_SOURCE_DIR}/modems/ifkp
+  ${PROJECT_SOURCE_DIR}/modems/jtty
   ${PROJECT_SOURCE_DIR}/modems/wefax)
 add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/base/modem_base.cxx

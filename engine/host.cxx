@@ -148,6 +148,7 @@ struct Dec : simpledigi::EventSink {
 	double modem_ratio = 1.0;
 	int image_id = 0;
 	unsigned long long messages = 0;              // rx.message events made: the last messageId
+	std::map<std::string, unsigned long long> lines;   // a growing message's "_line" -> its latest messageId
 
 	// latest values from the modem, reported a few times a second
 	double cur_metric = 0, freq = 0, bw = 0;
@@ -546,6 +547,7 @@ struct Dec : simpledigi::EventSink {
 		j["kind"] = dot == std::string::npos ? k : k.substr(dot + 1);
 		j["mode"] = cur ? cur->name : "";
 		double audio = freq, slot_start = -1, period = 0;
+		std::string line;
 		Json f = Json::object();
 		for (int i = 0; i < nfields; i++) {
 			const char *key = fields[2 * i], *val = fields[2 * i + 1];
@@ -561,6 +563,7 @@ struct Dec : simpledigi::EventSink {
 			else if (!strcmp(key, "_slotStartMs")) slot_start = atof(val);
 			else if (!strcmp(key, "_periodMs")) period = atof(val);
 			else if (!strcmp(key, "_replaces")) j["replaces"] = atof(val);
+			else if (!strcmp(key, "_line")) line = val;
 		}
 		j["audioHz"] = audio;
 		if (o.rf_of(audio) > 0) j["rfHz"] = o.rf_of(audio);
@@ -571,6 +574,15 @@ struct Dec : simpledigi::EventSink {
 		j["fields"] = f;
 		Event e(Event::MESSAGE);
 		e.n = ++messages;
+		if (!line.empty()) {
+			// A message that grows (JTTY's frames): each one replaces the
+			// last of the same line. A line that ended is forgotten.
+			auto it = lines.find(line);
+			if (it != lines.end()) j["replaces"] = (double)it->second;
+			const std::string state = ((const Json &)f)["state"].str("growing");
+			if (state != "growing") { if (it != lines.end()) lines.erase(it); }
+			else lines[line] = e.n;
+		}
 		e.json = j;
 		add(std::move(e));
 	}
@@ -1465,6 +1477,7 @@ Json Host::mode_list()
 		j["adifMode"] = mi->adif_mode;
 		j["adifSubmode"] = mi->adif_submode;
 		j["multiDecoder"] = true;   // can run as a decoder beside decoder 0 (decoder.create): every mode can
+		j["transmits"] = !mi->receive_only;   // false: tx.start, tx.tune and tx.wav are refused (JTTY until S6b)
 		auto it = d->main->made.find((int)mi->mode);
 		if (it != d->main->made.end()) j["sampleRate"] = it->second->get_samplerate();   // known once the modem has run
 		out.push(j);
@@ -2110,9 +2123,19 @@ void Host::tx_finish(const char *why)
 
 // ---- transmitting on the frequency we receive on (an IQ source) ----------------
 
+// A mode that only receives (JTTY until S6b) has no CAP_TX: its tx_process
+// ends at once, so a start would key the radio for nothing, and its transmit
+// tone is 0 Hz, so a tune would send no tone.
+static bool receives_only(simpledigi::Modem *m) { return m && !(m->get_cap() & simpledigi::Modem::CAP_TX); }
+
 void Host::tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<void(bool, const Err &)> done)
 {
 	Err e;
+	if (receives_only(d->mm())) {
+		tx.fail_start(tx_id, "failed");
+		done(false, Err{ "not_implemented", std::string(d->main->cur ? d->main->cur->name : "this mode") + " receives only: choose another mode to transmit" });
+		return;
+	}
 	if (!d->iq) {
 		// An audio source: the radio's dial is where we receive, and the
 		// transmission goes out at the carrier on that dial, as it always did.
@@ -2405,6 +2428,7 @@ bool Host::tx_wav(const std::string &text, const std::string &file, int rate, bo
 	// start on its way could begin while this runs: neither may overlap.
 	if (tx.state != TxControl::RX || d->pending) { err = { "busy", "not while transmitting" }; return false; }
 	const trx_mode md = d->mm()->get_mode();
+	if (receives_only(d->mm())) { err = { "not_implemented", std::string(mi->name) + " receives only" }; return false; }
 	if (md == MODE_WEFAX_576 || md == MODE_WEFAX_288) { err = { "not_implemented", std::string(mi->name) + " sends pictures only" }; return false; }
 	if (rate != 0 && (rate < 8000 || rate > 192000)) { err = { "out_of_range", "sampleRate must be from 8000 to 192000" }; return false; }
 	if (!wav_path_ok(file, overwrite, err)) return false;

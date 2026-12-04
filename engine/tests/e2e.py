@@ -2870,7 +2870,7 @@ def test_txmodes():
     failed, total_s, t_start = [], 0.0, time.time()
     try:
         a, b = make_client(sd, tx_eng.url), make_client(sd, rx_eng.url)
-        modes = [m["name"] for m in a.must("mode.list")["modes"]]
+        modes = [m["name"] for m in a.must("mode.list")["modes"] if m["transmits"]]   # not JTTY (receives only until S6b)
         mine = modes[k - 1::n_shards]
         log("shard %d of %d: %d of %d modes" % (k, n_shards, len(mine), len(modes)))
         open_radio(a, fake)
@@ -4814,6 +4814,107 @@ def test_extras():
         eng.stop()
 
 
+def test_jtty():
+    """JTTY (S6a): WSJT-X's own sample recording, with decoder 0 in JTTY at
+    1500 Hz, a second JTTY decoder at 1790 Hz and three decoders of other
+    modes beside them. Each message grows a frame at a time as rx.message
+    events, each replacing the last of the same message and ending complete
+    or expired; the signal browser has every signal; each JTTY decoder's
+    receive text is the messages at its own frequency. The five decoders
+    get through the 48 s recording in well under 48 s. JTTY receives only:
+    tx.start, tx.tune and tx.wav are refused, and the (fake) radio is never
+    keyed. The recording is in the full corpus (~/src/sigid-corpus/jtty);
+    skipped without it."""
+    top = os.path.expanduser(os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus")
+    wav = os.path.join(top, "jtty", "wav", "wsjtx-sample_261105_101915_567.wav")
+    if not os.path.exists(wav):
+        log("SKIPPED: no %s" % wav)
+        sys.exit(77)
+    sd = load_client_module()
+    fake = start_fake()
+    eng = Engine("jtty")
+    try:
+        c = make_client(sd, eng.url)
+        modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
+        j = modes.get("JTTY")
+        check(j and j["adifMode"] == "MFSK" and j["adifSubmode"] == "JTTY" and j["bandwidthHz"] == 125 and j["transmits"] is False,
+              "mode.list has JTTY: ADIF MFSK / JTTY as WSJT-X logs it, 125 Hz wide, transmits false")
+        check(all(m["transmits"] for n, m in modes.items() if n != "JTTY"), "every other mode transmits")
+        c.must("mode.set", mode="JTTY")
+        c.must("rx.set", carrierHz=1500)
+        d1 = c.must("decoder.create", mode="JTTY", carrierHz=1790)["decoder"]
+        for mode, hz in (("BPSK31", 1000), ("RTTY", 2200), ("OLIVIA-8/500", 700)):
+            c.must("decoder.create", mode=mode, carrierHz=hz)
+
+        n = len(c.events)
+        t0 = time.time()
+        c.must("audio.open", source="wav", path=wav, pace="fast")
+        wait_for(c, lambda e: e.get("event") == "audio" and e.get("state") == "ended", 120, "the recording to end", n)
+        took = time.time() - t0
+        time.sleep(1.0)
+        check(took < 24, "five decoders, two of them JTTY, get through the 48 s recording in %.1f s (half of real time at most)" % took)
+
+        msgs = [e for e in c.events[n:] if e.get("event") == "rx.message" and e.get("protocol") == "jtty"]
+        check(msgs and all(m["kind"] == "text" and m["mode"] == "JTTY" for m in msgs), "JTTY's messages: protocol jtty, kind text")
+        for dec in (0, d1):
+            mine = [m for m in msgs if m["decoder"] == dec]
+            by_id = {m["messageId"]: m for m in mine}
+            replaced, wrong = set(), []
+            for m in mine:
+                if m["fields"].get("state") not in ("growing", "complete", "expired", "ended"):
+                    wrong.append("message %d: state %r" % (m["messageId"], m["fields"].get("state")))
+                r = m.get("replaces")
+                if r is None:
+                    continue
+                old = by_id.get(r)
+                if old is None or old["messageId"] >= m["messageId"] or old["fields"]["state"] != "growing":
+                    wrong.append("message %d replaces %r, not an earlier growing message" % (m["messageId"], r))
+                if r in replaced:
+                    wrong.append("message %d is replaced twice" % r)
+                replaced.add(r)
+            wrong += ["message %d is the last of its line and still growing" % m["messageId"]
+                      for m in mine if m["messageId"] not in replaced and m["fields"]["state"] == "growing"]
+            check(mine and not wrong, "decoder %d: %d messages; each replaces an earlier growing one at most once, "
+                  "and every line ends complete or expired %s" % (dec, len(mine), wrong))
+        finals = {m["text"] for m in msgs if m["decoder"] == 0 and m["fields"]["state"] == "complete"}
+        want = {"OK2PDH PD1ADA +12 OPR GEERT", "GLAD TO BE 1ST JTTY NAME ALAN ES QTH NOTTINGHAM BTU", "599 001", "OK2PDH PD1ADA R+12"}
+        check(want <= finals, "decoder 0 hears every message in the recording, as WSJT-X does: %r" % sorted(finals))
+        grow = [m["text"] for m in msgs if m["decoder"] == 0 and m["text"].startswith("GLAD")]
+        check(len(grow) >= 8 and all(b.startswith(a) for a, b in zip(grow, grow[1:])), "a message grows a frame at a time (%d steps)" % len(grow))
+        check(all(abs(m["audioHz"] - 1791) < 5 for m in msgs if m["decoder"] == 0 and m["text"].startswith("GLAD")),
+              "a message's audioHz is where its signal is")
+
+        rx0, rx1 = text_of(c, 0, n), text_of(c, d1, n)
+        check("OK2PDH PD1ADA +12 OPR GEERT\n" in rx0 and "OK2PDH PD1ADA R+12" in rx0 and "GLAD" not in rx0 and "599" not in rx0,
+              "decoder 0's receive text: the messages at 1500 Hz, a line each, nothing from elsewhere: %r" % rx0)
+        check("GLAD TO BE 1ST JTTY NAME ALAN ES QTH NOTTINGHAM BTU\n" in rx1 and "OK2PDH" not in rx1,
+              "the second JTTY decoder's receive text: the message at 1790 Hz: %r" % rx1)
+        rows = {}
+        for e in c.events[n:]:
+            if e.get("event") == "rx.channelText" and e.get("decoder") == 0:
+                rows[e["channel"]] = rows.get(e["channel"], "") + e["text"]
+        check(any("GLAD TO BE 1ST JTTY NAME ALAN" in t for t in rows.values()) and any("599 001" in t for t in rows.values())
+              and any("OK2PDH PD1ADA +12 OPR GEERT" in t for t in rows.values()),
+              "the signal browser has a row for each signal: %r" % rows)
+        log("ok: JTTY in the engine: %d messages, %d browser rows, %.1f s for 48 s of audio with five decoders" % (len(msgs), len(rows), took))
+
+        # receive only: nothing that transmits is obeyed
+        open_radio(c, fake)
+        c.must("tx.unlock")
+        c.must("tx.send", text="CQ TEST")
+        check(err_of(c, "tx.start") == "not_implemented", "JTTY receives only: tx.start -> not_implemented")
+        check(err_of(c, "tx.tune", on=True) == "not_implemented", "JTTY receives only: tx.tune -> not_implemented")
+        check(err_of(c, "tx.wav", text="CQ", path=os.path.join(A.work, "e2e-jtty-tx.wav"), overwrite=True) == "not_implemented",
+              "JTTY receives only: tx.wav -> not_implemented")
+        time.sleep(0.5)
+        check(not fake.ptt_log and "trx" not in fake.commands, "the radio was never keyed")
+        check(c.must("state.get")["state"]["tx"]["state"] == "rx", "transmit stays in rx")
+        c.must("tx.abort")
+    finally:
+        eng.stop()
+        fake.stop()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -4822,11 +4923,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": test_spots, "extras": test_extras}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": test_spots, "extras": test_extras, "jtty": test_jtty}[A.test]()
     log("PASS")
 
 

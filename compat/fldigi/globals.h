@@ -265,6 +265,7 @@ enum {
 
 	MODE_FSQ,
 	MODE_IFKP,
+	MODE_JTTY,      // SimpleDigi: WSJT-X 3.3's keyboard mode (not an fldigi mode)
 
 	MODE_SSB,
 	MODE_WWV,

@@ -322,7 +322,7 @@ A command that is refused changes nothing.
 
 | Command | Fields | Does |
 |---|---|---|
-| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode","multiDecoder"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). **Clients take the list of modes from here and do not hard-code it.** |
+| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode","multiDecoder","transmits"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). `transmits` false: the mode only receives (JTTY until S6b); `tx.start`, `tx.tune` and `tx.wav` answer `not_implemented` while decoder 0 is in it. **Clients take the list of modes from here and do not hard-code it.** |
 | `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the decoder's current carrier. Event `mode`. A decoder other than 0 takes only a mode whose `multiDecoder` is true (`not_implemented` otherwise; today every mode is). |
 | `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. `snap` (S4j): the modem looks near the carrier for a signal and moves onto it as it decodes, as fldigi did after a click on the waterfall without Shift; PSK looks within `modem.SearchRange` for a signal at `modem.ACQsn` or better, and the `rx` events' `audioHz` and `decoder.list` show where it went (`carrierHz` stays as given). Other modes take it as a plain tune. |
 | `rx.search` | `direction`: `up` or `down` | (S4j) Moves the decoder to the next signal above or below its carrier, found in the spectrum, as fldigi's waterfall wheel in search mode and its `<SRCHUP>`/`<SRCHDN>` macros did. PSK, RTTY and SCAMP search; the other modes stay where they are. The reply has `moved`: false when nothing was found (or the mode has no search), and the carrier is unchanged. When it moved, `carrierHz` is the signal's frequency, with an `rx` event; PSK then settles onto the signal's peak as it decodes (`audioHz`). `busy` for decoder 0 while transmitting. |
@@ -1115,10 +1115,10 @@ bulletin, and, when they are added, the slot protocols (FT8, JS8). Each is one `
 | `slot` | object | slot protocols | `startMs`: the start of the time slot (Unix ms, on the audio time line); `periodMs`: its length; `id`: `startMs` / `periodMs` rounded down, the same number for every engine that hears the slot. |
 | `dtS` | number | slot protocols | Seconds by which the signal began **later** than `slot.startMs` (negative: earlier). Within plus or minus half a period. |
 | `snrDb` | number | | Signal to noise ratio in dB, noise measured in **2500 Hz**. Typically -30 to +30. |
-| `replaces` | whole number | | The `messageId` of an earlier message of this decoder that this one corrects (a better decode of the same frame). The client removes the earlier one. |
+| `replaces` | whole number | | The `messageId` of an earlier message of this decoder that this one corrects (a better decode of the same frame) or continues (JTTY: the same message, a frame longer). The client removes the earlier one. |
 
-- A message is never sent twice. A better decode of something already sent
-  is a new message with `replaces`.
+- A message is never sent twice. A better decode of something already sent,
+  or (JTTY) a message that has grown, is a new message with `replaces`.
 - `rx.slot` says a slot is finished: `protocol`, `slot` (as above),
   `complete` (true) and `lastMessageId`, the highest `messageId` sent so
   far. After it, no message for that slot follows, except one with
@@ -1133,8 +1133,8 @@ bulletin, and, when they are added, the slot protocols (FT8, JS8). Each is one `
   holds transmit; if it agrees it sends the text with `tx.send` and
   `tx.start` like any other, under the same lock and the same limits.
 
-No slot protocol is built yet; FSQ, IFKP, WEFAX and NAVTEX messages are
-sent today.
+No slot protocol is built yet; FSQ, IFKP, WEFAX, NAVTEX and JTTY messages
+are sent today.
 
 **NAVTEX bulletins** (`protocol` `navtex`, `kind` `bulletin`, mode
 `NAVTEX`). A NAVTEX bulletin runs from its header `ZCZC B1B2B3B4` to its
@@ -1176,6 +1176,45 @@ sends it once more as one `rx.message`:
 - **SITOR-B sends no bulletins.** SITOR-B (mode `SITORB`) is the same
   signal with no header and no trailer, so nothing marks where a message
   starts or ends: its text arrives only as `rx.text`.
+
+**JTTY messages** (`protocol` `jtty`, `kind` `text`, mode `JTTY`; since
+S6a). JTTY is WSJT-X 3.3's keyboard mode: text is sent a frame (1.888 s,
+a word or a callsign or a report) at a time, with no time slots. A JTTY
+decoder decodes every signal from `jtty_low_hz` to `jtty_high_hz` (200 to
+2800 Hz unless set), as WSJT-X does, and follows WSJT-X's decoder exactly
+(the tag in `modems/jtty/jtty_codec.h`). Each time a message grows by a
+frame it is sent again, whole, as a new `rx.message` that **replaces** the
+last one of the same message:
+
+```json
+{"event":"rx.message","decoder":0,"messageId":41,"protocol":"jtty","kind":"text","mode":"JTTY",
+ "audioHz":1791.5,"snrDb":-8,"replaces":38,"text":"GLAD TO BE 1ST JTTY NAME",
+ "fields":{"state":"growing"}, ...}
+```
+
+- `fields.state`: `growing` (more may follow), `complete` (the sender
+  marked its end), `expired` (nothing more came for three frames) or
+  `ended` (the decoder started afresh, as when JTTY is chosen again).
+  After a message that is not `growing`, nothing replaces it. A decoder
+  moved to another mode sends no more JTTY messages: what was growing
+  stays as it was last sent.
+- A client that shows a list of messages shows each message once, as its
+  latest text: WSJT-X's "All decodes". Two signals interleaved on one
+  frequency are two messages.
+- The same text arrives in the **signal browser** (`rx.channelText`), a
+  row per signal; a new message near the frequency of a row whose
+  message has ended continues that row after two spaces, and two
+  messages going on at once get a row each. A row quiet for 5 minutes is
+  cleared.
+- The messages within `jtty_ftol_hz` (default 50 Hz) of the decoder's
+  carrier are also its receive text (`rx.text`, channel `rx`), a line
+  each, written as they grow: WSJT-X's "QSO frequency". A message that
+  starts while another is still growing there starts a new line, and is
+  written from its start again if the first one goes on.
+- `snrDb` is WSJT-X's S/N (2500 Hz). `audioHz` is the signal's, not the
+  carrier's.
+- **JTTY receives only** until S6b: `tx.start`, `tx.tune` and `tx.wav`
+  answer `not_implemented` while decoder 0 is in JTTY.
 
 ### Spotted callsigns
 

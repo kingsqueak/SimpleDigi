@@ -83,9 +83,9 @@ using simpledigi::text;
 #define MI(i) { (i), text[i].sname, text[i].name, text[i].pskmail, text[i].adif, \
 	text[i].emode, text[i].esub, text[i].vid, 0 }
 #define MI10(b) MI(b), MI(b + 1), MI(b + 2), MI(b + 3), MI(b + 4), MI(b + 5), MI(b + 6), MI(b + 7), MI(b + 8), MI(b + 9)
-static_assert(NUM_MODES == 169, "globals.h changed: adjust the mode_info initialiser below");
+static_assert(NUM_MODES == 170, "globals.h changed: adjust the mode_info initialiser below");
 const struct mode_info_t mode_info[NUM_MODES] = {
 	MI10(0), MI10(10), MI10(20), MI10(30), MI10(40), MI10(50), MI10(60), MI10(70), MI10(80), MI10(90),
 	MI10(100), MI10(110), MI10(120), MI10(130), MI10(140), MI10(150),
-	MI(160), MI(161), MI(162), MI(163), MI(164), MI(165), MI(166), MI(167), MI(168),
+	MI(160), MI(161), MI(162), MI(163), MI(164), MI(165), MI(166), MI(167), MI(168), MI(169),
 };

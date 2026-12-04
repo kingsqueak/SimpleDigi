@@ -25,11 +25,26 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5h done, section 5 complete; next S6a)
+## Resume here (state on 2026-12-04: S6a done, JTTY receives; next S6b)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S6a (2026-12-04): JTTY receive** (branch `s6a-jtty`, off `main` after
+  S5h). Section 6a. A C++ port of WSJT-X v3.3.0-beta11's JTTY receiver in
+  `modems/jtty/` (codec, list decoder, multi-signal receiver with
+  subtraction), mode `JTTY`, receive only; growing `rx.message`s with
+  `replaces` (host field `_line`), the signal browser, the QSO frequency
+  as receive text; the host refuses transmit for a mode without it. Same
+  output as WSJT-X's `rjtty` on all 56 recordings of the new
+  `~/src/sigid-corpus/jtty` (499 frames). Tests `jtty_vectors`,
+  `jtty_corpus`, `engine_jtty`. **Next: S6b**, JTTY transmit (the
+  encoder is already there: `pack_message`, `frame_tones`; the waveform
+  is `gen_wave` in `jtty_rx.cxx`), then the air against WSJT-X's beta.
+  Before S6b, check whether WSJT-X has a newer tag than beta11
+  (`git -C ~/src/wsjtx fetch upstream --tags`); if so, re-check the
+  port against it first (the corpus README says how).
 
 - **S3c's last check passed on the air (2026-12-03)**, step 2 of "Next"
   below. An engine on the Anan through SimpleHPSDR 0.18.2 (released
@@ -1203,8 +1218,8 @@ Where things stand:
   (2026-12-04, branch `s5h-extras`: recording, the audio monitor, transmit
   to a WAV file, text capture, the event log). Section 5's sessions are all
   done; its "Done when" (a real contact worked, logged, uploaded, and an
-  flmsg message passed, TCIdigi closed) needs the air. **Next: S6a**, JTTY
-  receive.
+  flmsg message passed, TCIdigi closed) needs the air. S6a (JTTY receive)
+  is done (2026-12-04, branch `s6a-jtty`). **Next: S6b**, JTTY transmit.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -2156,7 +2171,7 @@ TCIdigi closed.
 
 ## 6. New protocols
 
-Status: not started. The engine is ready for them: `message` and
+Status: in progress (S6a, JTTY receive, done 2026-12-04; S6b next). The engine is ready for them: `message` and
 `message-slot` events, the audio clock (UTC of each block), and
 `tx.schedule` (designed; answers `not_implemented`). No FT8, FT4 or JS8:
 WSJT-X and JS8Call already do those (user, 2026-12-04).
@@ -2212,8 +2227,36 @@ The plan:
 
 Sessions:
 
-- [ ] S6a: JTTY receive (source codec, list decoder, multi-signal decode,
-      subtraction), checked against WSJT-X.
+- [x] S6a: JTTY receive (source codec, list decoder, multi-signal decode,
+      subtraction), checked against WSJT-X. **Done 2026-12-04** (branch
+      `s6a-jtty`), following WSJT-X **v3.3.0-beta11** (`JTTY_WSJTX_TAG`
+      in `modems/jtty/jtty_codec.h`). `modems/jtty/`: the source codec
+      (`jtty_codec`), CRC-12, the K=10 tail-biting code and the WAVA list
+      decoder with its ladder (`jtty_fec`), the receiver (`jtty_rx`: the
+      analytic signal, sync search on channel 0 and the fixed channels,
+      peak-up, subtraction, sticky sync, the re-sweeps of earlier windows,
+      message assembly, expiry), and the modem (`jtty`: receive only, at
+      12 kHz, settings `jtty_low_hz`, `jtty_high_hz`, `jtty_ftol_hz`).
+      Mode `JTTY` (ADIF MFSK / JTTY, as WSJT-X logs it). Each frame a
+      message grows by is an `rx.message` (protocol `jtty`, kind `text`,
+      `fields.state` growing, complete, expired or ended) that replaces
+      the message's last one (the host's new `_line` field); every signal
+      is a row of the signal browser ("All decodes"); the messages within
+      `jtty_ftol_hz` of the carrier are the decoder's receive text ("QSO
+      frequency"). The host refuses `tx.start`, `tx.tune` and `tx.wav` for
+      a mode without transmit (`not_implemented`). Checked: WSJT-X's
+      representative vectors, 703 messages packed and 1,160 frames unpacked
+      as WSJT-X's Fortran does them, 600 noisy frames through the frame
+      decoder with WSJT-X's results (`jtty_vectors`); on the 56 recordings
+      of `~/src/sigid-corpus/jtty` (WSJT-X's sample and `sjtty`/`sjtty_qrm`
+      files: AWGN to −16 dB, ITU channels, Doppler spread, crowded
+      passbands) every one of the 499 frames WSJT-X's `rjtty` decodes is
+      decoded to the same line, with the same detail of how it was found
+      (`jtty_corpus`, `tools/jtty_decode`); in the engine, two JTTY
+      decoders beside three others take WSJT-X's 48 s sample well within
+      real time (`engine_jtty`). Not done: a check on the air (no JTTY
+      station heard yet), and the UI has nothing JTTY-specific (the
+      messages list, the signal browser and the receive pane show it).
 - [ ] S6b: JTTY transmit (encoder, waveform, type-ahead and diddle), then
       on the air against WSJT-X's beta on the other radio.
 

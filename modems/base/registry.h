@@ -30,6 +30,8 @@ struct mode_entry {
 	// The factory: a modem (docs/MODERNISING.md) is made with the context it
 	// will live in, and a host may make several at once.
 	Modem    *(*make)(trx_mode, const ModemContext &);
+	// The mode only receives (JTTY until S6b); left out of an entry: false.
+	bool        receive_only;
 };
 
 // Adds n entries; called from static initialisers (SIMPLEDIGI_REGISTER_MODES).

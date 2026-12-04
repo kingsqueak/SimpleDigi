@@ -55,6 +55,11 @@ set_tests_properties(engine_spots PROPERTIES TIMEOUT 300)
 # monitor (the engine's test output; no sound card is opened, nothing keyed).
 add_test(NAME engine_extras COMMAND ${e2e} extras)
 set_tests_properties(engine_extras PROPERTIES TIMEOUT 300)
+# JTTY (S6a): WSJT-X's sample recording through decoder 0 and a second JTTY
+# decoder beside three others; receive only (a fake radio, never keyed).
+# Needs the full corpus (~/src/sigid-corpus/jtty); skipped without it.
+add_test(NAME engine_jtty COMMAND ${e2e} jtty)
+set_tests_properties(engine_jtty PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TIMEOUT 300)
 # Wideband IQ over TCI (S3c): the window, its spectrum, the centre, iq.swap,
 # decoding by RF frequency, and transmitting on the frequency received on.

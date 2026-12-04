@@ -121,6 +121,11 @@ add_library(simpledigi_modems OBJECT
   modems/ifkp/ifkp.cxx
   modems/ifkp/register.cxx
   modems/ifkp/tux.cxx
+  modems/jtty/jtty.cxx
+  modems/jtty/jtty_codec.cxx
+  modems/jtty/jtty_fec.cxx
+  modems/jtty/jtty_rx.cxx
+  modems/jtty/register.cxx
   modems/wefax/register.cxx
   modems/wefax/wefax.cxx
   modems/wefax/wefax-pic.cxx
@@ -180,6 +185,7 @@ target_include_directories(simpledigi_modems PUBLIC
   modems/feld
   modems/fsq
   modems/ifkp
+  modems/jtty
   modems/wefax
   modems/mfsk
   modems/mt63
@@ -221,6 +227,10 @@ endif()
 add_executable(modem_decode tools/modem_decode.cxx tools/decode_sink.cxx tools/hell_ocr.cxx tools/pnm.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
 target_include_directories(modem_decode PRIVATE tools)
+
+# JTTY over 12 kHz WAV files, printing what WSJT-X's rjtty prints (tests/jtty_check.py).
+add_executable(jtty_decode tools/jtty_decode.cxx)
+target_link_libraries(jtty_decode PRIVATE simpledigi_modems)
 
 # SigID over WAV files (TCIdigi's sigid-scan, unmodified): prints hits and candidates as JSON lines.
 add_executable(sigid_scan tools/sigid_scan.cxx)

@@ -159,7 +159,10 @@ struct EventSink {
 	// belongs (docs/PROTOCOL.md, rx.message): "_audioHz" where in the audio
 	// it was, "_snrDb" its S/N in 2500 Hz, "_slotStartMs" and "_periodMs" the
 	// time slot it was sent in (Unix ms, ms), "_dtS" how much later than the
-	// slot's start it began, "_replaces" the messageId it corrects.
+	// slot's start it began, "_replaces" the messageId it corrects. "_line"
+	// names a message that grows (JTTY): the host makes each message of a
+	// line replace the line's last one, until a field "state" other than
+	// "growing" ends the line.
 	virtual void message(const char *kind, const char *text, const char *const *fields, int nfields) {}
 	// A slot protocol has handed over every message of the slot that started
 	// at slot_start_ms (Unix ms) and lasts period_ms.

@@ -773,3 +773,33 @@ scope mode and the constructor's `put_freq`.
   bridge hands fax rows to `fax_image_start`/`fax_image_row`
   (`compat/shim_c.cxx`), and the reference and engine tests compare the line
   count of every picture from `-v`, not just the last one.
+
+## Things JTTY taught
+
+JTTY (S6a, 2026-12-04) is the first modem that is not fldigi's: a port of
+WSJT-X's Fortran (`lib/jtty/`, tag `v3.3.0-beta11`), written to this
+pattern from the start (`modems/jtty/`, no hooks). What made a bit-for-bit
+port work:
+
+- **Run the original beside the port, on the same input, and diff the
+  output.** WSJT-X's JTTY programs (`rjtty`, `sjtty`, `sjtty_qrm`) compile
+  alone with gfortran and FFTW, without a WSJT-X build; small Fortran
+  drivers fed the codec and the frame decoder the same inputs as C++
+  drivers. `rjtty`'s ndebug 1 output (how every frame was found: channel,
+  pass, candidate, time, S/N, sync count) is what found the receiver's
+  mistakes, not the decoded text.
+- **Do the arithmetic the way gfortran does.** Complex products written
+  out as gfortran expands them, `nint` as `lround`, a float sum kept float
+  where the Fortran keeps it real and double where it is real(8), FFTs
+  scaled as `four2a`'s. A sort needs every tie broken as the original
+  breaks it.
+- **Keep the stateful parts in one object** (`jtty::Receiver`): the
+  modem only converts audio, feeds it and turns updates into events, so
+  `tools/jtty_decode` and the modem share every line of the decoder.
+- **Test vectors that stay true elsewhere**: the frame decoder's are made
+  from integer arithmetic and `sqrtf`, built without fused multiply-add,
+  so the expected results made by the Fortran on this Mac hold on Linux
+  and Windows too.
+- **A protocol in beta** gets its tag in the code (`JTTY_WSJTX_TAG`), in
+  the tests' output and in the corpus README, so a move to a new tag is a
+  re-run, not an archaeology.

@@ -1186,7 +1186,10 @@ Where things stand:
   user's word); section 3's "Done
   when", a real PSK31 or RTTY contact made with the UI (needs an
   antenna); and the user's choice of which section 5 features come first
-  (open question 3).
+  (open question 3). **Pending (2026-12-03):** the section 5 review is in
+  the vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md`,
+  waiting for the user's comments and answers; a new session continues
+  from them.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1747,7 +1750,15 @@ What S4a built, and where:
 
 ## 5. Parity and new protocols
 
-Status: not started.
+Status: not started. **On hold, waiting for the user's answers (2026-12-03).**
+The review of everything fldigi and TCIdigi do besides the modems, with a
+proposal for each group, a proposed order of sessions (S5a to S5i) and eight
+questions, is the vault note `Projects/SimpleDigi/Section 5 review
+2026-12-03.md`. The user comments and answers there; the next session reads
+that note, then rewrites this section and adds its sessions to
+`ENGINE-SESSIONS.md`. The list below is the original one, kept until then;
+the review found it short (no local logbook, notifications, contest support,
+WAV recording, audio monitor, or decision on Packet, FMT, WWV, DTMF and SSB).
 
 Features of today's TCIdigi that are not modems. Each needs a decision:
 carry over, rewrite in the UI, or drop.
@@ -1777,7 +1788,8 @@ New protocols go in as registry modules using `message` events.
 1. (Answered: SimpleDigi.)
 2. Engine repository on GitHub, SourceForge, or both as now?
 3. Which milestone 5 features matter for your own operating, so they come
-   first?
+   first? (Asked in detail in the vault note `Projects/SimpleDigi/Section 5
+   review 2026-12-03.md`, waiting for the answers.)
 4. Windows: is it a release target from the start, or after macOS and
    Linux work?
 

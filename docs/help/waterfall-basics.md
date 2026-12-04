@@ -76,6 +76,7 @@ button's panel.
 | [PSK31](mode-psk.md) | About 60 Hz | A narrow stripe that looks like two fine lines close together while the station idles, and fills in as it types | A steady warble |
 | [RTTY](mode-rtty.md) | About 250 Hz | Two separate lines 170 Hz apart, flickering between them | A fast two-tone rattle |
 | [CW](mode-cw.md) | Very narrow | One thin line broken into dots and dashes | Morse |
+| [JTTY](mode-jtty.md) | About 125 Hz | A narrow band of four tones close together, stepping slowly from one to another | A slow, soft warble |
 | [MFSK16](mode-mfsk.md) | About 300 Hz | A band of short dashes that hop about, like scattered notes on sheet music | A fluttering tune |
 | [Olivia](mode-olivia.md) | 250 to 2000 Hz; 500 is common | Like MFSK but slower and wider, with clear separate tones | A slow, musical warble |
 | [Hellschreiber](mode-hell.md) | About 350 Hz | A speckled, grainy stripe | A scratchy buzz |

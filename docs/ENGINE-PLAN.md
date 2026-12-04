@@ -2327,7 +2327,7 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: H1 to H3 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`); H4 to H7 to do. Help, tooltips and a beginners' guide
+Status: H1 to H4 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`); H5 to H7 to do. Help, tooltips and a beginners' guide
 written to the vault note "Goals for the end user" (plain, practical
 language: the readers are operators, not signal analysts).
 
@@ -2405,6 +2405,29 @@ no nested lists, every table row as wide as its header, links by the
 tests). Noticed for H7: the main window cannot send a picture
 (`tx.picture` has no UI), and FSQ's reply requests are listed but not
 offered to the operator.
+
+**H4 (2026-12-04).** Five stub topics of "Modes" are written:
+`choosing-a-mode` (what to pick for what, the trade between speed, getting
+through and width, how to read a mode's name, a row for every family),
+`mode-psk` (which of the fifty-odd, what B, Q, 8, F, FL, R and C mean on the
+air, tuning, a clean signal, S/N and IMD with their normal ranges, the
+settings), `mode-rtty` (the standard 45.45/170, REV, letters and figures
+with the two return-to-letters settings, receiving, sending, contests),
+`mode-cw` (sent as a tone through the sideband transmitter, so the radio
+stays on USB; receiving and what helps a poor signal; speed, prosign keys,
+spacing, edges; a contact) and `mode-jtty` (what it is beside RTTY and FT8,
+frames, the three places decodes go, how typing is sent, contest exchanges,
+the beta it follows). `waterfall-basics` gained JTTY's row. Facts from the
+code: the modes' registers and settings tables, `psk.cxx` (IMD, snap),
+`jtty.h`, `jtty_tx.h`, `PROTOCOL.md`. Two setting texts were wrong and are
+put right in `host/settings_table.inc`: `SearchRange` and `ACQsn` said the
+program does not snap to signals, which it has done since S4j. `HelpTests`:
+H4 out of the sessions a stub may name; `ModesPartOneIsWritten` (the five
+are written, and Choosing a mode links to every mode's topic). Not read on
+screen in the Help window. Noticed for H7: the signal browser's title says
+"(PSK, RTTY)" though JTTY uses it; RTTY's **Show the real mark and space on
+the scope** is a setting with no scope in the UI to show it; in CW and JTTY
+AFC and REV (and SQL in JTTY) do nothing and stay enabled.
 
 ---
 

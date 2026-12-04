@@ -31,7 +31,7 @@ public class HelpTests
     {
         // H7 ends the help: when it is done, change this to demand no stub at all.
         // The sessions still to do: one that is done is taken out, so its topics may not go back to stubs.
-        string[] sessions = ["H4", "H5", "H6", "H7"];
+        string[] sessions = ["H5", "H6", "H7"];
         foreach (var topic in HelpLibrary.Embedded.Topics.Where(t => t.StubSession != null))
             Assert.True(sessions.Contains(topic.StubSession), $"{topic.Id}.md: stub names \"{topic.StubSession}\"");
     }
@@ -52,6 +52,24 @@ public class HelpTests
         var section = HelpLibrary.Embedded.Sections.First(s => s.Title == "The main window");
         Assert.All(section.Topics, t => Assert.True(t.StubSession == null, $"{t.Id}.md is still a stub"));
         Assert.All(section.Topics, t => Assert.True(t.Blocks.Count > 5, $"{t.Id}.md has next to nothing in it"));
+    }
+
+    [Fact]
+    public void ModesPartOneIsWritten()
+    {
+        // H4: choosing a mode, PSK, RTTY, CW and JTTY say what the mode is for, when to pick it and what its options do.
+        var help = HelpLibrary.Embedded;
+        foreach (string id in new[] { "choosing-a-mode", "mode-psk", "mode-rtty", "mode-cw", "mode-jtty" })
+        {
+            var t = help.Find(id);
+            Assert.NotNull(t);
+            Assert.True(t!.StubSession == null, $"{id}.md is still a stub");
+            Assert.True(t.Blocks.Count > 15, $"{id}.md has next to nothing in it");
+        }
+        // Choosing a mode leads to every mode's topic.
+        string choosing = File.ReadAllText(HelpFile("choosing-a-mode.md"));
+        var modes = help.Sections.First(s => s.Title == "Modes").Topics.Where(t => t.Id != "choosing-a-mode");
+        Assert.All(modes, t => Assert.True(choosing.Contains($"({t.Id}.md)"), $"choosing-a-mode.md has no link to {t.Id}.md"));
     }
 
     // A help topic's file in docs/help, found from the solution's folder (ui/).

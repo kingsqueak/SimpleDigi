@@ -25,11 +25,28 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S6a done, JTTY receives; next S6b)
+## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; next section 7)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **S6b (2026-12-04): JTTY transmit** (on branch `s6a-jtty`, after S6a).
+  Section 6a. `modems/jtty/jtty_tx.{h,cxx}`: WSJT-X beta11's transmit
+  path (text preparation, segments, the commit rule for typed text, the
+  GFSK waveform) and `Over`, which keeps each message within the
+  receiver's 80 columns and separates pieces that would run together.
+  Mode `JTTY` transmits: type-ahead, diddle frames when the text runs
+  dry, PTT held until `tx.stop` (32 diddles in a row end it), setting
+  `jtty_exchange` (the Contest window sets it). The waveform is WSJT-X's
+  sample for sample (`-ffp-contract=off`). **On the air both ways, word
+  for word**, against WSJT-X 3.3.0-beta11 (unpacked in scratch, not
+  installed, throwaway `--rig-name`): SimpleDigi on the Anan → WSJT-X on
+  the Sun, and WSJT-X on the Anan → SimpleDigi on the Sun
+  (`ref-scripts/jtty_onair.py`). Section 6 is done. **Next: section 7**
+  (Help), or the open items: WSJT-X's native function-key atoms (only
+  its N1MM link uses them), and re-checking each new WSJT-X tag (none
+  newer than beta11 on 2026-12-04).
 
 - **S6a (2026-12-04): JTTY receive** (branch `s6a-jtty`, off `main` after
   S5h). Section 6a. A C++ port of WSJT-X v3.3.0-beta11's JTTY receiver in
@@ -39,12 +56,9 @@ Where things stand:
   as receive text; the host refuses transmit for a mode without it. Same
   output as WSJT-X's `rjtty` on all 56 recordings of the new
   `~/src/sigid-corpus/jtty` (499 frames). Tests `jtty_vectors`,
-  `jtty_corpus`, `engine_jtty`. **Next: S6b**, JTTY transmit (the
-  encoder is already there: `pack_message`, `frame_tones`; the waveform
-  is `gen_wave` in `jtty_rx.cxx`), then the air against WSJT-X's beta.
-  Before S6b, check whether WSJT-X has a newer tag than beta11
-  (`git -C ~/src/wsjtx fetch upstream --tags`); if so, re-check the
-  port against it first (the corpus README says how).
+  `jtty_corpus`, `engine_jtty`. A new WSJT-X tag: re-check the port
+  against it (`git -C ~/src/wsjtx fetch upstream --tags`; the corpus
+  README says how).
 
 - **S3c's last check passed on the air (2026-12-03)**, step 2 of "Next"
   below. An engine on the Anan through SimpleHPSDR 0.18.2 (released
@@ -1219,7 +1233,8 @@ Where things stand:
   to a WAV file, text capture, the event log). Section 5's sessions are all
   done; its "Done when" (a real contact worked, logged, uploaded, and an
   flmsg message passed, TCIdigi closed) needs the air. S6a (JTTY receive)
-  is done (2026-12-04, branch `s6a-jtty`). **Next: S6b**, JTTY transmit.
+  and S6b (JTTY transmit) are done (2026-12-04, branch `s6a-jtty`; on the
+  air both ways with WSJT-X's beta). **Next: section 7** (Help).
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -2171,7 +2186,7 @@ TCIdigi closed.
 
 ## 6. New protocols
 
-Status: in progress (S6a, JTTY receive, done 2026-12-04; S6b next). The engine is ready for them: `message` and
+Status: done for JTTY (S6a receive and S6b transmit, 2026-12-04). The engine is ready for them: `message` and
 `message-slot` events, the audio clock (UTC of each block), and
 `tx.schedule` (designed; answers `not_implemented`). No FT8, FT4 or JS8:
 WSJT-X and JS8Call already do those (user, 2026-12-04).
@@ -2257,8 +2272,42 @@ Sessions:
       real time (`engine_jtty`). Not done: a check on the air (no JTTY
       station heard yet), and the UI has nothing JTTY-specific (the
       messages list, the signal browser and the receive pane show it).
-- [ ] S6b: JTTY transmit (encoder, waveform, type-ahead and diddle), then
-      on the air against WSJT-X's beta on the other radio.
+- [x] S6b: JTTY transmit (encoder, waveform, type-ahead and diddle), then
+      on the air against WSJT-X's beta on the other radio. **Done
+      2026-12-04** (branch `s6a-jtty`). `modems/jtty/jtty_tx.{h,cxx}`:
+      ports of WSJT-X's `prepareTransmitText`, `nextTransmitTextSegment`,
+      `planIncrementalCommit`, `stripJttyFillerText` and the waveform
+      (`gen_jttywave` through `gen_ft8wave_samples` and `render_gfsk`'s
+      real path: 4-GFSK, BT 2, a ramp of an eighth of a symbol at each
+      end of a segment), built with `-ffp-contract=off` so it matches
+      WSJT-X's kernel as x86-64 builds compute it, bit for bit. The
+      encoder (minimum-frame packing, the exchange profiles) was already
+      S6a's. `Over` cuts text into segments as WSJT-X does and puts right
+      two things WSJT-X's window gets wrong, within the protocol: it
+      follows the receiver's message and ends it at a word boundary
+      before 80 columns (a receiver drops the rest), keeping 21 free
+      while open; and it puts a diddle frame between two pieces that
+      would run together ("HELLO" + "WORLD"). The modem: words commit
+      when less than a frame is queued, a partial word after 1.5 s idle,
+      diddle when the text runs dry, the end of the text (or
+      `tx.stop afterQueue`) ends the message, `tx.stop` mid-frame ramps
+      down; 32 diddles in a row end the transmission. Received diddle is
+      hidden. Setting `jtty_exchange` (none, Field Day, RTTY Roundup),
+      set by the Contest window. JTTY's carrier is its lowest tone, as in
+      WSJT-X; the mode's new `signalCentreHz` lets the waterfall draw the
+      signal band and take clicks around its middle. Checked: frames,
+      tones and the waveform of 35 cases made by WSJT-X's own code
+      (`tests/jtty/txref.f90`) identical, the `Over` cases and a loopback
+      through the receiver (`jtty_tx`); a keyed over through the fake
+      radio, type-ahead in two pieces, its echo equal to what a receiver
+      decodes (`engine_jtty`); the full suite passes. **On the air**
+      (dummy load, −30 dB, 14.067 MHz): SimpleDigi on the Anan sent two
+      lines, WSJT-X 3.3.0-beta11 on the Sun decoded both word for word
+      (S/N 17 and 10); WSJT-X on the Anan sent a line from its Tx box,
+      SimpleDigi on the Sun decoded it word for word (S/N 16). Not done:
+      WSJT-X's native function-key atoms (typed Call8/STRUCT30 actions;
+      WSJT-X's own window sends its macros as text at the same number of
+      frames, only its N1MM link uses them).
 
 Done when: SimpleDigi and WSJT-X's beta copy each other's JTTY on the
 air, both ways, word for word.

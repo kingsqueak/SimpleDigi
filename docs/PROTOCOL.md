@@ -322,7 +322,7 @@ A command that is refused changes nothing.
 
 | Command | Fields | Does |
 |---|---|---|
-| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","adifMode","adifSubmode","multiDecoder","transmits"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). `transmits` false: the mode only receives (JTTY until S6b); `tx.start`, `tx.tune` and `tx.wav` answer `not_implemented` while decoder 0 is in it. **Clients take the list of modes from here and do not hard-code it.** |
+| `mode.list` | | Reply has `modes`: a list of `{"name","longName","bandwidthHz","signalCentreHz","adifMode","adifSubmode","multiDecoder","transmits"}`, from the engine's mode registry, plus `sampleRate` for modes the engine has already run. `multiDecoder` true: the mode can also run as a decoder beside decoder 0 (see "Decoders"). `signalCentreHz`: where the middle of the signal is above the carrier; 0 (the carrier is the middle) for every mode but JTTY, whose carrier is its lowest tone as WSJT-X gives frequencies (46.875 Hz). A waterfall draws the band around carrier + `signalCentreHz`, and a click on a signal's middle tunes to it less `signalCentreHz`. `transmits` false: the mode only receives (none does now; JTTY did until S6b); `tx.start`, `tx.tune` and `tx.wav` answer `not_implemented` while decoder 0 is in it. **Clients take the list of modes from here and do not hard-code it.** |
 | `mode.set` | `mode` (name from the list, case ignored) | Starts that modem at the decoder's current carrier. Event `mode`. A decoder other than 0 takes only a mode whose `multiDecoder` is true (`not_implemented` otherwise; today every mode is). |
 | `rx.set` | any of `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse` | Sets the receive controls. Event `rx`. `rfHz` tunes the decoder by its frequency on the air: with an IQ source anywhere in the window (`out_of_range` outside it, `no_radio` before the centre is known); with an audio source within 0 to 4000 Hz of the radio's dial, where it is the same as the `carrierHz` it works out to (`no_radio` without a dial frequency). Not both `carrierHz` and `rfHz` with an audio source. `snap` (S4j): the modem looks near the carrier for a signal and moves onto it as it decodes, as fldigi did after a click on the waterfall without Shift; PSK looks within `modem.SearchRange` for a signal at `modem.ACQsn` or better, and the `rx` events' `audioHz` and `decoder.list` show where it went (`carrierHz` stays as given). Other modes take it as a plain tune. |
 | `rx.search` | `direction`: `up` or `down` | (S4j) Moves the decoder to the next signal above or below its carrier, found in the spectrum, as fldigi's waterfall wheel in search mode and its `<SRCHUP>`/`<SRCHDN>` macros did. PSK, RTTY and SCAMP search; the other modes stay where they are. The reply has `moved`: false when nothing was found (or the mode has no search), and the carrier is unchanged. When it moved, `carrierHz` is the signal's frequency, with an `rx` event; PSK then settles onto the signal's peak as it decodes (`audioHz`). `busy` for decoder 0 while transmitting. |
@@ -991,7 +991,7 @@ Every `rx.*` and `image.*` event also carries:
 | `hello` | see Greeting | Once, first. |
 | `state` | see State | Once after `hello`, and after every `resync`. |
 | `resync` | `reason` (`overflow`), `lost`, sometimes `repliesLost` | The engine had to leave events out. A `state` follows. See "When events are lost". |
-| `mode` | `decoder`, `mode`, `bandwidthHz`, `sampleRate`, `rev` | The decoder's mode changed. |
+| `mode` | `decoder`, `mode`, `bandwidthHz`, `signalCentreHz`, `sampleRate`, `rev` | The decoder's mode changed. `signalCentreHz` as in `mode.list`. |
 | `rx` | `decoder`, `carrierHz`, `rfHz`, `afc`, `squelch`, `squelchLevel`, `reverse`, `rev` | A receive control changed. `rfHz` is the carrier's frequency on the air, when known; with an IQ source it is how the decoder is tuned. |
 | `decoder.created` | `decoder`, `mode`, `audioHz`, `rfHz`, `origin` (`client`; `sigid` later), `rev` | A decoder was made. Before any other event of it. |
 | `decoder.destroyed` | `decoder`, `reason` (`client`), `rev` | A decoder was removed. After its last event. |
@@ -1213,8 +1213,49 @@ last one of the same message:
   written from its start again if the first one goes on.
 - `snrDb` is WSJT-X's S/N (2500 Hz). `audioHz` is the signal's, not the
   carrier's.
-- **JTTY receives only** until S6b: `tx.start`, `tx.tune` and `tx.wav`
-  answer `not_implemented` while decoder 0 is in JTTY.
+- Diddle (`<<<<<`, what a JTTY transmitter sends while it has no text) is
+  hidden, as WSJT-X hides it: each run of it is a space, and a message
+  that so far holds nothing else is not sent.
+
+**Transmitting JTTY** (S6b). The carrier (`rx.set` `carrierHz`) is the
+lowest of the four tones, as WSJT-X's Tx frequency is. A transmission is
+WSJT-X's JTTY window with PTT on: frames back to back, with no gap, for as
+long as it lasts.
+
+- Each time the frames queued run out, the modem takes the text that has
+  come since (`tx.send`): of it the complete words go now (a word is
+  complete when a space or a line break follows it), a word still being
+  typed goes after 1.5 s with nothing more, and everything goes at the end
+  of the text, whose last frame then marks the end of the message.
+- The end of the text is `tx.start` with `stopWhenEmpty` (the default:
+  send what is queued, then stop) or `tx.stop` with `afterQueue`. Without
+  `stopWhenEmpty` the radio stays keyed: with nothing to send it sends
+  diddle frames, as WSJT-X does with PTT on (fldigi's `<TX>` and `<RX>`
+  macro tags give its F9). After 32 diddle frames in a row (a minute) the
+  transmission ends by itself. `tx.stop` without `afterQueue` ends after
+  the frame going out; what is not sent is dropped.
+- A line break ends a message; the next line is a new one.
+- A receiver keeps the first 80 columns of a message and drops the rest
+  (WSJT-X too). The engine therefore ends a message at a word boundary
+  before it passes 80 columns, and goes on in a new one, so long text
+  arrives whole, a line per message. A message left open (more may follow)
+  keeps 21 columns free; diddle ends it rather than fill it.
+- Text sent in two pieces would run together at the receiver when the first
+  ends in five letters packed as text ("HELLO" then "WORLD" reads
+  "HELLOWORLD"; WSJT-X's own window does this). The engine puts a diddle
+  frame between them, which receivers show as a space.
+- Text is upper-cased; characters JTTY cannot send become `#`. The setting
+  `jtty_exchange` (none, ARRL Field Day, ARRL RTTY Roundup) is WSJT-X's
+  exchange profile: how reports, serials, states and Field Day classes are
+  packed.
+- The echo (`rx.text`, channel `echo`) is what a receiver will show, a
+  frame at a time as each goes out, a line per message; diddle is not
+  echoed.
+- `tx.wav` writes the frames at the modem's 12 kHz.
+- Followed: WSJT-X's transmit (the frames and the waveform, sample for
+  sample, of the tag in `modems/jtty/jtty_codec.h`). Not done: WSJT-X's
+  native atoms for its function keys (WSJT-X's own window sends its macros
+  as text too, at the same number of frames; only its N1MM link uses them).
 
 ### Spotted callsigns
 

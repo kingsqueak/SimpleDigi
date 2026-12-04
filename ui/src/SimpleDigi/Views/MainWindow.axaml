@@ -236,7 +236,7 @@
     <!-- ===== Waterfall ===== -->
     <Border Grid.Row="2" CornerRadius="6" ClipToBounds="True">
       <c:WaterfallView Name="Waterfall"
-                       CarrierHz="{Binding WfCarrierHz}" BandwidthHz="{Binding BandwidthHz}" TrackedHz="{Binding WfTrackedHz}"
+                       CarrierHz="{Binding WfCarrierHz}" BandwidthHz="{Binding BandwidthHz}" SignalCentreHz="{Binding SignalCentreHz}" TrackedHz="{Binding WfTrackedHz}"
                        LoHz="{Binding WfLoHz}" HiHz="{Binding WfHiHz}" RangeDb="{Binding WaterfallRangeDb}"
                        WindowCenterRfHz="{Binding WfCenterRfHz}" DialHz="{Binding WfDialHz}"
                        CenterMinHz="{Binding CenterMinHz}" CenterMaxHz="{Binding CenterMaxHz}"

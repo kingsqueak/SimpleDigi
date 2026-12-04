@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SimpleDigi.Logbook;
@@ -134,7 +135,16 @@ public sealed partial class MainViewModel
         ? $"This contest began {t.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC: contacts before then are not dupes and are not in its Cabrillo file."
         : "No start set: every contact in the log counts for dupes. Press \"Start the contest\" when it begins.";
 
-    partial void OnContestOnChanged(bool value) { _settings.ContestOn = value; _settings.Save(); RefreshContactInfo(); }
+    partial void OnContestOnChanged(bool value) { _settings.ContestOn = value; _settings.Save(); RefreshContactInfo(); SyncJttyExchange(); }
+
+    /// <summary>JTTY packs exchanges by WSJT-X's profile for the contest
+    /// (PROTOCOL.md "Transmitting JTTY"): ARRL Field Day and RTTY Roundup have
+    /// one; any other contest, or none, is "None".</summary>
+    private void SyncJttyExchange()
+    {
+        int profile = !ContestOn ? 0 : Contest.Id switch { "ARRL-FD" => 1, "ARRL-RTTY" => 2, _ => 0 };
+        Send("settings.set", new JsonObject { ["key"] = "modem.jtty_exchange", ["value"] = profile });
+    }
     partial void OnContestChanged(ContestDef value)
     {
         // A drop-down may set no selection for a moment.
@@ -143,6 +153,7 @@ public sealed partial class MainViewModel
         _settings.Save();
         OnPropertyChanged(nameof(ContestProblem));
         RefreshContactInfo();
+        SyncJttyExchange();
     }
     partial void OnContestOtherNameChanged(string value) { _settings.ContestOtherName = value.Trim(); _settings.Save(); }
     partial void OnContestMyExchangeChanged(string value) { _settings.ContestMyExchange = value.Trim(); _settings.Save(); }

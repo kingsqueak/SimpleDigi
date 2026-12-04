@@ -26,6 +26,11 @@ add_executable(jtty_test jtty_test.cxx
 target_include_directories(jtty_test PRIVATE ${PROJECT_SOURCE_DIR}/modems/jtty)
 target_compile_options(jtty_test PRIVATE -ffp-contract=off)
 add_test(NAME jtty_vectors COMMAND jtty_test ${CMAKE_CURRENT_SOURCE_DIR}/jtty)
+# Transmit (S6b): the encoder and waveform against WSJT-X's (tests/jtty/tx.txt,
+# bit for bit), the over's rules, and a loopback through the receiver.
+add_executable(jtty_tx_test jtty_tx_test.cxx)
+target_link_libraries(jtty_tx_test PRIVATE simpledigi_modems)
+add_test(NAME jtty_tx COMMAND jtty_tx_test ${CMAKE_CURRENT_SOURCE_DIR}/jtty)
 add_test(NAME jtty_corpus
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/jtty_check.py --decoder $<TARGET_FILE:jtty_decode>)
 set_tests_properties(jtty_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)

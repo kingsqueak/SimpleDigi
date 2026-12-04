@@ -1474,10 +1474,11 @@ Json Host::mode_list()
 		j["name"] = mi->name;
 		j["longName"] = mi->long_name;
 		j["bandwidthHz"] = mi->bandwidth;
+		j["signalCentreHz"] = mi->centre_hz;   // the signal's middle above the carrier (JTTY: its lowest tone is the carrier)
 		j["adifMode"] = mi->adif_mode;
 		j["adifSubmode"] = mi->adif_submode;
 		j["multiDecoder"] = true;   // can run as a decoder beside decoder 0 (decoder.create): every mode can
-		j["transmits"] = !mi->receive_only;   // false: tx.start, tx.tune and tx.wav are refused (JTTY until S6b)
+		j["transmits"] = !mi->receive_only;   // false: tx.start, tx.tune and tx.wav are refused
 		auto it = d->main->made.find((int)mi->mode);
 		if (it != d->main->made.end()) j["sampleRate"] = it->second->get_samplerate();   // known once the modem has run
 		out.push(j);
@@ -1513,6 +1514,7 @@ Json Host::mode_json(int n)
 	Json j = Json::object();
 	j["mode"] = dc && dc->cur ? dc->cur->name : "";
 	j["bandwidthHz"] = dc && dc->modem ? dc->modem->get_bandwidth() : 0.0;
+	j["signalCentreHz"] = dc && dc->cur ? dc->cur->centre_hz : 0.0;
 	j["sampleRate"] = dc && dc->modem ? dc->modem->get_samplerate() : 0;
 	return j;
 }
@@ -2123,7 +2125,7 @@ void Host::tx_finish(const char *why)
 
 // ---- transmitting on the frequency we receive on (an IQ source) ----------------
 
-// A mode that only receives (JTTY until S6b) has no CAP_TX: its tx_process
+// A mode that only receives (none now; JTTY until S6b) has no CAP_TX: its tx_process
 // ends at once, so a start would key the radio for nothing, and its transmit
 // tone is 0 Hz, so a tune would send no tone.
 static bool receives_only(simpledigi::Modem *m) { return m && !(m->get_cap() & simpledigi::Modem::CAP_TX); }
@@ -2227,6 +2229,7 @@ bool Host::tx_fits_filter(unsigned tx_id, double tone, Err &err)
 	take(d->radio.filter_lo, d->radio.filter_hi);
 	take(d->radio.tx_filter_lo, d->radio.tx_filter_hi);
 	const double bw = d->mm() ? d->mm()->get_bandwidth() : 0;
+	tone += d->main->cur ? d->main->cur->centre_hz : 0;   // the signal's middle (JTTY: above its lowest tone)
 	if (known && (hi <= lo || tone - bw / 2 < lo || tone + bw / 2 > hi)) {
 		char b[240];
 		snprintf(b, sizeof b, "the tone at %.0f Hz, %.0f Hz wide, would fall outside the radio's filter (%d to %d Hz)", tone, bw, lo, hi);

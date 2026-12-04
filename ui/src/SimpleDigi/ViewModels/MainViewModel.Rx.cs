@@ -18,6 +18,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(BandwidthText))] private double _bandwidthHz;
     [ObservableProperty] private int _sampleRate;
     public string BandwidthText => BandwidthHz > 0 ? $"{BandwidthHz:0.##} Hz wide" : "";
+    /// <summary>The signal's middle above the carrier (JTTY: the carrier is its lowest tone).</summary>
+    [ObservableProperty] private double _signalCentreHz;
 
     private void SetModes(List<ModeInfo> list)
     {
@@ -51,6 +53,7 @@ public sealed partial class MainViewModel
     {
         ModeName = e["mode"]?.GetValue<string>() ?? "";
         BandwidthHz = e["bandwidthHz"]?.GetValue<double>() ?? 0;
+        SignalCentreHz = e["signalCentreHz"]?.GetValue<double>() ?? 0;
         SampleRate = e["sampleRate"]?.GetValue<int>() ?? 0;
         SelectedMode = Find(ModeName);
         CwWpm = "";
@@ -309,12 +312,13 @@ public sealed partial class MainViewModel
             int lo = int.MinValue, hi = int.MaxValue;
             foreach (var f in new[] { _rxFilter, _txFilter })
                 if (f is { } v) { lo = Math.Max(lo, Math.Min(Math.Abs(v.Lo), Math.Abs(v.Hi))); hi = Math.Min(hi, Math.Max(Math.Abs(v.Lo), Math.Abs(v.Hi))); }
-            if (CarrierHz - BandwidthHz / 2 < lo || CarrierHz + BandwidthHz / 2 > hi)
+            double mid = CarrierHz + SignalCentreHz;
+            if (mid - BandwidthHz / 2 < lo || mid + BandwidthHz / 2 > hi)
                 w = $"The carrier at {CarrierHz:0} Hz is outside the radio's filter ({lo} to {hi} Hz): it cannot be transmitted there. Move it inside, or widen the filter on the radio.";
         }
         // A sound card: the radio's filters are not known. Most SSB transmit
         // filters pass about 300 to 2700 Hz; outside that the signal is weak or cut.
-        else if (AudioSource == "soundcard" && !IsIq && (CarrierHz - BandwidthHz / 2 < 300 || CarrierHz + BandwidthHz / 2 > 2700))
+        else if (AudioSource == "soundcard" && !IsIq && (CarrierHz + SignalCentreHz - BandwidthHz / 2 < 300 || CarrierHz + SignalCentreHz + BandwidthHz / 2 > 2700))
             w = $"The carrier at {CarrierHz:0} Hz may be outside the radio's transmit filter (usually about 300 to 2700 Hz): move it towards the middle of the waterfall.";
         TxFilterWarning = w;
     }

@@ -2870,7 +2870,7 @@ def test_txmodes():
     failed, total_s, t_start = [], 0.0, time.time()
     try:
         a, b = make_client(sd, tx_eng.url), make_client(sd, rx_eng.url)
-        modes = [m["name"] for m in a.must("mode.list")["modes"] if m["transmits"]]   # not JTTY (receives only until S6b)
+        modes = [m["name"] for m in a.must("mode.list")["modes"] if m["transmits"]]
         mine = modes[k - 1::n_shards]
         log("shard %d of %d: %d of %d modes" % (k, n_shards, len(mine), len(modes)))
         open_radio(a, fake)
@@ -4821,9 +4821,13 @@ def test_jtty():
     events, each replacing the last of the same message and ending complete
     or expired; the signal browser has every signal; each JTTY decoder's
     receive text is the messages at its own frequency. The five decoders
-    get through the 48 s recording in well under 48 s. JTTY receives only:
-    tx.start, tx.tune and tx.wav are refused, and the (fake) radio is never
-    keyed. The recording is in the full corpus (~/src/sigid-corpus/jtty);
+    get through the 48 s recording in well under 48 s.
+    Transmit (S6b): tx.wav writes whole frames at 12 kHz; a keyed over
+    through the fake radio (tx.start without stopWhenEmpty, two tx.sends a
+    few seconds apart, tx.stop afterQueue) starts with diddle, sends the
+    text a frame at a time, echoes what the far end will show, and ends;
+    played back into the engine, it decodes to the echo, with the diddle
+    hidden. The recording is in the full corpus (~/src/sigid-corpus/jtty);
     skipped without it."""
     top = os.path.expanduser(os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus")
     wav = os.path.join(top, "jtty", "wav", "wsjtx-sample_261105_101915_567.wav")
@@ -4837,9 +4841,9 @@ def test_jtty():
         c = make_client(sd, eng.url)
         modes = {m["name"]: m for m in c.must("mode.list")["modes"]}
         j = modes.get("JTTY")
-        check(j and j["adifMode"] == "MFSK" and j["adifSubmode"] == "JTTY" and j["bandwidthHz"] == 125 and j["transmits"] is False,
-              "mode.list has JTTY: ADIF MFSK / JTTY as WSJT-X logs it, 125 Hz wide, transmits false")
-        check(all(m["transmits"] for n, m in modes.items() if n != "JTTY"), "every other mode transmits")
+        check(j and j["adifMode"] == "MFSK" and j["adifSubmode"] == "JTTY" and j["bandwidthHz"] == 125 and j["transmits"] is True,
+              "mode.list has JTTY: ADIF MFSK / JTTY as WSJT-X logs it, 125 Hz wide, transmits")
+        check(all(m["transmits"] for m in modes.values()), "every mode transmits")
         c.must("mode.set", mode="JTTY")
         c.must("rx.set", carrierHz=1500)
         d1 = c.must("decoder.create", mode="JTTY", carrierHz=1790)["decoder"]
@@ -4898,17 +4902,51 @@ def test_jtty():
               "the signal browser has a row for each signal: %r" % rows)
         log("ok: JTTY in the engine: %d messages, %d browser rows, %.1f s for 48 s of audio with five decoders" % (len(msgs), len(rows), took))
 
-        # receive only: nothing that transmits is obeyed
+        # ---- transmit (S6b)
+        for d in [e["decoder"] for e in c.must("decoder.list")["decoders"] if e["decoder"] != 0]:
+            c.must("decoder.destroy", decoder=d)
+        work = os.path.join(A.work, "e2e-jtty")
+        os.makedirs(work, exist_ok=True)
+        r = c.must("tx.wav", text="CQ CQ DE SD1TEST SD1TEST K", path=os.path.join(work, "cq.wav"), overwrite=True)
+        frames = (r["samples"] - r["sampleRate"] // 20) / (59 * 384)   # less the host's 50 ms tail
+        check(r["sampleRate"] == 12000 and frames == int(frames) and 3 <= frames <= 6,
+              "tx.wav: %s frames of JTTY at 12 kHz (%.2f s)" % (frames, r["seconds"]))
+
         open_radio(c, fake)
         c.must("tx.unlock")
-        c.must("tx.send", text="CQ TEST")
-        check(err_of(c, "tx.start") == "not_implemented", "JTTY receives only: tx.start -> not_implemented")
-        check(err_of(c, "tx.tune", on=True) == "not_implemented", "JTTY receives only: tx.tune -> not_implemented")
-        check(err_of(c, "tx.wav", text="CQ", path=os.path.join(A.work, "e2e-jtty-tx.wav"), overwrite=True) == "not_implemented",
-              "JTTY receives only: tx.wav -> not_implemented")
+        fake.start_recording()
+        n = len(c.events)
+        c.must("tx.start", stopWhenEmpty=False)
+        time.sleep(3.0)                       # keyed with nothing to send: diddle
+        c.must("tx.send", text="SD1RX DE SD1TEST ")
+        time.sleep(2.5)
+        c.must("tx.send", text="NAME IS ALAN QTH NOTTINGHAM")
+        time.sleep(1.0)
+        c.must("tx.stop", afterQueue=True)
+        ev = wait_tx_end(c, 90, "the JTTY over to end", n)
+        wait_ptt(fake, False, 5, "PTT off after the JTTY over")
+        rec = fake.stop_recording()
+        check(ev.get("reason") == "done" or ev.get("reason") == "stopped", "the over ended cleanly (%s)" % ev.get("reason"))
+        check([e[1] for e in fake.ptt_log] == [True, False], "PTT on once and off once: %r" % fake.ptt_log)
+        echo = "".join(j["text"] for j in c.events[n:] if j.get("event") == "rx.text" and j.get("channel") == "echo")
+        check("<" not in echo and norm(echo) == "SD1RX DE SD1TEST NAME IS ALAN QTH NOTTINGHAM",
+              "the echo is what the far end shows, diddle hidden: %r" % echo)
+        recwav = os.path.join(work, "over.wav")
+        secs = float_wav(recwav, rec)
+        check(secs > 9, "%.1f s of the over reached the radio" % secs)
+
+        # what the radio sent, played back into the engine
+        c.command("audio.close")
         time.sleep(0.5)
-        check(not fake.ptt_log and "trx" not in fake.commands, "the radio was never keyed")
-        check(c.must("state.get")["state"]["tx"]["state"] == "rx", "transmit stays in rx")
+        n = len(c.events)
+        c.must("audio.open", source="wav", path=recwav, pace="fast")
+        wait_for(c, lambda e: e.get("event") == "audio" and e.get("state") == "ended", 120, "the over's recording to end", n)
+        time.sleep(1.0)
+        got = [m["text"] for m in c.events[n:] if m.get("event") == "rx.message" and m.get("protocol") == "jtty"
+               and m["decoder"] == 0 and m["fields"]["state"] != "growing"]
+        check(norm(" ".join(got)) == norm(echo) and not any("<" in m["text"] for m in c.events[n:] if m.get("event") == "rx.message"),
+              "decoded as echoed, diddle hidden: %r" % got)
+        log("ok: a JTTY over: %.1f s, echo %r, decoded %r" % (secs, norm(echo), got))
         c.must("tx.abort")
     finally:
         eng.stop()

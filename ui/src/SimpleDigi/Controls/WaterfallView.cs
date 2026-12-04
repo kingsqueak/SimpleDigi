@@ -30,6 +30,10 @@ public sealed class WaterfallView : Control
         AvaloniaProperty.Register<WaterfallView, double>(nameof(CarrierHz), 1000);
     public static readonly StyledProperty<double> BandwidthHzProperty =
         AvaloniaProperty.Register<WaterfallView, double>(nameof(BandwidthHz));
+    /// <summary>Where the signal's middle is above the carrier (JTTY: its
+    /// carrier is its lowest tone, as in WSJT-X); 0 for the other modes.</summary>
+    public static readonly StyledProperty<double> SignalCentreHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double>(nameof(SignalCentreHz));
     public static readonly StyledProperty<double?> TrackedHzProperty =
         AvaloniaProperty.Register<WaterfallView, double?>(nameof(TrackedHz));
     public static readonly StyledProperty<double> LoHzProperty =
@@ -51,6 +55,7 @@ public sealed class WaterfallView : Control
 
     public double CarrierHz { get => GetValue(CarrierHzProperty); set => SetValue(CarrierHzProperty, value); }
     public double BandwidthHz { get => GetValue(BandwidthHzProperty); set => SetValue(BandwidthHzProperty, value); }
+    public double SignalCentreHz { get => GetValue(SignalCentreHzProperty); set => SetValue(SignalCentreHzProperty, value); }
     public double? TrackedHz { get => GetValue(TrackedHzProperty); set => SetValue(TrackedHzProperty, value); }
     public double LoHz { get => GetValue(LoHzProperty); set => SetValue(LoHzProperty, value); }
     public double HiHz { get => GetValue(HiHzProperty); set => SetValue(HiHzProperty, value); }
@@ -76,7 +81,7 @@ public sealed class WaterfallView : Control
 
     static WaterfallView()
     {
-        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, TrackedHzProperty, LoHzProperty, HiHzProperty, TagsProperty,
+        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, SignalCentreHzProperty, TrackedHzProperty, LoHzProperty, HiHzProperty, TagsProperty,
             WindowCenterRfHzProperty, DialHzProperty);
         ClipToBoundsProperty.OverrideDefaultValue<WaterfallView>(true);
         FocusableProperty.OverrideDefaultValue<WaterfallView>(true);
@@ -245,13 +250,13 @@ public sealed class WaterfallView : Control
             DrawRfScale(ctx, w, h, step);
         }
 
-        // The carrier and the modem's width.
-        double cx = HzToX(CarrierHz);
+        // The carrier and the modem's width, around the signal's middle.
+        double cx = HzToX(CarrierHz), mx = HzToX(CarrierHz + SignalCentreHz);
         double bw = Math.Max(2, BandwidthHz / Math.Max(1, span) * w);
-        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(50, 255, 200, 40)), new Rect(cx - bw / 2, ScaleH, bw, h - ScaleH));
+        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(50, 255, 200, 40)), new Rect(mx - bw / 2, ScaleH, bw, h - ScaleH));
         var carrierPen = new Pen(new SolidColorBrush(Color.FromRgb(255, 200, 40)), 1.5);
-        ctx.DrawLine(carrierPen, new Point(cx - bw / 2, ScaleH), new Point(cx - bw / 2, wfTop + 12));
-        ctx.DrawLine(carrierPen, new Point(cx + bw / 2, ScaleH), new Point(cx + bw / 2, wfTop + 12));
+        ctx.DrawLine(carrierPen, new Point(mx - bw / 2, ScaleH), new Point(mx - bw / 2, wfTop + 12));
+        ctx.DrawLine(carrierPen, new Point(mx + bw / 2, ScaleH), new Point(mx + bw / 2, wfTop + 12));
         var marker = new StreamGeometry();
         using (var g = marker.Open())
         {
@@ -397,7 +402,8 @@ public sealed class WaterfallView : Control
         }
         foreach (var (r, t) in _tagHits)
             if (r.Contains(p)) { TagClicked?.Invoke(t); e.Handled = true; return; }
-        TuneRequested?.Invoke(XToHz(p.X), !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        // a click on a signal's middle puts the carrier where its own goes
+        TuneRequested?.Invoke(XToHz(p.X) - SignalCentreHz, !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         e.Handled = true;
     }
 

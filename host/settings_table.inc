@@ -228,6 +228,8 @@ SD_ROW(INT, jtty_high_hz, 2800, "Look for signals up to", "The top of the range 
 SD_LIMITS(jtty_high_hz, 100, 3900, 2000, 3500, "Hz")
 SD_ROW(INT, jtty_ftol_hz, 50, "The station you work: within", "How far a signal may be from your frequency and still count as the station you are working: its text goes in the receive pane as well as the list of everything heard. Wider catches a station a little off frequency, narrower keeps a neighbour out.")
 SD_LIMITS(jtty_ftol_hz, 1, 1000, 10, 100, "Hz")
+SD_ROW(INT, jtty_exchange, 0, "Contest exchanges", "How JTTY packs the numbers and places you send, as WSJT-X's special operating activity does. In RTTY Roundup a serial is sent in one frame (599 05 goes as 599 005) and states and provinces are read as such; Field Day reads class and section (1D EMA). Leave it at None outside those contests: then 599 001 keeps its leading zeros. Choosing a contest in the Contest window sets it.")
+SD_CHOICES(jtty_exchange, "0=None|1=ARRL Field Day|2=ARRL RTTY Roundup")
 SD_ROW(INT, mfsk_avg, 32, "Drift following speed (symbols)", "How quickly the receiver follows a drifting MFSK signal when automatic tuning is on. Lower follows fast drift but jumps about on noise; higher is steadier but slower to catch up.")
 SD_LIMITS(mfsk_avg, 1, 500, 16, 64, "")
 SD_ROW(INT, feldfontnbr, 4, "Font for sent text", "The letter shapes your Hell transmission uses. Feld Hell is the classic font; bolder ones such as Fat can read better through noise.")

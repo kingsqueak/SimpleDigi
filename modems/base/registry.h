@@ -30,8 +30,12 @@ struct mode_entry {
 	// The factory: a modem (docs/MODERNISING.md) is made with the context it
 	// will live in, and a host may make several at once.
 	Modem    *(*make)(trx_mode, const ModemContext &);
-	// The mode only receives (JTTY until S6b); left out of an entry: false.
+	// The mode only receives (none does now; JTTY did until S6b); left out of an entry: false.
 	bool        receive_only;
+	// Where the signal's middle is above the carrier, Hz; left out: 0 (the
+	// carrier is the middle, as in fldigi). JTTY's carrier is its lowest
+	// tone, as WSJT-X gives its frequencies: 46.875 Hz below the middle.
+	double      centre_hz;
 };
 
 // Adds n entries; called from static initialisers (SIMPLEDIGI_REGISTER_MODES).

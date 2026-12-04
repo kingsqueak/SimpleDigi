@@ -313,6 +313,7 @@ public sealed partial class MainViewModel : ObservableObject
                 case "image.start": ImageStarted?.Invoke(e); HasPicture = true; break;
                 case "image.end": ImageEnded?.Invoke(e); break;
                 case "settings": OnSettingEvent(e); break;
+                case "nbems": OnNbems(e, fresh: true); break;
             }
         }
         finally { _applying = false; }
@@ -356,6 +357,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["audio"] is JsonObject a) ApplyAudio(a);
         if (s["rig"] is JsonObject r) ApplyRig(r);
         if (s["tx"] is JsonObject t) ApplyTx(t);
+        if (s["nbems"] is JsonObject nb) OnNbems(nb, fresh: false);
         _ = Task.Run(LoadMacroSettings);
         if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
         {

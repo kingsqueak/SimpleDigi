@@ -9,6 +9,7 @@
 #include "iq.h"
 #include "settings.h"
 #include "auth.h"
+#include "nbems.h"
 
 #include <cctype>
 #include <cmath>
@@ -198,7 +199,10 @@ void binary_header(std::string &o, int type, int header_len, uint32_t seq, const
 class Server {
 public:
 	Server(Host &h, EventQueue &q, const ServerOptions &o, std::atomic<bool> &st)
-		: host(h), events(q), opt(o), stop(st), tci(h, q), sound(h, q) {}
+		: host(h), events(q), opt(o), stop(st), tci(h, q), sound(h, q),
+		  nbems(h, Nbems::Engine{
+			  [this](bool tune, bool when_empty, std::string &why) { return nbems_start(tune, when_empty, why); },
+			  [this](const Json &j) { nbems_publish(j); } }, o.verbose) {}
 
 	int run()
 	{
@@ -229,6 +233,10 @@ public:
 		fflush(stdout);
 
 		open_saved_source();
+		nb_on = host.startup().nbems;
+		nb_arq = host.startup().nbemsArqPort;
+		nb_rpc = host.startup().nbemsXmlrpcPort;
+		nbems.configure(nb_on, nb_arq, nb_rpc);
 
 		while (!stop && !quit) {
 			fd_set rd, wr;
@@ -241,6 +249,7 @@ public:
 				if (c.pending()) FD_SET(c.s, &wr);
 				if (c.s > top) top = c.s;
 			}
+			nbems.add_fds(rd, wr, top);
 			timeval tv = { 0, more_events() || resync_due ? 0 : 250000 };
 			int n = select((int)top + 1, &rd, &wr, 0, &tv);
 			if (n > 0) {
@@ -249,10 +258,12 @@ public:
 				for (Client &c : clients) {
 					if (FD_ISSET(c.s, &rd)) read_client(c);
 				}
+				nbems.io(rd, wr);
 			}
 			drain_events();
 			host.tx.expire_start();
 			watch_holder();
+			nbems.tick();
 			for (Client &c : clients) flush(c);
 			reap();
 		}
@@ -269,6 +280,7 @@ public:
 			if (!last.empty()) net::send_all(c.s, last.data(), last.size(), 500);
 			net::close(c.s);
 		}
+		nbems.close();
 		tci.close();
 		sound.close();
 		host.stop();
@@ -285,6 +297,10 @@ private:
 	std::atomic<bool> &stop;
 	TciClient tci;
 	SoundCard sound;
+	// flmsg, flamp and flarq (engine.nbems): their listeners live in this loop.
+	Nbems nbems;
+	bool nb_on = false;
+	int nb_arq = Nbems::ARQ_PORT, nb_rpc = Nbems::XMLRPC_PORT;
 	sock_t lsock = SOCK_NONE, wake_rd = SOCK_NONE, wake_wr = SOCK_NONE;
 	std::list<Client> clients;
 	int next_id = 1;
@@ -571,6 +587,7 @@ private:
 		j["timeline"] = cache.count("audio.timeline") ? cache["audio.timeline"] : Json();
 		j["rig"] = cached("rig");
 		j["tx"] = cached("tx");
+		j["nbems"] = cached("nbems");
 		Json all = Json::array();
 		for (const auto &one : decs) {
 			Json dec = Json::object();
@@ -598,7 +615,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -701,6 +718,8 @@ private:
 				if (e.rf > 0) j["rfHz"] = e.rf;
 				j["text"] = e.s;
 				j["style"] = STYLE[e.b < 0 || e.b > 4 ? 0 : e.b];
+				// What decoder 0 receives goes to the NBEMS programs, byte for byte (not the engine's own notes).
+				if (e.a == 0 && e.decoder == 0 && e.b != 2 && !e.bytes.empty()) nbems.rx_bytes(std::string(e.bytes.begin(), e.bytes.end()));
 				if (e.a == 0) {
 					std::string &history = dc.history;
 					dc.last_text_ms = e.time_ms;
@@ -739,6 +758,7 @@ private:
 				j["value"] = e.x;
 				j["squelchOpen"] = e.flag;
 				broadcast(j);
+				if (e.decoder == 0) nbems.squelch(e.flag);
 				break;
 			case Event::FREQUENCY:
 				from_decoder("rx.frequency");
@@ -800,15 +820,17 @@ private:
 				const bool of_decoder = e.s == "mode" || e.s == "rx" || e.s == "decoder.created" || e.s == "decoder.destroyed";
 				if (of_decoder) j["decoder"] = e.decoder;
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
-				if (e.s == "mode") dc.mode = e.json;
+				if (e.s == "mode") { dc.mode = e.json; if (e.decoder == 0) nbems.mode(e.json["mode"].str()); }
 				else if (e.s == "rx") dc.rx = e.json;
 				else if (e.s == "audio" || e.s == "rig" || e.s == "tx" || e.s == "audio.timeline") cache[e.s] = e.json;
 				if (of_decoder || e.s == "audio" || e.s == "rig" || e.s == "tx") j["rev"] = (double)++rev;   // the snapshot is another one from here on
 				broadcast(j);
+				if (e.s == "settings") nbems_setting(e.json["key"].str(), e.json["value"]);
 				if (e.s == "decoder.destroyed" && e.decoder != 0) decs.erase(e.decoder);   // dc is gone with it
 				break;
 			}
 			case Event::REPLY:
+				if (Nbems::ours(e.a)) { nbems.reply(e.a, e.json); break; }
 				for (Client &c : clients) if (c.id == e.a) send_json(c, e.json);
 				break;
 			case Event::SPECTRUM:   // these two come through the bulk queue
@@ -819,6 +841,41 @@ private:
 				break;
 			}
 		}
+	}
+
+	// ---- NBEMS (engine/nbems.h) -----------------------------------------
+	// A transmission for flmsg, flamp or flarq: asked for as the client that
+	// holds transmit would ask, so every check of tx.start applies (locked, no
+	// radio, busy), and the radio is keyed only as for any transmission.
+	bool nbems_start(bool tune, bool when_empty, std::string &why)
+	{
+		TxControl &t = host.tx;
+		unsigned txid = 0;
+		if (!t.request_start(tune ? TxControl::TUNE : TxControl::TX, t.holder, when_empty, txid, why)) return false;
+		Host *h = &host;
+		host.post([h, txid, tune] {
+			h->tx_request(txid, tune, 0, [txid](bool ok, const Err &e) {
+				if (!ok) fprintf(stderr, "simpledigi-engine: NBEMS: transmission %u did not start: %s\n", txid, e.message.c_str());
+			});
+		});
+		return true;
+	}
+	void nbems_publish(const Json &state)
+	{
+		cache["nbems"] = state;
+		Json j = Json::object();
+		j["event"] = "nbems";
+		for (const auto &kv : state.items()) j[kv.first] = kv.second;
+		broadcast(j);
+	}
+	void nbems_setting(const std::string &key, const Json &v)
+	{
+		if (key.compare(0, 6, "modem.") == 0) { nbems.modem_settings_changed(); return; }
+		if (key == "engine.nbems") nb_on = v.boolean(nb_on);
+		else if (key == "engine.nbemsArqPort") nb_arq = (int)v.num(nb_arq);
+		else if (key == "engine.nbemsXmlrpcPort") nb_rpc = (int)v.num(nb_rpc);
+		else return;
+		nbems.configure(nb_on, nb_arq, nb_rpc);
 	}
 
 	void send_spectrum(const Event &e)

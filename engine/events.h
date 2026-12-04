@@ -14,7 +14,8 @@
 struct Event {
 	enum Type {
 		// from a modem
-		TEXT,            // a = channel (0 rx, 1 echo, 2 secondary), b = style, s = text, x = audio Hz, n = offset of its first character
+		TEXT,            // a = channel (0 rx, 1 echo, 2 secondary), b = style, s = text, x = audio Hz, n = offset of its first character;
+		                 // channel rx: bytes = the same text as the modem gave it, before s was made valid UTF-8 (for NBEMS)
 		MESSAGE,         // n = messageId, json = the fields of rx.message (docs/PROTOCOL.md)
 		STATUS,          // a = slot (0 main, 1 s1, 2 s2, 3 mode), s = text, x = timeout s, flag = dim
 		METRIC,          // x = value, flag = squelch open

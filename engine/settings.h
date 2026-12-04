@@ -60,6 +60,11 @@ struct EngineSettings {
 	// this audio frequency and the signal goes out on the frequency received on.
 	int         txAudioHz = 1500;
 	int         tciFilterHz = 9000;
+	// flmsg, flamp and flarq (engine/nbems.h): fldigi's ARQ socket and XML-RPC
+	// interface, on this computer only. Off unless the operator turns it on.
+	bool        nbems = false;
+	int         nbemsArqPort = 7322;
+	int         nbemsXmlrpcPort = 7362;
 };
 
 namespace simpledigi { class SettingsStore; }

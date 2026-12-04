@@ -239,6 +239,9 @@ const std::vector<EngEntry> &engine_table()
 		L(E("txLevelDb", "Transmit audio level", "How loud the audio sent to the radio is. Lower it until the radio's ALC barely moves: too much makes a wide, distorted signal that splatters over other stations. A sound card has its own (Sound card transmit level).", K_DOUBLE, &e.txLevelDb, &d.txLevelDb), -60, 0, -40, -3, "dB"),
 		L(E("tciFilterHz", "Radio filter width to request", "When a TCI radio is opened, the engine asks it for a receive filter this wide and sets the transmit filter to match, so you can send wherever you see signals. 0 leaves the radio's filters as they are.", K_INT, &e.tciFilterHz, &d.tciFilterHz), 0, NAN, 3000, 9000, "Hz"),
 		L(E("txAudioHz", "Transmit tone with I/Q source", "With an I/Q source, the radio's dial is moved so your signal goes out exactly on the frequency you receive, with its tone at this audio frequency. Keep it in the middle of the radio's transmit filter.", K_INT, &e.txAudioHz, &d.txAudioHz), 200, 3500, 1000, 2000, "Hz"),
+		E("nbems", "Work with flmsg, flamp and flarq", "Lets the NBEMS message programs flmsg, flamp and flarq use SimpleDigi as they use fldigi, on this computer only. They can then send through your radio, but only while transmit is unlocked in SimpleDigi. Close fldigi first: the two cannot share the ports.", K_BOOL, &e.nbems, &d.nbems),
+		L(E("nbemsArqPort", "ARQ port for flarq and flamp", "The port flarq, flamp and flmsg use for text to and from the radio. 7322 is what they expect unless you changed it in them.", K_INT, &e.nbemsArqPort, &d.nbemsArqPort), 1, 65535, 1024, 65535, ""),
+		L(E("nbemsXmlrpcPort", "XML-RPC port for flmsg and flamp", "The port flmsg and flamp use to control the modem. 7362 is what they expect unless you changed it in them.", K_INT, &e.nbemsXmlrpcPort, &d.nbemsXmlrpcPort), 1, 65535, 1024, 65535, ""),
 	};
 	return t;
 }

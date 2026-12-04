@@ -40,6 +40,7 @@ add_test(NAME engine_tx COMMAND ${e2e} tx)
 add_test(NAME engine_tx_watchdog COMMAND ${e2e} watchdog)
 # The transmit-safety findings of the design review (2026-12-01): delayed starts, rig commands, a stalled radio.
 add_test(NAME engine_tx_safety COMMAND ${e2e} safety)
+add_test(NAME engine_nbems COMMAND ${e2e} nbems)
 set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TIMEOUT 300)
 # Wideband IQ over TCI (S3c): the window, its spectrum, the centre, iq.swap,
 # decoding by RF frequency, and transmitting on the frequency received on.

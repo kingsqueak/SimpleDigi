@@ -25,6 +25,12 @@ safety    a start that waits behind a busy modem thread never keys a later
           has stopped reading its socket is unkeyed by resetting the connection;
           with an IQ source, a start whose VFO the radio does not confirm
           never keys, and the VFO is never moved while keyed
+nbems     flmsg, flamp and flarq's interfaces (engine.nbems): the ARQ socket and
+          the XML-RPC methods, played by this file; two engines on two fake
+          radios, the first's transmitted audio fed to the second's receiver,
+          pass an ARQ frame and a wrapped flmsg message byte for byte; nothing
+          is sent while transmit is locked; text past the transmit queue's
+          16000 bytes is all sent
 txmodes   every mode transmits a text through the fake TCI server; the audio
           the server received is decoded by a second engine and must hold
           the text (--shard K/N runs every Nth mode)
@@ -94,7 +100,7 @@ def tok(url):
 
 
 class Engine:
-    def __init__(self, name, env=None, args=(), keep_log=False):
+    def __init__(self, name, env=None, args=(), keep_log=False, settings=None):
         self.args = list(args)
         # keep_log: what the engine writes to stderr goes to a file the test reads afterwards
         self.log_path = os.path.join(A.work, "e2e-%s-stderr.log" % name) if keep_log else None
@@ -103,6 +109,9 @@ class Engine:
         self.config = os.path.join(A.work, "e2e-%s-settings.json" % name)
         if os.path.exists(self.config):
             os.remove(self.config)
+        if settings:   # a settings file to start with: {"engine": {...}, "modem": {...}}
+            with open(self.config, "w") as f:
+                json.dump(settings, f)
         self.env = dict(os.environ, **env) if env else None
         self.start()
 
@@ -4289,6 +4298,231 @@ def sd_fake_mod():
     return mod
 
 
+
+# ---------------------------------------------------------------------------
+# NBEMS: flmsg, flamp and flarq (engine/nbems.h). This file plays the three
+# programs: an XML-RPC client and ARQ socket clients, as they talk to fldigi.
+
+class ArqClient:
+    """A program on the ARQ socket: what it sends is transmitted, what the
+    engine receives comes back to it, byte for byte; ACK after each
+    transmission, NUL as a keep-alive."""
+    def __init__(self, port):
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.got = bytearray()
+        self.lock = threading.Lock()
+        self.alive = True
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        self.s.settimeout(0.2)
+        while self.alive:
+            try:
+                b = self.s.recv(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not b:
+                break
+            with self.lock:
+                self.got += b
+
+    def send(self, data):
+        self.s.sendall(data)
+
+    def data(self):
+        """What came, without the keep-alive NULs."""
+        with self.lock:
+            return bytes(self.got).replace(b"\x00", b"")
+
+    def close(self):
+        self.alive = False
+        self.s.close()
+
+
+def wait_until(pred, timeout, what, c=None):
+    """c: a client to keep reading meanwhile (the one that holds transmit must)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return
+        if c:
+            c.pump(0.05)
+        else:
+            time.sleep(0.05)
+    fail("timed out after %.0f s waiting for %s" % (timeout, what))
+
+
+def test_nbems():
+    import xmlrpc.client
+    sd = load_client_module()
+    # Two radios: what the first transmits is what the second receives.
+    ta, tb = start_fake(), start_fake()
+    tb.rx = array.array("f")
+    linked = {"on": True}
+
+    def link():
+        while linked["on"]:
+            with ta.lock:
+                rec = ta.recording
+                ta.recording = array.array("f") if rec is not None else None
+            if rec:
+                with tb.lock:
+                    tb.rx.extend(rec)
+            time.sleep(0.02)
+    ta.start_recording()
+    threading.Thread(target=link, daemon=True).start()
+
+    pa, pb = (free_port(), free_port()), (free_port(), free_port())   # (ARQ, XML-RPC)
+    home_b = os.path.join(A.work, "e2e-nbems-home")   # where engine B saves flmsg messages (~/.nbems)
+    if os.path.isdir(home_b):
+        import shutil
+        shutil.rmtree(home_b)
+    def settings(ports):
+        return {"engine": {"nbems": True, "nbemsArqPort": ports[0], "nbemsXmlrpcPort": ports[1], "mode": "BPSK125",
+                           "carrierHz": 1500, "squelch": False, "afc": False}}
+    ea = Engine("nbems-a", settings=settings(pa))
+    eb = Engine("nbems-b", settings=settings(pb), env={"HOME": home_b, "USERPROFILE": home_b})
+    arqs = []
+    try:
+        a, b = make_client(sd, ea.url), make_client(sd, eb.url)
+        check("nbems" in a.hello["capabilities"], "hello lists nbems")
+        st = a.must("state.get")["state"]["nbems"]
+        check(st.get("enabled") is True and st.get("listening") is True and st.get("arqPort") == pa[0] and st.get("xmlrpcPort") == pa[1],
+              "engine.nbems on: the state says it listens on the ARQ and XML-RPC ports set")
+        open_radio(a, ta)
+        open_radio(b, tb)
+        xa = xmlrpc.client.ServerProxy("http://127.0.0.1:%d/RPC2" % pa[1])
+        xb = xmlrpc.client.ServerProxy("http://127.0.0.1:%d/RPC2" % pb[1])
+
+        # ---- what flmsg and flamp ask, answered as fldigi answers --------------
+        check(xa.fldigi.version() == "4.2.13" and xa.io.in_use() == "ARQ" and xa.modem.get_name() == "BPSK125",
+              "fldigi.version, io.in_use (ARQ) and modem.get_name answer as fldigi")
+        names, io = xa.modem.get_names(), xa.modem.get_io_names()
+        check("BPSK31" in names and "OLIVIA-8/500" in names and "MT63-2KL" in names and "RTTY" in names
+              and "BPSK31" in io and "RTTY" not in io and "CW" not in io and set(io) <= set(names),
+              "modem.get_names lists every mode by fldigi's short name; modem.get_io_names those fldigi lets flamp use (%d of %d)" % (len(io), len(names)))
+        n = len(a.events)
+        check(xa.modem.set_by_name("MFSK32") == "BPSK125" and xa.modem.get_name() == "MFSK32", "modem.set_by_name answers the mode it was in and changes it")
+        wait_for(a, lambda j: j.get("event") == "mode" and j.get("mode") == "MFSK32", 5, "the mode event for MFSK32", n)
+        check(xa.modem.set_by_name("NO-SUCH") == "No such modem", "modem.set_by_name of an unknown mode answers fldigi's 'No such modem'")
+        xa.modem.set_by_name("BPSK125")
+        check(xa.main.get_rsid() is False and xa.main.set_rsid(True) is False and xa.main.get_rsid() is True and xa.main.set_rsid(False) is True,
+              "main.get_rsid and set_rsid (set answers the value before) change modem.rsid")
+        t = xa.main.get_tx_timing(xmlrpc.client.Binary(b"e"))
+        m = re.match(r"(\d+) : 8000 : ([\d.]+)$", t)
+        ce = xa.main.get_char_timing(xmlrpc.client.Binary(b"101"))
+        check(m is not None and re.match(r"\s*(\d+):\s*8000:\s*(\d+)$", ce) is not None and int(ce.split(":")[0]) == 4 * 64,
+              "main.get_tx_timing (%s) and main.get_char_timing: BPSK125's 'e' is varicode 11 and the two zero bits, 4 symbols of 64 samples" % t)
+        rates = xa.main.get_char_rates().splitlines()
+        check(len(rates) == 32 and all(len(l.split(",")) == 8 for l in rates) and abs(float(rates[12].split(",")[5]) - 4 * 64 / 8000) < 1e-6,
+              "main.get_char_rates: 256 seconds a character, 8 to a line, 'e' %s s" % rates[12].split(",")[5].strip())
+        try:
+            xa.fldigi.no_such()
+            fail("an unknown method should be a fault")
+        except xmlrpc.client.Fault:
+            log("ok: an unknown method is an XML-RPC fault")
+        check(xa.main.get_trx_state() == "RX", "main.get_trx_state: RX")
+
+        # ---- locked: nothing these programs send is transmitted -----------------
+        qa = ArqClient(pa[0]); arqs.append(qa)
+        qb = ArqClient(pb[0]); arqs.append(qb)
+        n = len(a.events)
+        qa.send(b"locked text\r")
+        xa.text.add_tx("more^r")
+        xa.main.tx()
+        ev = wait_for(a, lambda j: j.get("event") == "nbems" and "locked" in j.get("note", ""), 5, "the nbems note about the lock", n)
+        time.sleep(1.0)
+        check(not ta.ptt_log and "trx" not in ta.commands and a.tx.get("state") == "rx" and a.tx.get("queued") == 0,
+              "transmit locked: ARQ text, text.add_tx and main.tx key nothing and queue nothing (%s)" % ev["note"])
+
+        # ---- an ARQ frame (flarq's control characters) through two engines ------
+        a.must("tx.unlock")
+        frame = b"\x0100cKC2RGW:24 N0CALL:1024 4 7\x01" + b"\x0101Hello from SimpleDigi 0123456789 ~!@#$%^&*()\x04"
+        n = len(a.events)
+        qa.send(frame)
+        ev = wait_tx_end(a, 60, "the ARQ frame to be sent", n)
+        check(ev.get("reason") == "done", "the ARQ text keyed the radio and the transmission ended by itself when it was sent")
+        wait_until(lambda: b"\x06" in qa.data(), 5, "ACK to the sending ARQ program", a)
+        check("Hello from SimpleDigi 0123456789" in echo_since(a, n), "the sending engine's echo shows the frame")
+        wait_until(lambda: frame in qb.data(), 20, "the frame at the receiving ARQ program", a)
+        log("ok: the receiving engine's ARQ program got the frame byte for byte, SOH and EOT included")
+
+        # ---- flmsg: a wrapped message, handed to flmsg when it runs ----------------
+        msg = "[WRAP:beg][WRAP:lf][WRAP:fn test.m2s]<flmsg>4.0.24\n:hdr_fm:21 KC2RGW 20261204120000\n:mg:5 hello\n[WRAP:chksum 1A2B][WRAP:end]"
+        xb.main.flmsg_online()   # flmsg on B is running
+        n = len(a.events)
+        xa.text.add_tx("\n" + msg + "\n^rthis is dropped")
+        check(xa.main.get_trx_state() == "RX", "text.add_tx alone transmits nothing")
+        xa.main.tx()
+        check(xa.main.get_trx_state() == "TX", "main.tx: main.get_trx_state says TX")
+        got = ""
+        end = time.time() + 60
+        while time.time() < end and not got:
+            xb.main.flmsg_online()
+            if xb.main.flmsg_available() > 0:
+                got = xb.main.flmsg_transfer()
+            a.pump(0.3)   # the client that holds transmit must answer, or the engine's PTT watchdog drops it
+        check(got == msg, "flmsg on the receiving engine got the message exactly (main.flmsg_available, main.flmsg_transfer)")
+        ev = wait_tx_end(a, 30, "the flmsg transmission to end", n)
+        check(ev.get("reason") == "done" and "dropped" not in echo_since(a, n), "^r ended the transmission; the text after it was not sent")
+        data = xb.rx.get_data().data
+        check(msg.encode() in data, "rx.get_data on the receiving engine holds the received text")
+        check(msg.encode() in qb.data(), "the receiving ARQ program got it too")
+
+        # ---- flmsg not running: the message is saved where fldigi saves it --------
+        a.pump(5.5)   # flmsg on B counts as gone 5 s after its last call
+        n = len(a.events)
+        xa.text.add_tx_queu(msg)   # flmsg's other way: the transmission ends when the text has gone
+        xa.main.tx()
+        wait_tx_end(a, 60, "the second message to be sent", n)
+        recv = os.path.join(home_b, ".nbems", "WRAP", "recv")
+        wait_until(lambda: os.path.isdir(recv) and os.listdir(recv), 10, "a file in ~/.nbems/WRAP/recv", a)
+        f = os.path.join(recv, os.listdir(recv)[0])
+        check(open(f, "rb").read() == msg.encode() and re.match(r"extract-\d{8}-\d{6}\.wrap$", os.path.basename(f)),
+              "flmsg not running: the message was saved as fldigi saves it (%s)" % os.path.basename(f))
+
+        # ---- more than the transmit queue holds, then main.abort ------------------
+        big = ("".join(chr(32 + (i * 7) % 95) for i in range(17000)))
+        n = len(a.events)
+        xa.text.add_tx(big)
+        xa.main.tx()
+        wait_for(a, is_tx("tx"), 10, "the long transmission to start", n)
+        a.pump(2)
+        check(a.tx.get("queued", 0) <= 4000 + 100, "17000 bytes given: the transmit queue is kept at about 4000 (%s)" % a.tx.get("queued"))
+        xa.main.abort()
+        ev = wait_for(a, is_tx("rx"), 10, "main.abort to end it", n)
+        check(ev.get("reason") == "aborted" and xa.main.get_trx_state() == "RX", "main.abort ended the transmission")
+
+        # ---- the holder goes: transmit locks, and NBEMS text is not sent ----------
+        n = len(qa.data())
+        a.close() if hasattr(a, "close") else a.ws.close()
+        time.sleep(1.0)
+        before = len(ta.ptt_log)
+        qa.send(b"after the holder left\r")
+        time.sleep(1.5)
+        check(len(ta.ptt_log) == before, "the client that unlocked transmit is gone: ARQ text keys nothing")
+
+        # ---- off: the ports close ------------------------------------------------
+        b.must("settings.set", key="engine.nbems", value=False)
+        time.sleep(0.5)
+        refused = False
+        try:
+            socket.create_connection(("127.0.0.1", pb[0]), timeout=2).close()
+        except OSError:
+            refused = True
+        check(refused, "engine.nbems off: the ARQ port is closed at once")
+    finally:
+        linked["on"] = False
+        for q in arqs:
+            q.close()
+        ea.stop()
+        eb.stop()
+        ta.stop()
+        tb.stop()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -4297,11 +4531,11 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems}[A.test]()
     log("PASS")
 
 

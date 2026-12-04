@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <sndfile.h>
 #include <samplerate.h>
 
@@ -153,6 +154,7 @@ struct Dec : simpledigi::EventSink {
 	double last_timeout[4] = { -1, -1, -1, -1 };
 	bool last_dim[4] = { false, false, false, false };
 	Utf8 utf[3];
+	std::string raw;                    // received bytes not yet in an event (utf[0] holds the start of a character)
 	std::bitset<128> scan_text;         // scanner channels that have shown text since their last clear
 
 	Dec(Shared &s, int n) : o(s), number(n)
@@ -255,6 +257,7 @@ struct Dec : simpledigi::EventSink {
 		if (c == 0 || channel < 0 || channel > 2) return;   // Throb sends NUL for an idle symbol
 		std::string out;
 		utf[channel].feed(out, (unsigned char)c);
+		if (channel == TEXT_RX) raw += (char)c;   // as the modem gave it: what the NBEMS programs get
 		if (out.empty()) return;
 		// Text is joined to the event before only if it belongs to the same
 		// block of audio and the same frequency: an event's time and frequency
@@ -263,11 +266,14 @@ struct Dec : simpledigi::EventSink {
 		if (!o.batch.empty()) {
 			Event &last = o.batch.back();
 			if (last.type == Event::TEXT && last.a == channel && last.b == style && last.time_ms == t && last.x == freq && last.disc == o.disc && last.decoder == number) {
-				last.s += out; count_text(channel, out); return;
+				last.s += out; count_text(channel, out);
+				if (channel == TEXT_RX) { last.bytes.insert(last.bytes.end(), raw.begin(), raw.end()); raw.clear(); }
+				return;
 			}
 		}
 		Event e(Event::TEXT);
 		e.a = channel; e.b = style; e.s = out;
+		if (channel == TEXT_RX) { e.bytes.assign(raw.begin(), raw.end()); raw.clear(); }
 		e.x = freq; e.rf = o.rf_of(freq);
 		e.n = text_next[channel];
 		add(std::move(e));
@@ -2176,5 +2182,62 @@ bool Host::set_tx_level(double db, Err &err)
 	engine_setting_changed(d->sound ? "soundTxLevelDb" : "txLevelDb");
 	d->txo.level_db = db;
 	tx.set_level(db);
+	return true;
+}
+
+// ---- NBEMS (engine/nbems.h) --------------------------------------------------------
+
+std::vector<std::string> Host::mode_names()
+{
+	std::vector<std::string> out;
+	for (const simpledigi::mode_entry *mi : simpledigi::all_modes()) out.push_back(mi->name);
+	return out;
+}
+
+bool Host::tx_samples(const std::string &text, unsigned long long &samples, int &rate, Err &err)
+{
+	const simpledigi::mode_entry *mi = d->main->cur;
+	if (!mi || !d->mm()) { err = { "failed", "no modem" }; return false; }
+	// The text, ETX, then nothing: the rule of every transmit text source.
+	struct Src : simpledigi::TxText {
+		const std::string &s;
+		size_t at = 0;
+		bool etx = false;
+		explicit Src(const std::string &t) : s(t) {}
+		int next() override
+		{
+			if (at < s.size()) return (unsigned char)s[at++];
+			if (!etx) { etx = true; return ETX; }
+			return NODATA;
+		}
+	} src(text);
+	struct Count : simpledigi::TxAudio {
+		unsigned long long n = 0;
+		void write(const double *, int k) override { if (k > 0) n += (unsigned long long)k; }
+	} count;
+	simpledigi::EventSink quiet;                 // its echo and status go nowhere
+	simpledigi::RxControls rx = d->main->rx;
+	simpledigi::ModemContext ctx;
+	ctx.settings = &settings::modem();
+	ctx.rx = &rx;
+	ctx.events = &quiet;
+	ctx.tx_text = &src;
+	ctx.tx_audio = &count;                       // no spectrum, no clock: a modem does without them
+	std::unique_ptr<simpledigi::Modem> m(mi->make(mi->mode, ctx));
+	if (!m) { err = { "failed", "no modem" }; return false; }
+	m->init();
+	m->set_freq(d->mm()->get_freq());
+	m->tx_init();
+	rate = m->get_samplerate();
+	const unsigned long long cap = (unsigned long long)rate * TxControl::MAX_SECONDS;
+	int still = 0;
+	for (;;) {
+		const unsigned long long before = count.n;
+		if (m->tx_process() < 0) break;
+		if (count.n > cap) { err = { "out_of_range", "longer than the longest transmission" }; return false; }
+		still = count.n == before ? still + 1 : 0;
+		if (still > 100000) { err = { "failed", std::string(mi->name) + " did not end the transmission" }; return false; }
+	}
+	samples = count.n;
 	return true;
 }

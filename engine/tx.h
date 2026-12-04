@@ -384,6 +384,7 @@ public:
 		return c;
 	}
 	void clear_text() { std::lock_guard<std::mutex> l(m); text.clear(); }
+	size_t queued_text() { std::lock_guard<std::mutex> l(m); return text.size(); }
 
 	// ---- the picture waiting to be sent (tx.picture) ---------------------
 	// One at a time; a new one takes the place of one still waiting. It goes

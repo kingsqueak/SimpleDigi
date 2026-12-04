@@ -137,7 +137,8 @@ The engine sends two text frames as soon as the WebSocket opens:
   `audio.open` takes `kind` `iq` (see "Wideband IQ input"). `decoders`
   means `decoder.create`, `decoder.destroy` and `decoder.list` work (see
   "Decoders"). `tx.picture` means the command of that name works (see
-  "Sending a picture").
+  "Sending a picture"). `nbems` means the engine can stand in for fldigi
+  for flmsg, flamp and flarq (see "flmsg, flamp and flarq (NBEMS)").
 - `clientId` is this connection's number. It is how the engine names the
   client that holds the right to transmit (`holder` in the `tx` event).
 - `role`: see "Who may connect".
@@ -886,6 +887,60 @@ only the TCI server's own handling of a lost client, and the radio's own
 transmit time-out, stop the transmitter. **Set the radio's transmit
 time-out.**
 
+#### flmsg, flamp and flarq (NBEMS)
+
+(S5d) The engine can stand in for fldigi for the NBEMS programs: flmsg,
+flamp and flarq. It listens where fldigi does, on the **ARQ socket** (TCP
+7322) and on the part of fldigi's **XML-RPC** interface (HTTP, TCP 7362)
+those three programs call, and answers as fldigi 4.2.13 does. This is not
+a client protocol: those programs speak it, and a SimpleDigi client only
+turns it on and reads the `nbems` event.
+
+- Off by default. The settings `engine.nbems` (on/off),
+  `engine.nbemsArqPort` and `engine.nbemsXmlrpcPort` turn it on and move
+  the ports; a change takes effect at once. It listens on 127.0.0.1 only
+  (XML-RPC has no password, and the ARQ socket keys the transmitter), so
+  the programs run on the engine's machine. If a port is taken (fldigi is
+  still running, most often) the `nbems` event has `error` and the engine
+  tries again every 10 seconds.
+- **Transmitting goes through the lock.** The programs transmit on behalf
+  of the client that holds transmit, as that client's own `tx.start`
+  would, under every rule of "A transmission, step by step" and "What
+  stops a transmission" (time limit, watchdogs, the holder going away).
+  While transmit is locked nothing they send goes out, and their text is
+  dropped, not kept for later; the `nbems` event says so (`note`,
+  `noteIsProblem`).
+- Text from the ARQ socket starts a transmission that ends when the text
+  has gone, then the ARQ client is sent ASCII ACK (6), as fldigi does.
+  `<cmd><mode>NAME</mode></cmd>` changes decoder 0's mode (fldigi's mode
+  names and PSKmail's), `<cmd>abort</cmd>` aborts; `<cmd><rsid>`
+  turns `modem.rsid` on or off. Every byte decoder 0 receives is sent to
+  the ARQ clients.
+- XML-RPC: `fldigi.version`, `io.enable_arq`, `io.enable_kiss`,
+  `io.in_use`, `main.abort`, `main.flmsg_available`, `main.flmsg_online`,
+  `main.flmsg_squelch`, `main.flmsg_transfer`, `main.get_char_rates`,
+  `main.get_char_timing`, `main.get_rsid`, `main.get_trx_state`,
+  `main.get_tx_timing`, `main.get_txid`, `main.rx`, `main.set_rsid`,
+  `main.set_txid`, `main.tune`, `main.tx`, `modem.get_io_names`,
+  `modem.get_name`, `modem.get_names`, `modem.set_by_name`, `rx.get_data`,
+  `text.add_tx`, `text.add_tx_queu`, `text.clear_rx` (does nothing),
+  `text.clear_tx`, `system.listMethods`. Any other method is an XML-RPC
+  fault. In text to send, `^r` ends the transmission there, as in fldigi.
+- A wrapped flmsg message received by decoder 0 (`[WRAP:beg]` to
+  `[WRAP:end]`) goes to flmsg if it is running (it has called within 5
+  seconds), else it is saved as fldigi saves it, in
+  `~/.nbems/WRAP/recv/extract-YYYYMMDD-HHMMSS.wrap` (Windows:
+  `%USERPROFILE%\NBEMS.files\WRAP\recv`).
+- Not done: KISS, the PSKmail timed tune, and starting flmsg for a
+  received message (fldigi's "open flmsg" option).
+
+The `nbems` event, and `nbems` in the snapshot: `enabled`, `listening`,
+`arqPort`, `xmlrpcPort`, `error` (only while the ports cannot be opened),
+`arqClients`, `xmlrpcClients`, `flmsgOnline`, and, once there is one,
+`note` (the latest thing it has to say), `noteTimeMs` (when) and
+`noteIsProblem` (true: something asked for did not happen). Sent when any
+of these change. The capability `nbems` means the engine has all this.
+
 ## Events
 
 An event is `{"event": NAME, "seq": N, ...fields}`, sent to every client.
@@ -929,6 +984,7 @@ Every `rx.*` and `image.*` event also carries:
 | `audio.level` | `peakDbfs`, `rmsDbfs`, `clippedPct`, `clipping`, `overPct`, `postPeakDbfs`, `postRmsDbfs`, `postClipping`, `gainDb` | Once a second while audio runs. Two pairs of levels: `peakDbfs` and `rmsDbfs` are the source's own samples, before the gain of `audio.set`; `postPeakDbfs` and `postRmsDbfs` are the same after the gain, which is what the modem is given. **A level meter shows the post pair; the first pair is for warning about the source.** `clippedPct` is the share of source samples at or beyond full scale and `clipping` is true above 0.1 %; `overPct` is the share strictly above full scale. TCI audio is floating point and is not flattened by the engine, so `peakDbfs` above 0 means the source runs over full scale without flattening, and lowering `gainDb` recovers it; `peakDbfs` at exactly 0 with a high `clippedPct` means it was flattened before it reached the engine, which attenuation here cannot repair (lower the level at the radio). `postClipping` is true when more than 0.1 % of samples are at or beyond full scale after the gain: that is the warning a UI shows. |
 | `rig` | `connected`, `protocol`, `device`, `frequencyHz`, `modulation`, `sideband` (`usb`, `lsb`), `filterLoHz`, `filterHiHz`, `transmitting`, `rev`; `txFilterLoHz`, `txFilterHiHz` once the radio has reported its transmit filter; `filterWarning` when the radio kept a filter other than the engine asked for; `rigWarning` when the radio did not follow the last `rig.set` | Rig state as the radio reports it. |
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `picture` (the picture waiting for the modem: `width`, `height`, `grey`; null when none), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
+| `nbems` | `enabled`, `listening`, `arqPort`, `xmlrpcPort`, `error`, `arqClients`, `xmlrpcClients`, `flmsgOnline`, `note`, `noteTimeMs`, `noteIsProblem` | The NBEMS listener for flmsg, flamp and flarq changed, or has something to say. See "flmsg, flamp and flarq (NBEMS)". |
 | `settings` | `key`, `value` | A setting changed: by a `settings.set`, by a command that keeps an `engine.` setting up to date, or by the engine itself (RSID; see "Settings"). |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
@@ -1160,6 +1216,8 @@ everything needed to draw the whole display without having seen an event:
   received, or null.
 - Received text itself is not in the snapshot; ask for it with
   `rx.history`.
+- `nbems` (an engine with that capability) is what the `nbems` event
+  last held.
 
 ### Reconnecting, and joining late
 
@@ -1636,3 +1694,7 @@ version 2 client relied on changed)
   when that decoder exists; the snapshot's `decoders` may hold more than
   one entry. A client that showed every `rx.text` without looking at
   `decoder` must now look.
+- flmsg, flamp and flarq (S5d, 2026-12-04): capability `nbems`, the
+  `nbems` event and snapshot field, the settings `engine.nbems`,
+  `engine.nbemsArqPort` and `engine.nbemsXmlrpcPort`. See "flmsg, flamp
+  and flarq (NBEMS)".

@@ -121,6 +121,11 @@ public:
 	// puts the transmission on the decoder's RF frequency (rf_hz > 0: on that
 	// frequency instead). done is called once, on the modem thread, with the outcome.
 	void tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<void(bool, const Err &)> done);
+	// The samples a transmission of text takes in decoder 0's mode, counted
+	// by running a spare modem of that mode with no radio: fldigi's
+	// number_of_samples(), for flamp's timing questions (engine/nbems.h).
+	// The modem's own audio only: no IDs, no RSID.
+	bool tx_samples(const std::string &text, unsigned long long &samples, int &rate, Err &err);
 	// The transmit level of the source in use (engine.soundTxLevelDb with a sound card, else engine.txLevelDb).
 	bool set_tx_level(double db, Err &err);
 	// tx.picture: the picture waits in tx for the transmission, once decoder
@@ -131,6 +136,8 @@ public:
 	void emit(Event &&e);   // stamped with the audio clock as it is now
 
 	// ---- any thread ------------------------------------------------------------
+	// The short names of every mode the engine has, in fldigi's order (its mode numbers).
+	static std::vector<std::string> mode_names();
 	// What each decoder's events have said so far (events.h): for a snapshot
 	// after events were left out.
 	// The records and everything in the queue, taken in one step: the records

@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S5c done, next S5d)
+## Resume here (state on 2026-12-04: S5d done, next S5e)
 
 A new session should read this section first.
 
@@ -1190,9 +1190,9 @@ Where things stand:
   `Projects/SimpleDigi/Section 5 review 2026-12-03.md`: sessions S5a to
   S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). S5a is
   done (2026-12-04, branch `s5a-log`), S5b too (2026-12-04, branch
-  `s5b-macros`), S5c too (2026-12-04, branch `s5c-online`).
-  **Next: S5d**, NBEMS (the ARQ socket and XML-RPC for flmsg, flamp,
-  flarq).
+  `s5b-macros`), S5c too (2026-12-04, branch `s5c-online`), S5d too
+  (2026-12-04, branch `s5d-nbems`; its on-air check waits for the user's
+  OK). **Next: S5e**, PSK Reporter and callsign spotting.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1753,7 +1753,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: in progress (S5a, S5b and S5c done 2026-12-04). Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a, S5b, S5c and S5d done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -1913,7 +1913,35 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       installed here), HamQTH with a login (the user has none), Windows and
       Linux keyrings (code only), the eQSL upload of a contact with a
       non-ASCII field.)
-- [ ] S5d: NBEMS (ARQ socket and XML-RPC subset) for flmsg, flamp, flarq.
+- [x] S5d: NBEMS (ARQ socket and XML-RPC subset) for flmsg, flamp, flarq.
+      (2026-12-04, branch `s5d-nbems`. `engine/nbems.{h,cxx}` on the
+      network thread: fldigi's ARQ socket (7322) and the 30 XML-RPC
+      methods flmsg 4.0.24 and flamp 2.2.14 call (taken from their
+      binaries; replies in fldigi 4.2.13's XmlRpc++ form). Settings
+      `engine.nbems` (off), `engine.nbemsArqPort`, `engine.nbemsXmlrpcPort`;
+      127.0.0.1 only, retried every 10 s while a port is taken. They
+      transmit for the client that holds transmit, through TxControl, so
+      every rule holds; while transmit is locked their text is dropped and
+      the `nbems` event says so (`note`, `noteIsProblem`). A backlog of up
+      to 4 MB feeds the 16000-byte queue about 4000 bytes at a time; `^r`
+      ends a transmission; ACK (0x06) to ARQ clients at its end. Received
+      bytes go raw to the ARQ clients and to `rx.get_data`; `[WRAP:beg]` to
+      `[WRAP:end]` goes to flmsg, or to `~/.nbems/WRAP/recv/extract-*.wrap`
+      when flmsg is not running. Timing (`main.get_tx_timing`,
+      `get_char_timing`, `get_char_rates`) from a spare modem that counts
+      the samples of a transmission. UI: the `nbems` note in the notice
+      line (red for a problem), the port error at connect. Test
+      `engine_nbems`. **The real programs, two engines on two linked fake
+      radios** (`ref-scripts/s5d_nbems_rig.py` in the vault): flmsg A's
+      radiogram reached flmsg B byte for byte (BPSK125); flamp sent a
+      3440-byte file, 54 of 54 blocks, identical (BPSK500); flarq
+      connected both ways and sent a 1620-byte file, identical, the two
+      engines taking turns to transmit. flmsg logs "type error" on
+      `main.get_rsid`/`get_txid`: it wants another type than fldigi's own
+      boolean, the same against fldigi. **Not done:** on the air into the
+      dummy load (needs the user's OK); KISS; PSKmail's timed tune;
+      starting flmsg for a received message; `text.clear_rx` does
+      nothing. dotnet 119/119, ctest 38/38.)
 - [ ] S5e: PSK Reporter and callsign spotting (engine), notifications (UI).
 - [ ] S5f: contests: serial numbers, exchanges, dupe check, Cabrillo,
       Field Day class and section.

@@ -50,6 +50,18 @@
     <Setter Property="HorizontalContentAlignment" Value="Right" />
   </Style>
 
+  <!-- The contact's call: green when not in the log, amber when already logged on this band and mode -->
+  <Style Selector="TextBox.call">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+  </Style>
+  <Style Selector="TextBox.call.new">
+    <Setter Property="Foreground" Value="#3DD68C" />
+  </Style>
+  <Style Selector="TextBox.call.dupe">
+    <Setter Property="Foreground" Value="{StaticResource WarnText}" />
+  </Style>
+
   <!-- Small toggles and buttons in the control strips -->
   <Style Selector="ToggleButton.seg, Button.seg">
     <Setter Property="Padding" Value="10,4" />

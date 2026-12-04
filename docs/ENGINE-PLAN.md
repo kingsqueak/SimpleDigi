@@ -25,7 +25,7 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: section 5 planned, next S5a)
+## Resume here (state on 2026-12-04: S5a done, next S5b)
 
 A new session should read this section first.
 
@@ -1188,8 +1188,8 @@ Where things stand:
   antenna, and the contact fields and log of S5a). **Section 5 is planned
   (2026-12-04)** from the user's answers to the review note
   `Projects/SimpleDigi/Section 5 review 2026-12-03.md`: sessions S5a to
-  S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). **Next:
-  S5a**, the contact fields and the local ADIF log.
+  S5h, then section 6 (JTTY, S6a and S6b) and section 7 (Help). S5a is
+  done (2026-12-04, branch `s5a-log`). **Next: S5b**, macros.
 - Open from S3c: SimpleHPSDR acknowledges `tx_filter_band_ex` and does not
   apply it (its task); whether `iq_stop` at close stops IQ for other
   clients of the same TCI server is not known; one decoder only; the
@@ -1750,7 +1750,7 @@ What S4a built, and where:
 
 ## 5. Parity
 
-Status: not started. Planned 2026-12-04 from the user's answers in the
+Status: in progress (S5a done 2026-12-04). Planned 2026-12-04 from the user's answers in the
 vault note `Projects/SimpleDigi/Section 5 review 2026-12-03.md` (the review
 of everything fldigi and TCIdigi do besides the modems). New protocols
 moved to section 6, so this section is parity only.
@@ -1806,7 +1806,26 @@ What the user decided (2026-12-04):
 Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
 "Done when": a real contact made and logged with the UI.
 
-- [ ] S5a: contact fields, local ADIF log, worked-before, `cty.dat`.
+- [x] S5a: contact fields, local ADIF log, worked-before, `cty.dat`.
+      (2026-12-04. All UI: a new library `ui/src/SimpleDigi.Logbook`
+      (ADIF read and write with unknown fields kept, bands, callsigns,
+      Maidenhead, `cty.dat`, `ContactLog`: append on each contact, merge
+      without duplicates, delete, export ADIF/CSV/text), a contact bar under
+      the receive controls (call green when not in the log, amber when a dupe
+      on this band and mode; country, zones, distance and bearing, worked
+      before), "More" for state, county, power, time on, frequency, notes; a
+      Log window (new, open, merge, export, delete, my locator, country file
+      update from country-files.com at a click). A double-click on a word in
+      the received text fills the call or locator; a right-click offers each
+      field. The frequency is the decoder's on the air (IQ) or the dial plus
+      the carrier (minus on LSB); the mode from `mode.list`'s `adifMode` and
+      `adifSubmode`; STATION_CALLSIGN from `modem.myCall`. `cty.dat` of
+      2026-11-30 is bundled (fldigi and WSJT-X ship it too). Log file:
+      `logbook.adi` beside `engine.json`. Tests: `LogbookTests`, dotnet
+      76/76. Looked at on screen with a throwaway settings folder. **Not
+      done:** the import into another logger (the "Done when"), the
+      right-click menu and typing in the Call box by keyboard were not tried
+      on screen (the screen tools work in the background).)
 - [ ] S5b: macros, with `.mdf` import.
 - [ ] S5c: QRZ logbook and eQSL logging, QRZ and HamQTH lookup, UDP to
       loggers, logins in the keychain.

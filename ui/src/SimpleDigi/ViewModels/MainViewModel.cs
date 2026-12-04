@@ -46,6 +46,7 @@ public sealed partial class MainViewModel : ObservableObject
         _wavLoop = settings.WavLoop;
         _follow = settings.FollowSigid;
         _tciIq = settings.TciIq;
+        _myLocator = settings.MyLocator;
     }
 
     public UiSettings Settings => _settings;
@@ -231,6 +232,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_s1Until is { } a && now > a) { S1 = ""; _s1Until = null; }
         if (_s2Until is { } b && now > b) { S2 = ""; _s2Until = null; }
         if (_mainUntil is { } m && now > m) { StatusMain = ""; _mainUntil = null; }
+        if (ContactCall.Length > 0) RefreshContactInfo();
         for (int i = Tags.Count - 1; i >= 0; i--)
             if ((now - Tags[i].Heard).TotalSeconds > 120) Tags.RemoveAt(i);
         for (int i = Channels.Count - 1; i >= 0; i--)
@@ -388,7 +390,9 @@ public sealed partial class MainViewModel : ObservableObject
                     var list = arr.OfType<JsonObject>()
                         .Select(m => new ModeInfo(m["name"]?.GetValue<string>() ?? "",
                             m["longName"]?.GetValue<string>() ?? "",
-                            m["bandwidthHz"]?.GetValue<double>() ?? 0))
+                            m["bandwidthHz"]?.GetValue<double>() ?? 0,
+                            m["adifMode"]?.GetValue<string>() ?? "",
+                            m["adifSubmode"]?.GetValue<string>() ?? ""))
                         .Where(m => m.Name.Length > 0).ToList();
                     Ui(() => SetModes(list));
                 }

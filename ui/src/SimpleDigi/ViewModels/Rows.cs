@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace SimpleDigi.ViewModels;
 
 /// <summary>One entry of the engine's mode list (<c>mode.list</c>).</summary>
-public sealed record ModeInfo(string Name, string LongName, double BandwidthHz)
+public sealed record ModeInfo(string Name, string LongName, double BandwidthHz, string AdifMode = "", string AdifSubmode = "")
 {
     public string Display => LongName.Length > 0 && LongName != Name ? $"{Name}  ·  {LongName}" : Name;
     public override string ToString() => Name;

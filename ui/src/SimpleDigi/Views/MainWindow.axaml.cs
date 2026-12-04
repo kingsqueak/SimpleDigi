@@ -12,6 +12,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         TxBox.AddHandler(KeyDownEvent, OnTxKey, RoutingStrategies.Tunnel);
+        // Calls in capitals as they are typed (rewriting the text afterwards would move the caret).
+        CallBox.AddHandler(TextInputEvent, (_, e) => { if (e.Text is { } t) e.Text = t.ToUpperInvariant(); }, RoutingStrategies.Tunnel);
         Picture.CaptionChanged += () => PictureCaption.Text = Picture.Caption;
     }
 
@@ -24,6 +26,7 @@ public partial class MainWindow : Window
         // What is drawn by controls, not bound: text, spectrum rows, pictures.
         vm.TextArrived += RxLog.Append;
         vm.TextCleared += RxLog.Clear;
+        RxLog.WordPicked += vm.PickWord;
         vm.SpectrumArrived += Waterfall.PushRow;
         vm.SpectrumCleared += Waterfall.Clear;
         vm.ImageStarted += Picture.Start;
@@ -84,6 +87,20 @@ public partial class MainWindow : Window
         vm.SettingsOpen = true;
         w.Closed += (_, _) => { _settingsWindow = null; vm.SettingsOpen = false; };
         _ = vm.LoadSettings();
+        w.Show(this);
+    }
+
+    private LogWindow? _logWindow;
+
+    /// <summary>One log window; a second click brings it to the front.</summary>
+    private void OnOpenLog(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_logWindow is { } open) { open.Activate(); return; }
+        vm.EnsureLog();
+        var w = new LogWindow { DataContext = vm };
+        _logWindow = w;
+        w.Closed += (_, _) => _logWindow = null;
         w.Show(this);
     }
 

@@ -1,0 +1,86 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        x:Class="SimpleDigi.Views.LogWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Log" Width="980" Height="560" MinWidth="700" MinHeight="300">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
+    <!-- The file and what can be done with it -->
+    <Border Grid.Row="0" Classes="panel" Margin="0,0,0,6">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="{Binding LogText}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding LogPath}" />
+          <TextBlock Classes="muted" FontSize="11" Text="An ADIF file: any logging program can import it. Each contact is written to it as soon as it is logged." />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+          <Button Content="New…" Click="OnNew" ToolTip.Tip="Start a new, empty log file and use it from now on" />
+          <Button Content="Open…" Click="OnOpen" ToolTip.Tip="Use another ADIF log file from now on" />
+          <Button Content="Merge…" Click="OnMerge" ToolTip.Tip="Add the contacts of another ADIF file to this log. Contacts already in it are left out." />
+          <Button Content="Export ▾">
+            <Button.Flyout>
+              <MenuFlyout>
+                <MenuItem Header="ADIF (for another logger)…" Click="OnExportAdif" />
+                <MenuItem Header="CSV (for a spreadsheet)…" Click="OnExportCsv" />
+                <MenuItem Header="Text (to read or print)…" Click="OnExportText" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Column headings -->
+    <Grid Grid.Row="1" ColumnDefinitions="130,110,56,90,80,50,50,110,*,150" Margin="10,0,10,4">
+      <TextBlock Grid.Column="0" Text="UTC" Classes="muted" />
+      <TextBlock Grid.Column="1" Text="Call" Classes="muted" />
+      <TextBlock Grid.Column="2" Text="Band" Classes="muted" />
+      <TextBlock Grid.Column="3" Text="Mode" Classes="muted" />
+      <TextBlock Grid.Column="4" Text="MHz" Classes="muted" />
+      <TextBlock Grid.Column="5" Text="Sent" Classes="muted" />
+      <TextBlock Grid.Column="6" Text="Rcvd" Classes="muted" />
+      <TextBlock Grid.Column="7" Text="Name" Classes="muted" />
+      <TextBlock Grid.Column="8" Text="QTH" Classes="muted" />
+      <TextBlock Grid.Column="9" Text="Country" Classes="muted" />
+    </Grid>
+
+    <ListBox Grid.Row="2" Name="Rows" Classes="rows" ItemsSource="{Binding LogRows}" SelectionMode="Multiple"
+             Background="{StaticResource PanelBg}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:LogRow">
+          <Grid ColumnDefinitions="130,110,56,90,80,50,50,110,*,150">
+            <TextBlock Grid.Column="0" Text="{Binding When}" Classes="muted" />
+            <TextBlock Grid.Column="1" Text="{Binding Call}" FontWeight="SemiBold" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+            <TextBlock Grid.Column="2" Text="{Binding Band}" />
+            <TextBlock Grid.Column="3" Text="{Binding Mode}" />
+            <TextBlock Grid.Column="4" Text="{Binding Freq}" Classes="muted" />
+            <TextBlock Grid.Column="5" Text="{Binding Sent}" />
+            <TextBlock Grid.Column="6" Text="{Binding Rcvd}" />
+            <TextBlock Grid.Column="7" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="8" Text="{Binding Qth}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="9" Text="{Binding Country}" Classes="muted" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <!-- Station, country file, delete -->
+    <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,8,0,0">
+      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <TextBlock Text="My locator" Classes="label" />
+        <TextBox Text="{Binding MyLocator}" Width="90" PlaceholderText="FN42ab"
+                 ToolTip.Tip="Your own Maidenhead locator: written to each contact, and used for the distance and bearing to the other station. Your call comes from Settings (your call, MYCALL)." />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="16,0,0,0" VerticalAlignment="Center">
+        <TextBlock Text="{Binding CtyVersionText}" Classes="muted" VerticalAlignment="Center" />
+        <Button Content="Update" Click="OnUpdateCty" Padding="8,2"
+                ToolTip.Tip="Fetch the newest country file (cty.dat, by AD1C) from country-files.com. It names the country and zones of each call, and changes as new prefixes are issued." />
+      </StackPanel>
+      <TextBlock Grid.Column="2" Text="{Binding Notice}" Classes.error="{Binding NoticeIsError}" Margin="12,0" FontSize="12"
+                 VerticalAlignment="Center" TextWrapping="Wrap" />
+      <Button Grid.Column="3" Content="Delete selected" Click="OnDelete"
+              ToolTip.Tip="Remove the selected contacts from the log file. This cannot be undone: export a copy first if in doubt." />
+    </Grid>
+  </Grid>
+</Window>

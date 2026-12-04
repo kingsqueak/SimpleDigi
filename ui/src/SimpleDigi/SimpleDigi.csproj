@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets/icon.png" />
+    <!-- AD1C's country file (country-files.com), used until the user fetches a newer one. -->
+    <EmbeddedResource Include="Assets/cty.dat" LogicalName="cty.dat" />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +30,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../SimpleDigi.Protocol/SimpleDigi.Protocol.csproj" />
+    <ProjectReference Include="../SimpleDigi.Logbook/SimpleDigi.Logbook.csproj" />
   </ItemGroup>
 
 </Project>

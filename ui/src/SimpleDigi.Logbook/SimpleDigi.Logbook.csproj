@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The operator's log with no UI toolkit in it: ADIF files, bands, callsigns,
+       countries from cty.dat. The Avalonia app and the tests both use it. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+</Project>

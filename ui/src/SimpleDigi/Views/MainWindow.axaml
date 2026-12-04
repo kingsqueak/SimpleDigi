@@ -12,7 +12,7 @@
     <KeyBinding Gesture="Escape" Command="{Binding AbortCommand}" />
   </Window.KeyBindings>
 
-  <Grid RowDefinitions="Auto,Auto,260,5,Auto,*,5,190,Auto" Margin="8">
+  <Grid RowDefinitions="Auto,Auto,260,5,Auto,Auto,*,5,190,Auto" Margin="8">
 
     <!-- ===== Top bar: engine, audio source, radio, mode ===== -->
     <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
@@ -264,8 +264,60 @@
       </Grid>
     </Border>
 
+    <!-- ===== The contact being made, and the log ===== -->
+    <Border Grid.Row="5" Classes="panel" Margin="0,0,0,6">
+      <Grid ColumnDefinitions="Auto,100,Auto,90,Auto,*,Auto,74,Auto,46,Auto,46,Auto,Auto" RowDefinitions="Auto,Auto">
+        <TextBlock Grid.Column="0" Text="Call" Classes="label" />
+        <TextBox Grid.Column="1" Name="CallBox" Classes="call" Classes.new="{Binding ContactIsNew}"
+                 Classes.dupe="{Binding ContactIsDupe}"
+                 Text="{Binding ContactCall}" PlaceholderText="call"
+                 ToolTip.Tip="The other station's call. Double-click a call in the received text to put it here, or right-click a word for the other fields. Green: not in your log yet; amber: already logged on this band and mode." />
+        <TextBlock Grid.Column="2" Text="Name" Classes="label" Margin="8,0,4,0" />
+        <TextBox Grid.Column="3" Text="{Binding ContactName}" />
+        <TextBlock Grid.Column="4" Text="QTH" Classes="label" Margin="8,0,4,0" />
+        <TextBox Grid.Column="5" Text="{Binding ContactQth}" MinWidth="60" />
+        <TextBlock Grid.Column="6" Text="Loc" Classes="label" Margin="8,0,4,0" />
+        <TextBox Grid.Column="7" Text="{Binding ContactLocator}" PlaceholderText="FN42ab"
+                 ToolTip.Tip="Their Maidenhead locator (grid square), 4 or 6 characters" />
+        <TextBlock Grid.Column="8" Text="Sent" Classes="label" Margin="8,0,4,0" />
+        <TextBox Grid.Column="9" Text="{Binding ContactRstSent}" ToolTip.Tip="The report you sent them" />
+        <TextBlock Grid.Column="10" Text="Rcvd" Classes="label" Margin="8,0,4,0" />
+        <TextBox Grid.Column="11" Text="{Binding ContactRstRcvd}" ToolTip.Tip="The report they sent you" />
+        <Button Grid.Column="12" Content="More ▾" Margin="8,0,0,0" ToolTip.Tip="State, county, power, notes, the time and the frequency">
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight">
+              <Grid ColumnDefinitions="Auto,8,220" RowDefinitions="Auto,6,Auto,6,Auto,6,Auto,6,Auto,6,Auto" Width="300">
+                <TextBlock Grid.Row="0" Text="State" Classes="label" />
+                <TextBox Grid.Row="0" Grid.Column="2" Text="{Binding ContactState}" PlaceholderText="US state or Canadian province" />
+                <TextBlock Grid.Row="2" Text="County" Classes="label" />
+                <TextBox Grid.Row="2" Grid.Column="2" Text="{Binding ContactCounty}" />
+                <TextBlock Grid.Row="4" Text="Their power" Classes="label" />
+                <TextBox Grid.Row="4" Grid.Column="2" Text="{Binding ContactPower}" PlaceholderText="watts" />
+                <TextBlock Grid.Row="6" Text="Time on (UTC)" Classes="label" />
+                <TextBox Grid.Row="6" Grid.Column="2" Text="{Binding ContactTimeOnText}" PlaceholderText="set when the call is typed"
+                         ToolTip.Tip="When the contact began, UTC, HH:MM. Set when you type the call; the end time is when you log it." />
+                <TextBlock Grid.Row="8" Text="Frequency" Classes="label" />
+                <TextBox Grid.Row="8" Grid.Column="2" Text="{Binding ContactFreqText}" PlaceholderText="from the radio (MHz)"
+                         ToolTip.Tip="Leave empty to log the frequency the radio reports. Type one (MHz) when no radio is connected." />
+                <TextBlock Grid.Row="10" Text="Notes" Classes="label" VerticalAlignment="Top" />
+                <TextBox Grid.Row="10" Grid.Column="2" Text="{Binding ContactNotes}" AcceptsReturn="True" TextWrapping="Wrap" Height="70" />
+              </Grid>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <StackPanel Grid.Column="13" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
+          <Button Content="Log contact" Command="{Binding LogContactCommand}" FontWeight="SemiBold"
+                  ToolTip.Tip="Add this contact to your log, with the time, frequency and mode, then clear the fields" />
+          <Button Content="Clear" Command="{Binding ClearContactCommand}" ToolTip.Tip="Clear the fields without logging" />
+          <Button Content="Log…" Click="OnOpenLog" ToolTip.Tip="Your log: the contacts made, and new, open, merge and export" />
+        </StackPanel>
+        <TextBlock Grid.Row="1" Grid.ColumnSpan="14" Text="{Binding ContactInfo}" Classes="muted" FontSize="11" Margin="0,4,0,0"
+                   IsVisible="{Binding ContactInfo, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </Grid>
+    </Border>
+
     <!-- ===== Received text, messages, pictures | heard signals, browser ===== -->
-    <Grid Grid.Row="5" ColumnDefinitions="*,5,320">
+    <Grid Grid.Row="6" ColumnDefinitions="*,5,320">
       <TabControl Grid.Column="0" Padding="0">
         <TabItem Header="Receive">
           <Grid ColumnDefinitions="*,Auto">
@@ -350,10 +402,10 @@
         </ListBox>
       </Grid>
     </Grid>
-    <GridSplitter Grid.Row="6" ResizeDirection="Rows" Background="Transparent" />
+    <GridSplitter Grid.Row="7" ResizeDirection="Rows" Background="Transparent" />
 
     <!-- ===== Transmit ===== -->
-    <Border Grid.Row="7" Classes="panel">
+    <Border Grid.Row="8" Classes="panel">
       <Grid ColumnDefinitions="*,10,170" RowDefinitions="*,Auto,Auto">
         <TextBox Name="TxBox" Text="{Binding TxInput}" AcceptsReturn="True" TextWrapping="Wrap"
                  FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
@@ -408,7 +460,7 @@
     </Border>
 
     <!-- ===== Status line ===== -->
-    <Grid Grid.Row="8" ColumnDefinitions="Auto,*,Auto" Margin="2,6,2,0">
+    <Grid Grid.Row="9" ColumnDefinitions="Auto,*,Auto" Margin="2,6,2,0">
       <TextBlock Text="{Binding StatusMain}" Classes="muted" />
       <TextBlock Grid.Column="1" Text="{Binding Notice}" Classes.error="{Binding NoticeIsError}" Margin="12,0" FontSize="12" />
       <TextBlock Grid.Column="2" Classes="muted" Text="{Binding EngineVersion, StringFormat='engine {0}'}" />

@@ -39,6 +39,11 @@ public sealed class UiSettings
     public double ViewHiHz { get; set; } = 3000;
     public double WaterfallRangeDb { get; set; } = 50;
 
+    /// <summary>The local log (ADIF). Empty: logbook.adi beside this file.</summary>
+    public string LogPath { get; set; } = "";
+    /// <summary>The operator's own Maidenhead locator, for the log and for distances.</summary>
+    public string MyLocator { get; set; } = "";
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =

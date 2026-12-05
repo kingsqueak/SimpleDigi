@@ -32,6 +32,10 @@ public interface IMacroHost
     double HomeHz { get; }
 
     void AppendToTxBox(string text);
+    /// <summary>What waits in the transmit box, taken out of it: a macro that
+    /// transmits sends it ahead of its own text, as fldigi sends its transmit
+    /// text from the top.</summary>
+    string TakeTxBox() => "";
     void ClearTxBox();
     void ClearRx();
     void ClearQso();
@@ -151,6 +155,11 @@ public sealed class MacroRunner(IMacroHost host)
         }
 
         bool on = host.TxState != "rx";
+        if ((on || p.StartTx || p.ToggleTxRx) && host.CanTransmit)
+        {
+            var ahead = host.TakeTxBox();
+            if (ahead.Length > 0) p.Text = ahead + p.Text;
+        }
         long? started = null;
         if (p.ToggleTxRx && on)
         {

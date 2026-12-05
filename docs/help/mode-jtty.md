@@ -66,7 +66,7 @@ What you may see in the text:
 
 ## Sending
 
-Type and press **Send**, as in any mode. What is different:
+Type and press **TX**, as in any mode. What is different:
 
 - **Whole words go out.** SimpleDigi waits for the space at the end of a
   word before sending it, so a word is not split across frames while you
@@ -76,8 +76,8 @@ Type and press **Send**, as in any mode. What is different:
   stays on and sends idle frames, which receivers do not show. After about
   a minute of that, the transmission ends by itself.
 - **RX** ends the transmission after the frame going out, so it can take up
-  to two seconds. Text sent with **Send** returns to receive by itself when
-  it has all gone.
+  to two seconds. Text sent with **Ctrl+Enter** returns to receive by itself
+  when it has all gone.
 - **Capitals.** Lower case is sent as capitals. A character JTTY does not
   have is sent as `#`.
 - **Long text is split.** A message holds up to 80 characters. SimpleDigi
@@ -141,7 +141,7 @@ On the **JTTY** page of [Settings](settings.md):
 | A JTTY signal is on the waterfall but nothing decodes | It may be outside **Look for signals from** and **up to**, or the station runs a different test version of WSJT-X |
 | Lines with ` ... ` in them | Frames are being lost: the signal is at the limit. Nothing to set; ask for a repeat. |
 | The other station sees your words late | Normal: a frame takes two seconds, and a word waits for its space. End what you type with a space or **Enter**. |
-| The transmission ended while you were thinking | It idled for a minute. Press **Send** again. |
+| The transmission ended while you were thinking | It idled for a minute. Press **TX** again. |
 | WSJT-X stations do not read you | Check the versions match (3.3.0-beta11), and that you are on the frequency they are listening on |
 
 More help: [Troubleshooting](troubleshooting.md).

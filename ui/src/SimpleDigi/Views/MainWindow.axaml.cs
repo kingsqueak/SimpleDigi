@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         if (Vm is not { } vm) return;
         // What is drawn by controls, not bound: text, spectrum rows, pictures.
         vm.TextArrived += RxLog.Append;
+        vm.TxInputTaken += () => TxBox.CaretIndex = TxBox.Text?.Length ?? 0;
         vm.TextCleared += RxLog.Clear;
         RxLog.WordPicked += vm.PickWord;
         vm.CallSpotted += RxLog.MarkCall;
@@ -45,6 +46,12 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
         {
             Vm?.SendInputCommand.Execute(null);
+            e.Handled = true;
+        }
+        // Ctrl+T transmits, Ctrl+R returns to receive (the Control key on a Mac too).
+        else if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.T or Key.R)
+        {
+            if (e.Key == Key.T) Vm?.StartTxCommand.Execute(null); else Vm?.ReturnToRxCommand.Execute(null);
             e.Handled = true;
         }
     }

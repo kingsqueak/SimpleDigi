@@ -112,7 +112,7 @@ waterfall at once. Both are in [Signals heard](signals-heard.md).
 ## Transmit
 
 The text box, the **Macros ▾** button and the macro buttons, and at the
-right **Unlock TX**, **Send**, **RX**, **Tune**, **ABORT** and the transmit
+right **Unlock TX**, **TX**, **RX**, **Tune**, **ABORT** and the transmit
 **Level**. Under the text box, a line that says what transmit is doing.
 See [Transmitting](transmit.md) and [Macros](macros.md).
 
@@ -128,7 +128,9 @@ engine's version at the right. Notices fade after a while; the
 | Key | What it does |
 |---|---|
 | **Escape** | Stops transmitting at once, from anywhere in the window |
-| **Ctrl+Enter** (**⌘+Enter** on a Mac) | Sends the text box |
+| **Ctrl+T** | Starts transmitting the text box and what you type next |
+| **Ctrl+R** | Sends what is left and returns to receive |
+| **Ctrl+Enter** (**⌘+Enter** on a Mac) | Sends the text box and returns to receive |
 | **F1** to **F12** | Run the first twelve macros |
 
 F1 is a macro key here, not help. Use **?** for help in this window; in the

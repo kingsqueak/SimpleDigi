@@ -122,7 +122,7 @@ Some tags make a macro wait or come back:
 
 While one of these is waiting, a line under the macro buttons says what
 and when, such as "CQ again in 23 s", with a **Cancel** button. **ABORT**,
-**RX**, **Send**, **Lock** and any other macro cancel it too. A repeat is
+**RX**, **TX**, **Lock** and any other macro cancel it too. A repeat is
 not made after a transmission that ended badly (aborted, or stopped by the
 time limit), or while transmit is locked.
 
@@ -135,7 +135,7 @@ time limit), or while transmit is locked.
 |---|---|
 | "transmit is locked: press Unlock TX first" | Press **Unlock TX** |
 | It sends an empty space where a call or name should be | The field is empty: fill in the contact row, or **Station details for macros…** |
-| The text goes into the box instead of on the air | The macro has no `<TX>`. Add it on a line of its own at the start, or press **Send**. |
+| The text goes into the box instead of on the air | The macro has no `<TX>`. Add it on a line of its own at the start, or press **TX**. |
 | The radio stays on the air after it | The macro has no `<RX>`. Press **RX**, or add `<RX>` at the end. |
 | "left out …" in the status line | It uses a tag SimpleDigi does not carry out; see [Macro tags](macro-tags.md) |
 | `<LOG>`: "no call to log" | Put the call in **Call** first |

@@ -68,7 +68,7 @@ neighbours out of the audio altogether.
 
 ## Sending
 
-Type as in any other mode and press **Send**. Capitals and lower case are
+Type as in any other mode and press **TX** (**Ctrl+T**). Capitals and lower case are
 the same in Morse.
 
 **Transmit speed**, on the **CW** page, sets how fast: 18 words a minute to

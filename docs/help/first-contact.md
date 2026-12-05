@@ -111,10 +111,10 @@ complete over:
 
 You need not wait between the clicks: each is added after the last.
 
-To say something of your own, type it in the text box and press
-**Ctrl+Enter** (**⌘+Enter** on a Mac), or **Send**. Do that after **QSO**
-and before **Over**, and it goes out in between. Typed on its own, with
-nothing being sent, it is sent and the radio returns to receive.
+To say something of your own, just type it in the text box after **QSO**
+and before **Over**: while you transmit, each word goes out as you finish
+it. To send a message typed on its own, press **Ctrl+Enter** (**⌘+Enter**
+on a Mac): it is sent and the radio returns to receive.
 
 > Keep overs short at first. PSK31 sends about 50 words a minute, and lower
 > case is quicker to send than CAPITALS.

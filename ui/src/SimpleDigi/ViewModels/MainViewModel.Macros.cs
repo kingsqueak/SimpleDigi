@@ -295,6 +295,7 @@ public sealed partial class MainViewModel
         };
 
         public void AppendToTxBox(string text) => vm.TxInput += text;
+        public string TakeTxBox() { var t = vm.TxInput; vm.TxInput = ""; return t; }
         public void ClearTxBox() => vm.TxInput = "";
         public void ClearRx() { }   // rx.clear follows; its event clears the pane
         public void ClearQso() => vm.ClearContact();

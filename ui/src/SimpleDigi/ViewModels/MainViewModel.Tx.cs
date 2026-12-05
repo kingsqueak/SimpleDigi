@@ -17,7 +17,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanUnlock), nameof(CanSend), nameof(LockText))] private bool _hasTxCapability;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsHolder), nameof(CanSend), nameof(LockText), nameof(CanUnlock), nameof(TxLine))] private bool _txLocked = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsHolder), nameof(CanSend), nameof(LockText), nameof(CanUnlock), nameof(TxLine))] private long? _txHolder;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(TxLine), nameof(CanTune))] private string _txState = "rx";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(TxLine), nameof(CanTune), nameof(IsLive))] private string _txState = "rx";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(PttLost), nameof(TxLine))] private string _ptt = "off";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private long _txQueued;
     [ObservableProperty] private double _txLevelDb = -6;
@@ -121,7 +121,92 @@ public sealed partial class MainViewModel
         if (Transmit(text)) TxInput = "";
     }
 
-    private bool Transmit(string text)
+    // ---- typing while transmitting --------------------------------------------
+    // As in fldigi: what is in the box goes out when transmit starts (TX,
+    // Ctrl+T, or a macro with <TX>), and while this window transmits each
+    // word typed follows as soon as it is finished. The word being typed
+    // stays in the box and can still be corrected. RX (Ctrl+R) sends what is
+    // left and returns to receive.
+
+    /// <summary>This window's transmission is on: typed words go out.</summary>
+    public bool IsLive => IsHolder && TxState is "tx" or "starting";
+
+    /// <summary>The box lost its start to the transmitter: the caret goes to the end.</summary>
+    public event Action? TxInputTaken;
+
+    partial void OnTxInputChanged(string value)
+    {
+        // Not from inside the box's own change: it would not see the new text.
+        _typingPause?.Cancel();
+        if (!IsLive || value.Length == 0) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(SendFinishedWords);
+        // A word left unfinished for a second and a half goes out as it is.
+        var cts = _typingPause = new CancellationTokenSource();
+        _ = Task.Delay(LivePauseMs, cts.Token).ContinueWith(_ => Ui(() =>
+        {
+            if (cts.IsCancellationRequested || !IsLive || TxInput.Length == 0) return;
+            var rest = TxInput;
+            TxInput = "";
+            InOrder("tx.send", new JsonObject { ["text"] = rest });
+        }), TaskContinuationOptions.OnlyOnRanToCompletion);
+    }
+    public const int LivePauseMs = 1500;
+    private CancellationTokenSource? _typingPause;
+
+    private void SendFinishedWords()
+    {
+        if (!IsLive) return;
+        var (send, keep) = SimpleDigi.Macros.LiveText.Split(TxInput);
+        if (send.Length == 0) return;
+        TxInput = keep;
+        TxInputTaken?.Invoke();
+        InOrder("tx.send", new JsonObject { ["text"] = send });
+    }
+
+    // Transmit commands one after another: text must not overtake text.
+    private Task _txOrder = Task.CompletedTask;
+    private void InOrder(string cmd, JsonObject fields)
+    {
+        var c = _conn;
+        if (c == null) return;
+        _txOrder = _txOrder.ContinueWith(async _ =>
+        {
+            try
+            {
+                var r = await c.SendAsync(cmd, fields);
+                if (!r.Ok) Ui(() => Notify($"{cmd}: {r.Message ?? r.Error}", error: true));
+            }
+            catch (ReplyLostException e) { Ui(() => Notify("Transmit: " + e.Message, error: true)); }
+        }, TaskScheduler.Default).Unwrap();
+    }
+
+    /// <summary>TX, Ctrl+T: start transmitting what is in the box and stay on
+    /// the air for what is typed next.</summary>
+    [RelayCommand]
+    private void StartTx()
+    {
+        OperatorTookOver();
+        if (IsLive) { SendFinishedWords(); return; }
+        if (IsHolder && TxState != "rx") return;     // tuning, or finishing: not now
+        var text = TxInput;
+        if (Transmit(text, stopWhenEmpty: false)) TxInput = "";
+    }
+
+    /// <summary>RX, Ctrl+R: send what is left in the box and what is queued,
+    /// then return to receive.</summary>
+    [RelayCommand]
+    private void ReturnToRx()
+    {
+        OperatorTookOver();
+        if (IsLive && TxInput.Length > 0)
+        {
+            InOrder("tx.send", new JsonObject { ["text"] = TxInput });
+            TxInput = "";
+        }
+        InOrder("tx.stop", new JsonObject { ["afterQueue"] = true });
+    }
+
+    private bool Transmit(string text, bool stopWhenEmpty = true)
     {
         if (!IsHolder)
         {
@@ -135,11 +220,14 @@ public sealed partial class MainViewModel
         {
             try
             {
-                var r = await c.SendAsync("tx.send", new JsonObject { ["text"] = text });
-                if (!r.Ok) { Ui(() => Notify($"Not sent: {r.Message ?? r.Error}", error: true)); return; }
+                if (text.Length > 0)
+                {
+                    var r = await c.SendAsync("tx.send", new JsonObject { ["text"] = text });
+                    if (!r.Ok) { Ui(() => Notify($"Not sent: {r.Message ?? r.Error}", error: true)); return; }
+                }
                 if (!start) return;
                 Ui(() => TxIsSending = true);
-                var s = await c.SendAsync("tx.start", new JsonObject { ["stopWhenEmpty"] = true });
+                var s = await c.SendAsync("tx.start", new JsonObject { ["stopWhenEmpty"] = stopWhenEmpty });
                 if (!s.Ok) Ui(() => { TxIsSending = false; Notify($"Transmit refused: {s.Message ?? s.Error}", error: true); });
             }
             catch (ReplyLostException e) { Ui(() => Notify("Transmit: " + e.Message, error: true)); }
@@ -148,7 +236,7 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Back to receive after the queued text is sent.</summary>
-    [RelayCommand] private void StopAfterQueue() { OperatorTookOver(); Send("tx.stop", new JsonObject { ["afterQueue"] = true }); }
+    [RelayCommand] private void StopAfterQueue() => ReturnToRx();
 
     /// <summary>Stop now, cleanly: the modem sends its ending, queued text is dropped.</summary>
     [RelayCommand] private void StopNow() { OperatorTookOver(); Send("tx.stop", new JsonObject { ["afterQueue"] = false }); }

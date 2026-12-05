@@ -122,6 +122,7 @@ public sealed class MacroEngineTests(ITestOutputHelper log)
         public double HomeHz => 1000;
         public bool Switch(MacroActionKind kind) => false;
         public void AppendToTxBox(string text) => TxBox += text;
+        public string TakeTxBox() { var t = TxBox; TxBox = ""; return t; }
         public void ClearTxBox() => TxBox = "";
         public void ClearRx() { }
         public void ClearQso() { }
@@ -207,6 +208,31 @@ public sealed class MacroEngineTests(ITestOutputHelper log)
             end = TxEnd(e, last, 90);
             Assert.Equal("CQ de N0CALL k", Echo(e, n).Replace("\r", ""));
             Assert.True(DateTime.UtcNow - t0 > TimeSpan.FromSeconds(4), "idle and mode ID took time on the air");
+
+            // What was typed ahead in the box goes out before the macro's own text.
+            last = (long)end["txId"]!.GetValue<double>();
+            n = e.All.Count;
+            h.TxBox = "typed ahead ";
+            await h.Runner.Press("ANS", Ans);
+            end = TxEnd(e, last, 60);
+            Assert.Equal("typed ahead \n\nW1AW W1AW de N0CALL N0CALL kn\n", Echo(e, n).Replace("\r", ""));
+            Assert.Equal("", h.TxBox);
+
+            // <TX> without <RX> stays on the air: words typed then follow, and a
+            // macro with <RX> (the box's last word ahead of it) ends it.
+            last = (long)end["txId"]!.GetValue<double>();
+            n = e.All.Count;
+            await h.Runner.Press("Tx", "<TX>W1AW de N0CALL ");
+            long live = TxStart(e, last, 10);
+            Assert.True((await h.CommandAsync("tx.send", new JsonObject { ["text"] = "name is Chris " })).Ok);
+            await Task.Delay(1500);
+            Assert.Equal(live, h.TxId);
+            Assert.NotEqual("rx", h.TxState);
+            h.TxBox = "73";
+            await h.Runner.Press("Rx", " sk<RX>");
+            end = TxEnd(e, last, 90);
+            Assert.Equal("stopped", end["reason"]!.GetValue<string>());
+            Assert.Equal("W1AW de N0CALL name is Chris 73 sk", Echo(e, n).Replace("\r", ""));
             log.WriteLine(string.Join("\n", h.Notes));
         }
         finally

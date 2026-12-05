@@ -10,6 +10,9 @@
   <Window.KeyBindings>
     <!-- Escape unkeys, from anywhere in the window. -->
     <KeyBinding Gesture="Escape" Command="{Binding AbortCommand}" />
+    <!-- Ctrl+T transmits the text box and what is typed next; Ctrl+R returns to receive. -->
+    <KeyBinding Gesture="Ctrl+T" Command="{Binding StartTxCommand}" />
+    <KeyBinding Gesture="Ctrl+R" Command="{Binding ReturnToRxCommand}" />
     <!-- F1 to F12 run the first twelve macros, as in fldigi. -->
     <KeyBinding Gesture="F1" Command="{Binding RunMacroKeyCommand}" CommandParameter="1" />
     <KeyBinding Gesture="F2" Command="{Binding RunMacroKeyCommand}" CommandParameter="2" />
@@ -462,14 +465,14 @@
       </TabControl>
       <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent" />
       <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,2*">
-        <Grid ColumnDefinitions="*,Auto" Margin="2,2,0,4">
-          <StackPanel VerticalAlignment="Center">
+        <Grid RowDefinitions="Auto,Auto" Margin="2,2,0,4">
+          <StackPanel VerticalAlignment="Center" Margin="0,0,0,4">
             <TextBlock Text="Heard · click to tune" Classes="muted" />
             <TextBlock Text="{Binding FollowText}" Classes="muted" FontSize="10" Foreground="{StaticResource Accent}"
                        TextTrimming="CharacterEllipsis"
                        IsVisible="{Binding FollowText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
             <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
                           ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed here and you are offered the switch." />
             <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
@@ -514,9 +517,9 @@
       <Grid ColumnDefinitions="*,10,170" RowDefinitions="*,Auto,Auto">
         <TextBox Name="TxBox" Text="{Binding TxInput}" AcceptsReturn="True" TextWrapping="Wrap"
                  FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
-                 PlaceholderText="Text to send. Ctrl+Enter (⌘+Enter) sends it; Escape unkeys at once."
+                 PlaceholderText="Text to send. Ctrl+T transmits it and what you type next; Ctrl+R returns to receive; Escape unkeys at once."
                  IsEnabled="{Binding Connected}"
-                 ToolTip.Tip="Type what you want to send. Ctrl+Enter (⌘+Enter) or Send sends it; while it goes out you can type the next sentence and send that too." />
+                 ToolTip.Tip="Type what you want to send. Ctrl+T, TX or a macro starts transmitting it. While you transmit, each word goes out as you finish it; the word you are typing can still be corrected. Ctrl+R or RX sends the rest and returns to receive. Ctrl+Enter (⌘+Enter) sends the box and returns to receive by itself." />
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
         <Button Name="MacrosButton" Content="Macros ▾" Margin="0,0,6,4" VerticalAlignment="Top"
                 ToolTip.Tip="Import fldigi's or TCIdigi's macros, export them, add one, and the station details the macros use">
@@ -604,18 +607,18 @@
           <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasMacroPending}">
             <TextBlock Text="{Binding MacroPending}" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
             <Button Content="Cancel" Command="{Binding CancelMacroCommand}" Padding="6,0"
-                    ToolTip.Tip="Stop the macro's timer or schedule. Abort, Stop, RX, Send and any other macro stop it too." />
+                    ToolTip.Tip="Stop the macro's timer or schedule. Abort, RX, TX and any other macro stop it too." />
           </StackPanel>
         </StackPanel>
 
         <StackPanel Grid.Column="2" Grid.RowSpan="3" Spacing="6">
           <Button Classes="tx" Content="{Binding LockText}" Command="{Binding ToggleLockCommand}" IsEnabled="{Binding CanUnlock}"
                   ToolTip.Tip="Transmit is locked each time SimpleDigi starts, so nothing keys the radio by accident. Unlock to transmit; Lock to forbid it again." />
-          <Button Classes="tx" Content="Send" Command="{Binding SendInputCommand}" IsEnabled="{Binding CanSend}"
-                  ToolTip.Tip="Send the text box. Returns to receive when it has been sent." />
+          <Button Classes="tx" Content="TX" Command="{Binding StartTxCommand}" IsEnabled="{Binding CanSend}"
+                  ToolTip.Tip="Start transmitting (Ctrl+T). What is in the text box goes out, and you stay on the air: each word you type follows as you finish it. Press RX to end." />
           <Grid ColumnDefinitions="*,6,*">
             <Button Classes="tx" Content="RX" Command="{Binding StopAfterQueueCommand}" IsEnabled="{Binding CanSend}"
-                    ToolTip.Tip="Back to receive after what is queued has been sent" />
+                    ToolTip.Tip="Back to receive (Ctrl+R) after the text box and what is queued have been sent" />
             <Button Grid.Column="2" Classes="tx" Content="Tune" Command="{Binding ToggleTuneCommand}" IsEnabled="{Binding CanTune}"
                     ToolTip.Tip="A steady carrier, for tuning an amplifier or tuner. Press again to stop." />
           </Grid>

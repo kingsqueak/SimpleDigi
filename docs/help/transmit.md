@@ -10,7 +10,7 @@ right. This topic describes each of them, and the safeguards around them.
 ## Transmit starts locked
 
 Every time SimpleDigi starts, transmit is locked: nothing can key the
-radio, not a macro, not **Send**, not **Tune**. Press **Unlock TX** when you
+radio, not a macro, not **TX**, not **Tune**. Press **Unlock TX** when you
 are ready to operate. The button then reads **Lock**; press it to lock
 transmit again, for example when you leave the station.
 
@@ -22,26 +22,42 @@ unlocked may transmit. In the others the button reads **Held elsewhere**.
 | Button | What it does |
 |---|---|
 | **Unlock TX** / **Lock** | Allows this window to transmit, or forbids it again |
-| **Send** | Sends what is in the text box, then returns to receive when it has all gone out. Pressed while already transmitting, it adds the text to what is being sent. |
-| **RX** | Returns to receive once what is queued has been sent. Use it to end an over you started with a macro that has no `<RX>`. |
+| **TX** | Starts transmitting (**Ctrl+T**). What is in the text box goes out, and you stay on the air for what you type next. |
+| **RX** | Returns to receive (**Ctrl+R**) once the text box and what is queued have been sent. |
 | **Tune** | Sends a steady carrier, for an antenna tuner or amplifier, and to set the transmit level. Press again to stop. It stops by itself after 30 seconds. |
 | **ABORT (Esc)** | Unkeys now and throws away anything still queued |
 | **Level** | How loud the audio sent to the radio is, from -30 to 0 dB. See [Setting receive and transmit levels](levels.md). |
 
-**Send**, **RX**, **Tune** and **Level** work only while this window has
+**TX**, **RX**, **Tune** and **Level** work only while this window has
 transmit unlocked.
 
 ## The text box
 
 Type what you want to send. Then:
 
-- **Ctrl+Enter** (**⌘+Enter** on a Mac), or **Send**, sends it. The box is
-  emptied, and the radio returns to receive when the text has gone out.
-- While a transmission is going on, text you send is added to the end of
-  it, so you can type the next sentence while the first is still going out.
+The box works as in fldigi:
 
-A macro without `<TX>` puts its text into the box instead of sending it, so
-you can check it and add to it first. See [Macros](macros.md).
+- **While you receive**, what you type waits in the box. You can prepare
+  your answer while the other station is still sending.
+- **Ctrl+T**, or **TX**, starts transmitting. What is in the box goes out
+  and you stay on the air.
+- **While you transmit**, each word goes out as you finish it with a space
+  or Enter. The word you are typing stays in the box, so you can still
+  correct it; if you stop typing for a second and a half it is sent as it
+  is. With nothing to send, the transmitter idles.
+- **Ctrl+R**, or **RX**, sends what is left and returns to receive.
+- **Ctrl+Enter** (**⌘+Enter** on a Mac) does both for one short message:
+  it sends the box and returns to receive by itself.
+
+What you send appears in the received text as it goes out. Use the
+**Control** key for Ctrl+T and Ctrl+R on a Mac too.
+
+A macro works with the box in the same way. One with `<TX>` starts
+transmitting: anything waiting in the box goes out first, then the macro's
+text, and you can go on typing. One with `<RX>` sends what is left in the
+box, then its own text, and returns to receive. A macro with neither puts
+its text into the box, so you can check it and add to it first. See
+[Macros](macros.md).
 
 > Keep overs short. Most keyboard modes are slower than typing: BPSK31
 > sends about 50 words a minute. Lower case is quicker to send than
@@ -83,7 +99,7 @@ set:
   unkey it by hand if needed.
 - **No surprises from macros.** A macro that transmits does nothing while
   transmit is locked, and a repeating macro stops as soon as you press
-  **ABORT**, **RX**, **Send**, **Lock** or another macro.
+  **ABORT**, **RX**, **TX**, **Lock** or another macro.
 
 ## Identifying your station
 

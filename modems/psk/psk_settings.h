@@ -22,6 +22,9 @@ struct PskSettings {
 	double ACQsn = 9.0;
 	int    VIEWERchannels = 30;
 	int    VIEWERtimeout = 300;
+	// The scanner's squelch in dB (fldigi: progStatus.VIEWER_psksquelch, the
+	// signal browser's slider).
+	double VIEWER_psksquelch = 3.0;
 
 	// ---- not declared: fldigi's program state, fixed at what it is in
 	// SimpleDigi. No host can change these; the code that tests them is kept.
@@ -37,9 +40,6 @@ struct PskSettings {
 	int    ServerCarrier = 1500;
 	int    ServerAFCrange = 25;
 	double ServerACQsn = 9.0;
-	// The scanner's squelch (fldigi: progStatus.VIEWER_psksquelch, the
-	// signal browser's slider). Both hosts set it to 3.0.
-	double VIEWER_psksquelch = 3.0;
 	// fldigi: progStatus.psk8DCDShortFlag, an 8PSK preamble of at most 96 symbols.
 	bool   psk8DCDShortFlag = false;
 	// The scanner runs. fldigi: !progdefaults.report_when_visible ||
@@ -65,6 +65,7 @@ static const simpledigi::SettingDecl psk_setting_decls[] = {
 	SD_SETTING(PskSettings, ACQsn, "PSK signal acquisition S/N (dB)"),
 	SD_SETTING(PskSettings, VIEWERchannels, "Number of Signal Viewer Channels"),
 	SD_SETTING(PskSettings, VIEWERtimeout, "Signal Viewer inactivity timeout (to clear text)"),
+	SD_SETTING(PskSettings, VIEWER_psksquelch, "Signal Viewer squelch (dB)"),
 };
 enum { PSK_SETTING_COUNT = sizeof psk_setting_decls / sizeof *psk_setting_decls };
 

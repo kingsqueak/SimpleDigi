@@ -35,6 +35,9 @@ struct RttySettings {
 	bool   true_scope = true;
 	int    VIEWERchannels = 30;
 	int    VIEWERtimeout = 300;
+	// The scanner's squelch in dB (fldigi: progStatus.VIEWER_rttysquelch,
+	// the signal browser's slider).
+	double VIEWER_rttysquelch = 0.0;
 
 	// ---- not declared: fldigi's program state, fixed at what it is in
 	// SimpleDigi. No host can change these; the code that tests them is kept.
@@ -45,9 +48,6 @@ struct RttySettings {
 	// the sound card. The radio takes one channel here (TCI); fldigi's
 	// stereo path also skipped the soft start, which no one meant: off.
 	bool   PseudoFSK = false;
-	// The scanner's squelch in dB (fldigi: progStatus.VIEWER_rttysquelch,
-	// the signal browser's slider). Both hosts leave it at 0.
-	double VIEWER_rttysquelch = 0.0;
 	// The scanner runs. fldigi: !progdefaults.report_when_visible ||
 	// dlgViewer->visible() || progStatus.show_channels, and not bHistory.
 	// Here report_when_visible is false (its default) and nothing replays
@@ -82,6 +82,7 @@ static const simpledigi::SettingDecl rtty_setting_decls[] = {
 	SD_SETTING(RttySettings, true_scope, "XY scope: the mark and space signals (true) or pseudo M/S signals (false)"),
 	SD_SETTING(RttySettings, VIEWERchannels, "Number of Signal Viewer Channels"),
 	SD_SETTING(RttySettings, VIEWERtimeout, "Signal Viewer inactivity timeout (to clear text)"),
+	SD_SETTING(RttySettings, VIEWER_rttysquelch, "Signal Viewer squelch (dB)"),
 };
 enum { RTTY_SETTING_COUNT = sizeof rtty_setting_decls / sizeof *rtty_setting_decls };
 

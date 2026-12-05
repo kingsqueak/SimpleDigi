@@ -128,10 +128,26 @@ Read down it for a CQ, a call you want, or a net, and **click the line** to
 tune the main decoder to it. A line goes away when its signal has been
 quiet for 5 minutes.
 
+With **Wideband IQ** on, the browser covers the whole 9 kHz window, not only
+the 3 kHz around where you are tuned, and each line shows the signal's
+frequency on the air in kHz (`14070.15`) in place of an audio frequency.
+Moving the window empties the list; it fills again within a few seconds.
+
+### The browser's squelch
+
+The **Squelch** slider above the list sets how strong a signal must be
+before it gets a line. Slide it left to list weaker stations. Slide it
+right if lines of nonsense appear: that is noise being read as text.
+
+It is separate from **SQL** beside the waterfall, which is for the one
+station you are tuned to. PSK and RTTY each keep their own value (PSK
+starts at 3, RTTY at 0). JTTY has no squelch: it lists what it decodes.
+
 On the **All modes** page of [Settings](settings.md):
 
 | Setting | What it does |
 |---|---|
+| **Signal browser squelch (PSK)**, **(RTTY)** | The same as the Squelch slider above the list. |
 | **Scanner channels** | How many 100 Hz slots it watches, from the lowest audio frequency up. 30 covers 3000 Hz. |
 | **Clear scanner text after** | How long a quiet signal's line stays |
 | **Lowest audio frequency for a signal** | Where the browser starts |

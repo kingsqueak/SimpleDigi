@@ -108,7 +108,7 @@ public sealed partial class MainViewModel
 
     private void OnSettingEvent(JsonObject e)
     {
-        if (e["key"]?.GetValue<string>() is { } key) { _settingsVm?.OnChanged(key, e["value"]); NoteMacroSetting(key, e["value"]); NoteSpotSetting(key, e["value"]); }
+        if (e["key"]?.GetValue<string>() is { } key) { _settingsVm?.OnChanged(key, e["value"]); NoteMacroSetting(key, e["value"]); NoteBrowserSetting(key, e["value"]); NoteSpotSetting(key, e["value"]); }
         if (e["key"]?.GetValue<string>() == "modem.sigid" && e["value"] is { } v)
             SigidOn = v.GetValue<bool>();       // _applying is set by OnEvent
     }

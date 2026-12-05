@@ -17,8 +17,16 @@ public sealed partial class ChannelRow : ObservableObject
     [ObservableProperty] private string _text = "";
     [ObservableProperty] private DateTime _lastHeard = DateTime.Now;
 
-    public string HzText => $"{AudioHz:0}";
+    /// <summary>Its frequency on the air, with an IQ source: the window is
+    /// wider than the decoder's channel, so an audio frequency says little.</summary>
+    [ObservableProperty] private double? _rfHz;
+
+    /// <summary>The audio frequency in Hz, or the frequency on the air in kHz.</summary>
+    public string HzText => RfHz is { } rf ? (rf / 1000).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : $"{AudioHz:0}";
+    /// <summary>Where the row sorts.</summary>
+    public double SortHz => RfHz ?? AudioHz;
     partial void OnAudioHzChanged(double value) => OnPropertyChanged(nameof(HzText));
+    partial void OnRfHzChanged(double? value) => OnPropertyChanged(nameof(HzText));
 
     /// <summary>Keep the newest characters of a line, one line only.</summary>
     public void Append(string s)

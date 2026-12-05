@@ -107,6 +107,9 @@ void rtty::tx_init()
 
 void rtty::rx_init()
 {
+	frame_as_is.reset();
+	frame_inverted.reset();
+	if (signal_inverted) { signal_inverted = false; if (ctx.events) ctx.events->inverted(false); }
 	rxstate = RTTY_RX_STATE_IDLE;
 	rxmode = LETTERS;
 	phaseacc = 0;
@@ -455,8 +458,55 @@ bool rtty::is_mark()
 	return bit_buf[symbollen / 2];
 }
 
+bool rtty::Framer::run(bool bit, int symbollen, int nbits)
+{
+	bool done = false;
+	switch (state) {
+	case 0:   // waiting for the start bit's edge
+		if (prev && !bit) { state = 1; counter = symbollen / 2; }
+		break;
+	case 1:   // the middle of the start bit
+		if (--counter == 0) {
+			if (!bit) { state = 2; counter = symbollen; bits = 0; }
+			else state = 0;
+		}
+		break;
+	case 2:   // the data bits, then the stop bit
+		if (--counter == 0) {
+			counter = symbollen;
+			if (bits++ == nbits) {
+				good = good * 0.95 + (bit ? 1 : 0);
+				total = total * 0.95 + 1;
+				state = 0;
+				done = true;
+			}
+		}
+		break;
+	}
+	prev = bit;
+	return done;
+}
+
+void rtty::check_inverted(bool bit)
+{
+	const int n = nbits + (rtty_parity != RTTY_PARITY_NONE ? 1 : 0);
+	bool looked = frame_as_is.run(bit, symbollen, n);
+	looked |= frame_inverted.run(!bit, symbollen, n);
+	if (!looked || frame_as_is.total < 12 || frame_inverted.total < 12) return;
+	const double a = frame_as_is.good / frame_as_is.total, b = frame_inverted.good / frame_inverted.total;
+	bool now = signal_inverted;
+	if (!signal_inverted) now = b >= 0.9 && a <= 0.7;
+	else if (a >= 0.85 || b < 0.75) now = false;
+	if (now != signal_inverted) {
+		signal_inverted = now;
+		if (ctx.events) ctx.events->inverted(now);
+	}
+}
+
 bool rtty::rx(bool bit) // original modified for probability test
 {
+	check_inverted(bit);
+
 	bool flag = false;
 	unsigned char c = 0;
 	int correction;

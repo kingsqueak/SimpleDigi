@@ -921,6 +921,35 @@ def text_of(c, decoder, since=0):
     return "".join(j["text"] for j in c.events[since:] if j.get("event") == "rx.text" and j.get("channel") == "rx" and j.get("decoder") == decoder)
 
 
+def rtty_inverted(sd):
+    """rx.inverted: an RTTY signal received upside down is reported, one the
+    right way up and a PSK signal are not."""
+    work = os.path.join(A.work, "e2e-inverted")
+    os.makedirs(work, exist_ok=True)
+    wav = os.path.join(work, "rtty.wav")
+    subprocess.run([A.decoder, "tx", "RTTY", "1500", wav, "RYRYRY THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG RYRYRY " * 3], capture_output=True)
+    for path, reverse, want in ((wav, False, []), (wav, True, [True]), (os.path.join(A.corpus, "BPSK31.wav"), False, [])):
+        eng = Engine("inverted")
+        try:
+            c = make_client(sd, eng.url)
+            c.must("mode.set", mode="RTTY")
+            c.must("rx.set", carrierHz=1500, reverse=reverse, squelch=False)
+            n = len(c.events)
+            c.must("audio.open", source="wav", path=path, pace="fast")
+            wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 60, "the end of " + path, n)
+            got = [j["inverted"] for j in c.events[n:] if j.get("event") == "rx.inverted" and j.get("decoder") == 0]
+            check(got == want, "rx.inverted for %s with reverse %s: %r" % (os.path.basename(path), reverse, got))
+            if want:
+                n = len(c.events)
+                c.must("rx.set", reverse=not reverse)
+                c.must("audio.open", source="wav", path=path, pace="fast")
+                wait_for(c, lambda j: j.get("event") == "audio" and j.get("state") == "ended", 60, "the end of " + path, n)
+                got = [j["inverted"] for j in c.events[n:] if j.get("event") == "rx.inverted"]
+                check(got == [False], "rx.inverted goes back to false once the operator has set reverse: %r" % got)
+        finally:
+            eng.stop()
+
+
 def test_decoders():
     """Several decoders in one engine (docs/PROTOCOL.md, "Decoders"):
     two PSK signals in one recording, each decoded by its own decoder exactly
@@ -935,6 +964,7 @@ def test_decoders():
     two FSQ and two IFKP signals with their messages, and two faxes, one
     for an IOC 576 decoder and one for an IOC 288 decoder."""
     sd = load_client_module()
+    rtty_inverted(sd)
     work = os.path.join(A.work, "e2e-decoders")
     os.makedirs(work, exist_ok=True)
     one, two, both = (os.path.join(work, n) for n in ("one.wav", "two.wav", "both.wav"))
@@ -3999,6 +4029,102 @@ def test_iq():
         check(len(got) == 1 and abs(got[0]["rfHz"] - near) <= 6 and got[0]["switchRequested"],
               "wide search: an RSID inside the decoder's channel, heard by two detectors, is reported once: %r" % got)
         c.must("settings.set", key="modem.rsid", value=False)
+
+        # ---- E. the signal browser across the whole window ----------------------------
+        # The decoder's own scanner sees about 3 kHz of its 4 kHz channel. Two
+        # more stations near the window's edges, far outside that, are listed
+        # too, each once, by their frequency on the air.
+        low, high = centre - 3900.0, centre + 4100.0
+        n = len(c.events)
+        fake.add_audio(bb, low)
+        fake.add_audio(bb, high)
+        rows = {}
+
+        def listed(j):
+            if j.get("event") == "rx.channelText" and "rfHz" in j:
+                rows.setdefault(j["channel"], []).append(j)
+            return all(any(abs(r[-1]["rfHz"] - f) < 20 and len("".join(x["text"] for x in r)) >= 8 for r in rows.values()) for f in (low, sig, high))
+
+        wait_for(c, listed, 60, "three stations in the signal browser", n)
+        for f in (low, sig, high):
+            chans = [ch for ch, r in rows.items() if abs(r[-1]["rfHz"] - f) < 40]
+            check(len(chans) == 1 and chans[0] >= 1000, "browser: the station at %+.0f Hz from the centre is listed once, by a window scanner (channels %r)" % (f - centre, chans))
+        check(all(ch >= 1000 for ch in rows), "browser: with an IQ source the decoder's own scanner is not reported as well (channels %r)" % sorted(rows))
+        r = [x for x in rows.values() if abs(x[-1]["rfHz"] - low) < 40][0][-1]
+        check(r["audioHz"] < 0, "browser: a row outside the decoder's channel has an audio frequency outside 0 to 4000 (%r) and its rfHz" % r["audioHz"])
+        # its squelch is a setting, and setting it does not empty the browser
+        n = len(c.events)
+        c.must("settings.set", key="modem.VIEWER_psksquelch", value=4.5)
+        c.pump(2.0)
+        check(not [j for j in c.events[n:] if j.get("event") == "rx.channelClear"], "browser: moving its squelch clears no row")
+        check(err_of(c, "settings.set", key="modem.VIEWER_psksquelch", value=99) is not None, "browser squelch: out of range is refused")
+        c.must("settings.set", key="modem.VIEWER_psksquelch", value=3.0)
+        # a window that moves: the rows go, and come back at the same frequencies on the air
+        n = len(c.events)
+        c.must("rig.set", centerRfHz=centre + 300)
+        rows.clear()
+        wait_for(c, lambda j: j.get("event") == "rx.channelClear" and j.get("channel", 0) >= 1000, 10, "rows cleared when the window moves", n)
+        wait_for(c, lambda j: listed(j) and False or any(abs(r[-1]["rfHz"] - low) < 20 for r in rows.values()), 60, "the low station listed again after the window moved", n)
+        c.must("rig.set", centerRfHz=centre)
+
+        # RTTY's scanner and JTTY's search look at a stretch of the decoder's
+        # channel in the same way: they cover the window too.
+        def window_rows(mode, lo_rf, hi_rf, tol, what, secs):
+            n = len(c.events)
+            c.must("mode.set", mode=mode)
+            got = {}
+
+            def seen(j):
+                if j.get("event") == "rx.channelText" and "rfHz" in j and j["channel"] >= 1000:
+                    got[j["channel"]] = got.get(j["channel"], "") + j["text"]
+                    got[("rf", j["channel"])] = j["rfHz"]
+                texts = [(got[("rf", k)], v) for k, v in got.items() if not isinstance(k, tuple) and len(v.strip()) >= 6]
+                return any(abs(rf - lo_rf) < tol for rf, _ in texts) and any(abs(rf - hi_rf) < tol for rf, _ in texts)
+
+            try:
+                wait_for(c, seen, secs, what, n)
+            except BaseException:
+                log("the browser's rows: %r" % sorted((k, "%+.0f" % (got[("rf", k)] - centre), v[:60]) for k, v in got.items() if not isinstance(k, tuple)))
+                raise
+            log("ok: %s" % what)
+
+        fake.clear_signals()
+        twav = os.path.join(work, "rtty.wav")
+        subprocess.run([A.decoder, "tx", "RTTY", "1500", twav, "RYRYRY THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG RYRYRY " * 3], capture_output=True)
+        rate, au = fm.read_wav_mono(twav)
+        tty = fm.iq_from_audio(fm.resample_linear(au, rate, 48000), 1500.0)
+        fake.add_audio(tty, centre - 3800.0)
+        fake.add_audio(tty, centre + 3800.0)
+        # RTTY's scanner compares each tone with 66 times the power between the
+        # two (3000 Hz of it against one baud), so at its default of 0 dB a clean
+        # signal is only just over: the browser's squelch, lower, makes it sure.
+        c.must("settings.set", key="modem.VIEWER_rttysquelch", value=-6.0)
+        window_rows("RTTY", centre - 3800.0, centre + 3800.0, 60, "RTTY: stations 3.8 kHz below and above the centre are in the signal browser", 90)
+        c.must("settings.set", key="modem.VIEWER_rttysquelch", value=0.0)
+
+        fake.clear_signals()
+        jwav = os.path.join(os.path.expanduser(os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus"), "jtty", "wav", "wsjtx-sample_261105_101915_567.wav")
+        if not os.path.exists(jwav):
+            log("SKIPPED: no %s" % jwav)
+        else:
+            rate, au = fm.read_wav_mono(jwav)
+            jt = fm.iq_from_audio(fm.resample_linear(au, rate, 48000), 1500.0)
+            # the recording's signals lie between 200 and 2800 Hz: put at both ends of the window
+            fake.add_audio(jt, centre - 3000.0)
+            fake.add_audio(jt, centre + 3000.0)
+            n = len(c.events)
+            c.must("mode.set", mode="JTTY")
+            sides = set()
+
+            def both(j):
+                if j.get("event") == "rx.channelText" and "rfHz" in j and j["channel"] >= 1000 and j["text"].strip():
+                    if j["rfHz"] < centre - 1700: sides.add("low")
+                    if j["rfHz"] > centre + 3100: sides.add("high")
+                return len(sides) == 2
+
+            wait_for(c, both, 120, "JTTY: signals at both ends of the window in the signal browser", n)
+            log("ok: JTTY: signals at both ends of the window are in the signal browser")
+        c.must("mode.set", mode="BPSK31")
     finally:
         eng.stop()
         fake.stop()

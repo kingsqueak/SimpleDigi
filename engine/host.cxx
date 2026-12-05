@@ -108,6 +108,10 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 	// The spectrum of that audio: every decoder's Spectrum service, and the
 	// spectrum frames sent to clients (host/audio_spectrum.h).
 	simpledigi::AudioSpectrum spectrum;
+	// The signal browser is fed by scanners that cover a whole IQ window
+	// (Impl::WideScan): decoder 0's own scanner, which sees only its channel
+	// of the window, is not reported meanwhile.
+	bool wide_scan = false;
 
 	Shared(std::vector<Event> &b, const std::atomic<bool> &sw, bool v) : batch(b), scope_wanted(sw), verbose(v) {}
 
@@ -384,6 +388,7 @@ struct Dec : simpledigi::EventSink {
 	{
 		if (!(c >= 32 || c == '\n')) return;
 		if (channel < 0 || channel >= (int)scan_text.size()) return;
+		if (number == 0 && o.wide_scan) return;
 		scan_text[(size_t)channel] = true;
 		if (!o.batch.empty()) {
 			Event &last = o.batch.back();
@@ -486,6 +491,12 @@ struct Dec : simpledigi::EventSink {
 		Json j = Json::object();
 		j["wpm"] = round(wpm * 10) / 10;
 		add(Event::state("rx.cwSpeed", j));
+	}
+	void inverted(bool on) override
+	{
+		Json j = Json::object();
+		j["inverted"] = on;
+		add(Event::state("rx.inverted", j));
 	}
 	void rsid(int mode, int freq, bool eot, bool switch_requested) override { rsid_from(0, mode, freq, eot, switch_requested); }
 	// freq: the audio frequency in this decoder's audio. From an extra
@@ -658,6 +669,217 @@ struct Host::Impl : Shared {
 		WideRsid(double off, simpledigi::SettingsStore &st, const simpledigi::ListenerContext &lc) : offset(off), det(st, lc) { chan.set_offset(off); }
 	};
 	std::vector<std::unique_ptr<WideRsid>> wide;
+	// The signal browser across an IQ window. A scanner (PSK's and RTTY's
+	// viewers, JTTY's search) is part of a modem and looks at a stretch of the
+	// 4 kHz channel that modem hears: about 3 kHz of a 9 kHz window, and which
+	// 3 kHz moves with the decoder. So with an IQ source in one of those modes
+	// a few more modems of the same mode run, each on a channel of its own at
+	// a fixed place in the window, placed so that their scanners' stretches
+	// cover it from edge to edge. Only what their scanners find is reported
+	// (as rx.channelText of decoder 0, channel 1000 and up); everything else
+	// they say is dropped. A signal in the overlap of two is listed once.
+	struct WideScan : simpledigi::EventSink {
+		Impl &im;
+		const int index;
+		const double offset;                // the channel's dial, Hz from the window's centre
+		const double tol;                   // two rows closer than this are one signal
+		iq::IqChannel chan;
+		simpledigi::AudioSpectrum spec;     // of this channel's audio: what its modem asks about
+		simpledigi::RxControls rx;
+		simpledigi::ModemContext ctx;
+		simpledigi::Modem *modem = 0;
+		SRC_STATE *src = 0;
+		double ratio = 1.0;
+		std::vector<float> audio;
+		std::vector<double> acc;
+		std::map<int, double> shown;        // scanner channel -> the RF frequency of the text it has shown
+
+		WideScan(Impl &i, int idx, double off, double tol_hz, const simpledigi::mode_entry *mi)
+			: im(i), index(idx), offset(off), tol(tol_hz)
+		{
+			chan.set_offset(off);
+			spec.set_usb(true);
+			spec.set_dial((double)(long long)(im.center + off));
+			rx.afc = false;
+			rx.squelch = true;
+			rx.squelch_level = 100;
+			ctx.settings = &settings::modem();
+			ctx.rx = &rx;
+			ctx.spectrum = &spec;
+			ctx.events = this;
+			ctx.clock = &im;
+			modem = mi->make(mi->mode, ctx);
+			modem->settings_changed();
+			modem->init();
+			modem->set_freq(1500);
+			modem->rx_init();
+			const int rate = modem->get_samplerate();
+			if (rate != BASE_RATE) {
+				int e = 0;
+				src = src_new(settings::modem().get_int("sample_converter"), 1, &e);
+				ratio = (double)rate / BASE_RATE;
+			}
+		}
+		~WideScan()
+		{
+			modem->shutdown();
+			delete modem;
+			if (src) src_delete(src);
+		}
+		// n complex samples of the window: this channel's audio through the
+		// modem, a block at a time, and then into its spectrum (as Host::block).
+		void feed(const float *iqs, size_t n)
+		{
+			audio.clear();
+			chan.process(iqs, n, audio);
+			acc.insert(acc.end(), audio.begin(), audio.end());
+			size_t at = 0;
+			for (; acc.size() - at >= BLOCK; at += BLOCK) {
+				const double *buf = acc.data() + at;
+				if (!src) modem->rx_process(buf, BLOCK);
+				else {
+					float in[BLOCK], out[4096];
+					double dbl[4096];
+					for (int k = 0; k < BLOCK; k++) in[k] = (float)buf[k];
+					SRC_DATA sd;
+					memset(&sd, 0, sizeof sd);
+					sd.data_in = in; sd.input_frames = BLOCK;
+					sd.data_out = out; sd.output_frames = 4096;
+					sd.src_ratio = ratio;
+					if (src_process(src, &sd) == 0) {
+						for (long k = 0; k < sd.output_frames_gen; k++) dbl[k] = out[k];
+						for (long k = 0; k < sd.output_frames_gen; k += 512)
+							modem->rx_process(dbl + k, (int)std::min<long>(512, sd.output_frames_gen - k));
+					}
+				}
+				spec.feed(buf, BLOCK);
+			}
+			acc.erase(acc.begin(), acc.begin() + (long)at);
+		}
+		// Receiving again after a transmission, or a source that starts anew.
+		void restart_rx()
+		{
+			acc.clear();
+			chan.reset();
+			spec.clear();
+			if (src) src_reset(src);
+			modem->rx_init();
+		}
+		void channel_char(int channel, int f, char c) override
+		{
+			if (!(c >= 32 || c == '\n')) return;
+			auto it = shown.find(channel);
+			double rf = f > 0 ? im.center + offset + f : 0;
+			if (it == shown.end()) {
+				if (rf <= 0) return;
+				// already listed by the scanner beside this one?
+				for (auto &o : im.scans) {
+					if (o.get() == this) continue;
+					for (auto &kv : o->shown) if (fabs(kv.second - rf) < tol) return;
+				}
+				shown[channel] = rf;
+			} else if (rf > 0) it->second = rf;
+			else rf = it->second;
+			const int slot = 1000 * (index + 1) + channel;
+			if (!im.batch.empty()) {
+				Event &last = im.batch.back();
+				if (last.type == Event::CHANNEL_TEXT && last.a == slot && last.decoder == 0 && last.time_ms == im.stamp() && last.rf == rf) {
+					Utf8::latin1(last.s, (unsigned char)c);
+					return;
+				}
+			}
+			Event e(Event::CHANNEL_TEXT);
+			e.a = slot;
+			e.x = (double)lround(rf - im.chan_dial);   // as an audio frequency of decoder 0's channel: may be below 0 or above 4000
+			e.rf = rf;
+			Utf8::latin1(e.s, (unsigned char)c);
+			im.main->add(std::move(e));
+		}
+		void channel_clear(int channel) override
+		{
+			if (!shown.erase(channel)) return;
+			Event e(Event::CHANNEL_CLEAR);
+			e.a = 1000 * (index + 1) + channel;
+			im.main->add(std::move(e));
+		}
+	};
+	std::vector<std::unique_ptr<WideScan>> scans;
+	// What the scanners were placed for: another mode, range or window and they are made anew.
+	struct ScanKey {
+		const simpledigi::mode_entry *mi = 0;
+		int lo = 0, hi = 0;
+		double center = 0;
+		bool operator==(const ScanKey &k) const { return mi == k.mi && lo == k.lo && hi == k.hi && center == k.center; }
+	};
+	ScanKey scan_key;
+	long scan_wait = 0;                 // samples of the window still to pass before they are made (a window being dragged)
+	// The stretch of its channel a mode's scanner looks at; false: the mode has none.
+	static bool scan_range(const simpledigi::mode_entry *mi, int &lo, int &hi, double &tol)
+	{
+		simpledigi::SettingsStore &st = settings::modem();
+		switch (mi->mode) {
+		case MODE_JTTY:
+			lo = std::max(0, std::min(st.get_int("jtty_low_hz"), 3800));
+			hi = std::max(lo + 100, std::min(st.get_int("jtty_high_hz"), 3900));
+			tol = 20;
+			return true;
+		case MODE_RTTY:
+			lo = st.get_int("LowFreqCutoff");
+			hi = std::min(lo + 100 * st.get_int("VIEWERchannels"), 3900);
+			tol = 40;
+			return true;
+		case MODE_PSK31: case MODE_PSK63: case MODE_PSK63F: case MODE_PSK125: case MODE_PSK250: case MODE_PSK500:
+		case MODE_PSK125R: case MODE_PSK250R: case MODE_PSK500R:
+		case MODE_QPSK31: case MODE_QPSK63: case MODE_QPSK125: case MODE_QPSK250: case MODE_QPSK500:   // psk::viewer_mode()
+			lo = st.get_int("LowFreqCutoff");
+			hi = std::min(lo + 100 * st.get_int("VIEWERchannels"), st.get_int("HighFreqCutoff"));
+			tol = std::max(30.0, mi->bandwidth);
+			return true;
+		default:
+			return false;
+		}
+	}
+	void drop_scans()
+	{
+		for (auto &w : scans) for (auto &kv : w->shown) {
+			Event e(Event::CHANNEL_CLEAR);
+			e.a = 1000 * (w->index + 1) + kv.first;
+			main->add(std::move(e));
+		}
+		scans.clear();
+		wide_scan = false;
+		scan_key = ScanKey();
+	}
+	// Called for every piece of the window, before decoder 0's channel is taken out of it.
+	void scan_window(const float *iqs, size_t n)
+	{
+		ScanKey want;
+		double tol = 0;
+		if (center > 0 && chan_dial != 0 && main && main->cur) {
+			int lo = 0, hi = 0;
+			if (scan_range(main->cur, lo, hi, tol) && hi - lo >= 300) { want.mi = main->cur; want.lo = lo; want.hi = hi; want.center = center; }
+		}
+		if (!(want == scan_key)) {
+			drop_scans();
+			scan_key = want;
+			scan_wait = iq::RATE / 2;
+		}
+		if (!want.mi) return;
+		if (scans.empty()) {
+			if ((scan_wait -= (long)n) > 0) return;
+			const int span = want.hi - want.lo;
+			const int count = std::max(2, std::min(8, (int)ceil((double)iq::SPAN_HZ / span)));
+			for (int k = 0; k < count; k++) {
+				// the first stretch starts at the window's lower edge, the last ends at its upper one
+				const double start = -iq::HALF_SPAN_HZ + k * (double)(iq::SPAN_HZ - span) / (count - 1);
+				scans.emplace_back(new WideScan(*this, k, start - want.lo, tol, want.mi));
+			}
+			// decoder 0's own rows go: the same signals come back from these
+			for (size_t ch = 0; ch < main->scan_text.size(); ch++) if (main->scan_text[ch]) main->channel_clear((int)ch);
+			wide_scan = true;
+		}
+		for (auto &w : scans) w->feed(iqs, n);
+	}
 	SigIdReceiver *sigid = 0;
 	bool sigid_on = false;
 	uint32_t noise_seed = 12345;
@@ -746,6 +968,7 @@ struct Host::Impl : Shared {
 	}
 	~Impl()
 	{
+		scans.clear();   // their modems may still report as they shut down
 		delete rsid;
 		delete sigid;
 		for (auto &kv : decs) delete kv.second;
@@ -1418,6 +1641,7 @@ void Host::process(Chunk &c)
 		d->spec.reset();
 		d->chan.reset();
 		for (auto &w : d->wide) { w->chan.reset(); w->det.reset(); }
+		for (auto &w : d->scans) w->restart_rx();
 	} else if (!c.end) {
 		// Where the clock says this chunk should start, against where its
 		// time stamp says it does. Follow small differences slowly (the
@@ -1538,6 +1762,7 @@ void Host::iq_block(Chunk &c)
 			w->det.receive(w->audio.data(), w->audio.size());
 		}
 	}
+	d->scan_window(c.s.data(), n);
 	d->chan_audio.clear();
 	d->chan.process(c.s.data(), n, d->chan_audio);
 	c.s.swap(d->chan_audio);
@@ -1924,6 +2149,7 @@ void Host::set_rig(const RigInfo &ri)
 void Host::set_source_kind(bool iq_source, bool sound)
 {
 	d->iq = iq_source;
+	d->drop_scans();
 	if (d->sound != sound) { d->sound = sound; apply_levels(); }
 	d->center = 0;
 	d->chan_dial = 0;
@@ -1983,9 +2209,13 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 			Dec *dc = kv.second;
 			if (!dc->modem) continue;
 			dc->modem->settings_changed();   // a modem holds its own copy of its settings
+			// The signal browser's squelch is read as it is used: no restart,
+			// which would empty the browser at every step of its slider.
+			if (key == "modem.VIEWER_psksquelch" || key == "modem.VIEWER_rttysquelch") continue;
 			dc->modem->restart();
 			dc->modem->set_freq(dc->carrier);
 		}
+		for (auto &w : d->scans) w->modem->settings_changed();
 	}
 	return true;
 }
@@ -2289,6 +2519,7 @@ void Host::tx_finish(const char *why)
 		if (dc != d->main && dc->modem) dc->modem->rx_init();
 		if (dc->modem_src) src_reset(dc->modem_src);
 	}
+	for (auto &w : d->scans) w->restart_rx();
 	report_tracking(true);
 }
 

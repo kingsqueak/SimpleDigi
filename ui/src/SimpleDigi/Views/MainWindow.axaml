@@ -284,7 +284,7 @@
     <!-- The tuning scope: only in the modes that have one, and when the Scope button is on. -->
     <Border Grid.Column="1" CornerRadius="6" ClipToBounds="True" Margin="6,0,0,0" Width="190" IsVisible="{Binding ScopeVisible}"
             ToolTip.Tip="The tuning scope. RTTY: the cross stands upright when you are tuned in; if it leans, move the marker on the waterfall towards the dot on the bar under it, or turn AFC on. PSK: the dots sit on the marks when tuned, and wander round the circle when not. CW and the others: the signal against time. The line of words under it says where you stand.">
-      <c:ScopeView Name="Scope" Afc="{Binding Afc}" SignalPresent="{Binding SignalPresent}" Family="{Binding ModeFamily}" />
+      <c:ScopeView Name="Scope" Afc="{Binding Afc}" Inverted="{Binding RttyInverted}" SignalPresent="{Binding SignalPresent}" Family="{Binding ModeFamily}" />
     </Border>
     </Grid>
     <GridSplitter Grid.Row="3" ResizeDirection="Rows" Background="Transparent" />

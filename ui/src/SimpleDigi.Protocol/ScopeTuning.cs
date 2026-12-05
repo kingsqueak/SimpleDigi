@@ -117,6 +117,9 @@ public static class ScopeTuning
 
     /// <summary>The hint in a few plain words, for under the scope. The
     /// arrows point the way the marker should move on the waterfall.</summary>
+    /// <summary>RTTY whose two tones are the wrong way round (the engine's rx.inverted).</summary>
+    public const string UpsideDown = "Upside down: press REV";
+
     public static string Words(string family, TuneHint h, bool afc) => (family, h.State) switch
     {
         ("RTTY", TuneState.Tuned) => "Tuned in",

@@ -56,6 +56,7 @@ hides it and brings it back; modes without a scope do not show the button.
 | You see | It means | Do this |
 |---|---|---|
 | An upright cross, green, "Tuned in" | You are on the signal | Nothing |
+| "Upside down: press REV", amber | RTTY only: the signal's two tones are the wrong way round, so a well tuned signal prints rubbish. It happens on the other sideband, or when the other station sends reversed | Press **REV** beside the waterfall. The line clears within a few seconds. |
 | The cross leans, amber, "Tune lower" or "Tune higher" | You are a few hertz off | Move the marker on the waterfall the way the arrow points, towards the dot on the bar under the scope. Or turn **AFC** on and it does it for you. |
 | "A little high: AFC is moving onto it" | AFC is correcting | Wait a second or two |
 | Grey, "No RTTY signal here" | The decoder is not on an RTTY signal | Click between the signal's two lines on the waterfall |

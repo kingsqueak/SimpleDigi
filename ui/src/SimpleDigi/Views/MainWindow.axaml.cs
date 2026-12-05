@@ -285,6 +285,9 @@ public partial class MainWindow : Window
     private void OnMacro(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: MacroButton m }) Vm?.RunMacroCommand.Execute(m);
+        // Back to the send box: left on the button, the keyboard's next Enter
+        // (Ctrl+Enter too) would press the macro again.
+        TxBox.Focus();
     }
 
     private void OnMacroEdited(object? sender, EventArgs e) => Vm?.SaveMacros();

@@ -169,6 +169,10 @@ struct EventSink {
 	virtual void message_slot(const char *protocol, double slot_start_ms, double period_ms) {}
 	// CW: the receive speed the decoder measures (words a minute).
 	virtual void cw_speed(double wpm) {}
+	// RTTY: the signal being received is upside down (mark and space
+	// exchanged: the other sideband, or a station sending reversed), or no
+	// longer is. Reported when it changes.
+	virtual void inverted(bool on) {}
 
 	// Not from a modem: what the host's listeners beside a decoder heard
 	// (RSID and SigID, host/listener.h).

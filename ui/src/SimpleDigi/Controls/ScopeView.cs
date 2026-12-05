@@ -24,6 +24,8 @@ public sealed class ScopeView : Control
 {
     public static readonly StyledProperty<bool> AfcProperty =
         AvaloniaProperty.Register<ScopeView, bool>(nameof(Afc));
+    public static readonly StyledProperty<bool> InvertedProperty =
+        AvaloniaProperty.Register<ScopeView, bool>(nameof(Inverted));
     public static readonly StyledProperty<bool> SignalPresentProperty =
         AvaloniaProperty.Register<ScopeView, bool>(nameof(SignalPresent), true);
     public static readonly StyledProperty<string> FamilyProperty =
@@ -31,6 +33,8 @@ public sealed class ScopeView : Control
 
     /// <summary>AFC is on: the words say it is correcting, not "tune".</summary>
     public bool Afc { get => GetValue(AfcProperty); set => SetValue(AfcProperty, value); }
+    /// <summary>RTTY: the engine finds the signal upside down (rx.inverted).</summary>
+    public bool Inverted { get => GetValue(InvertedProperty); set => SetValue(InvertedProperty, value); }
     /// <summary>The modem's signal quality says a signal is there.</summary>
     public bool SignalPresent { get => GetValue(SignalPresentProperty); set => SetValue(SignalPresentProperty, value); }
     /// <summary>The mode's family (<see cref="ModeFamilies.Of"/>): chooses the words and PSK's marks.</summary>
@@ -38,7 +42,7 @@ public sealed class ScopeView : Control
 
     static ScopeView()
     {
-        AffectsRender<ScopeView>(AfcProperty, SignalPresentProperty, FamilyProperty);
+        AffectsRender<ScopeView>(AfcProperty, InvertedProperty, SignalPresentProperty, FamilyProperty);
         ClipToBoundsProperty.OverrideDefaultValue<ScopeView>(true);
         FamilyProperty.Changed.AddClassHandler<ScopeView>((v, _) => v.Clear());
     }
@@ -147,8 +151,10 @@ public sealed class ScopeView : Control
             default: DrawRound(ctx, plot, out _, out _, false); break;
         }
 
-        string words = _kind == 0 ? "Waiting for a signal" : ScopeTuning.Words(Family, _hint, Afc);
-        var brush = _hint.IsGood ? Good : _hint.IsOff ? Off : Muted;
+        // An upside-down RTTY signal can look perfectly tuned: the cross is the same either way.
+        bool upsideDown = Inverted && Family == "RTTY" && _kind != 0 && _hint.State != TuneState.NoSignal;
+        string words = _kind == 0 ? "Waiting for a signal" : upsideDown ? ScopeTuning.UpsideDown : ScopeTuning.Words(Family, _hint, Afc);
+        var brush = upsideDown ? Off : _hint.IsGood ? Good : _hint.IsOff ? Off : Muted;
         var text = new FormattedText(words, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, brush)
         {
             MaxTextWidth = Math.Max(20, b.Width - 8), MaxTextHeight = HintH, TextAlignment = TextAlignment.Center, Trimming = TextTrimming.CharacterEllipsis,

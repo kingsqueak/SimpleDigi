@@ -297,7 +297,8 @@ public sealed partial class MainViewModel
             _ => false,
         };
 
-        public void AppendToTxBox(string text) => vm.TxInput += text;
+        // The caret follows to the end, so what is typed next continues after the macro's text.
+        public void AppendToTxBox(string text) { vm.TxInput += text; vm.TxInputTaken?.Invoke(); }
         // The box's unsent rest: what has gone to the transmitter stays in it.
         public string TakeTxBox() { var t = vm.Tail; ClearTxBox(); return t; }
         public void ClearTxBox() { if (vm.Tail.Length > 0) vm.SetBox(vm.TxInput[..vm._committed]); }

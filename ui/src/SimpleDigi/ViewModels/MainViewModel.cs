@@ -317,6 +317,7 @@ public sealed partial class MainViewModel : ObservableObject
                 case "rx.channelText": OnChannelText(e); break;
                 case "rx.channelClear": OnChannelClear(e); break;
                 case "rx.message": OnMessage(e); break;
+                case "rx.inverted": if ((e["decoder"]?.GetValue<int>() ?? 0) == 0) RttyInverted = e["inverted"]?.GetValue<bool>() ?? false; break;
                 case "rx.cwSpeed": CwWpm = $"{e["wpm"]?.GetValue<double>():0} WPM"; break;
                 case "rx.rsid": OnRsid(e); break;
                 case "rx.sigid": OnSigid(e); break;
@@ -385,6 +386,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["record"] is JsonObject rec && rec.Count > 0) OnRecordEvent(rec, fresh: false);
         if (s["monitor"] is JsonObject mon && mon.Count > 0) OnMonitorEvent(mon, fresh: false);
         _ = Task.Run(LoadMacroSettings);
+        _ = Task.Run(LoadBrowserSettings);
         _ = Task.Run(SyncStation);
         if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
         {

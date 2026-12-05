@@ -54,7 +54,7 @@ public partial class HeardPanel : UserControl
     {
         if (sender is ListBox lb && lb.SelectedItem is ChannelRow r)
         {
-            Vm?.TuneAudio(r.AudioHz);
+            Vm?.TuneToChannel(r);
             lb.SelectedItem = null;
         }
     }

@@ -406,16 +406,92 @@ public sealed partial class MainViewModel
     {
         int ch = e["channel"]?.GetValue<int>() ?? 0;
         double hz = e["audioHz"]?.GetValue<double>() ?? 0;
+        // With an IQ source the browser covers the whole window: rows go by
+        // their frequency on the air (the audio frequency is counted from the
+        // decoder's channel, which moves with every click).
+        double? rf = IsIq ? e["rfHz"]?.GetValue<double>() : null;
         var row = Channels.FirstOrDefault(r => r.Channel == ch);
         if (row == null)
         {
-            row = new ChannelRow { Channel = ch, AudioHz = hz };
+            row = new ChannelRow { Channel = ch, AudioHz = hz, RfHz = rf };
             int i = 0;
-            while (i < Channels.Count && Channels[i].AudioHz < hz) i++;
+            while (i < Channels.Count && Channels[i].SortHz < row.SortHz) i++;
             Channels.Insert(i, row);
         }
         row.AudioHz = hz;
+        row.RfHz = rf;
         row.Append(e["text"]?.GetValue<string>() ?? "");
+    }
+
+    /// <summary>Click a browser row: tune the decoder to it.</summary>
+    public void TuneToChannel(ChannelRow r)
+    {
+        if (IsIq && r.RfHz is { } rf) TuneRf(rf);
+        else TuneAudio(r.AudioHz);
+    }
+
+    // The browser's own squelch: how strong a signal must be to get a row.
+    // PSK and RTTY each have one (settings modem.VIEWER_psksquelch and
+    // modem.VIEWER_rttysquelch); JTTY lists whatever it decodes.
+    private double _pskBrowserSql = 3.0, _rttyBrowserSql;
+    private string BrowserSquelchKey => ModeName == "RTTY" ? "modem.VIEWER_rttysquelch"
+        : SimpleDigi.Protocol.ModeFamilies.Of(ModeName) is "BPSK" or "QPSK" or "PSK-R" ? "modem.VIEWER_psksquelch" : "";
+    public bool HasBrowserSquelch => BrowserSquelchKey.Length > 0;
+    public double BrowserSquelchMin => ModeName == "RTTY" ? -12 : -3;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(BrowserSquelchText))] private double _browserSquelch = 3.0;
+    public string BrowserSquelchText => BrowserSquelch.ToString("0.0", CultureInfo.InvariantCulture);
+
+    /// <summary>The mode changed, or one of the two settings did: the slider shows the mode's own.</summary>
+    private void ShowBrowserSquelch()
+    {
+        bool was = _applying;
+        _applying = true;   // the slider's new range may move its value: that is not the operator
+        try
+        {
+            OnPropertyChanged(nameof(HasBrowserSquelch));
+            OnPropertyChanged(nameof(BrowserSquelchMin));
+            BrowserSquelch = ModeName == "RTTY" ? _rttyBrowserSql : _pskBrowserSql;
+        }
+        finally { _applying = was; }
+    }
+    partial void OnModeNameChanged(string value) { ShowBrowserSquelch(); RttyInverted = false; }
+
+    /// <summary>RTTY: the signal tuned in is upside down (the engine's
+    /// rx.inverted): the scope says so, since it looks tuned either way.</summary>
+    [ObservableProperty] private bool _rttyInverted;
+
+    private void NoteBrowserSetting(string key, JsonNode? v)
+    {
+        if (key == "modem.VIEWER_psksquelch") _pskBrowserSql = v?.GetValue<double>() ?? 3.0;
+        else if (key == "modem.VIEWER_rttysquelch") _rttyBrowserSql = v?.GetValue<double>() ?? 0;
+        else return;
+        if (_browserSqlDebounce is null or { IsCancellationRequested: true }) ShowBrowserSquelch();   // not while the slider is being dragged
+    }
+
+    private async Task LoadBrowserSettings()
+    {
+        foreach (var key in new[] { "modem.VIEWER_psksquelch", "modem.VIEWER_rttysquelch" })
+        {
+            var r = await Ask("settings.get", new JsonObject { ["key"] = key });
+            if (r is { Ok: true }) Ui(() => NoteBrowserSetting(key, r.Json["value"]));
+        }
+    }
+
+    private CancellationTokenSource? _browserSqlDebounce;
+    partial void OnBrowserSquelchChanged(double value)
+    {
+        if (_applying || !HasBrowserSquelch) return;
+        string key = BrowserSquelchKey;
+        double v = Math.Round(value * 2) / 2;
+        if (key.EndsWith("rttysquelch")) _rttyBrowserSql = v; else _pskBrowserSql = v;
+        // A slider sends a stream of values: send the last one only.
+        _browserSqlDebounce?.Cancel();
+        var cts = _browserSqlDebounce = new CancellationTokenSource();
+        _ = Task.Delay(120, cts.Token).ContinueWith(_ => Ui(() =>
+            {
+                cts.Cancel();
+                Send("settings.set", new JsonObject { ["key"] = key, ["value"] = v });
+            }), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
 
     private void OnChannelClear(JsonObject e)

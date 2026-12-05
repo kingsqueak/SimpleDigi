@@ -177,6 +177,24 @@ private:
 
 	RTTY_RX_STATE rxstate;
 
+	// Is the signal upside down? Two plain framers read the same bits, one
+	// as they are and one inverted: a start bit (space) after a mark, the
+	// data bits, then the stop bit, which must be mark. On a signal the right
+	// way up nearly every stop bit of the first is mark and about half of
+	// the second's are; upside down it is the other way round; on noise both
+	// are about half. Counts fade over about twenty characters.
+	struct Framer {
+		int state = 0, counter = 0, bits = 0;
+		bool prev = true;
+		double good = 0, total = 0;
+		void reset() { *this = Framer(); }
+		// true when a character's stop bit was just looked at
+		bool run(bool bit, int symbollen, int nbits);
+	};
+	Framer frame_as_is, frame_inverted;
+	bool signal_inverted = false;
+	void check_inverted(bool bit);
+
 	int counter;
 	int bitcntr;
 	int rxdata;

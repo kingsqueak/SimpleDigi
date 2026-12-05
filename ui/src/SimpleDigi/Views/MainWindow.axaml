@@ -190,7 +190,7 @@
       </Border>
 
       <Border Grid.Column="1" Classes="panel" ClipToBounds="True">
-        <Grid ColumnDefinitions="Auto,*">
+        <Grid ColumnDefinitions="Auto,*,Auto">
           <!-- The modes by family (Olivia, BPSK, ...): each family opens onto its modes. Filled by FillModeMenu. -->
           <Button Name="ModeButton" Width="180" VerticalAlignment="Center" HorizontalContentAlignment="Stretch"
                   ToolTip.Tip="The mode you receive and send in: choose the family, then the mode in it. Both stations must use the same one. Not sure which? See Choosing a mode in the help (?).">
@@ -215,6 +215,17 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <!-- RSID and SigID switches, at the far right of the mode box. -->
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+            <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
+                          ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed under Heard and you are offered the switch." />
+            <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
+                          ToolTip.Tip="Send an RSID at the start of each transmission, so the other station's program can change to your mode. It is not sent in CW, BPSK31 or RTTY." />
+            <ToggleButton Classes="seg" Content="SigID" IsChecked="{Binding SigidOn}" IsEnabled="{Binding IsControl}"
+                          ToolTip.Tip="SigID names the mode of each signal it recognises on the waterfall and lists it under Heard. Click one to change to that mode and tune to it." />
+            <ToggleButton Classes="seg" Content="Follow" IsChecked="{Binding Follow}" IsEnabled="{Binding IsControl}"
+                          ToolTip.Tip="Move the decoder by itself to each new signal SigID names. It waits while the current signal still prints, for 10 s after any move (yours too), and while transmit is unlocked." />
+          </StackPanel>
         </Grid>
       </Border>
     </Grid>

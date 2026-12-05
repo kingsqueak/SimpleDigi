@@ -4,7 +4,7 @@
              x:Class="SimpleDigi.Views.HeardPanel"
              x:DataType="vm:MainViewModel">
 <Grid Name="Rows" RowDefinitions="Auto,35*,5,65*">
-  <Grid RowDefinitions="Auto,Auto" Margin="2,2,0,4">
+  <Grid Margin="2,2,0,4">
     <StackPanel VerticalAlignment="Center" Margin="0,0,0,4">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Text="Heard · click to tune" Classes="muted" VerticalAlignment="Center" />
@@ -14,16 +14,6 @@
       <TextBlock Text="{Binding FollowText}" Classes="muted" FontSize="10" Foreground="{StaticResource Accent}"
                  TextTrimming="CharacterEllipsis"
                  IsVisible="{Binding FollowText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-    </StackPanel>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
-      <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
-                    ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed here and you are offered the switch." />
-      <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
-                    ToolTip.Tip="Send an RSID at the start of each transmission, so the other station's program can change to your mode. It is not sent in CW, BPSK31 or RTTY." />
-      <ToggleButton Classes="seg" Content="SigID" IsChecked="{Binding SigidOn}" IsEnabled="{Binding IsControl}"
-                    ToolTip.Tip="SigID names the mode of each signal it recognises on the waterfall and lists it here. Click one to change to that mode and tune to it." />
-      <ToggleButton Classes="seg" Content="Follow" IsChecked="{Binding Follow}" IsEnabled="{Binding IsControl}"
-                    ToolTip.Tip="Move the decoder by itself to each new signal SigID names. It waits while the current signal still prints, for 10 s after any move (yours too), and while transmit is unlocked." />
     </StackPanel>
   </Grid>
   <ListBox Grid.Row="1" Classes="rows" ItemsSource="{Binding Tags}" Background="{StaticResource PanelBg}"

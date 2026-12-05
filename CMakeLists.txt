@@ -46,7 +46,7 @@ if(SIMPLEDIGI_PACKAGE)
   set(SIMPLEDIGI_AUDIO_LIBS sndfile samplerate)
   # PortAudio for sound cards (engine/soundcard.cxx), static. On Linux it
   # needs ALSA's headers to build and libasound at run time.
-  # Not yet run in a package build (S2e): check it on the first one.
+  # Built in a macOS package 2026-12-04; Linux and Windows not yet.
   set(PA_BUILD_SHARED OFF CACHE BOOL "" FORCE)
   set(PA_BUILD_STATIC ON CACHE BOOL "" FORCE)
   set(PA_USE_JACK OFF CACHE BOOL "" FORCE)
@@ -55,7 +55,9 @@ if(SIMPLEDIGI_PACKAGE)
     URL_HASH SHA256=47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def)
   FetchContent_MakeAvailable(portaudio)
   FetchContent_GetProperties(portaudio SOURCE_DIR portaudio_src)
-  target_include_directories(portaudio_static INTERFACE ${portaudio_src}/include)
+  # BUILD_INTERFACE: PortAudio exports this target for install, and CMake
+  # refuses a plain path inside the build folder on an exported target.
+  target_include_directories(portaudio_static INTERFACE $<BUILD_INTERFACE:${portaudio_src}/include>)
   set(SIMPLEDIGI_PORTAUDIO_LIBS portaudio_static)
 else()
   find_package(PkgConfig REQUIRED)

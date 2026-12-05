@@ -40,6 +40,13 @@ public sealed partial class MainViewModel
 
     /// <summary>The engine's signal identification, as it last said.</summary>
     [ObservableProperty] private bool _sigidOn;
+    /// <summary>Listening for RSID, and sending it (the engine's settings
+    /// <c>modem.rsid</c> and <c>modem.TransmitRSid</c>), as it last said.</summary>
+    [ObservableProperty] private bool _rxIdOn;
+    [ObservableProperty] private bool _txIdOn;
+    /// <summary>The engine's <c>modem.rsid_min_bw</c>: an RSID heard within
+    /// half of this of the carrier is the station being worked.</summary>
+    private double _rsidNearHz = 200;
     /// <summary>Kept in ui.json; needs SigID, and turns it on.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FollowText))] private bool _follow;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FollowText))] private string _followState = "";
@@ -58,6 +65,16 @@ public sealed partial class MainViewModel
         if (_applying) return;
         Send("settings.set", new JsonObject { ["key"] = "modem.sigid", ["value"] = value });
         if (!value && Follow) Follow = false;
+    }
+
+    partial void OnRxIdOnChanged(bool value)
+    {
+        if (!_applying) Send("settings.set", new JsonObject { ["key"] = "modem.rsid", ["value"] = value });
+    }
+
+    partial void OnTxIdOnChanged(bool value)
+    {
+        if (!_applying) Send("settings.set", new JsonObject { ["key"] = "modem.TransmitRSid", ["value"] = value });
     }
 
     partial void OnFollowChanged(bool value)

@@ -3935,6 +3935,39 @@ def test_iq():
         check(abs(dec - sig) < 1, "swapped stream with iqSwap on: decoded on the right side, at %.2f Hz" % dec)
         txrf, dec, ev, tone = answer("tune, swapped stream")
         check(abs(txrf - sig) <= 1, "swapped stream with iqSwap on: the answer goes out on %.2f Hz, the station's side (%.2f)" % (txrf, sig))
+
+        # ---- D. RSID across the whole window ------------------------------------------
+        # One RSID far below the decoder's channel, then one inside it (which
+        # the decoder's own detector and an extra channel's both hear).
+        work = os.path.join(A.work, "e2e-iq")
+        os.makedirs(work, exist_ok=True)
+        rwav = os.path.join(work, "rsid.wav")
+        subprocess.run([A.decoder, "tx", "MFSK16", "1500", rwav, "CQ", "-rsid"], capture_output=True)
+        fm = sd_fake_mod()
+        rate, au = fm.read_wav_mono(rwav)
+        burst = fm.iq_from_audio(fm.resample_linear(au[:3 * rate], rate, 48000), 1500.0)
+        dial = [j for j in c.events if j.get("event") == "rx.frequency" and "rfHz" in j][-1]
+        dial = dial["rfHz"] - dial["audioHz"]          # the decoder channel's 0 Hz
+        far, near = centre - 3000.0, dial + 2600.0
+        check(far < dial - 500 and abs(near - centre) < 4300, "the test's RSIDs: one outside the decoder's channel (dial %.0f), one inside" % dial)
+
+        def rsids(rf, wide):
+            c.must("settings.set", key="modem.rsidWideSearch", value=wide)
+            n = len(c.events)
+            fake.add_audio(burst, rf, loop=False)
+            c.pump(6.0)
+            return [j for j in c.events[n:] if j.get("event") == "rx.rsid"]
+
+        c.must("settings.set", key="modem.rsid", value=True)
+        got = rsids(far, False)
+        check(got == [], "narrow search: an RSID elsewhere in the window is not reported")
+        got = rsids(far, True)
+        check(len(got) == 1 and got[0]["mode"] == "MFSK16" and abs(got[0]["rfHz"] - far) <= 6 and got[0]["audioHz"] < 0 and got[0]["switchRequested"],
+              "wide search: an RSID 3 kHz below the centre, outside the decoder's channel, is reported once at its RF frequency: %r" % got)
+        got = rsids(near, True)
+        check(len(got) == 1 and abs(got[0]["rfHz"] - near) <= 6 and got[0]["switchRequested"],
+              "wide search: an RSID inside the decoder's channel, heard by two detectors, is reported once: %r" % got)
+        c.must("settings.set", key="modem.rsid", value=False)
     finally:
         eng.stop()
         fake.stop()

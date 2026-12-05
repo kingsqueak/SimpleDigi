@@ -93,15 +93,16 @@ public sealed partial class MainViewModel
         {
             case "modem.myCall": _engMyCall = v?.GetValue<string>() ?? ""; StationCall = _engMyCall; MaybeStartClusterAtStart(); break;
             case "modem.myQth": _engMyQth = v?.GetValue<string>() ?? ""; StationQth = _engMyQth; break;
-            case "modem.TransmitRSid": _engTxRsid = v?.GetValue<bool>() ?? false; break;
-            case "modem.rsid": _engRxRsid = v?.GetValue<bool>() ?? false; break;
+            case "modem.TransmitRSid": _engTxRsid = v?.GetValue<bool>() ?? false; TxIdOn = _engTxRsid; break;
+            case "modem.rsid": _engRxRsid = v?.GetValue<bool>() ?? false; RxIdOn = _engRxRsid; break;
+            case "modem.rsid_min_bw": _rsidNearHz = v?.GetValue<double>() ?? 200; break;
         }
     }
 
     /// <summary>After connecting: the engine's values macros read.</summary>
     private async Task LoadMacroSettings()
     {
-        foreach (var key in new[] { "modem.myCall", "modem.myQth", "modem.TransmitRSid", "modem.rsid" })
+        foreach (var key in new[] { "modem.myCall", "modem.myQth", "modem.TransmitRSid", "modem.rsid", "modem.rsid_min_bw" })
         {
             var r = await Ask("settings.get", new JsonObject { ["key"] = key });
             if (r is { Ok: true }) Ui(() => { _applying = true; try { NoteMacroSetting(key, r.Json["value"]); } finally { _applying = false; } });

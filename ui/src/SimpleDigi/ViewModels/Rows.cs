@@ -34,7 +34,10 @@ public sealed partial class ChannelRow : ObservableObject
 public sealed record SignalTag(string Source, string Mode, string Label, double AudioHz, double? RfHz, int Confidence, DateTime Heard)
 {
     public string Display => Source == "rsid" ? $"RSID {Mode}" : $"{Label} {Confidence}%";
-    public string HzText => $"{AudioHz:0} Hz";
+    /// <summary>The audio frequency; for a signal outside the decoder's
+    /// channel of an IQ window (RSID hears the whole window), its frequency
+    /// on the air in kHz.</summary>
+    public string HzText => RfHz is { } rf && (AudioHz < 0 || AudioHz > 4000) ? $"{rf / 1000:0.00} kHz" : $"{AudioHz:0} Hz";
     public string TimeText => Heard.ToString("HH:mm:ss");
 }
 

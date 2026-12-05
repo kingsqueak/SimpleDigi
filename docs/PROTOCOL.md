@@ -1017,7 +1017,7 @@ Every `rx.*` and `image.*` event also carries:
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
 | `image.end` | `imageId`, `rows` (rows received), `height` | The picture is complete, or was cut short. |
 | `rx.cwSpeed` | `wpm` | CW: the receive speed the decoder measured. |
-| `rx.rsid` | `mode`, `audioHz`, `rfHz`, `endOfTransmission`, `switchRequested` | An RSID (a mode announcement) was heard. Only while the setting `modem.rsid` is on. `switchRequested` means fldigi would now change to that mode; the engine reports and changes nothing, the client decides. |
+| `rx.rsid` | `mode`, `audioHz`, `rfHz`, `endOfTransmission`, `switchRequested`, `keepFrequency` | An RSID (a mode announcement) was heard. Only while the setting `modem.rsid` is on. `switchRequested` means fldigi would now change to that mode; the engine reports and changes nothing, the client decides. `keepFrequency` (only when true) means the operator's setting asks for the mode alone: stay on the carrier. `audioHz` is where it was heard. With an IQ source and `modem.rsidWideSearch` on, the whole window is searched, not only decoder 0's channel: `audioHz` is then still counted from that channel's dial and may be below 0 or above 4000; use `rfHz`. |
 | `rx.sigid` | `mode`, `label`, `audioHz`, `rfHz`, `confidence` (percent) | Signal identification named a signal in the passband. Only while `modem.sigid` is on. |
 
 `rfHz` is there only when the engine knows the radio's dial frequency (see

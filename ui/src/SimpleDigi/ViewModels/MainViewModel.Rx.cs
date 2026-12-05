@@ -407,15 +407,36 @@ public sealed partial class MainViewModel
         var mode = e["mode"]?.GetValue<string>() ?? "";
         var tag = new SignalTag("rsid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 100, DateTime.Now);
         AddTag(tag);
-        LogEvent($"RSID heard: {mode} at {e["audioHz"]?.GetValue<double>() ?? 0:0} Hz");
-        // The engine changes nothing on an RSID: offering the switch is ours.
-        if (e["switchRequested"]?.GetValue<bool>() == true && !(e["endOfTransmission"]?.GetValue<bool>() ?? false))
+        bool eot = e["endOfTransmission"]?.GetValue<bool>() ?? false;
+        string where = tag.HzText;
+        LogEvent($"RSID heard: {mode} at {where}");
+        // The engine changes nothing on an RSID: the switch, or the offer, is ours.
+        bool keep = e["keepFrequency"]?.GetValue<bool>() ?? false;
+        bool asked = e["switchRequested"]?.GetValue<bool>() == true && !eot;
+        bool here = asked && Find(mode) != null
+                    && SimpleDigi.Protocol.RsidRule.SwitchesAtOnce(tag.AudioHz, CarrierHz, _rsidNearHz, IsControl, OnAir || TxState != "rx");
+        if (here)
+        {
+            // The station being worked changed mode: follow it.
+            var m = Find(mode)!;
+            bool other = !string.Equals(m.Name, ModeName, StringComparison.OrdinalIgnoreCase);
+            if (other) Send("mode.set", new JsonObject { ["mode"] = m.Name });
+            if (!keep) Send("rx.set", new JsonObject { ["carrierHz"] = Math.Clamp(Math.Round(tag.AudioHz), 0, 4000) });
+            OperatorMoved();
+            RsidPrompt = null;
+            TextArrived?.Invoke($"\n[RxID: {mode} at {where}" + (other ? ", switched]" : "]") + "\n", TextKind.Gap);
+            return;
+        }
+        TextArrived?.Invoke($"\n[RxID: {mode} at {where}" + (eot ? ", end of transmission]" : "]") + "\n", TextKind.Gap);
+        if (asked)
         {
             RsidPrompt = tag;
+            _rsidPromptKeeps = keep;
             _rsidUntil = DateTime.Now.AddSeconds(30);
             Notify(Notice);
         }
     }
+    private bool _rsidPromptKeeps;      // the offer on show changes the mode only
 
     private void AddTag(SignalTag tag)
     {
@@ -432,6 +453,7 @@ public sealed partial class MainViewModel
     {
         if (tag == null) return;
         if (Find(tag.Mode) is { } m && !string.Equals(m.Name, ModeName, StringComparison.OrdinalIgnoreCase)) SetMode(m.Name);
+        if (tag == RsidPrompt && _rsidPromptKeeps) { RsidPrompt = null; return; }   // "keep my frequency"
         if (IsIq && tag.RfHz is { } rf) TuneRf(rf);
         else TuneAudio(tag.AudioHz);
         if (tag == RsidPrompt) RsidPrompt = null;

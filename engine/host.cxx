@@ -126,6 +126,14 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 	// The RF frequency of an audio frequency, 0 when the dial is not known.
 	double rf_of(double audio_hz) const { return rig_hz > 0 ? rig_hz + (usb ? audio_hz : -audio_hz) : 0; }
 
+	// RSIDs lately reported, and by which detector (0: the one beside the
+	// decoder; 1 and up: the extra channels of an IQ window, whose stretches
+	// overlap its and each other's). One burst heard by two of them is
+	// reported once. One detector's own reports are never held back: a
+	// station may send several RSIDs in a row.
+	struct RsidSeen { int mode; bool eot; double hz; int source; bool dropped; std::chrono::steady_clock::time_point at; };
+	std::vector<RsidSeen> rsid_seen;
+
 	// AudioClock, for the modems
 	double block_ms() const override { return clock_ms; }
 	long gaps() const override { return gap_count; }
@@ -479,17 +487,39 @@ struct Dec : simpledigi::EventSink {
 		j["wpm"] = round(wpm * 10) / 10;
 		add(Event::state("rx.cwSpeed", j));
 	}
-	void rsid(int mode, int freq, bool eot, bool switch_requested) override
+	void rsid(int mode, int freq, bool eot, bool switch_requested) override { rsid_from(0, mode, freq, eot, switch_requested); }
+	// freq: the audio frequency in this decoder's audio. From an extra
+	// channel of an IQ window it may lie below 0 or above 4000 Hz.
+	void rsid_from(int source, int mode, int freq, bool eot, bool switch_requested)
 	{
 		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
-		// fldigi reports one RSID through two calls (heard; would switch): one event
-		if (!o.batch.empty() && o.batch.back().type == Event::STATE && o.batch.back().s == "rx.rsid") {
-			Json &l = o.batch.back().json;
-			if (l["mode"].str() == (m ? m->name : "") && l["audioHz"].num() == freq && l["endOfTransmission"].boolean() == eot) {
-				if (switch_requested) l["switchRequested"] = true;
-				return;
+		const auto now = std::chrono::steady_clock::now();
+		// fldigi reports one RSID through two calls (heard; would switch): one
+		// event. The second names the frequency to go to, which is the
+		// decoder's own when the operator keeps the frequency.
+		if (switch_requested && !o.rsid_seen.empty()) {
+			const Shared::RsidSeen &p = o.rsid_seen.back();
+			if (p.source == source && p.mode == mode && p.eot == eot && now - p.at < std::chrono::milliseconds(200)) {
+				if (p.dropped) return;
+				if (!o.batch.empty() && o.batch.back().type == Event::STATE && o.batch.back().s == "rx.rsid") {
+					Json &l = o.batch.back().json;
+					if (l["mode"].str() == (m ? m->name : "") && l["endOfTransmission"].boolean() == eot) {
+						l["switchRequested"] = true;
+						if (l["audioHz"].num() != freq) l["keepFrequency"] = true;
+						return;
+					}
+				}
 			}
 		}
+		bool dup = false;
+		for (size_t i = 0; i < o.rsid_seen.size(); ) {
+			const Shared::RsidSeen &p = o.rsid_seen[i];
+			if (now - p.at > std::chrono::seconds(3)) { o.rsid_seen.erase(o.rsid_seen.begin() + i); continue; }
+			if (!p.dropped && p.source != source && p.mode == mode && p.eot == eot && fabs(p.hz - freq) < 30) dup = true;
+			i++;
+		}
+		o.rsid_seen.push_back({ mode, eot, (double)freq, source, dup, now });
+		if (dup) return;
 		Json j = Json::object();
 		j["mode"] = m ? m->name : "";
 		j["audioHz"] = freq;
@@ -616,6 +646,18 @@ struct Host::Impl : Shared {
 	// they report, where RSID's tones go (host/listener.h).
 	simpledigi::ListenerContext listener;
 	cRsId *rsid = 0;
+	// An IQ window is wider than the decoder's channel of it: three more
+	// channels, each with a detector of its own, cover the whole window
+	// (-4500 to -500, -500 to +3500 and +500 to +4500 Hz around its centre)
+	// while modem.rsid and modem.rsidWideSearch are on.
+	struct WideRsid {
+		double offset;
+		iq::IqChannel chan;
+		cRsId det;
+		std::vector<float> audio;
+		WideRsid(double off, simpledigi::SettingsStore &st, const simpledigi::ListenerContext &lc) : offset(off), det(st, lc) { chan.set_offset(off); }
+	};
+	std::vector<std::unique_ptr<WideRsid>> wide;
 	SigIdReceiver *sigid = 0;
 	bool sigid_on = false;
 	uint32_t noise_seed = 12345;
@@ -1274,6 +1316,7 @@ void Host::process(Chunk &c)
 		d->timeline("source");
 		d->spec.reset();
 		d->chan.reset();
+		for (auto &w : d->wide) { w->chan.reset(); w->det.reset(); }
 	} else if (!c.end) {
 		// Where the clock says this chunk should start, against where its
 		// time stamp says it does. Follow small differences slowly (the
@@ -1372,6 +1415,26 @@ void Host::iq_block(Chunk &c)
 			e.a = d->center > 0 ? 1 : 0;
 			d->spec.row(e.bytes);
 			batch.push_back(std::move(e));
+		}
+	}
+	if (d->center > 0 && d->chan_dial != 0 && S().get_bool("rsid") && S().get_bool("rsidWideSearch")) {
+		if (d->wide.empty()) {
+			int source = 1;
+			for (double off : { -4500.0, -500.0, 500.0 }) {
+				d->wide.emplace_back(new Impl::WideRsid(off, settings::modem(), d->listener));
+				Impl::WideRsid *w = d->wide.back().get();
+				const int src = source++;
+				w->det.standalone(iq::AUDIO_RATE, [this, w, src](int mode, int freq, bool eot, bool sw) {
+					// its audio frequency, as one in the decoder's channel
+					const double hz = d->center + w->offset + freq - d->chan_dial;
+					d->main->rsid_from(src, mode, (int)lround(hz), eot, sw);
+				});
+			}
+		}
+		for (auto &w : d->wide) {
+			w->audio.clear();
+			w->chan.process(c.s.data(), n, w->audio);
+			w->det.receive(w->audio.data(), w->audio.size());
 		}
 	}
 	d->chan_audio.clear();

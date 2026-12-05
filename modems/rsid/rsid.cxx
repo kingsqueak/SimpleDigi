@@ -230,10 +230,11 @@ void cRsId::receive(const float* buf, size_t len)
 	if (len == 0) return;
 
 	int srclen = static_cast<int>(len);
-	double src_ratio = RSID_SAMPLE_RATE / lc.modem->get_samplerate();
+	const double in_rate = alone_rate > 0 ? alone_rate : lc.modem->get_samplerate();
+	double src_ratio = RSID_SAMPLE_RATE / in_rate;
 
 	if (rsid_secondary_time_out > 0) {
-		rsid_secondary_time_out -= 1.0 * len / lc.modem->get_samplerate();
+		rsid_secondary_time_out -= 1.0 * len / in_rate;
 		if (rsid_secondary_time_out <= 0) {
 			RSID_LOG(LOG_INFO, "%s", "Secondary RsID timed out");
 			reset();
@@ -273,7 +274,7 @@ void cRsId::receive(const float* buf, size_t len)
 
 void cRsId::search(void)
 {
-	if (cfg.get_bool("rsidWideSearch")) {
+	if (alone_rate > 0 || cfg.get_bool("rsidWideSearch")) {
 		nBinLow = 10;
 		nBinHigh = RSID_FFT_SIZE - 32;
 	}
@@ -288,7 +289,7 @@ void cRsId::search(void)
 
 	// The operator's reverse, swapped again on a lower-sideband receiver: what
 	// the main modem works with (fldigi: the waterfall's Reverse() and USB()).
-	bool bReverse = lc.modem->get_reverse();
+	bool bReverse = alone_rate > 0 ? false : lc.modem->get_reverse();
 	if (bReverse) {
 		// The spectrum is searched mirrored (aFFTAmpl below): audio bin b is
 		// at RSID_FFT_SIZE - 1 - b, so the window [low, high] is at
@@ -436,7 +437,7 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 		p_rsid = rsid_ids_1;
 	}
 
-	currfreq = lc.modem->get_freq();
+	currfreq = alone_rate > 0 ? 0 : lc.modem->get_freq();
 	rsidfreq = (iBin + RSID_NSYMBOLS - 0.5) * RSID_SAMPLE_RATE / 2048.0;
 
 	for (n = 0; n < tblsize; n++) {
@@ -459,6 +460,17 @@ void cRsId::apply(int iBin, int iSymbol, int extended)
 	// fldigi let the user exclude modes here (rsid_rx_modes); every mode is heard.
 	// (fldigi also told PSKmail and its KISS interface, and marked the frequency
 	// before the RSID in its log (rsid_mark): not in this program.)
+
+	if (alone_rate > 0) {
+		// Beside no modem: report only. The host tells apart what the
+		// decoder's own detector heard too.
+		const bool eot = iSymbol == RSID_EOT;
+		if (eot && !cfg.get_bool("rsid_eot_squelch")) return;
+		if (cfg.get_bool("disable_rsid_warning_dialog_box")) return;
+		heard(mbin, (int)rsidfreq, eot, false);
+		if (!eot && !cfg.get_bool("rsid_notify_only")) heard(mbin, (int)rsidfreq, false, true);
+		return;
+	}
 
 	if (cfg.get_bool("rsid_auto_disable"))   // fldigi: toggleRSID
 		set_setting("rsid", !cfg.get_bool("rsid"));
@@ -502,8 +514,15 @@ void cRsId::set_setting(const char *name, bool value)
 	if (lc.events) lc.events->setting_changed(name);
 }
 
+void cRsId::standalone(double samplerate, std::function<void(int, int, bool, bool)> fn)
+{
+	alone_rate = samplerate;
+	alone_heard = std::move(fn);
+}
+
 void cRsId::heard(int mode, int freq, bool eot, bool switch_requested)
 {
+	if (alone_rate > 0) { if (alone_heard) alone_heard(mode, freq, eot, switch_requested); return; }
 	if (lc.events) lc.events->rsid(mode, freq, eot, switch_requested);
 }
 

@@ -49,6 +49,7 @@
 #include "globals.h"
 #include "gfft.h"
 #include "settings_store.h"
+#include <functional>
 #include "listener.h"
 
 #define RSID_SAMPLE_RATE 11025.0
@@ -150,6 +151,9 @@ private:
 	// where its tones go: the host's (host/listener.h).
 	const simpledigi::ListenerContext &lc;
 	void	heard(int mode, int freq, bool eot, bool switch_requested);
+	// Set by standalone(): this detector listens beside no modem.
+	double	alone_rate = 0;
+	std::function<void(int, int, bool, bool)> alone_heard;
 	void	tx_write(double *buf, size_t n);
 	void	log_line(int level, const char *func, const char *fmt, ...)
 #ifdef __GNUC__
@@ -171,6 +175,13 @@ public:
 	// BPSK31 and RTTY (fldigi's setting rsid_tx_modes, not in the engine's
 	// settings).
 	std::bitset<NUM_MODES> tx_modes;
+	// A detector beside no modem: the host's extra channels of an IQ window,
+	// which hear the parts of the window the decoder's channel does not.
+	// Audio comes at `samplerate`, the whole of it is searched whatever
+	// rsidWideSearch says, nothing is reversed, no setting is changed, and
+	// what is heard goes to `fn` (mode, audio frequency, end of
+	// transmission, switch requested) in place of the listener's sink.
+	void	standalone(double samplerate, std::function<void(int, int, bool, bool)> fn);
 	void	reset();
 	void	receive(const float* buf, size_t len);
 	void	send(bool postidle);

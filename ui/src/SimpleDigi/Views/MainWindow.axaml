@@ -470,6 +470,10 @@
                        IsVisible="{Binding FollowText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+            <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
+                          ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed here and you are offered the switch." />
+            <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
+                          ToolTip.Tip="Send an RSID at the start of each transmission, so the other station's program can change to your mode. It is not sent in CW, BPSK31 or RTTY." />
             <ToggleButton Classes="seg" Content="SigID" IsChecked="{Binding SigidOn}" IsEnabled="{Binding IsControl}"
                           ToolTip.Tip="SigID names the mode of each signal it recognises on the waterfall and lists it here. Click one to change to that mode and tune to it." />
             <ToggleButton Classes="seg" Content="Follow" IsChecked="{Binding Follow}" IsEnabled="{Binding IsControl}"

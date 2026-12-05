@@ -36,23 +36,43 @@ RSID (Reed-Solomon identifier) is a burst of about a second that a station
 sends at the start of a transmission. It names the mode exactly. Many
 programs send it for the less common modes, so it is worth listening for.
 
-Turn it on in [Settings](settings.md), page **RSID**: **Listen for RSID**.
+Two buttons above the Heard list turn it on and off: **RxID** listens for
+RSIDs, **TxID** sends one at the start of each of your transmissions. They
+are the settings **Listen for RSID** and **Send RSID at the start of each
+transmission** in [Settings](settings.md).
 
-When one is heard, a yellow line appears under the top bar:
+Each RSID heard is listed under Heard and noted in the received text:
+
+```
+[RxID: MFSK32 at 1500 Hz, switched]
+```
+
+What happens next depends on where it was heard:
+
+- **On the frequency you are tuned to** (within 100 Hz of it): the mode
+  changes by itself, and you are centred on the station. This is how you
+  follow a conversation that changes mode, as NBEMS nets do. It does not
+  happen while you transmit.
+- **Anywhere else**: a yellow line appears under the top bar.
 
 ```
 RSID heard: MFSK32 at 1500 Hz      [Switch and tune]  [Ignore]
 ```
 
 **Switch and tune** changes to that mode and tunes to the station.
-**Ignore** dismisses it; it also goes by itself after 30 seconds. SimpleDigi
-never switches without asking.
+**Ignore** dismisses it; it also goes by itself after 30 seconds.
+
+With the radio's wide (I/Q) input and **Listen for RSID across the whole
+waterfall** on, RSIDs are heard across the whole 9 kHz window, not only
+the part your decoder is in. One outside that part is listed by its
+frequency on the air.
 
 Useful settings on the **RSID** page:
 
 | Setting | When to change it |
 |---|---|
 | **Listen for RSID across the whole waterfall** | On to learn the mode of every station that sends one; off (the default) to hear only one close to where you are tuned |
+| **Narrow RSID search width** | How close to your frequency an RSID must be to change the mode by itself: half this width either side (200 Hz gives 100 Hz either side) |
 | **Only tag RSIDs, do not offer to switch** | On when the offers become a nuisance on a busy band |
 | **Keep my frequency when switching for an RSID** | On to change only the mode |
 | **Send RSID at the start of each transmission** | On to announce your own mode to others. It is not sent in CW, BPSK31 or RTTY, which everyone recognises. |

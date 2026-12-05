@@ -13,7 +13,9 @@ public sealed partial class MainViewModel
     public ObservableCollection<ModeInfo> Modes { get; } = [];
     /// <summary>One-click chips: the modes used last.</summary>
     public ObservableCollection<string> RecentModes { get; } = [];
-    [ObservableProperty] private ModeInfo? _selectedMode;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ModeButtonText))] private ModeInfo? _selectedMode;
+    /// <summary>On the mode button: the mode in use.</summary>
+    public string ModeButtonText => SelectedMode?.Display ?? (ModeName.Length > 0 ? ModeName : "Mode");
     [ObservableProperty] private string _modeName = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(BandwidthText))] private double _bandwidthHz;
     [ObservableProperty] private int _sampleRate;

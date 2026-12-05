@@ -49,7 +49,14 @@ The box works as in fldigi:
 - **Ctrl+Enter** (**⌘+Enter** on a Mac) does both for one short message:
   it sends the box and returns to receive by itself.
 
-What you send appears in the received text as it goes out. Use the
+What you type stays in the box for the whole transmission: the part
+already sent turns grey where it stands, the rest waits its turn. So with a
+long text in a slow mode you can see how far it has got. Text that has gone
+to the transmitter cannot be edited, but Backspace over it sends a
+backspace, which takes the character back at the other station too (in the
+modes that have one, PSK among them). The sent text leaves the box when you
+return to receive. What you send also appears in the received text as it
+goes out. Use the
 **Control** key for Ctrl+T and Ctrl+R on a Mac too.
 
 A macro works with the box in the same way. One with `<TX>` starts

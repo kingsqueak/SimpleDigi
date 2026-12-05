@@ -97,6 +97,10 @@ public sealed partial class MainViewModel
         TxRfHz = e["rfHz"]?.GetValue<double>();
         TxVfoHz = e["vfoHz"]?.GetValue<double>();
         if (TxState == "rx" && Ptt == "off") TxIsSending = false;
+        // The text sent stays in the box, greyed, until the transmission is over.
+        bool onAir = TxState != "rx" || Ptt != "off";
+        if (_sentOnAir && !onAir) ClearSent();
+        _sentOnAir = onAir;
         LogTx(TxState, Ptt, TxReason, TxRfHz);
         OnPropertyChanged(nameof(CanTune));
         NoteTxForMacros(e);
@@ -115,11 +119,71 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void SendInput()
     {
-        var text = TxInput;
+        ReleaseStale();
+        var text = Tail;
         if (text.Length == 0) return;
         OperatorTookOver();
-        if (Transmit(text)) TxInput = "";
+        Transmit(text);
     }
+
+    // ---- the text sent, kept in the box ----------------------------------------
+    // As in fldigi: what is typed stays in the box for the whole transmission.
+    // Its first _committed characters have gone to the transmitter and can no
+    // longer be edited; of those, the ones already on the air are greyed
+    // (TxSentChars). Backspacing over them sends backspaces. The box loses
+    // them when the transmission ends.
+    private readonly SimpleDigi.Macros.SentProgress _sent = new();
+    private bool _sentOnAir;
+    private int _committed;
+    private bool _boxOurs;                  // the box is being rewritten here, not typed in
+    private DateTime _startAsked;           // a transmission was asked for: it may not be on the air yet
+    /// <summary>Characters at the start of the box that have been sent: drawn greyed.</summary>
+    [ObservableProperty] private int _txSentChars;
+    /// <summary>Characters at the start of the box that have gone to the transmitter.</summary>
+    public int TxCommittedChars => _committed;
+
+    /// <summary>What of the box has not gone to the transmitter yet.</summary>
+    private string Tail => TxInput[Math.Min(_committed, TxInput.Length)..];
+    private bool Engaged => _sentOnAir || TxState != "rx" || DateTime.UtcNow - _startAsked < TimeSpan.FromSeconds(5);
+
+    private void SetBox(string text)
+    {
+        _boxOurs = true;
+        try { TxInput = text; } finally { _boxOurs = false; }
+        TxInputTaken?.Invoke();
+    }
+    /// <summary>The next n characters of the box have gone to the transmitter.</summary>
+    private void CommitTail(int n)
+    {
+        if (n <= 0) return;
+        _sent.Queue(TxInput.Substring(_committed, n));
+        _committed += n;
+        TxSentChars = _sent.Done;
+    }
+    /// <summary>Text sent from elsewhere (a macro): it goes into the box after
+    /// what was sent before it, ahead of what is still being typed.</summary>
+    private void NoteQueued(string text)
+    {
+        if (text.Length == 0) return;
+        int at = Math.Min(_committed, TxInput.Length);
+        if (TxState == "rx") _startAsked = DateTime.UtcNow;   // a macro's text, ahead of its tx.start
+        _sent.Queue(text);
+        _committed = at + text.Length;
+        SetBox(TxInput.Insert(at, text));
+        TxSentChars = _sent.Done;
+    }
+    private void NoteEchoed(string text) { if (_sent.Waiting.Length > 0 && _sent.Echo(text)) TxSentChars = _sent.Done; }
+    /// <summary>The transmission is over: what was sent leaves the box.</summary>
+    private void ClearSent()
+    {
+        var rest = Tail;
+        Uncommit();
+        if (rest != TxInput) SetBox(rest);
+    }
+    /// <summary>Text marked as sent by a transmission that never came on the air is the operator's again.</summary>
+    private void ReleaseStale() { if (_committed > 0 && !Engaged) Uncommit(); }
+    /// <summary>Nothing of the box is with the transmitter (it refused): the text stays, to be sent again.</summary>
+    private void Uncommit() { _committed = 0; _sent.Clear(); TxSentChars = 0; }
 
     // ---- typing while transmitting --------------------------------------------
     // As in fldigi: what is in the box goes out when transmit starts (TX,
@@ -131,22 +195,45 @@ public sealed partial class MainViewModel
     /// <summary>This window's transmission is on: typed words go out.</summary>
     public bool IsLive => IsHolder && TxState is "tx" or "starting";
 
-    /// <summary>The box lost its start to the transmitter: the caret goes to the end.</summary>
+    /// <summary>The box was rewritten here (text put in, sent text taken out): the caret goes to the end.</summary>
     public event Action? TxInputTaken;
 
-    partial void OnTxInputChanged(string value)
+    partial void OnTxInputChanged(string? oldValue, string newValue)
     {
-        // Not from inside the box's own change: it would not see the new text.
         _typingPause?.Cancel();
-        if (!IsLive || value.Length == 0) return;
+        if (!_boxOurs && _committed > 0)
+        {
+            var before = oldValue ?? "";
+            var (kind, n) = SimpleDigi.Macros.LiveText.Edit(before, newValue, _committed);
+            if (kind != SimpleDigi.Macros.LiveText.EditKind.Free)
+            {
+                if (!Engaged) Uncommit();                 // nothing is being sent: the text is the operator's again
+                else if (kind == SimpleDigi.Macros.LiveText.EditKind.Backspace && IsLive)
+                {
+                    // Over text already sent: the correction goes out as backspaces.
+                    _committed -= n;
+                    _sent.Unqueue(n);
+                    TxSentChars = _sent.Done;
+                    InOrder("tx.send", new JsonObject { ["text"] = new string('\b', n) });
+                }
+                else
+                {
+                    // What is with the transmitter cannot be changed: put it back.
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => SetBox(before));
+                    return;
+                }
+            }
+        }
+        // Not from inside the box's own change: it would not see the new text.
+        if (!IsLive || Tail.Length == 0) return;
         Avalonia.Threading.Dispatcher.UIThread.Post(SendFinishedWords);
         // A word left unfinished for a second and a half goes out as it is.
         var cts = _typingPause = new CancellationTokenSource();
         _ = Task.Delay(LivePauseMs, cts.Token).ContinueWith(_ => Ui(() =>
         {
-            if (cts.IsCancellationRequested || !IsLive || TxInput.Length == 0) return;
-            var rest = TxInput;
-            TxInput = "";
+            if (cts.IsCancellationRequested || !IsLive || Tail.Length == 0) return;
+            var rest = Tail;
+            CommitTail(rest.Length);
             InOrder("tx.send", new JsonObject { ["text"] = rest });
         }), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
@@ -156,10 +243,9 @@ public sealed partial class MainViewModel
     private void SendFinishedWords()
     {
         if (!IsLive) return;
-        var (send, keep) = SimpleDigi.Macros.LiveText.Split(TxInput);
+        var (send, _) = SimpleDigi.Macros.LiveText.Split(Tail);
         if (send.Length == 0) return;
-        TxInput = keep;
-        TxInputTaken?.Invoke();
+        CommitTail(send.Length);
         InOrder("tx.send", new JsonObject { ["text"] = send });
     }
 
@@ -188,8 +274,8 @@ public sealed partial class MainViewModel
         OperatorTookOver();
         if (IsLive) { SendFinishedWords(); return; }
         if (IsHolder && TxState != "rx") return;     // tuning, or finishing: not now
-        var text = TxInput;
-        if (Transmit(text, stopWhenEmpty: false)) TxInput = "";
+        ReleaseStale();
+        Transmit(Tail, stopWhenEmpty: false);
     }
 
     /// <summary>RX, Ctrl+R: send what is left in the box and what is queued,
@@ -198,10 +284,11 @@ public sealed partial class MainViewModel
     private void ReturnToRx()
     {
         OperatorTookOver();
-        if (IsLive && TxInput.Length > 0)
+        if (IsLive && Tail.Length > 0)
         {
-            InOrder("tx.send", new JsonObject { ["text"] = TxInput });
-            TxInput = "";
+            var rest = Tail;
+            CommitTail(rest.Length);
+            InOrder("tx.send", new JsonObject { ["text"] = rest });
         }
         InOrder("tx.stop", new JsonObject { ["afterQueue"] = true });
     }
@@ -216,6 +303,8 @@ public sealed partial class MainViewModel
         var c = _conn;
         if (c == null) return false;
         bool start = TxState == "rx";
+        if (start) _startAsked = DateTime.UtcNow;
+        CommitTail(text.Length);
         _ = Task.Run(async () =>
         {
             try
@@ -223,12 +312,12 @@ public sealed partial class MainViewModel
                 if (text.Length > 0)
                 {
                     var r = await c.SendAsync("tx.send", new JsonObject { ["text"] = text });
-                    if (!r.Ok) { Ui(() => Notify($"Not sent: {r.Message ?? r.Error}", error: true)); return; }
+                    if (!r.Ok) { Ui(() => { if (start) Uncommit(); Notify($"Not sent: {r.Message ?? r.Error}", error: true); }); return; }
                 }
                 if (!start) return;
                 Ui(() => TxIsSending = true);
                 var s = await c.SendAsync("tx.start", new JsonObject { ["stopWhenEmpty"] = stopWhenEmpty });
-                if (!s.Ok) Ui(() => { TxIsSending = false; Notify($"Transmit refused: {s.Message ?? s.Error}", error: true); });
+                if (!s.Ok) Ui(() => { TxIsSending = false; Uncommit(); Notify($"Transmit refused: {s.Message ?? s.Error}", error: true); });
             }
             catch (ReplyLostException e) { Ui(() => Notify("Transmit: " + e.Message, error: true)); }
         });

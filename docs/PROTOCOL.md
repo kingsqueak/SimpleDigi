@@ -1668,7 +1668,7 @@ All numbers little-endian. Every frame starts with the same 24 bytes:
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | `type`: 1 spectrum row, 2 scope, 3 image row |
-| 1 | u8 | `flags`: 0 for now |
+| 1 | u8 | `flags`: bit 0 (spectrum rows): the row shows the transmitted signal, not what is received (see below). Other bits 0. |
 | 2 | u16 | `headerLen`: bytes before the payload, counting these 24 |
 | 4 | u32 | `seq`: counts up by one for each frame of this type meant for this client (for spectrum: after `every`). A gap means frames were left out, by this client's queue or earlier in the engine. Starts at 0 for each connection and wraps at 2^32. Not the `seq` of JSON events. |
 | 8 | f64 | `timeMs`: time on the audio time line of the audio the frame shows (see "Time"). For a spectrum row, exactly the first sample of its block. |
@@ -1710,7 +1710,13 @@ setting `modem.viewXmtSignal` is on (the default): the transmit audio, drawn
 `modem.TxMonitorDb` (-20) dB down. Stream 0 rows then have the radio's VFO
 as `refRfHz`; stream 1 rows are empty but for that signal, which is put
 where it is in the window, a further 20 dB down. With the setting off no
-rows are sent while transmitting.
+rows are sent while transmitting. These rows have bit 0 of `flags` set: a
+client that follows the noise floor to choose its colours leaves them out
+of that (they are empty but for the signal), and colours them from their
+own strongest bin down (the strongest of the transmission so far, not of
+each row). The first of these rows comes about 0.75 s after the audio
+starts: until then the transform's window is mostly empty, and what it
+would show is a smear, not the signal.
 
 ### Type 2: scope (`headerLen` 32)
 

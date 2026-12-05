@@ -467,6 +467,7 @@ public sealed partial class MainViewModel : ObservableObject
             },
         };
         TextArrived?.Invoke(add.Text, kind);
+        if (ch == "echo" && dec == 0) NoteEchoed(add.Text);
         if (kind == TextKind.Rx && ch == "rx") CheckTextAlerts(add.Text);
         if (ch == "rx" && kind == TextKind.Rx) CaptureText(add.Text, e["rfHz"]?.GetValue<double>());
     }

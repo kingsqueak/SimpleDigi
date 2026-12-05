@@ -64,6 +64,33 @@ public sealed partial class MainViewModel
         WfCarrierHz = iq && RxRfHz is { } rf ? rf - c : IsIq ? 0 : CarrierHz;
         WfTrackedHz = iq ? (_trackedRfHz is { } t ? t - c : null) : IsIq ? null : TrackedHz;
         WfDialHz = iq && RigConnected && RigFrequencyHz > 0 ? RigFrequencyHz - c : null;
+        CentreAtStart();
+    }
+
+    // Once, when the program has started and the radio's dial and the window
+    // are both known: the window is put on the dial, the decoder on the dial,
+    // and the whole window shown. So every start looks the same, with the
+    // dial and the tuning mark in the middle, wherever they were left.
+    // In two steps: the decoder is tuned only when the window has arrived on
+    // the dial. Tuned before that, it is placed in the old window and ends up
+    // at the edge of the new one.
+    private int _centreStep;                // 0: not begun, 1: the window is on its way, 2: done
+    private double _centreDial;
+    private void CentreAtStart()
+    {
+        if (_centreStep == 2 || !IsIq || !IsControl || CenterRfHz is not > 0 || !RigConnected || RigFrequencyHz <= 0) return;
+        if (TxState != "rx") { _centreStep = 2; return; }   // on the air (another window): nothing is moved
+        if (_centreStep == 0)
+        {
+            _centreStep = 1;
+            _centreDial = Math.Round(CenterMaxHz > CenterMinHz ? Math.Clamp(RigFrequencyHz, CenterMinHz, CenterMaxHz) : RigFrequencyHz);
+            IqViewLoHz = -4500;
+            IqViewHiHz = 4500;
+            if (Math.Abs(CenterRfHz.Value - _centreDial) >= 1) { Send("rig.set", new JsonObject { ["centerRfHz"] = _centreDial }); return; }
+        }
+        if (Math.Abs(CenterRfHz.Value - _centreDial) >= 1) return;   // not there yet
+        _centreStep = 2;
+        if (RxRfHz is not { } rf || Math.Abs(rf - _centreDial) >= 1) Send("rx.set", new JsonObject { ["rfHz"] = _centreDial });
     }
 
     /// <summary>The audio event's IQ fields.</summary>
@@ -157,20 +184,22 @@ public sealed partial class MainViewModel
         else { Notify("Frequency: MHz (14.0715) or Hz", error: true); RxRfText = RxRfHz is { } f ? Rf.Mhz(f) : ""; }
     }
 
-    /// <summary>The "Zoom" chip: 500 Hz around the decoder, in view frequencies.</summary>
+    /// <summary>The "Zoom" chip: 2 kHz, then 1 kHz, then 500 Hz around the
+    /// decoder's frequency (in view frequencies), then 2 kHz again.</summary>
     public void ZoomAroundCarrier()
     {
+        double width = ZoomSteps.Next((IsIq ? IqViewHiHz - IqViewLoHz : ViewHiHz - ViewLoHz));
         if (IsIq)
         {
-            double lo = Math.Clamp(WfCarrierHz - 250, -4500, 4000);
+            double lo = Math.Clamp(WfCarrierHz - width / 2, -4500, 4500 - width);
             IqViewLoHz = lo;
-            IqViewHiHz = lo + 500;
+            IqViewHiHz = lo + width;
         }
         else
         {
-            double lo = Math.Clamp(CarrierHz - 250, 0, 3500);
+            double lo = Math.Clamp(CarrierHz - width / 2, 0, 4000 - width);
             ViewLoHz = lo;
-            ViewHiHz = lo + 500;
+            ViewHiHz = lo + width;
         }
     }
 

@@ -868,10 +868,12 @@ struct Host::Impl : Shared {
 	SRC_STATE *txv_src = 0;
 	int txv_rate = 0;
 	std::vector<double> txv_acc;
+	int txv_blocks = 0;                 // transforms since the transmission began
 	void tx_view_reset()
 	{
 		tx_spectrum.clear();
 		txv_acc.clear();
+		txv_blocks = 0;
 		if (txv_src) src_reset(txv_src);
 	}
 	void tx_view(const double *s, size_t n, int rate)
@@ -904,6 +906,12 @@ struct Host::Impl : Shared {
 		size_t at = 0;
 		for (; txv_acc.size() - at >= (size_t)BLOCK; at += BLOCK) {
 			tx_spectrum.feed(txv_acc.data() + at, BLOCK);
+			// The transform looks at a second of audio. Until three quarters
+			// of that is the transmission, what there is of it sits towards the
+			// window's edge: weak, and smeared across kilohertz. Drawn, that is
+			// a wide burst at every key-down which the signal does not have.
+			// No rows for those three quarters of a second.
+			if (txv_blocks < simpledigi::AudioSpectrum::FFT_LEN / BLOCK * 3 / 4) { txv_blocks++; continue; }
 			const int span = tx_spectrum.span_hz();
 			std::vector<uint8_t> row((size_t)span);
 			for (int i = 0; i < span; i++) {
@@ -919,6 +927,7 @@ struct Host::Impl : Shared {
 				e.disc = disc;
 				e.rf = center;
 				e.a = 1;
+				e.flag = true;   // the transmitted signal, not what is received
 				e.bytes.assign((size_t)iq::SPAN_HZ, 0);
 				// The window's byte scale ends at IqSpectrum::REF_DB (-40 dBFS), the
 				// audio one at 0: 40 bytes up puts the signal 20 dB lower in the
@@ -939,6 +948,7 @@ struct Host::Impl : Shared {
 				e.disc = disc;
 				e.rf = vfo;
 				e.a = vfo > 0 ? (radio.usb ? 1 : -1) : 0;
+				e.flag = true;
 				e.bytes = std::move(row);
 				batch.push_back(std::move(e));
 			}

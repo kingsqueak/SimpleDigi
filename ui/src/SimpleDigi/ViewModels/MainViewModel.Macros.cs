@@ -272,6 +272,9 @@ public sealed partial class MainViewModel
         {
             var c = vm._conn ?? throw new InvalidOperationException("not connected to the engine");
             Reply r = await c.SendAsync(cmd, fields);
+            // A macro's text is shown as sent like the box's own.
+            if (cmd == "tx.send" && r.Ok && fields?["text"]?.GetValue<string>() is { } sent) Ui(() => vm.NoteQueued(sent));
+            else if (cmd == "tx.start" && !r.Ok) Ui(vm.ClearSent);
             return new MacroReply(r.Ok, r.Error, r.Message, r.Json);
         }
 
@@ -295,8 +298,9 @@ public sealed partial class MainViewModel
         };
 
         public void AppendToTxBox(string text) => vm.TxInput += text;
-        public string TakeTxBox() { var t = vm.TxInput; vm.TxInput = ""; return t; }
-        public void ClearTxBox() => vm.TxInput = "";
+        // The box's unsent rest: what has gone to the transmitter stays in it.
+        public string TakeTxBox() { var t = vm.Tail; ClearTxBox(); return t; }
+        public void ClearTxBox() { if (vm.Tail.Length > 0) vm.SetBox(vm.TxInput[..vm._committed]); }
         public void ClearRx() { }   // rx.clear follows; its event clears the pane
         public void ClearQso() => vm.ClearContact();
 

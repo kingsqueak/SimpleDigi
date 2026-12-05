@@ -96,6 +96,9 @@ public sealed class WaterfallView : Control
     private double _floorByte = 60;         // running noise floor, in byte steps
     private float[] _trace = [];
     private int _rowsWritten;
+    private double _txPeak;                 // transmit rows: their strongest bin, held between rows
+    private bool _lastWasTx;
+    private int _floorRows;                 // received rows the floor was taken from
     private SpectrumRow? _last;
     private Point? _hover;
     private double? _dragFrom;              // IQ: where a drag of the scale began (x)
@@ -109,6 +112,7 @@ public sealed class WaterfallView : Control
         _bmp = null;
         _bins = 0;
         _rowsWritten = 0;
+        _floorRows = 0;
         InvalidateVisual();
     }
 
@@ -130,27 +134,50 @@ public sealed class WaterfallView : Control
             _trace = new float[n];
             _head = 0;
             _rowsWritten = 0;
+            _floorRows = 0;
         }
         _dbPerStep = row.DbPerStep > 0 ? row.DbPerStep : 0.5;
         _refDb = row.RefDb;
         _last = row;
 
-        // The floor: a low percentile of this row, followed slowly.
-        Span<int> hist = stackalloc int[256];
-        foreach (var b in row.Bins) hist[b]++;
-        int want = n / 5, acc = 0, p20 = 0;
-        for (int i = 0; i < 256; i++) { acc += hist[i]; if (acc >= want) { p20 = i; break; } }
-        _floorByte = _rowsWritten == 0 ? p20 : _floorByte + (p20 - _floorByte) * 0.05;
-
         double range = Math.Max(10, RangeDb) / _dbPerStep;
-        double lo = _floorByte - 3 / _dbPerStep;    // the floor a little above black
+        double lo;
+        bool tx = row.IsTransmit;
+        if (tx)
+        {
+            // The transmitted signal: a row that is empty but for it. It must
+            // not pull the noise floor down (received noise would then glow
+            // for seconds after the transmission, and the signal's own skirts
+            // would fill the picture). Coloured from its strongest bin down,
+            // that bin a strong signal's colour, whatever the receive floor is.
+            int max = 0;
+            foreach (var b in row.Bins) if (b > max) max = b;
+            // Held through the transmission, falling only slowly: after a
+            // pause (CW between words, the gap after an RSID) the signal comes
+            // back weak and smeared for a moment, and following it down would
+            // paint that as a wide bright burst.
+            _txPeak = _lastWasTx ? Math.Max(max, _txPeak - 0.05) : max;
+            lo = _txPeak - 0.85 * range;
+        }
+        else
+        {
+            // The floor: a low percentile of this row, followed slowly.
+            Span<int> hist = stackalloc int[256];
+            foreach (var b in row.Bins) hist[b]++;
+            int want = n / 5, acc = 0, p20 = 0;
+            for (int i = 0; i < 256; i++) { acc += hist[i]; if (acc >= want) { p20 = i; break; } }
+            _floorByte = _rowsWritten == 0 || _floorRows == 0 ? p20 : _floorByte + (p20 - _floorByte) * 0.05;
+            _floorRows++;
+            lo = _floorByte - 3 / _dbPerStep;    // the floor a little above black
+        }
+        _lastWasTx = tx;
         _head = (_head - 1 + Rows) % Rows;
         using (var fb = _bmp!.Lock()) unsafe
         {
             uint* px = (uint*)((byte*)fb.Address + (long)_head * fb.RowBytes);
             for (int i = 0; i < n; i++)
             {
-                int c = (int)((row.Bins[i] - lo) / range * 255);
+                int c = tx && row.Bins[i] == 0 ? 0 : (int)((row.Bins[i] - lo) / range * 255);
                 px[i] = Palette[Math.Clamp(c, 0, 255)];
             }
         }

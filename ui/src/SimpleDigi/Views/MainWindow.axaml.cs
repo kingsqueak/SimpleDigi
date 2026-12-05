@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -12,6 +13,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         TxBox.AddHandler(KeyDownEvent, OnTxKey, RoutingStrategies.Tunnel);
+        SentShade.Box = TxBox;
+        // What has gone to the transmitter cannot be typed into: typing there goes to the end.
+        TxBox.AddHandler(TextInputEvent, (_, _) =>
+        {
+            int held = Vm?.TxCommittedChars ?? 0, end = TxBox.Text?.Length ?? 0;
+            if (held > 0 && Math.Min(TxBox.SelectionStart, TxBox.SelectionEnd) < held) TxBox.SelectionStart = TxBox.SelectionEnd = TxBox.CaretIndex = end;
+        }, RoutingStrategies.Tunnel);
         // Calls in capitals as they are typed (rewriting the text afterwards would move the caret).
         CallBox.AddHandler(TextInputEvent, (_, e) => { if (e.Text is { } t) e.Text = t.ToUpperInvariant(); }, RoutingStrategies.Tunnel);
         Picture.CaptionChanged += () => PictureCaption.Text = Picture.Caption;
@@ -25,6 +33,9 @@ public partial class MainWindow : Window
         if (Vm is not { } vm) return;
         // What is drawn by controls, not bound: text, spectrum rows, pictures.
         vm.TextArrived += RxLog.Append;
+        vm.Modes.CollectionChanged += (_, _) => ModeMenuDue();
+        vm.PropertyChanged += (_, a) => { if (a.PropertyName == nameof(MainViewModel.ModeName)) ModeMenuDue(); };
+        ModeMenuDue();
         vm.TxInputTaken += () => TxBox.CaretIndex = TxBox.Text?.Length ?? 0;
         vm.TextCleared += RxLog.Clear;
         RxLog.WordPicked += vm.PickWord;
@@ -41,6 +52,36 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Ctrl+Enter (Cmd+Enter on a Mac) sends the text box.</summary>
+    // The mode menu: a family with several modes opens onto them, a mode on
+    // its own (CW, RTTY) is chosen at once. The one in use is ticked.
+    // Filled when the engine's mode list arrives and when the mode changes,
+    // not as it opens: a menu with nothing in it does not open at all.
+    private bool _modeMenuDue;
+    private void ModeMenuDue()
+    {
+        if (_modeMenuDue) return;
+        _modeMenuDue = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => { _modeMenuDue = false; FillModeMenu(); });
+    }
+    private void FillModeMenu()
+    {
+        if (ModeButton.Flyout is not MenuFlyout menu || Vm is not { } vm) return;
+        MenuItem Item(ModeInfo m, string header)
+        {
+            bool current = string.Equals(m.Name, vm.ModeName, StringComparison.OrdinalIgnoreCase);
+            return new MenuItem { Header = (current ? "✓ " : "") + header, Command = vm.SetModeCommand, CommandParameter = m.Name };
+        }
+        menu.Items.Clear();
+        foreach (var (family, modes) in SimpleDigi.Protocol.ModeFamilies.Group(vm.Modes, m => m.Name))
+        {
+            if (modes.Count == 1) { menu.Items.Add(Item(modes[0], modes[0].Display)); continue; }
+            bool holds = modes.Any(m => string.Equals(m.Name, vm.ModeName, StringComparison.OrdinalIgnoreCase));
+            var sub = new MenuItem { Header = (holds ? "✓ " : "") + family };
+            foreach (var m in modes) sub.Items.Add(Item(m, m.Display));
+            menu.Items.Add(sub);
+        }
+    }
+
     private void OnTxKey(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))

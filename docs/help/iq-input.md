@@ -34,7 +34,8 @@ radio program for a setting that turns on its IQ output over TCI.
 | The frequency at the top | One box, the radio's dial | Two: **Dial** and **Centre** |
 | The **View** buttons | 0–4000, 0–3000, 300–2700 | **9 kHz** (the whole window) and **4 kHz** (around the decoder) |
 
-**Zoom** shows 500 Hz around the decoder either way.
+**Zoom** shows 2 kHz around the decoder either way; press it again for
+1 kHz, and again for 500 Hz.
 
 ## Dial and Centre
 

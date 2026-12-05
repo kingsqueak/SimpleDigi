@@ -3769,7 +3769,7 @@ def test_iq():
         c.keep_wideband = True
         c.pump(1.5)
         peak, b = wideband_peak(c, 0)
-        check(b["bins"] == 9000 and b["startHz"] == -4500 and b["refRfHz"] == centre and b["rfDirection"] == 1 and b["hzPerBin"] == 1,
+        check(b["flags"] == 0 and b["bins"] == 9000 and b["startHz"] == -4500 and b["refRfHz"] == centre and b["rfDirection"] == 1 and b["hzPerBin"] == 1,
               "stream 1 rows: 9000 bins of 1 Hz from -4500 Hz, refRfHz the centre, rfDirection +1")
         check(abs(peak - 2000) <= 1, "a carrier 2000 Hz above the centre shows at +2000 Hz (%+.0f)" % peak)
         level = b["refDb"] - (255 - b["data"][int(peak + 4500)]) * b["dbPerStep"]
@@ -3945,8 +3945,8 @@ def test_iq():
         d = b["data"]
         peak = b["startHz"] + max(range(len(d)), key=d.__getitem__) * b["hzPerBin"]
         level = b["refDb"] - (255 - max(d)) * b["dbPerStep"]
-        check(rows >= 15 and abs(centre + peak - dec) <= 2 and -60 < level < -30 and min(d) == 0,
-              "while keyed the window shows the transmitted signal: %d rows in 1.5 s, peak at %+.0f Hz (the decoder is at %+.0f), %.1f dB, nothing elsewhere" % (rows, peak, dec - centre, level))
+        check(rows >= 15 and abs(centre + peak - dec) <= 2 and -60 < level < -30 and min(d) == 0 and b["flags"] == 1,
+              "while keyed the window shows the transmitted signal, marked as such: %d rows in 1.5 s, peak at %+.0f Hz (the decoder is at %+.0f), %.1f dB, nothing elsewhere, flags %d" % (rows, peak, dec - centre, level, b["flags"]))
         c.must("settings.set", key="modem.viewXmtSignal", value=False)
         rows, _ = keyed_rows("signal not shown")
         check(rows == 0, "modem.viewXmtSignal off: no rows while keyed (%d)" % rows)

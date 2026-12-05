@@ -43,6 +43,10 @@ public sealed class SpectrumRow
     /// StartHz and BinHz are then signed, from the centre.</summary>
     public bool IsWideband => Header.Stream == 1;
 
+    /// <summary>Flags bit 0: the row shows the signal being transmitted, and is
+    /// empty elsewhere; it says nothing about the noise floor.</summary>
+    public bool IsTransmit => (Header.Flags & 1) != 0;
+
     public double BinHz(int i) => StartHz + i * HzPerBin;
     public double LevelDb(int i) => RefDb - (255 - Bins[i]) * DbPerStep;
 

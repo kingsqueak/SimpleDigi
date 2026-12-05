@@ -234,8 +234,22 @@ public sealed class TextLog : UserControl
         if (_pending.Count == 0) return;
         bool atEnd = _scroll.Offset.Y >= _scroll.Extent.Height - _scroll.Viewport.Height - 24;
         var inl = _block.Inlines!;
-        foreach (var (text, kind) in _pending)
+        foreach (var (raw, kind) in _pending)
         {
+            // A backspace (sent to correct a mistake) takes back the last
+            // character of the same kind, as it does at the other station.
+            var text = raw;
+            while (text.Length > 0 && text[0] == '\b')
+            {
+                text = text[1..];
+                if (inl.Count > 0 && inl[^1] is KindRun r0 && r0.Kind == kind && r0.Text is { Length: > 0 } t0 && t0[^1] != '\n')
+                {
+                    r0.Text = t0[..^1];
+                    _chars--;
+                }
+            }
+            for (int b; (b = text.IndexOf('\b')) >= 0;) text = b > 0 ? text.Remove(b - 1, 2) : text[1..];
+            if (text.Length == 0) continue;
             if (inl.Count > 0 && inl[^1] is KindRun last && last.Kind == kind)
                 last.Text += text;
             else

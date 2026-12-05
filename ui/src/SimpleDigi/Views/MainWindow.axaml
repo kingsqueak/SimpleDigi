@@ -191,15 +191,17 @@
 
       <Border Grid.Column="1" Classes="panel" ClipToBounds="True">
         <Grid ColumnDefinitions="Auto,*">
-          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" Width="180" VerticalAlignment="Center"
-                    PlaceholderText="Mode" MaxDropDownHeight="520"
-                    ToolTip.Tip="The mode you receive and send in. Both stations must use the same one. Not sure which? See Choosing a mode in the help (?).">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:ModeInfo">
-                <TextBlock Text="{Binding Display}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
+          <!-- The modes by family (Olivia, BPSK, ...): each family opens onto its modes. Filled by FillModeMenu. -->
+          <Button Name="ModeButton" Width="180" VerticalAlignment="Center" HorizontalContentAlignment="Stretch"
+                  ToolTip.Tip="The mode you receive and send in: choose the family, then the mode in it. Both stations must use the same one. Not sure which? See Choosing a mode in the help (?).">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="{Binding ModeButtonText}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Grid.Column="1" Text="▾" Margin="6,0,0,0" Opacity="0.7" />
+            </Grid>
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" />
+            </Button.Flyout>
+          </Button>
           <!-- Recent modes: only the chips that fit whole are shown. -->
           <ItemsControl Grid.Column="1" ItemsSource="{Binding RecentModes}" VerticalAlignment="Center"
                         Margin="8,0,0,0" ClipToBounds="True">
@@ -319,7 +321,7 @@
                   ToolTip.Tip="The whole IQ window" />
           <Button Classes="chip" Content="4 kHz" Command="{Binding SetIqSpanCommand}" CommandParameter="around" IsVisible="{Binding IsIq}"
                   ToolTip.Tip="4 kHz around the decoder" />
-          <Button Classes="chip" Content="Zoom" Click="OnZoom" ToolTip.Tip="Show 500 Hz around the signal you are tuned to, to tune a narrow signal by eye. The View buttons beside it go back." />
+          <Button Classes="chip" Content="Zoom" Click="OnZoom" ToolTip.Tip="Show 2 kHz around the frequency you are tuned to. Press again for 1 kHz, again for 500 Hz (to tune a narrow signal by eye), and once more for 2 kHz. The View buttons beside it go back." />
           <TextBlock Text="Contrast" Classes="label" Margin="8,0,4,0" />
           <Slider Minimum="20" Maximum="90" Value="{Binding WaterfallRangeDb}" Width="80" IsDirectionReversed="True"
                   ToolTip.Tip="{Binding WaterfallRangeDb, StringFormat='{}{0:0} dB from the noise floor to the top colour'}" />
@@ -477,11 +479,15 @@
     <!-- ===== Transmit ===== -->
     <Border Grid.Row="8" Classes="panel">
       <Grid ColumnDefinitions="*,10,170" RowDefinitions="*,Auto,Auto">
+        <!-- The text stays in the box for the whole transmission; SentShade dims what has been sent. -->
+        <Grid>
         <TextBox Name="TxBox" Text="{Binding TxInput}" AcceptsReturn="True" TextWrapping="Wrap"
                  FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
                  PlaceholderText="Text to send. Ctrl+T transmits it and what you type next; Ctrl+R returns to receive; Escape unkeys at once."
                  IsEnabled="{Binding Connected}"
-                 ToolTip.Tip="Type what you want to send. Ctrl+T, TX or a macro starts transmitting it. While you transmit, each word goes out as you finish it; the word you are typing can still be corrected. Ctrl+R or RX sends the rest and returns to receive. Ctrl+Enter (⌘+Enter) sends the box and returns to receive by itself." />
+                 ToolTip.Tip="Type what you want to send. Ctrl+T, TX or a macro starts transmitting it. While you transmit, each word goes out as you finish it; the word you are typing can still be corrected. What has been sent stays here, greyed, until you return to receive; Backspace over it sends a backspace to correct it at the other end. Ctrl+R or RX sends the rest and returns to receive. Ctrl+Enter (⌘+Enter) sends the box and returns to receive by itself." />
+        <c:SentShade Name="SentShade" Chars="{Binding TxSentChars}" Shade="#A0101216" />
+        </Grid>
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
         <Button Name="MacrosButton" Content="Macros ▾" Margin="0,0,6,4" VerticalAlignment="Top"
                 ToolTip.Tip="Import fldigi's or TCIdigi's macros, export them, add one, and the station details the macros use">

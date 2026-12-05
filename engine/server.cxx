@@ -193,10 +193,10 @@ void putf64(std::string &o, double v) { uint64_t u; memcpy(&u, &v, 8); for (int 
 // hears; other numbers are for wideband sources.
 enum { COMMON_HEADER = 24, SUBPROTOCOL_VERSION = 2 };
 const char *const SUBPROTOCOL = "simpledigi-v2";
-void binary_header(std::string &o, int type, int header_len, uint32_t seq, const Event &e, int stream = 0)
+void binary_header(std::string &o, int type, int header_len, uint32_t seq, const Event &e, int stream = 0, int flags = 0)
 {
 	o += (char)type;
-	o += (char)0;
+	o += (char)flags;             // spectrum rows: 1 = the transmitted signal
 	put16(o, (uint16_t)header_len);
 	put32(o, seq);
 	putf64(o, e.time_ms);
@@ -984,7 +984,7 @@ private:
 			if (lo >= hi) continue;
 			std::string f;
 			const bool dial = e.rf > 0 && e.a != 0;   // stamped by the host with the row, not looked up now
-			binary_header(f, 1, COMMON_HEADER + 28, seq, e);
+			binary_header(f, 1, COMMON_HEADER + 28, seq, e, 0, e.flag ? 1 : 0);
 			f += (char)1;                // format: one byte per bin
 			f += (char)(!dial ? 0 : e.a < 0 ? -1 : 1);   // rfDirection: rf = refRfHz + direction * bin frequency
 			put16(f, (uint16_t)(hi - lo));
@@ -1015,7 +1015,7 @@ private:
 			uint32_t seq = c.seq_spectrum++;
 			std::string f;
 			const bool known = e.rf > 0;
-			binary_header(f, 1, COMMON_HEADER + 28, seq, e, 1);
+			binary_header(f, 1, COMMON_HEADER + 28, seq, e, 1, e.flag ? 1 : 0);
 			f += (char)1;                // format: one byte per bin
 			f += (char)(known ? 1 : 0);  // rfDirection: rf = centre + bin frequency
 			put16(f, (uint16_t)(hi - lo));

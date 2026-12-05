@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         vm.AlertMatched += RxLog.Highlight;
         vm.SpectrumArrived += Waterfall.PushRow;
         vm.SpectrumCleared += Waterfall.Clear;
+        vm.ScopeArrived += Scope.Push;
         vm.ImageStarted += Picture.Start;
         vm.ImageRowArrived += Picture.Row;
         vm.ImageEnded += Picture.End;

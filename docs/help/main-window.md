@@ -76,6 +76,10 @@ signal as it is sent to the radio. See [Transmitting](transmit.md).
 How to read it: [Reading the waterfall](waterfall-basics.md). How to tune
 with it: [Tuning in a signal](tuning.md).
 
+In RTTY, PSK, CW and a few other modes a small **scope** stands at the right
+of the waterfall. It shows whether the signal is tuned in, in a picture and
+in a line of words. See [The tuning scope](tuning.md#the-tuning-scope).
+
 ## The receive controls
 
 The row under the waterfall: the decoder's frequency, the search arrows,

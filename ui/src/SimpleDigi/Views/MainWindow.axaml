@@ -217,6 +217,8 @@
           </ItemsControl>
           <!-- RSID and SigID switches, at the far right of the mode box. -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+            <ToggleButton Classes="seg" Content="Scope" IsChecked="{Binding ShowScope}" IsVisible="{Binding ModeHasScope}"
+                          ToolTip.Tip="Show the tuning scope beside the waterfall. It says whether the signal is tuned in. Modes without a scope do not show this button." />
             <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
                           ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed under Heard and you are offered the switch." />
             <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
@@ -270,7 +272,8 @@
     </StackPanel>
 
     <!-- ===== Waterfall ===== -->
-    <Border Grid.Row="2" CornerRadius="6" ClipToBounds="True">
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+    <Border Grid.Column="0" CornerRadius="6" ClipToBounds="True">
       <c:WaterfallView Name="Waterfall"
                        CarrierHz="{Binding WfCarrierHz}" BandwidthHz="{Binding BandwidthHz}" SignalCentreHz="{Binding SignalCentreHz}" TrackedHz="{Binding WfTrackedHz}"
                        LoHz="{Binding WfLoHz}" HiHz="{Binding WfHiHz}" RangeDb="{Binding WaterfallRangeDb}"
@@ -278,6 +281,12 @@
                        CenterMinHz="{Binding CenterMinHz}" CenterMaxHz="{Binding CenterMaxHz}"
                        Tags="{Binding Tags}" Cursor="Cross" />
     </Border>
+    <!-- The tuning scope: only in the modes that have one, and when the Scope button is on. -->
+    <Border Grid.Column="1" CornerRadius="6" ClipToBounds="True" Margin="6,0,0,0" Width="190" IsVisible="{Binding ScopeVisible}"
+            ToolTip.Tip="The tuning scope. RTTY: the cross stands upright when you are tuned in; if it leans, move the marker on the waterfall towards the dot on the bar under it, or turn AFC on. PSK: the dots sit on the marks when tuned, and wander round the circle when not. CW and the others: the signal against time. The line of words under it says where you stand.">
+      <c:ScopeView Name="Scope" Afc="{Binding Afc}" SignalPresent="{Binding SignalPresent}" Family="{Binding ModeFamily}" />
+    </Border>
+    </Grid>
     <GridSplitter Grid.Row="3" ResizeDirection="Rows" Background="Transparent" />
 
     <!-- ===== Receive controls ===== -->

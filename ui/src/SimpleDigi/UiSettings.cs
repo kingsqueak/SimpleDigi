@@ -50,6 +50,8 @@ public sealed class UiSettings
     public double ViewLoHz { get; set; } = 0;
     public double ViewHiHz { get; set; } = 3000;
     public double WaterfallRangeDb { get; set; } = 50;
+    /// <summary>The tuning scope beside the waterfall, in the modes that have one.</summary>
+    public bool ShowScope { get; set; } = true;
 
     /// <summary>The local log (ADIF). Empty: logbook.adi beside this file.</summary>
     public string LogPath { get; set; } = "";

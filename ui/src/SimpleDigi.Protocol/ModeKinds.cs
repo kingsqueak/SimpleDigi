@@ -10,4 +10,11 @@ public static class ModeKinds
         var m = mode.ToUpperInvariant();
         return m.Contains("HELL") || m.StartsWith("FSKH") || m.StartsWith("WEFAX");
     }
+
+    /// <summary>The mode's modem sends scope frames, so the tuning scope has
+    /// something to show: RTTY's crossed ellipses, PSK's phase, the trace of
+    /// CW, MFSK, THOR, DominoEX and Throb.</summary>
+    public static bool HasScope(string mode) => ModeFamilies.Of(mode) is "RTTY" or "CW"
+        or "BPSK" or "QPSK" or "8PSK" or "PSK-R" or "PSK-R, several carriers" or "PSK, several carriers"
+        or "MFSK" or "THOR" or "DominoEX" or "Throb";
 }

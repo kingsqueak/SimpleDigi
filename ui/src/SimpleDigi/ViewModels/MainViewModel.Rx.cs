@@ -68,6 +68,10 @@ public sealed partial class MainViewModel
         SignalCentreHz = e["signalCentreHz"]?.GetValue<double>() ?? 0;
         SampleRate = e["sampleRate"]?.GetValue<int>() ?? 0;
         SelectedMode = Find(ModeName);
+        OnPropertyChanged(nameof(ScopeVisible));
+        OnPropertyChanged(nameof(ModeHasScope));
+        OnPropertyChanged(nameof(ModeFamily));
+        ScopeStream();
         CwWpm = "";
         Channels.Clear();
         // Keep the recent list: this mode first, six at most.
@@ -88,7 +92,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private double _carrierHz = 1000;
     [ObservableProperty] private string _carrierText = "1000";
     [ObservableProperty] private bool _afc;
-    [ObservableProperty] private bool _squelch;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignalPresent))] private bool _squelch;
     [ObservableProperty] private double _squelchLevel;
     [ObservableProperty] private bool _reverse;
 
@@ -158,9 +162,29 @@ public sealed partial class MainViewModel
         else CarrierText = CarrierHz.ToString("0", CultureInfo.InvariantCulture);
     }
 
+    // ---- the tuning scope ----
+    /// <summary>The operator wants the scope (the Scope button).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ScopeVisible))] private bool _showScope = true;
+    /// <summary>The scope is on screen: wanted, and the mode has one.</summary>
+    public bool ScopeVisible => ShowScope && SimpleDigi.Protocol.ModeKinds.HasScope(ModeName);
+    /// <summary>The mode has a scope at all: the Scope button is offered.</summary>
+    public bool ModeHasScope => SimpleDigi.Protocol.ModeKinds.HasScope(ModeName);
+    public string ModeFamily => SimpleDigi.Protocol.ModeFamilies.Of(ModeName);
+    /// <summary>The modem's signal quality says a signal is there (as Follow reads it).</summary>
+    public bool SignalPresent => Squelch ? SquelchOpen : Metric >= FollowPresentMetric;
+    private bool _scopeAsked;
+    /// <summary>Scope frames are asked for only while the scope shows: they come many times a second.</summary>
+    private void ScopeStream()
+    {
+        if (_scopeAsked == ScopeVisible || !Connected) return;
+        _scopeAsked = ScopeVisible;
+        Send("stream.set", new JsonObject { ["scope"] = new JsonObject { ["enabled"] = ScopeVisible } });
+    }
+    partial void OnShowScopeChanged(bool value) => ScopeStream();
+
     // ---- what the modem reports ----
-    [ObservableProperty] private double _metric;
-    [ObservableProperty] private bool _squelchOpen;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignalPresent))] private double _metric;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignalPresent))] private bool _squelchOpen;
     [ObservableProperty] private double? _trackedHz;
     [ObservableProperty] private string _trackedText = "";
     [ObservableProperty] private string _s1 = "";

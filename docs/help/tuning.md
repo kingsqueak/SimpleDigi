@@ -44,6 +44,43 @@ same.
 > its middle. For most modes it is the middle; for JTTY it is the lowest
 > tone, as in WSJT-X.
 
+## The tuning scope
+
+In some modes a small scope stands at the right of the waterfall. The line
+of words under it tells you where you stand: green is good, amber means do
+something, grey means no signal. **Scope**, in the mode box at the top,
+hides it and brings it back; modes without a scope do not show the button.
+
+**RTTY** draws a cross. One arm is the high tone and the other the low one.
+
+| You see | It means | Do this |
+|---|---|---|
+| An upright cross, green, "Tuned in" | You are on the signal | Nothing |
+| The cross leans, amber, "Tune lower" or "Tune higher" | You are a few hertz off | Move the marker on the waterfall the way the arrow points, towards the dot on the bar under the scope. Or turn **AFC** on and it does it for you. |
+| "A little high: AFC is moving onto it" | AFC is correcting | Wait a second or two |
+| Grey, "No RTTY signal here" | The decoder is not on an RTTY signal | Click between the signal's two lines on the waterfall |
+
+The bar under the cross is the same thing as a meter: the mark in the
+middle is your decoder, the dot is the signal. The green stretch is close
+enough. The scope reads up to about 20 Hz either side; further off than
+that, tune by the waterfall first.
+
+Only one arm shows while the other station is idle: it sends one tone
+until it types. That is normal.
+
+**PSK** draws a circle with marks on it: two for BPSK, four for QPSK, eight
+for 8PSK. Each dot is one symbol.
+
+| You see | It means | Do this |
+|---|---|---|
+| Dots on the marks, green, "Locked on" | Tuned, and the signal is good | Nothing |
+| Dots wandering round the circle, amber | Off tune, or too weak to hold | Click the middle of the signal again; leave **AFC** on |
+| Grey, "No signal locked" | Nothing to decode here | Click a signal on the waterfall |
+
+**CW, MFSK, THOR, DominoEX and Throb** draw the signal against time: in CW,
+the dots and dashes as the decoder hears them. There is no verdict in
+words for these; tune them by the waterfall.
+
 ## Choosing the mode
 
 Pick it from the mode list at the top. The buttons beside the list are the

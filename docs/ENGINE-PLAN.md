@@ -1266,7 +1266,8 @@ Where things stand:
   common range; meters that show plainly what normal is; short, practical
   tooltips. The settings' `doc` text (`host/settings_table.inc`, fldigi's
   wording) is the first thing to rewrite to that standard.
-- Open in the UI: no scope display, macros are plain text, the WAV and
+- Open in the UI (the scope display came 2026-12-05: `ScopeView` beside the
+  waterfall, with a tuning verdict in words, `ScopeTuning.cs`): macros are plain text, the WAV and
   TCI choices live in a flyout, settings that are a number standing for a
   choice show the number (only RTTY's five have names so far). The list of
   findings below is kept as the record of what S2c fixed.

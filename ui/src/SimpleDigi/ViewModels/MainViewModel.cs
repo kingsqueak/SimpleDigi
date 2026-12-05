@@ -40,6 +40,7 @@ public sealed partial class MainViewModel : ObservableObject
         _viewLoHz = settings.ViewLoHz;
         _viewHiHz = settings.ViewHiHz;
         _waterfallRangeDb = settings.WaterfallRangeDb;
+        _showScope = settings.ShowScope;
         _tciHost = settings.TciHost;
         _tciPort = settings.TciPort.ToString();
         _tciReceiver = settings.TciReceiver;
@@ -65,6 +66,8 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action? SpectrumCleared;
     public event Action<JsonObject>? ImageStarted;
     public event Action<ImageRow>? ImageRowArrived;
+    /// <summary>A frame for the tuning scope, of decoder 0.</summary>
+    public event Action<ScopeFrame>? ScopeArrived;
     public event Action<JsonObject>? ImageEnded;
 
     // ---- connection ----
@@ -257,6 +260,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.ViewLoHz = ViewLoHz;
         _settings.ViewHiHz = ViewHiHz;
         _settings.WaterfallRangeDb = WaterfallRangeDb;
+        _settings.ShowScope = ShowScope;
         _settings.Save();
         ShutdownCluster();
         StopCapture(save: false);
@@ -338,6 +342,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             case SpectrumRow s when WantsRow(s): SpectrumArrived?.Invoke(s); break;
             case ImageRow r when r.Header.Decoder == 0: ImageRowArrived?.Invoke(r); break;   // a picture of decoder 0
+            case ScopeFrame s when s.Header.Decoder == 0 && ScopeVisible: ScopeArrived?.Invoke(s); break;
         }
     }
 
@@ -402,10 +407,12 @@ public sealed partial class MainViewModel : ObservableObject
     {
         try
         {
+            _scopeAsked = ScopeVisible;
             var streams = new JsonObject
             {
                 ["spectrum"] = new JsonObject { ["enabled"] = true, ["loHz"] = 0, ["hiHz"] = 4000, ["every"] = 1 },
                 ["images"] = new JsonObject { ["enabled"] = true },
+                ["scope"] = new JsonObject { ["enabled"] = ScopeVisible },
             };
             // The IQ window (rows come only while the source is IQ), from an engine that has it.
             if (_caps.Contains("audio.iq"))

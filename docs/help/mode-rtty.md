@@ -43,6 +43,8 @@ middle between the tones.
 
 - **Click between the two lines.** AFC pulls the decoder the last few
   hertz.
+- **Watch the scope**, at the right of the waterfall. It says "Tuned in"
+  when you are there. See [The tuning scope](tuning.md#the-tuning-scope).
 - **◀** and **▶** jump to the next RTTY signal below or above.
 - The **Signal browser**, at the right, reads every RTTY signal on the
   waterfall at once. Click a line to tune to it. In a contest it shows who

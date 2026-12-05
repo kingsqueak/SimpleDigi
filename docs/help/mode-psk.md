@@ -53,6 +53,9 @@ QPSK31, and PSK125R does not read BPSK125.
   PSK mode on the waterfall at once. Click a line to tune to it. See
   [Signals heard](signals-heard.md).
 - Leave **AFC** on. It holds the decoder on a station that drifts.
+- **Watch the scope**, at the right of the waterfall: "Locked on" when the
+  decoder holds the signal. See
+  [The tuning scope](tuning.md#the-tuning-scope).
 
 A PSK31 signal looks like a pair of fine lines close together while the
 station is idle, and fills in as it types. See

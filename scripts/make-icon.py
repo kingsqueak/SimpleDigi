@@ -1,58 +1,49 @@
 #!/usr/bin/env python3
 """Draws the SimpleDigi icon (ui/src/SimpleDigi/Assets/icon.svg) and makes the
-PNG, ICNS and ICO from it. The same tile as SimpleHPSDR's icon; on it a
-waterfall with three digital signals: the two tones of RTTY, a narrow PSK
-carrier and the stepping tones of MFSK.
+PNG, ICNS and ICO from it. The Simple series look: the dark tile, one bold
+light blue line, blue bars and one yellow mark. The line is a keyed digital
+signal (two tones, as RTTY); under it the text it becomes, as three lines of
+words, with a yellow cursor where the next letter will print.
 
 Needs rsvg-convert, ImageMagick (magick) and, for the ICNS, macOS (iconutil).
 Run by hand when the icon changes; the results are committed.
 Usage: scripts/make-icon.py
 """
 import os
-import random
 import subprocess
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "..", "ui", "src", "SimpleDigi", "Assets")
-COLD, MID, HOT, PEAK = "#123a8c", "#106BD8", "#2ED3C8", "#F5D03B"
 
-
-def cell(x, y, w, colour, opacity):
-    return '<rect x="%d" y="%d" width="%d" height="22" rx="6" fill="%s" opacity="%.2f"/>' % (x, y, w, colour, opacity)
+SIGNAL = "M190,400 H262 V250 H406 V400 H478 V250 H550 V400 H694 V250 H766 V400 H834"
+# Each line of text: (x, width) of its words. The last line ends at the cursor.
+LINES = [(535, [(200, 150), (386, 96), (518, 230)]),
+         (635, [(200, 110), (346, 250), (632, 150)]),
+         (735, [(200, 190), (426, 110)])]
+CURSOR_X = 574
 
 
 def draw():
-    rnd = random.Random(7)          # the same picture every time
-    rows = range(190, 850, 30)
-    out = []
-    for n, y in enumerate(rows):
-        fade = 1.0 - 0.45 * n / len(rows)
-        # RTTY: mark or space, one of two tones
-        x = 250 if rnd.random() < 0.5 else 330
-        out.append(cell(x - 26, y, 52, MID, fade))
-        out.append(cell(x - 14, y, 28, PEAK, fade))
-        # PSK: one narrow carrier, steady
-        w = 44 + rnd.randrange(0, 16)
-        out.append(cell(512 - w // 2, y, w, HOT, fade))
-        out.append(cell(512 - 9, y, 18, PEAK, fade))
-        # MFSK: one of eight tones each symbol
-        x = 650 + 18 * rnd.randrange(0, 8)
-        out.append(cell(x - 20, y, 40, COLD, fade))
-        out.append(cell(x - 10, y, 20, HOT, fade))
+    out = ['<path d="%s V470 H190 Z" fill="url(#fill)"/>' % SIGNAL,
+           '<path d="%s" fill="none" stroke="#7FB2FF" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>' % SIGNAL]
+    for y, words in LINES:
+        for x, w in words:
+            out.append('<rect x="%d" y="%d" width="%d" height="52" rx="26" fill="url(#bar)"/>' % (x, y, w))
+    out.append('<rect x="%d" y="%d" width="32" height="84" rx="16" fill="url(#hit)"/>' % (CURSOR_X, LINES[-1][0] - 16))
     return "\n".join(out)
 
 
 SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- SimpleDigi: a keyed digital signal and the text it becomes. Made by scripts/make-icon.py. -->
 <defs>
 <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1F2633"/><stop offset="1" stop-color="#0B0D11"/></linearGradient>
-<clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+<linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B82F6" stop-opacity="0.45"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></linearGradient>
+<linearGradient id="bar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7FB2FF"/><stop offset="1" stop-color="#3B82F6"/></linearGradient>
+<linearGradient id="hit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F9DF83"/><stop offset="1" stop-color="#F5D03B"/></linearGradient>
 </defs>
 <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
-<g clip-path="url(#c)">
-<g stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="3"><line x1="375" y1="100" x2="375" y2="924"/><line x1="650" y1="100" x2="650" y2="924"/></g>
 %s
-</g>
 <rect x="100.5" y="100.5" width="823" height="823" rx="185" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="2"/>
 </svg>
 """

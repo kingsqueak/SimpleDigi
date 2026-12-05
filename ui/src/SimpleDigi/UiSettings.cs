@@ -35,6 +35,18 @@ public sealed class UiSettings
     /// <summary>Decoder 0 follows the signals SigID names.</summary>
     public bool FollowSigid { get; set; }
 
+    /// <summary>Each window's place and size when it was last closed, by its class name.</summary>
+    public Dictionary<string, WindowPlace> Windows { get; set; } = new();
+    /// <summary>The main window's dividers: the waterfall's height, the right
+    /// column's width, the transmit panel's height. 0: as designed.</summary>
+    public double WaterfallHeight { get; set; }
+    public double RightColumnWidth { get; set; }
+    public double TransmitHeight { get; set; }
+    /// <summary>The Heard list and the signal browser are in a window of their own.</summary>
+    public bool HeardUndocked { get; set; }
+    /// <summary>The share of that panel the Heard list takes (the rest is the signal browser).</summary>
+    public double HeardShare { get; set; } = 0.35;
+
     public double ViewLoHz { get; set; } = 0;
     public double ViewHiHz { get; set; } = 3000;
     public double WaterfallRangeDb { get; set; } = 50;

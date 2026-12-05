@@ -2,10 +2,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SimpleDigi.ViewModels"
         xmlns:c="using:SimpleDigi.Controls"
+        xmlns:v="using:SimpleDigi.Views"
         x:Class="SimpleDigi.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="avares://SimpleDigi/Assets/icon.png"
-        Title="SimpleDigi" Width="1280" Height="860" MinWidth="900" MinHeight="600">
+        Title="SimpleDigi" Width="1280" Height="940" MinWidth="900" MinHeight="640">
 
   <Window.KeyBindings>
     <!-- Escape unkeys, from anywhere in the window. -->
@@ -28,10 +29,13 @@
     <KeyBinding Gesture="F12" Command="{Binding RunMacroKeyCommand}" CommandParameter="12" />
   </Window.KeyBindings>
 
-  <Grid RowDefinitions="Auto,Auto,260,5,Auto,Auto,*,5,190,Auto" Margin="8">
+  <Grid Name="Root" RowDefinitions="Auto,Auto,220,5,Auto,Auto,*,5,190,Auto" Margin="8">
 
     <!-- ===== Top bar: engine, audio source, radio, mode ===== -->
-    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,6">
+    <!-- Two lines, so that nothing is cut off in a window of ordinary width:
+         the engine and the audio source above, the radio and the mode below. -->
+    <Grid Grid.Row="0" RowDefinitions="Auto,Auto" Margin="0,0,0,6">
+    <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,6">
       <Border Grid.Column="0" Classes="panel" Margin="0,0,6,0">
         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
           <Ellipse Width="10" Height="10" Fill="#E5484D" IsVisible="{Binding !Connected}" />
@@ -146,8 +150,13 @@
                   ToolTip.Tip="{Binding GainDb, StringFormat='Receive gain {0:0.0} dB. Raise it when the meter shows only a sliver, lower it when the meter turns red.'}" />
         </StackPanel>
       </Border>
+      <Border Grid.Column="3" Classes="onair" Classes.on="{Binding OnAir}" VerticalAlignment="Center" ToolTip.Tip="{Binding TxLine}">
+        <TextBlock Text="ON AIR" FontWeight="Bold" />
+      </Border>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
 
-      <Border Grid.Column="2" Classes="panel" Margin="0,0,6,0">
+      <Border Grid.Column="0" Classes="panel" Margin="0,0,6,0">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <TextBox Classes="freq" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
                    IsVisible="{Binding IsAudioView}"
@@ -180,7 +189,7 @@
         </StackPanel>
       </Border>
 
-      <Border Grid.Column="3" Classes="panel" Margin="0,0,6,0" ClipToBounds="True">
+      <Border Grid.Column="1" Classes="panel" ClipToBounds="True">
         <Grid ColumnDefinitions="Auto,*">
           <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" Width="180" VerticalAlignment="Center"
                     PlaceholderText="Mode" MaxDropDownHeight="520"
@@ -206,10 +215,7 @@
           </ItemsControl>
         </Grid>
       </Border>
-
-      <Border Grid.Column="4" Classes="onair" Classes.on="{Binding OnAir}" VerticalAlignment="Center" ToolTip.Tip="{Binding TxLine}">
-        <TextBlock Text="ON AIR" FontWeight="Bold" />
-      </Border>
+    </Grid>
     </Grid>
 
     <!-- ===== Banners: alarms and offers ===== -->
@@ -410,7 +416,7 @@
     </Border>
 
     <!-- ===== Received text, messages, pictures | heard signals, browser ===== -->
-    <Grid Grid.Row="6" ColumnDefinitions="*,5,320">
+    <Grid Grid.Row="6" Name="TextRow" ColumnDefinitions="*,5,320">
       <TabControl Grid.Column="0" Padding="0" SelectedIndex="{Binding RxTab}">
         <TabItem Header="Receive" ToolTip.Tip="The text decoded from the signal you are tuned to">
           <Grid ColumnDefinitions="*,Auto">
@@ -463,52 +469,8 @@
           </Grid>
         </TabItem>
       </TabControl>
-      <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent" />
-      <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,2*">
-        <Grid RowDefinitions="Auto,Auto" Margin="2,2,0,4">
-          <StackPanel VerticalAlignment="Center" Margin="0,0,0,4">
-            <TextBlock Text="Heard · click to tune" Classes="muted" />
-            <TextBlock Text="{Binding FollowText}" Classes="muted" FontSize="10" Foreground="{StaticResource Accent}"
-                       TextTrimming="CharacterEllipsis"
-                       IsVisible="{Binding FollowText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-          </StackPanel>
-          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
-            <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
-                          ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed here and you are offered the switch." />
-            <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
-                          ToolTip.Tip="Send an RSID at the start of each transmission, so the other station's program can change to your mode. It is not sent in CW, BPSK31 or RTTY." />
-            <ToggleButton Classes="seg" Content="SigID" IsChecked="{Binding SigidOn}" IsEnabled="{Binding IsControl}"
-                          ToolTip.Tip="SigID names the mode of each signal it recognises on the waterfall and lists it here. Click one to change to that mode and tune to it." />
-            <ToggleButton Classes="seg" Content="Follow" IsChecked="{Binding Follow}" IsEnabled="{Binding IsControl}"
-                          ToolTip.Tip="Move the decoder by itself to each new signal SigID names. It waits while the current signal still prints, for 10 s after any move (yours too), and while transmit is unlocked." />
-          </StackPanel>
-        </Grid>
-        <ListBox Grid.Row="1" Classes="rows" ItemsSource="{Binding Tags}" Background="{StaticResource PanelBg}"
-                 SelectionChanged="OnTagSelected">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:SignalTag">
-              <Grid ColumnDefinitions="60,*,70">
-                <TextBlock Text="{Binding TimeText}" Classes="muted" />
-                <TextBlock Grid.Column="1" Text="{Binding Display}" />
-                <TextBlock Grid.Column="2" Text="{Binding HzText}" Classes="muted" HorizontalAlignment="Right" />
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <TextBlock Grid.Row="2" Text="Signal browser (PSK, RTTY, JTTY) · click to tune" Classes="muted" Margin="2,8,0,4" />
-        <ListBox Grid.Row="3" Classes="rows" ItemsSource="{Binding Channels}" Background="{StaticResource PanelBg}"
-                 SelectionChanged="OnChannelSelected">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:ChannelRow">
-              <Grid ColumnDefinitions="46,*">
-                <TextBlock Text="{Binding HzText}" Classes="muted" />
-                <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="None" ClipToBounds="True"
-                           FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" HorizontalAlignment="Right" />
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-      </Grid>
+      <GridSplitter Grid.Column="1" Name="TextSplitter" ResizeDirection="Columns" Background="Transparent" />
+      <v:HeardPanel Grid.Column="2" Name="Heard" />
     </Grid>
     <GridSplitter Grid.Row="7" ResizeDirection="Rows" Background="Transparent" />
 

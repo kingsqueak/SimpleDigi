@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SimpleDigi.ViewModels"
+             x:Class="SimpleDigi.Views.HeardPanel"
+             x:DataType="vm:MainViewModel">
+<Grid Name="Rows" RowDefinitions="Auto,35*,5,65*">
+  <Grid RowDefinitions="Auto,Auto" Margin="2,2,0,4">
+    <StackPanel VerticalAlignment="Center" Margin="0,0,0,4">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="Heard · click to tune" Classes="muted" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Name="DockButton" Content="Undock" Padding="8,1" FontSize="11" Click="OnDock"
+                ToolTip.Tip="Move the Heard list and the signal browser into a window of their own, or put them back. Drag the line between the two lists to give one more room." />
+      </Grid>
+      <TextBlock Text="{Binding FollowText}" Classes="muted" FontSize="10" Foreground="{StaticResource Accent}"
+                 TextTrimming="CharacterEllipsis"
+                 IsVisible="{Binding FollowText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </StackPanel>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
+      <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
+                    ToolTip.Tip="Listen for RSID, the short burst a station sends to announce its mode. When the station you are tuned to sends one, the mode changes by itself to follow it. One heard elsewhere is listed here and you are offered the switch." />
+      <ToggleButton Classes="seg" Content="TxID" IsChecked="{Binding TxIdOn}" IsEnabled="{Binding IsControl}"
+                    ToolTip.Tip="Send an RSID at the start of each transmission, so the other station's program can change to your mode. It is not sent in CW, BPSK31 or RTTY." />
+      <ToggleButton Classes="seg" Content="SigID" IsChecked="{Binding SigidOn}" IsEnabled="{Binding IsControl}"
+                    ToolTip.Tip="SigID names the mode of each signal it recognises on the waterfall and lists it here. Click one to change to that mode and tune to it." />
+      <ToggleButton Classes="seg" Content="Follow" IsChecked="{Binding Follow}" IsEnabled="{Binding IsControl}"
+                    ToolTip.Tip="Move the decoder by itself to each new signal SigID names. It waits while the current signal still prints, for 10 s after any move (yours too), and while transmit is unlocked." />
+    </StackPanel>
+  </Grid>
+  <ListBox Grid.Row="1" Classes="rows" ItemsSource="{Binding Tags}" Background="{StaticResource PanelBg}"
+           SelectionChanged="OnTagSelected">
+    <ListBox.ItemTemplate>
+      <DataTemplate x:DataType="vm:SignalTag">
+        <Grid ColumnDefinitions="60,*,70">
+          <TextBlock Text="{Binding TimeText}" Classes="muted" />
+          <TextBlock Grid.Column="1" Text="{Binding Display}" />
+          <TextBlock Grid.Column="2" Text="{Binding HzText}" Classes="muted" HorizontalAlignment="Right" />
+        </Grid>
+      </DataTemplate>
+    </ListBox.ItemTemplate>
+  </ListBox>
+  <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="Transparent" />
+  <Grid Grid.Row="3" RowDefinitions="Auto,*">
+  <TextBlock Text="Signal browser (PSK, RTTY, JTTY) · click to tune" Classes="muted" Margin="2,4,0,4" />
+  <ListBox Grid.Row="1" Classes="rows" ItemsSource="{Binding Channels}" Background="{StaticResource PanelBg}"
+           SelectionChanged="OnChannelSelected">
+    <ListBox.ItemTemplate>
+      <DataTemplate x:DataType="vm:ChannelRow">
+        <Grid ColumnDefinitions="46,*">
+          <TextBlock Text="{Binding HzText}" Classes="muted" />
+          <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="None" ClipToBounds="True"
+                     FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" HorizontalAlignment="Right" />
+        </Grid>
+      </DataTemplate>
+    </ListBox.ItemTemplate>
+  </ListBox>
+</Grid>
+</Grid>
+</UserControl>

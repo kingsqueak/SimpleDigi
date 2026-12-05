@@ -109,6 +109,14 @@ At the right, two lists: **Heard**, the signals named by RSID and SigID,
 and the **Signal browser**, the text of every PSK or RTTY signal on the
 waterfall at once. Both are in [Signals heard](signals-heard.md).
 
+Drag the line between the two lists to give one of them more room.
+**Undock** moves both into a window of their own, which you can put
+anywhere, on a second screen for example; the received text then takes
+the whole width. **Dock**, or closing that window, puts them back.
+
+SimpleDigi remembers where each of its windows was and how big, the
+dividers you moved, and whether the lists were undocked.
+
 ## Transmit
 
 The text box, the **Macros ▾** button and the macro buttons, and at the

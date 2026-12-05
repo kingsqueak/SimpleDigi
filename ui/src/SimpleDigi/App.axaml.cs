@@ -27,8 +27,13 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var vm = new MainViewModel(UiSettings.Load());
-            desktop.MainWindow = new MainWindow { DataContext = vm };
+            var settings = UiSettings.Load();
+            WindowMemory.Start(settings);
+            var vm = new MainViewModel(settings);
+            var main = new MainWindow { DataContext = vm };
+            WindowMemory.Restore(main);     // before it is shown: no jump
+            main.ApplyLayout(settings);
+            desktop.MainWindow = main;
             // Closing the window: stop an engine this UI started (unless told to
             // leave it running), so a transmitter is never left with no UI.
             desktop.Exit += (_, _) => vm.Shutdown();

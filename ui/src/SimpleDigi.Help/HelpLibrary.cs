@@ -26,6 +26,7 @@ public static class HelpContext
     public const string Main = "main-window";
     public const string Settings = "settings";
     public const string Events = "events";
+    public const string Heard = "signals-heard";
     public const string Log = "log";
     public const string Contest = "contest";
     public const string Cluster = "cluster";
@@ -33,7 +34,7 @@ public static class HelpContext
     public const string Online = "online";
     public const string Help = "using-help";
 
-    public static IReadOnlyList<string> All { get; } = [Start, Main, Settings, Events, Log, Contest, Cluster, Alerts, Online, Help];
+    public static IReadOnlyList<string> All { get; } = [Start, Main, Settings, Events, Heard, Log, Contest, Cluster, Alerts, Online, Help];
 }
 
 /// <summary>

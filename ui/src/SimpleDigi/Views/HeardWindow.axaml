@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        xmlns:v="using:SimpleDigi.Views"
+        x:Class="SimpleDigi.Views.HeardWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Heard and signal browser" Width="420" Height="640" MinWidth="300" MinHeight="300">
+  <Grid RowDefinitions="*,Auto" Margin="10">
+    <v:HeardPanel Name="Panel" />
+    <Button Grid.Row="1" Content="?" Classes="help" Click="OnHelp" HorizontalAlignment="Right" Margin="0,8,0,0"
+            ToolTip.Tip="Help for this window (F1)" />
+  </Grid>
+</Window>

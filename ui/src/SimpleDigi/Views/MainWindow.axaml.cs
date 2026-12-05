@@ -285,21 +285,66 @@ public partial class MainWindow : Window
         Vm?.ZoomAroundCarrier();
     }
 
-    private void OnTagSelected(object? sender, SelectionChangedEventArgs e)
+    // ---- the layout the operator left: dividers, and the Heard panel's window ----
+    private UiSettings? _ui;
+    private HeardWindow? _heardWindow;
+    private GridLength _rightWidth = new(320);
+    private bool _closing;
+
+    public void ApplyLayout(UiSettings ui)
     {
-        if (sender is ListBox lb && lb.SelectedItem is SignalTag t)
+        _ui = ui;
+        if (ui.WaterfallHeight >= 100) Root.RowDefinitions[2].Height = new GridLength(ui.WaterfallHeight);
+        if (ui.TransmitHeight >= 120) Root.RowDefinitions[8].Height = new GridLength(ui.TransmitHeight);
+        if (ui.RightColumnWidth >= 200) TextRow.ColumnDefinitions[2].Width = new GridLength(ui.RightColumnWidth);
+        Heard.Share = ui.HeardShare;
+        Heard.DockPressed += UndockHeard;
+        if (ui.HeardUndocked) Opened += (_, _) => UndockHeard();
+        Closing += (_, _) =>
         {
-            Vm?.GoToTag(t);
-            lb.SelectedItem = null;
-        }
+            _closing = true;
+            ui.WaterfallHeight = Root.RowDefinitions[2].ActualHeight;
+            ui.TransmitHeight = Root.RowDefinitions[8].ActualHeight;
+            if (_heardWindow == null)
+            {
+                ui.RightColumnWidth = TextRow.ColumnDefinitions[2].ActualWidth;
+                ui.HeardShare = Heard.Share;
+            }
+            else
+            {
+                ui.RightColumnWidth = _rightWidth.Value;
+                ui.HeardShare = _heardWindow.HeardPanel.Share;
+            }
+            ui.Save();
+        };
     }
 
-    private void OnChannelSelected(object? sender, SelectionChangedEventArgs e)
+    /// <summary>The Heard list and the signal browser move to a window of their
+    /// own; the received text takes the whole width.</summary>
+    private void UndockHeard()
     {
-        if (sender is ListBox lb && lb.SelectedItem is ChannelRow r)
+        if (_heardWindow != null) { _heardWindow.Activate(); return; }
+        if (_ui == null || Vm is not { } vm) return;
+        _ui.HeardShare = Heard.Share;
+        _rightWidth = new GridLength(Math.Max(200, TextRow.ColumnDefinitions[2].ActualWidth));
+        Heard.IsVisible = TextSplitter.IsVisible = false;
+        TextRow.ColumnDefinitions[1].Width = TextRow.ColumnDefinitions[2].Width = new GridLength(0);
+        var w = _heardWindow = new HeardWindow { DataContext = vm };
+        w.HeardPanel.Share = _ui.HeardShare;
+        w.Closing += (_, _) => { if (_ui != null) _ui.HeardShare = w.HeardPanel.Share; };
+        w.Closed += (_, _) =>
         {
-            Vm?.TuneAudio(r.AudioHz);
-            lb.SelectedItem = null;
-        }
+            _heardWindow = null;
+            if (_closing) return;           // closed with the main window: undocked next time too
+            TextRow.ColumnDefinitions[1].Width = new GridLength(5);
+            TextRow.ColumnDefinitions[2].Width = _rightWidth;
+            Heard.IsVisible = TextSplitter.IsVisible = true;
+            Heard.Share = _ui!.HeardShare;
+            _ui.HeardUndocked = false;
+            _ui.Save();
+        };
+        w.Show(this);
+        _ui.HeardUndocked = true;
+        _ui.Save();
     }
 }

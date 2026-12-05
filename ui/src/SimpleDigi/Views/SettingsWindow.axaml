@@ -13,7 +13,8 @@
   <Grid ColumnDefinitions="230,*" RowDefinitions="Auto,*,Auto" Margin="8">
 
     <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto" Margin="0,0,8,8" VerticalAlignment="Top">
-      <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search all settings" />
+      <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search all settings"
+               ToolTip.Tip="Type what you want to change, such as squelch or idle: the settings whose name or help holds those words are listed" />
       <Button Grid.Column="1" Content="?" Classes="help" Click="OnHelp" Margin="6,0,0,0" ToolTip.Tip="Help for this window (F1)" />
     </Grid>
 
@@ -65,7 +66,7 @@
           <ItemsControl ItemsSource="{Binding ImportItems}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:ImportItem">
-                <CheckBox IsChecked="{Binding Selected}" Margin="0,2">
+                <CheckBox IsChecked="{Binding Selected}" Margin="0,2" ToolTip.Tip="Ticked: this setting is brought over. Untick it to keep what you have.">
                   <StackPanel Spacing="1">
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Text="{Binding Change}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
@@ -76,8 +77,9 @@
           </ItemsControl>
         </ScrollViewer>
         <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,8,0,0">
-          <Button Content="Bring them over" Command="{Binding ApplyImportCommand}" IsVisible="{Binding HasImportItems}" IsDefault="True" />
-          <Button Content="Cancel" Command="{Binding CloseImportCommand}" />
+          <Button Content="Bring them over" Command="{Binding ApplyImportCommand}" IsVisible="{Binding HasImportItems}" IsDefault="True"
+                  ToolTip.Tip="Set the ticked settings to the values shown. The files of fldigi and TCIdigi are not changed." />
+          <Button Content="Cancel" Command="{Binding CloseImportCommand}" ToolTip.Tip="Close the list and change nothing" />
         </StackPanel>
       </Grid>
     </Border>

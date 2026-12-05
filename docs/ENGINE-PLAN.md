@@ -25,11 +25,16 @@ Estimates are working time for one developer, and are rough.
 
 ---
 
-## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7 split into H1 to H7, H1 to H6 done; next H7)
+## Resume here (state on 2026-12-04: S6b done, JTTY both ways on the air; section 7, the help, done: H1 to H7)
 
 A new session should read this section first.
 
 Where things stand:
+
+- **2026-12-04: section 7, the help, is done** (H1 to H7, the last on
+  branch `h7-help-finish`). 46 topics in `docs/help/`, none a stub; a
+  tooltip on every control; tests keep both so. What it found in the
+  program and did not change is listed at the end of section 7.
 
 - **2026-12-04: SCAMPOOK and SCFSKFST removed** (branch
   `drop-scamp-ook-fst`). Both decoded nothing, not even their own
@@ -2327,7 +2332,7 @@ air, both ways, word for word.
 
 ## 7. Help
 
-Status: H1 to H6 done (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`, `h5-help-modes-2`, `h6-help-logging-online`); H7 to do. Help, tooltips and a beginners' guide
+Status: done, H1 to H7 (2026-12-04, branches `h1-help-framework`, `h2-help-getting-started`, `h3-help-main-window`, `h4-help-modes-1`, `h5-help-modes-2`, `h6-help-logging-online`, `h7-help-finish`). Help, tooltips and a beginners' guide
 written to the vault note "Goals for the end user" (plain, practical
 language: the readers are operators, not signal analysts).
 
@@ -2479,28 +2484,6 @@ a later session, none of it changed here:
 - `PROTOCOL.md` says a fax is sent at 120 lines a minute; the modem uses
   the setting (60 for IOC 288).
 
----
-
-## Risks
-
-- **Windows.** Untested. Found out in milestone 0, not at the end.
-- **The heavy modems.** Group C may take longer than all of A and B.
-- **Parity is the long tail.** The modems are about 56,000 lines; the
-  features in section 5 are most of the rest of the program. Smaller since
-  the 2026-12-04 decisions: no LoTW, flrig, Hamlib, KISS or Packet.
-- **JTTY is in beta.** Its codec changed between betas; section 6a
-  follows a named WSJT-X tag.
-- **Two programs for a while.** Fixes to the Qt TCIdigi and work on the
-  engine will compete for time.
-
-## Open questions
-
-1. (Answered: SimpleDigi.)
-2. Engine repository on GitHub, SourceForge, or both as now?
-3. (Answered 2026-12-04 in the vault note `Projects/SimpleDigi/Section 5
-   review 2026-12-03.md`; written into sections 5 and 6.)
-4. Windows: is it a release target from the start, or after macOS and
-   Linux work?
 **H6 (2026-12-04).** The seven topics of "Logging and online" are written,
 so only H7's two stubs (`troubleshooting`, `glossary`) are left: `log` (the
 contact row, picking from the text, worked before, the Log window, where
@@ -2549,6 +2532,61 @@ Noticed in the code while writing H6, none of it changed:
   is dropped, not held, while transmit is locked.
 - `settings.md` names "flmsg and flarq" on the Engine page: flamp too (H7).
 
+**H7 (2026-12-04).** The help is finished: no stub is left.
+
+- **Tooltips.** Every button, tick box, list to choose from, text box,
+  slider, menu entry and tab in the nine windows has one (about 75 added).
+  Fourteen were reworded to the goals note: what the control does for the
+  operator and what is normal, not what it is inside the program (AFC,
+  REV, SQL and its slider and meter, the receive meter and Gain with their
+  normal range, transmit Level, the lock, SigID, Settings, Zoom, the
+  station call and QTH). Left without one on purpose: the lists, the
+  waterfall and the picture (a tip would cover what they show), and a
+  setting's switch or list, whose help is written beside it.
+- **`troubleshooting`**: what to look at first, then in the order things
+  depend on each other (nothing on the waterfall, nothing prints, rubbish,
+  cannot transmit, nobody answers, the frequency, the log and online
+  services, the program itself, asking for help), each leading to the
+  table at the end of the topic concerned.
+- **`glossary`**: about 75 words in five groups (on the air, signals and
+  modes, the radio and the computer, in SimpleDigi, logging and online).
+- **Consistency.** The signal browser's title names JTTY; `settings.md`
+  names flamp; the recent mode "OLIVIA 8/500" is "OLIVIA-8/500" (the chip
+  did nothing); `THOR_BW` and `DOMINOEX_BW` no longer say to raise a
+  setting that is at its most.
+- **Tests.** `NoStubIsLeft` replaces the test that listed the sessions a
+  stub may name; `WhenSomethingIsWrongIsWritten`; `EveryControlHasATooltip`
+  reads every window's XAML and fails on a control without one.
+
+Still open from the lists above (H3 to H6), all of them changes to the
+program and not to the help: controls that stay enabled where they do
+nothing (AFC, SQL, REV by mode; **Look up** with no service chosen), no
+way to send a picture, **Clear** leaving **Their power**, the Log window's
+missing search and editing, NBEMS with no status in the window, and the
+modem items under H5.
+
+---
+
+## Risks
+
+- **Windows.** Untested. Found out in milestone 0, not at the end.
+- **The heavy modems.** Group C may take longer than all of A and B.
+- **Parity is the long tail.** The modems are about 56,000 lines; the
+  features in section 5 are most of the rest of the program. Smaller since
+  the 2026-12-04 decisions: no LoTW, flrig, Hamlib, KISS or Packet.
+- **JTTY is in beta.** Its codec changed between betas; section 6a
+  follows a named WSJT-X tag.
+- **Two programs for a while.** Fixes to the Qt TCIdigi and work on the
+  engine will compete for time.
+
+## Open questions
+
+1. (Answered: SimpleDigi.)
+2. Engine repository on GitHub, SourceForge, or both as now?
+3. (Answered 2026-12-04 in the vault note `Projects/SimpleDigi/Section 5
+   review 2026-12-03.md`; written into sections 5 and 6.)
+4. Windows: is it a release target from the start, or after macOS and
+   Linux work?
 
 ---
 

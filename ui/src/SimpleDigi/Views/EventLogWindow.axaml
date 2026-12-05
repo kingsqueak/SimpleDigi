@@ -29,13 +29,13 @@
       <StackPanel Orientation="Horizontal" Spacing="6">
         <Button Content="Copy" Click="OnCopy" ToolTip.Tip="Copy the lines shown, to paste into a message or a report" />
         <Button Content="Save…" Click="OnSave" ToolTip.Tip="Save the lines shown to a text file" />
-        <Button Content="Clear" Command="{Binding ClearEventLogCommand}" />
+        <Button Content="Clear" Command="{Binding ClearEventLogCommand}" ToolTip.Tip="Empty the list. Copy or save it first if you are reporting a problem." />
         <Button Content="Engine log file" Click="OnEngineLog" IsVisible="{Binding EngineLogPath, Converter={x:Static ObjectConverters.IsNotNull}}"
                 ToolTip.Tip="The engine's own log, for reporting a problem: opens it in your text editor" />
       </StackPanel>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
         <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
-        <Button Content="Close" Click="OnClose" />
+        <Button Content="Close" Click="OnClose" ToolTip.Tip="Close this window. Events go on being kept while SimpleDigi runs." />
       </StackPanel>
     </Grid>
   </Grid>

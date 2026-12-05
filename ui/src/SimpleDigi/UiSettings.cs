@@ -129,7 +129,7 @@ public sealed class UiSettings
     /// <summary>Where the last recording or transmit-to-file went, to start the next file dialog there.</summary>
     public string LastAudioFolder { get; set; } = "";
 
-    public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA 8/500", "FELDHELL"];
+    public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA-8/500", "FELDHELL"];
 
     public List<MacroDef> Macros { get; set; } =
     [

@@ -27,13 +27,11 @@ public class HelpTests
     }
 
     [Fact]
-    public void EveryStubNamesTheSessionThatWritesIt()
+    public void NoStubIsLeft()
     {
-        // H7 ends the help: when it is done, change this to demand no stub at all.
-        // The sessions still to do: one that is done is taken out, so its topics may not go back to stubs.
-        string[] sessions = ["H7"];
-        foreach (var topic in HelpLibrary.Embedded.Topics.Where(t => t.StubSession != null))
-            Assert.True(sessions.Contains(topic.StubSession), $"{topic.Id}.md: stub names \"{topic.StubSession}\"");
+        // H7 ended the help: every topic is written. A new topic is written before it is listed.
+        Assert.All(HelpLibrary.Embedded.Topics, t => Assert.True(t.StubSession == null, $"{t.Id}.md is a stub"));
+        Assert.All(HelpLibrary.Embedded.Topics, t => Assert.True(t.Blocks.Count > 5, $"{t.Id}.md has next to nothing in it"));
     }
 
     [Fact]
@@ -107,6 +105,51 @@ public class HelpTests
         };
         foreach (var (id, button) in buttons)
             Assert.True(File.ReadAllText(HelpFile(id + ".md")).Contains($"**{button}**"), $"{id}.md does not name the {button} button");
+    }
+
+    [Fact]
+    public void WhenSomethingIsWrongIsWritten()
+    {
+        // H7: troubleshooting leads to each window's and each connection's own table; the glossary has the words the buttons use.
+        var help = HelpLibrary.Embedded;
+        string trouble = File.ReadAllText(HelpFile("troubleshooting.md"));
+        foreach (string id in new[] { "connect-radio", "sound-card", "iq-input", "levels", "tuning", "receive", "transmit", "events", "settings",
+                     "log", "lookup", "online", "contest", "cluster", "alerts", "nbems", "glossary" })
+            Assert.True(trouble.Contains($"({id}.md"), $"troubleshooting.md has no link to {id}.md");
+        string glossary = File.ReadAllText(HelpFile("glossary.md"));
+        foreach (string word in new[] { "AFC", "SQL", "REV", "RSID", "SigID", "TCI", "PTT", "ALC", "IMD", "ADIF", "Cabrillo", "Engine", "Macro", "Waterfall", "Locator", "UTC" })
+            Assert.True(glossary.Contains($"\n| {word}"), $"glossary.md has no row for {word}");
+        Assert.True(help.Find("troubleshooting")!.Blocks.Count > 15);
+        Assert.True(help.Find("glossary")!.Blocks.Count > 8);
+    }
+
+    [Fact]
+    public void EveryControlHasATooltip()
+    {
+        // H7: no control lacks a tooltip. Lists, the waterfall and the picture have none (it would cover what they show);
+        // a setting's switch or list has its help written beside it.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "SimpleDigi.slnx"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        string[] controls = ["Button", "ToggleButton", "CheckBox", "RadioButton", "ComboBox", "TextBox", "Slider", "NumericUpDown", "MenuItem", "TabItem"];
+        var missing = new List<string>();
+        int seen = 0;
+        foreach (var file in Directory.GetFiles(Path.Combine(dir!.FullName, "src", "SimpleDigi", "Views"), "*.axaml"))
+        {
+            var doc = System.Xml.Linq.XDocument.Load(file, System.Xml.Linq.LoadOptions.SetLineInfo);
+            foreach (var e in doc.Descendants().Where(e => controls.Contains(e.Name.LocalName)))
+            {
+                bool inSetting = e.Ancestors().Any(a => a.Name.LocalName == "DataTemplate"
+                    && a.Attributes().Any(x => x.Name.LocalName == "DataType" && x.Value == "vm:SettingItem"));
+                if (inSetting && e.Name.LocalName == "ComboBox") continue;
+                seen++;
+                string? tip = e.Attribute("ToolTip.Tip")?.Value;
+                if (string.IsNullOrWhiteSpace(tip))
+                    missing.Add($"{Path.GetFileName(file)}:{((System.Xml.IXmlLineInfo)e).LineNumber} {e.Name.LocalName}");
+            }
+        }
+        Assert.True(seen > 200, $"only {seen} controls were found");
+        Assert.True(missing.Count == 0, "no tooltip: " + string.Join(", ", missing));
     }
 
     // A help topic's file in docs/help, found from the solution's folder (ui/).

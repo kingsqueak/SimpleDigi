@@ -22,13 +22,13 @@
                   ToolTip.Tip="QRZ and HamQTH lookups, the QRZ logbook, eQSL, and UDP to another logging program" />
           <Button Content="Send selected" Click="OnSendSelected"
                   ToolTip.Tip="Send the selected contacts to the QRZ logbook and eQSL (those you have a login for). Contacts already sent there are skipped." />
-          <Button Content="Export ▾">
+          <Button Content="Export ▾" ToolTip.Tip="Write the selected contacts to a file, or the whole log when none is selected">
             <Button.Flyout>
               <MenuFlyout>
-                <MenuItem Header="ADIF (for another logger)…" Click="OnExportAdif" />
-                <MenuItem Header="CSV (for a spreadsheet)…" Click="OnExportCsv" />
-                <MenuItem Header="Text (to read or print)…" Click="OnExportText" />
-                <MenuItem Header="Cabrillo (for a contest)…" Click="OnExportCabrillo" />
+                <MenuItem Header="ADIF (for another logger)…" Click="OnExportAdif" ToolTip.Tip="For any logging program, or to sign with TQSL for Logbook of The World" />
+                <MenuItem Header="CSV (for a spreadsheet)…" Click="OnExportCsv" ToolTip.Tip="A table to open in a spreadsheet" />
+                <MenuItem Header="Text (to read or print)…" Click="OnExportText" ToolTip.Tip="Plain columns, to read or print" />
+                <MenuItem Header="Cabrillo (for a contest)…" Click="OnExportCabrillo" ToolTip.Tip="A contest entry, with the details from the Contest window at the top" />
               </MenuFlyout>
             </Button.Flyout>
           </Button>

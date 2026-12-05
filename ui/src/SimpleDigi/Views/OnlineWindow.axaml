@@ -18,13 +18,15 @@
                        Text="Fills the name, QTH, locator, state and county of the station you are working (only the fields still empty). QRZ needs a QRZ account; without an XML subscription it gives only part of a record. HamQTH is free." />
             <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto">
               <TextBlock Text="Look up with" Classes="label" />
-              <ComboBox Grid.Column="1" SelectedIndex="{Binding LookupIndex}" Width="200">
+              <ComboBox Grid.Column="1" SelectedIndex="{Binding LookupIndex}" Width="200"
+                        ToolTip.Tip="The service Look up asks. It needs your login for that service, below. Nothing: no lookups.">
                 <ComboBoxItem Content="Nothing" />
                 <ComboBoxItem Content="QRZ.com" />
                 <ComboBoxItem Content="HamQTH.com" />
               </ComboBox>
               <CheckBox Grid.Row="2" Grid.Column="1" IsChecked="{Binding LookupOnPickOn}"
-                        Content="Look up a call as soon as it is picked from the received text" />
+                        Content="Look up a call as soon as it is picked from the received text"
+                        ToolTip.Tip="Saves pressing Look up: the name and place fill in by themselves when you click a call" />
             </Grid>
           </StackPanel>
         </Border>
@@ -35,7 +37,8 @@
             <TextBlock Text="QRZ.com" FontWeight="SemiBold" />
             <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto,6,Auto,6,Auto">
               <TextBlock Text="User" Classes="label" />
-              <TextBox Grid.Column="1" Text="{Binding QrzUserText}" PlaceholderText="your QRZ user name (usually your call)" />
+              <TextBox Grid.Column="1" Text="{Binding QrzUserText}" PlaceholderText="your QRZ user name (usually your call)"
+                       ToolTip.Tip="The name you sign in to QRZ.com with, for lookups" />
               <TextBlock Grid.Row="2" Text="Password" Classes="label" />
               <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding QrzPasswordText}" PasswordChar="•" RevealPassword="False"
                        ToolTip.Tip="Your QRZ password, for lookups only" />
@@ -43,7 +46,8 @@
               <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding QrzApiKeyText}" PasswordChar="•" PlaceholderText="XXXX-XXXX-XXXX-XXXX"
                        ToolTip.Tip="On QRZ.com: My Logbook, then Settings: the API key of your logbook. Its call must be your call in SimpleDigi's settings (MYCALL)." />
               <CheckBox Grid.Row="6" Grid.Column="1" IsChecked="{Binding QrzUploadOn}"
-                        Content="Send each logged contact to my QRZ logbook" />
+                        Content="Send each logged contact to my QRZ logbook"
+                        ToolTip.Tip="Each contact goes to your QRZ logbook as you log it. Needs the Logbook API key above." />
             </Grid>
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Button Content="Test the API key" Command="{Binding TestQrzLogbookCommand}"
@@ -60,9 +64,11 @@
             <TextBlock Text="HamQTH.com" FontWeight="SemiBold" />
             <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto">
               <TextBlock Text="User" Classes="label" />
-              <TextBox Grid.Column="1" Text="{Binding HamQthUserText}" PlaceholderText="your HamQTH user name" />
+              <TextBox Grid.Column="1" Text="{Binding HamQthUserText}" PlaceholderText="your HamQTH user name"
+                       ToolTip.Tip="The name you sign in to HamQTH.com with. An account there is free." />
               <TextBlock Grid.Row="2" Text="Password" Classes="label" />
-              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding HamQthPasswordText}" PasswordChar="•" />
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding HamQthPasswordText}" PasswordChar="•"
+                       ToolTip.Tip="Your HamQTH password, for lookups" />
             </Grid>
           </StackPanel>
         </Border>
@@ -73,16 +79,20 @@
             <TextBlock Text="eQSL.cc" FontWeight="SemiBold" />
             <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto,6,Auto,6,Auto,6,Auto">
               <TextBlock Text="User" Classes="label" />
-              <TextBox Grid.Column="1" Text="{Binding EqslUserText}" PlaceholderText="your eQSL user (your call)" />
+              <TextBox Grid.Column="1" Text="{Binding EqslUserText}" PlaceholderText="your eQSL user (your call)"
+                       ToolTip.Tip="The name you sign in to eQSL.cc with, usually your call" />
               <TextBlock Grid.Row="2" Text="Password" Classes="label" />
-              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EqslPasswordText}" PasswordChar="•" />
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EqslPasswordText}" PasswordChar="•"
+                       ToolTip.Tip="Your eQSL password, for sending contacts" />
               <TextBlock Grid.Row="4" Text="QTH nickname" Classes="label" />
-              <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EqslNicknameText}" PlaceholderText="only when your eQSL account has more than one location" />
+              <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EqslNicknameText}" PlaceholderText="only when your eQSL account has more than one location"
+                       ToolTip.Tip="The name eQSL gives the location you operate from. Leave empty when your account has only one." />
               <TextBlock Grid.Row="6" Text="Card message" Classes="label" />
               <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding EqslMessageText}"
                        ToolTip.Tip="Printed on the eQSL card. {CALL}, {NAME} and {MODE} are filled in. A macro's &lt;EQSL:message&gt; gives its own." />
               <CheckBox Grid.Row="8" Grid.Column="1" IsChecked="{Binding EqslUploadOn}"
-                        Content="Send each logged contact to eQSL" />
+                        Content="Send each logged contact to eQSL"
+                        ToolTip.Tip="Each contact goes to eQSL as you log it, so the other station gets your card" />
             </Grid>
           </StackPanel>
         </Border>
@@ -94,7 +104,8 @@
             <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
                        Text="Each logged contact is also sent as WSJT-X sends it (UDP, 'QSO logged' and 'logged ADIF'). Log4OM, MacLoggerDX, N1MM, GridTracker and the Wavelog and Cloudlog gateways take it: set them to listen for WSJT-X, on the same address and port." />
             <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto">
-              <CheckBox Grid.ColumnSpan="2" IsChecked="{Binding UdpLogOn}" Content="Send each logged contact by UDP" />
+              <CheckBox Grid.ColumnSpan="2" IsChecked="{Binding UdpLogOn}" Content="Send each logged contact by UDP"
+                        ToolTip.Tip="For a logging program you keep your main log in: it adds each contact as you log it here" />
               <TextBlock Grid.Row="2" Text="Address, port" Classes="label" />
               <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="6">
                 <TextBox Text="{Binding UdpHostText}" Width="180" PlaceholderText="127.0.0.1"
@@ -112,7 +123,8 @@
             <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
                        Text="Sends the calls you decode to pskreporter.info every 5 minutes, so stations can see on its map where they are heard. A call is reported once a band in 30 minutes, only when it is sent twice (de K2ABC K2ABC) and the radio's frequency is known. Logged contacts go too, with their locator. It needs your callsign and locator (Station details); the engine does the reporting, so it goes on with this window closed. The switch works at once." />
             <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto,6,Auto">
-              <CheckBox Grid.ColumnSpan="2" IsChecked="{Binding PskReporterOn}" Content="Report the stations I hear to PSK Reporter" />
+              <CheckBox Grid.ColumnSpan="2" IsChecked="{Binding PskReporterOn}" Content="Report the stations I hear to PSK Reporter"
+                        ToolTip.Tip="Works at once, without Save. Needs your callsign and locator, and the radio's frequency." />
               <TextBlock Grid.Row="2" Text="Your radio" Classes="label" />
               <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding StationRigText}" PlaceholderText="ANAN-7000, IC-7300 ..."
                        ToolTip.Tip="Shown with your reports. Your antenna comes from Station details. Kept when you press Save." />
@@ -134,7 +146,7 @@
         <Button Content="Save" Command="{Binding SaveOnlineCommand}" FontWeight="SemiBold"
                 ToolTip.Tip="Keep these settings; the passwords and the key go to the system's keychain" />
         <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
-        <Button Content="Close" Click="OnClose" />
+        <Button Content="Close" Click="OnClose" ToolTip.Tip="Close this window. Press Save first: nothing here is kept until you do." />
       </StackPanel>
     </Grid>
   </Grid>

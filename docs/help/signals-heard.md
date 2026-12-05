@@ -99,7 +99,7 @@ Heard title says what it is doing.
 
 ## The signal browser
 
-The lower list, **Signal browser (PSK, RTTY) · click to tune**, shows the
+The lower list, **Signal browser (PSK, RTTY, JTTY) · click to tune**, shows the
 text of every PSK or RTTY signal on the waterfall at once, a line each,
 with its audio frequency. It works in the PSK modes, RTTY and JTTY, in the
 mode chosen in the mode list: in BPSK31 it reads BPSK31 signals only.

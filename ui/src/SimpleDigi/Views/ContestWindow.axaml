@@ -92,47 +92,53 @@
                        ToolTip.Tip="The calls of everyone who operated, separated by spaces" />
 
               <TextBlock Grid.Row="1" Text="Operator" Classes="label" VerticalAlignment="Center" />
-              <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding CabOperatorList}" SelectedItem="{Binding CabHeader.CategoryOperator}" HorizontalAlignment="Stretch" />
+              <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding CabOperatorList}" SelectedItem="{Binding CabHeader.CategoryOperator}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="SINGLE-OP: you alone. MULTI-OP: more than one person operated. CHECKLOG: sent to help the checking, not for a score." />
               <TextBlock Grid.Row="1" Grid.Column="3" Text="Assisted" Classes="label" VerticalAlignment="Center" />
               <ComboBox Grid.Row="1" Grid.Column="4" ItemsSource="{Binding CabAssistedList}" SelectedItem="{Binding CabHeader.CategoryAssisted}" HorizontalAlignment="Stretch"
                         ToolTip.Tip="ASSISTED when you used spots (a DX cluster, PSK Reporter, a skimmer) to find stations" />
 
               <TextBlock Grid.Row="2" Text="Band" Classes="label" VerticalAlignment="Center" />
-              <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding CabBandList}" SelectedItem="{Binding CabHeader.CategoryBand}" HorizontalAlignment="Stretch" />
+              <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding CabBandList}" SelectedItem="{Binding CabHeader.CategoryBand}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="ALL when you worked more than one band; one band for a single-band entry" />
               <TextBlock Grid.Row="2" Grid.Column="3" Text="Mode" Classes="label" VerticalAlignment="Center" />
-              <ComboBox Grid.Row="2" Grid.Column="4" ItemsSource="{Binding CabModeList}" SelectedItem="{Binding CabHeader.CategoryMode}" HorizontalAlignment="Stretch" />
+              <ComboBox Grid.Row="2" Grid.Column="4" ItemsSource="{Binding CabModeList}" SelectedItem="{Binding CabHeader.CategoryMode}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="The mode you enter in. RTTY for an RTTY contest, DIGI for most other digital ones: the rules say which." />
 
               <TextBlock Grid.Row="3" Text="Power" Classes="label" VerticalAlignment="Center" />
               <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding CabPowerList}" SelectedItem="{Binding CabHeader.CategoryPower}" HorizontalAlignment="Stretch"
                         ToolTip.Tip="QRP is 5 W or less in most contests; LOW 100 W (150 W in Field Day); HIGH more" />
               <TextBlock Grid.Row="3" Grid.Column="3" Text="Station" Classes="label" VerticalAlignment="Center" />
-              <ComboBox Grid.Row="3" Grid.Column="4" ItemsSource="{Binding CabStationList}" SelectedItem="{Binding CabHeader.CategoryStation}" HorizontalAlignment="Stretch" />
+              <ComboBox Grid.Row="3" Grid.Column="4" ItemsSource="{Binding CabStationList}" SelectedItem="{Binding CabHeader.CategoryStation}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="FIXED for a station at home. The contest's rules say when one of the others applies." />
 
               <TextBlock Grid.Row="4" Text="Transmitters" Classes="label" VerticalAlignment="Center" />
-              <ComboBox Grid.Row="4" Grid.Column="1" ItemsSource="{Binding CabTransmitterList}" SelectedItem="{Binding CabHeader.CategoryTransmitter}" HorizontalAlignment="Stretch" />
+              <ComboBox Grid.Row="4" Grid.Column="1" ItemsSource="{Binding CabTransmitterList}" SelectedItem="{Binding CabHeader.CategoryTransmitter}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="How many transmitters were on the air at once. ONE for a single operator." />
               <TextBlock Grid.Row="4" Grid.Column="3" Text="Location" Classes="label" VerticalAlignment="Center" />
               <TextBox Grid.Row="4" Grid.Column="4" Text="{Binding CabHeader.Location}" PlaceholderText="your ARRL section, or DX"
                        ToolTip.Tip="ARRL contests ask for your section here (as ENY); others may leave it empty" />
 
               <TextBlock Grid.Row="5" Text="Name" Classes="label" VerticalAlignment="Center" />
-              <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding CabHeader.Name}" />
+              <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding CabHeader.Name}" ToolTip.Tip="Your name, for the contest's results and any certificate" />
               <TextBlock Grid.Row="5" Grid.Column="3" Text="Email" Classes="label" VerticalAlignment="Center" />
-              <TextBox Grid.Row="5" Grid.Column="4" Text="{Binding CabHeader.Email}" />
+              <TextBox Grid.Row="5" Grid.Column="4" Text="{Binding CabHeader.Email}" ToolTip.Tip="Where the contest's organisers can reach you about your entry" />
 
               <TextBlock Grid.Row="6" Text="Club" Classes="label" VerticalAlignment="Center" />
               <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding CabHeader.Club}" ToolTip.Tip="A club whose score yours counts towards, if any" />
               <TextBlock Grid.Row="6" Grid.Column="3" Text="Locator" Classes="label" VerticalAlignment="Center" />
-              <TextBox Grid.Row="6" Grid.Column="4" Text="{Binding CabHeader.GridLocator}" PlaceholderText="FN31" />
+              <TextBox Grid.Row="6" Grid.Column="4" Text="{Binding CabHeader.GridLocator}" PlaceholderText="FN31"
+                       ToolTip.Tip="Your Maidenhead locator, for the contests that ask for it" />
 
               <TextBlock Grid.Row="7" Text="Address" Classes="label" VerticalAlignment="Top" />
               <TextBox Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="4" Text="{Binding CabHeader.Address}" AcceptsReturn="True" Height="54"
                        ToolTip.Tip="Up to four lines: street and the like" />
               <TextBlock Grid.Row="8" Text="City" Classes="label" VerticalAlignment="Center" />
-              <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding CabHeader.City}" />
+              <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding CabHeader.City}" ToolTip.Tip="Your town, for the postal address in the file" />
               <TextBlock Grid.Row="8" Grid.Column="3" Text="State, postcode" Classes="label" VerticalAlignment="Center" />
               <Grid Grid.Row="8" Grid.Column="4" ColumnDefinitions="*,6,*">
-                <TextBox Text="{Binding CabHeader.StateProvince}" />
-                <TextBox Grid.Column="2" Text="{Binding CabHeader.Postcode}" />
+                <TextBox Text="{Binding CabHeader.StateProvince}" ToolTip.Tip="Your state or province, for the postal address" />
+                <TextBox Grid.Column="2" Text="{Binding CabHeader.Postcode}" ToolTip.Tip="Your postcode or ZIP code" />
               </Grid>
               <TextBlock Grid.Row="9" Text="Soapbox" Classes="label" VerticalAlignment="Top" />
               <TextBox Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="4" Text="{Binding CabHeader.Soapbox}" AcceptsReturn="True" Height="54"
@@ -150,7 +156,7 @@
                  VerticalAlignment="Center" Margin="10,0" />
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
         <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
-        <Button Content="Close" Click="OnClose" />
+        <Button Content="Close" Click="OnClose" ToolTip.Tip="Close this window. Contest mode stays as you set it." />
       </StackPanel>
     </Grid>
   </Grid>

@@ -34,7 +34,8 @@
         <Border Classes="panel">
           <StackPanel Spacing="6">
             <TextBlock Text="How" FontWeight="SemiBold" />
-            <CheckBox IsChecked="{Binding AlertSoundOn}" Content="Play the system's alert sound" />
+            <CheckBox IsChecked="{Binding AlertSoundOn}" Content="Play the system's alert sound"
+                      ToolTip.Tip="Off: an alert only highlights the text and shows in the notice line" />
             <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
                        Text="Calls that are sent after DE, CQ or QRZ are underlined in the received text; click one to put it in the contact's Call box." />
           </StackPanel>
@@ -44,7 +45,7 @@
 
     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" Margin="0,10,0,0">
       <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
-      <Button Content="Close" Click="OnClose" />
+      <Button Content="Close" Click="OnClose" ToolTip.Tip="Close this window. The alerts stay on." />
     </StackPanel>
   </Grid>
 </Window>

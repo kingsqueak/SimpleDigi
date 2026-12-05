@@ -16,7 +16,7 @@ At the left, the pages; at the right, the settings of the page chosen.
 | Page | What is on it |
 |---|---|
 | **This program** | Which engine to connect to, and whether to start and stop it. These take effect the next time SimpleDigi starts. |
-| **Engine** | The radio, the sound card, transmit limits and level, your locator and antenna, PSK Reporter, flmsg and flarq, listening |
+| **Engine** | The radio, the sound card, transmit limits and level, your locator and antenna, PSK Reporter, flmsg, flamp and flarq, listening |
 | **All modes** | Settings several modes share: your callsign, identification, the lowest and highest audio frequency, the signal browser |
 | A page for each mode | **PSK**, **RTTY**, **CW** and the rest: that mode's own settings |
 | **RSID** | Listening for and sending RSID. See [Signals heard](signals-heard.md). |

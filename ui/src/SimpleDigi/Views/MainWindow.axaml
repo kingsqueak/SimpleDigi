@@ -411,7 +411,7 @@
 
     <!-- ===== Received text, messages, pictures | heard signals, browser ===== -->
     <Grid Grid.Row="6" ColumnDefinitions="*,5,320">
-      <TabControl Grid.Column="0" Padding="0">
+      <TabControl Grid.Column="0" Padding="0" SelectedIndex="{Binding RxTab}">
         <TabItem Header="Receive" ToolTip.Tip="The text decoded from the signal you are tuned to">
           <Grid ColumnDefinitions="*,Auto">
             <Border Background="{StaticResource PanelBg}" CornerRadius="6">
@@ -578,8 +578,12 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:MacroButton">
-              <Button Content="{Binding Shown}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
+              <Button Classes="macro" Classes.light="{Binding LightGroup}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
                       Click="OnMacro" ToolTip.Tip="{Binding Tip}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <TextBlock Text="{Binding Key}" FontSize="9" Opacity="0.65" VerticalAlignment="Center" IsVisible="{Binding HasKey}" />
+                  <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
+                </StackPanel>
                 <Button.ContextFlyout>
                   <Flyout Closed="OnMacroEdited">
                     <StackPanel Spacing="6" Width="340">

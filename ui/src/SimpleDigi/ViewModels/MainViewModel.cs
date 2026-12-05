@@ -35,6 +35,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(UiSettings settings)
     {
         _settings = settings;
+        Macros.CollectionChanged += (_, _) => { for (int i = 0; i < Macros.Count; i++) Macros[i].Index = i; };
         foreach (var m in settings.Macros) Macros.Add(new MacroButton(m));
         _viewLoHz = settings.ViewLoHz;
         _viewHiHz = settings.ViewHiHz;
@@ -383,6 +384,9 @@ public sealed partial class MainViewModel : ObservableObject
         if (s["decoders"] is JsonArray ds && ds.OfType<JsonObject>().FirstOrDefault(x => (x["decoder"]?.GetValue<int>() ?? 0) == 0) is JsonObject d)
         {
             if (d["mode"] is JsonObject m) ApplyMode(m);
+            // A picture already open (a Hell strip runs for as long as the mode
+            // does): its rows that come from now on belong to it.
+            if (d["image"] is JsonObject img && img["imageId"] != null) { ImageStarted?.Invoke(img); HasPicture = true; }
             if (d["rx"] is JsonObject rx) ApplyRx(rx);
             if (d["frequency"] is JsonObject f) ApplyFrequency(f);
             if (d["metric"] is JsonObject me) ApplyMetric(me);
@@ -479,6 +483,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ObservableCollection<MessageRow> Messages { get; } = [];
     [ObservableProperty] private bool _hasPicture;
+    /// <summary>The tab on show at the left: 0 Receive, 1 Messages, 2 Picture.</summary>
+    [ObservableProperty] private int _rxTab;
 
     private void OnMessage(JsonObject e)
     {

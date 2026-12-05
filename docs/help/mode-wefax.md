@@ -54,8 +54,8 @@ the last few hertz.
 
 ## Receiving a chart
 
-You do nothing: reception is automatic. Open the **Picture** tab and
-wait.
+You do nothing: reception is automatic. The **Picture** tab opens by
+itself when you choose a fax mode; wait there.
 
 1. The station sends a **start tone**, a rasping buzz, for a few seconds.
 2. Then about half a minute of **phasing**: lines that are white with one

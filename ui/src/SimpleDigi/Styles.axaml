@@ -71,6 +71,19 @@
   <Style Selector="ToggleButton.seg:checked /template/ ContentPresenter">
     <Setter Property="Background" Value="#2D6CDF" />
   </Style>
+  <!-- Macro buttons: groups of four shaded in turn, darker then lighter -->
+  <Style Selector="Button.macro /template/ ContentPresenter">
+    <Setter Property="Background" Value="#262B36" />
+  </Style>
+  <Style Selector="Button.macro.light /template/ ContentPresenter">
+    <Setter Property="Background" Value="#566178" />
+  </Style>
+  <Style Selector="Button.macro:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#3D4658" />
+  </Style>
+  <Style Selector="Button.macro.light:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#6B7791" />
+  </Style>
   <Style Selector="Button.chip">
     <Setter Property="Padding" Value="8,2" />
     <Setter Property="FontSize" Value="12" />

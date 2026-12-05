@@ -11,7 +11,8 @@ can be brought in as they are.
 ## Running a macro
 
 - **Click** the button, or
-- press **F1** to **F12** for the first twelve buttons.
+- press **F1** to **F12** for the first twelve buttons (on a Mac hold
+  **fn** as well; see [The main window](main-window.md)).
 
 **Right-click** a button to edit it. Point at a button to see its text.
 
@@ -46,11 +47,15 @@ A macro decides by its tags what happens to its text:
 
 | The macro has | What happens |
 |---|---|
-| `<TX>` | Keys the radio and sends the text |
+| `<TX>` | Keys the radio and sends the text. The radio stays on the air, and what you type next goes out too, until **RX**, **Ctrl+R** or a macro with `<RX>` |
 | `<TX>` and `<RX>` | Keys, sends, and returns to receive when the text has all gone out |
 | Neither, while you are receiving | The text goes into the text box, for you to check and send |
 | Neither, while you are transmitting | The text is added to what is being sent |
 | `<RX>` alone, while transmitting | The text is added, then the radio returns to receive |
+
+Anything waiting in the text box goes out ahead of a transmitting macro's
+own text, so you can type an answer while the other station is still
+sending and then press the macro.
 
 That is why **Me** and **Over** have no `<TX>`: they are meant to follow
 **QSO** in the same over.

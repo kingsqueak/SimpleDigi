@@ -12,9 +12,10 @@ from the 1920s and is still used, mostly as **Feld Hell**.
 ## Where the text appears
 
 **Not in the Receive tab.** Hell text is drawn in the **Picture** tab, as
-a paper strip that runs on to the right for as long as you receive. Open
-the **Picture** tab after you choose a Hell mode: it does not open by
-itself.
+a paper strip that runs on to the right for as long as you receive. The
+**Picture** tab opens by itself when you choose a Hell mode, and the
+Receive tab comes back when you leave it. Nothing is drawn while the
+squelch is closed: turn **SQL** off, or lower it, for a weak signal.
 
 - Nothing can be clicked, copied or logged from the strip: it is a
   picture. Type callsigns into the contact bar yourself.

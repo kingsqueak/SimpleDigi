@@ -51,7 +51,17 @@ public sealed partial class MainViewModel
 
     private void ApplyMode(JsonObject e)
     {
+        string was = ModeName;
         ModeName = e["mode"]?.GetValue<string>() ?? "";
+        // A mode that is drawn, not printed (Hell, weather fax), shows the
+        // Picture tab; leaving it goes back to the text. Only on a change, so
+        // the operator's own choice of tab stays.
+        if (!string.Equals(was, ModeName, StringComparison.OrdinalIgnoreCase))
+        {
+            bool drawn = SimpleDigi.Protocol.ModeKinds.IsDrawn(ModeName);
+            if (drawn) RxTab = 2;
+            else if (RxTab == 2 && SimpleDigi.Protocol.ModeKinds.IsDrawn(was)) RxTab = 0;
+        }
         BandwidthHz = e["bandwidthHz"]?.GetValue<double>() ?? 0;
         SignalCentreHz = e["signalCentreHz"]?.GetValue<double>() ?? 0;
         SampleRate = e["sampleRate"]?.GetValue<int>() ?? 0;

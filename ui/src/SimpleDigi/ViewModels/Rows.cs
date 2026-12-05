@@ -59,7 +59,14 @@ public sealed partial class MacroButton : ObservableObject
     public bool HasUnsupported => Unsupported.Length > 0;
     /// <summary>The label, with ⚠ when a tag will be left out.</summary>
     public string Shown => HasUnsupported ? "⚠ " + Label : Label;
-    public string Tip => (HasUnsupported ? "Left out when it runs:\n" + Unsupported + "\n\n" : "") + Text;
+    /// <summary>Its place in the row, from 0: the first twelve have a function
+    /// key, and groups of four are shaded in turn.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Key), nameof(HasKey), nameof(LightGroup), nameof(Tip))] private int _index;
+    public string Key => Index < 12 ? $"F{Index + 1}" : "";
+    public bool HasKey => Index < 12;
+    public bool LightGroup => Index / 4 % 2 == 1;
+    public string Tip => (HasKey ? $"{Key} runs this macro (on a Mac hold fn, unless the function keys are set to be standard function keys).\n\n" : "")
+                         + (HasUnsupported ? "Left out when it runs:\n" + Unsupported + "\n\n" : "") + Text;
     partial void OnLabelChanged(string value) => Def.Label = value;
     partial void OnTextChanged(string value) { Def.Text = value; Check(); OnPropertyChanged(nameof(Tip)); }
 

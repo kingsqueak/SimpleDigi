@@ -133,5 +133,14 @@ engine's version at the right. Notices fade after a while; the
 | **Ctrl+Enter** (**⌘+Enter** on a Mac) | Sends the text box and returns to receive |
 | **F1** to **F12** | Run the first twelve macros |
 
+Each of the first twelve macro buttons shows its key, and the buttons are
+shaded in groups of four, darker and lighter in turn, so F1 to F4, F5 to
+F8 and F9 to F12 are easy to tell apart.
+
+**On a Mac** the function keys change the brightness, the volume and so on
+unless you hold **fn** as you press them. To use them without fn, open
+System Settings, **Keyboard**, **Keyboard Shortcuts…**, **Function Keys**,
+and turn on **Use F1, F2, etc. keys as standard function keys**.
+
 F1 is a macro key here, not help. Use **?** for help in this window; in the
 other windows F1 opens their help.

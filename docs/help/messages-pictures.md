@@ -46,7 +46,7 @@ line at the top says what it is, its size, and whether it is still
 | Mode | What you see |
 |---|---|
 | MFSK (MFSK16 to MFSK128), Thor, IFKP, FSQ | Pictures in colour or grey, sent between text |
-| Hellschreiber (every Hell mode) | The Hell text as a long paper strip, as it is printed; it goes on for as long as you receive |
+| Hellschreiber (every Hell mode) | The Hell text as a paper strip wrapped into lines, each drawn twice (see [Hellschreiber](mode-hell.md)); it goes on for as long as you receive |
 | WEFAX | Weather maps and satellite pictures, one fax line at a time |
 
 A new picture replaces the last one in the tab. **Save as PNG…** keeps the

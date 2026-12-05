@@ -12,7 +12,13 @@ from the 1920s and is still used, mostly as **Feld Hell**.
 ## Where the text appears
 
 **Not in the Receive tab.** Hell text is drawn in the **Picture** tab, as
-a paper strip that runs on to the right for as long as you receive. The
+a paper strip that runs to the right and wraps into lines, like a page,
+for as long as you receive (when the tab has room for one line only, the
+strip slides to the left instead; make the window taller to see more). **Every line is drawn twice, one copy above
+the other.** That is how every Hell printer works: nothing in the signal
+says where a letter's top is, so one copy may show the letters cut in
+half, bottom above top, and of the two copies one line of text is always
+whole. Read whichever line is whole. The
 **Picture** tab opens by itself when you choose a Hell mode, and the
 Receive tab comes back when you leave it. Nothing is drawn while the
 squelch is closed: turn **SQL** off, or lower it, for a weak signal.
@@ -52,8 +58,8 @@ Start with **FELDHELL**. Look for it around 14.063 MHz and 7.077 MHz.
 
 | What you see | What it means |
 |---|---|
-| Letters that lean, or drift up or down along the strip | The two stations' timing differs slightly. Normal, and still readable. With a sound card, **Input clock correction** on the **Engine** page of [Settings](settings.md) straightens it. |
-| Letters cut in half, top above bottom | The same thing; the strip has slipped by half a letter. Read across the join. |
+| Letters that lean, or drift up or down along the line | The two stations' timing differs slightly. Normal, and still readable. With a sound card, **Input clock correction** on the **Engine** page of [Settings](settings.md) straightens it. |
+| Letters cut in half at the top and bottom edges, whole in the middle (or the other way round) | Normal: the two copies of the line. Read the whole one. |
 | Grey speckles everywhere | Noise. The letters are the darker shapes that hold together. |
 | A blank strip from a signal you can hear | The squelch is closed: turn **SQL** off or move its slider left |
 

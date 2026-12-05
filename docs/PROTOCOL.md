@@ -1336,7 +1336,7 @@ its rows arrive as binary frames of type 3, for clients that asked
 | `kind` | From | `format` | `height` in `image.start` |
 |---|---|---|---|
 | `picture` | MFSK, THOR, IFKP pictures | `rgb8` | The picture's height. |
-| `hell` | Feld Hell | `gray8` | 0: open ended. A row is one received **column** of the Hell raster, so the picture is drawn turned: row number runs along the paper strip. |
+| `hell` | Feld Hell | `gray8` | 0: open ended. A row is one received **column** of the Hell raster, so the picture is drawn turned: row number runs along the paper strip, and the **first byte of a row is the foot of the column** (a Hell column is sent from the bottom up), so a display draws byte 0 lowest. Nothing in the signal says where a column begins, so a display draws the strip twice, one copy above the other; one line of text is then always whole. |
 | `fax` | WEFAX | `gray8` | 0 until the fax ends; a row is one fax line. |
 
 - `height` 0 means the engine does not know how many rows will come: the

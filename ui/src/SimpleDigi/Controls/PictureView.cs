@@ -12,8 +12,12 @@ namespace SimpleDigi.Controls;
 /// <summary>
 /// The picture being received (PROTOCOL.md, "Pictures"): MFSK, THOR and IFKP
 /// pictures, Feld Hell and WEFAX. A Hell "row" is one column of the raster, so
-/// Hell is drawn turned, as a paper strip running to the right; only the
-/// latest stretch of the strip is kept.
+/// Hell is drawn turned, as a paper strip that runs to the right and wraps
+/// into lines like a page; only the latest stretch of the strip is kept. The
+/// strip is drawn twice, one copy above the other, as every Hell printer
+/// does: nothing in the signal says where a column begins, so a single copy
+/// may show the letters cut in half (the bottom above the top), and of the
+/// two copies one line of text is always whole.
 /// </summary>
 public sealed class PictureView : Control
 {
@@ -25,7 +29,9 @@ public sealed class PictureView : Control
     private long _rowBase, _imgBase;        // Hell: strip column of _rows[0], and of this picture's row 0
     private WriteableBitmap? _bmp;
     private bool _dirty, _posted;
-    private const int HellKeep = 2400;      // columns of the Hell strip kept
+    private const int HellKeep = 4800;      // columns of the Hell strip kept
+    private const double HellScale = 2;     // screen units for a pixel of the strip
+    private const double HellGap = 8;       // between two lines of the strip
 
     public string Caption { get; private set; } = "";
     public event Action? CaptionChanged;
@@ -90,7 +96,7 @@ public sealed class PictureView : Control
         if (_width <= 0 || rows == 0) return;
         bool hell = _kind == "hell";
         int bw = hell ? rows : _width;
-        int bh = hell ? _width : Math.Max(rows, _height);
+        int bh = hell ? 2 * _width : Math.Max(rows, _height);
         if (_bmp == null || _bmp.PixelSize.Width != bw || _bmp.PixelSize.Height != bh)
         {
             _bmp?.Dispose();
@@ -111,9 +117,20 @@ public sealed class PictureView : Control
                     uint v;
                     if (_rgb) v = 0xFF000000u | ((uint)px[c * 3] << 16) | ((uint)px[c * 3 + 1] << 8) | px[c * 3 + 2];
                     else { uint g = px[c]; v = 0xFF000000u | (g << 16) | (g << 8) | g; }
-                    // Hell: column r of the strip, pixel c from the top.
-                    int x = hell ? r : c, y = hell ? c : r;
-                    ((uint*)(basePtr + (long)y * fb.RowBytes))[x] = v;
+                    // Hell: column r of the strip, pixel c from the bottom (a
+                    // column is sent and received from its foot upwards), and
+                    // the same again below it.
+                    int x = hell ? r : c, y = hell ? _width - 1 - c : r;
+                    // The upper copy runs one column ahead: a letter that
+                    // crosses the join has its foot at the end of one column
+                    // and its head at the start of the next, and this puts
+                    // the two in line (fldigi's raster does the same).
+                    if (!hell) ((uint*)(basePtr + (long)y * fb.RowBytes))[x] = v;
+                    else
+                    {
+                        ((uint*)(basePtr + (long)(y + _width) * fb.RowBytes))[x] = v;
+                        if (x > 0) ((uint*)(basePtr + (long)y * fb.RowBytes))[x - 1] = v;
+                    }
                 }
             }
         }
@@ -125,20 +142,39 @@ public sealed class PictureView : Control
         Rebuild();
         if (_bmp == null) return;
         var src = new Rect(0, 0, _bmp.PixelSize.Width, _bmp.PixelSize.Height);
-        Rect dst;
         if (_kind == "hell")
         {
-            // A strip: fill the height, show the latest columns at the right.
-            double scale = Math.Max(1, Math.Floor(Bounds.Height / Math.Max(1, src.Height)));
-            double cols = Math.Min(src.Width, Bounds.Width / scale);
-            src = new Rect(src.Width - cols, 0, cols, src.Height);
-            dst = new Rect(Bounds.Width - cols * scale, 0, cols * scale, src.Height * scale);
+            // A strip at a fixed size, wrapped into lines: a line holds the
+            // same columns until the width changes, so the text stands still
+            // while the newest line fills, and the lines move up when the
+            // view is full.
+            // Hard edges: a Hell pixel is a square, not a blur.
+            using var crisp = ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None });
+            int perLine = Math.Max(1, (int)(Bounds.Width / HellScale));
+            double lineH = src.Height * HellScale;
+            long end = _rowBase + _bmp.PixelSize.Width;             // the strip column after the newest
+            long last = (end - 1) / perLine;
+            long fit = Math.Max(1, (long)((Bounds.Height + HellGap) / (lineH + HellGap)));
+            long first = Math.Max(_rowBase / perLine, last - fit + 1);
+            if (fit == 1)
+            {
+                // Room for one line only: wrapping would wipe the text at
+                // every line's end, so the strip slides to the left instead.
+                double cols = Math.Min(src.Width, perLine);
+                ctx.DrawImage(_bmp, new Rect(src.Width - cols, 0, cols, src.Height), new Rect(0, 0, cols * HellScale, lineH));
+                return;
+            }
+            for (long line = first; line <= last; line++)
+            {
+                long a0 = Math.Max(line * perLine, _rowBase), a1 = Math.Min((line + 1) * perLine, end);
+                if (a1 <= a0) continue;
+                ctx.DrawImage(_bmp, new Rect(a0 - _rowBase, 0, a1 - a0, src.Height),
+                    new Rect((a0 - line * perLine) * HellScale, (line - first) * (lineH + HellGap), (a1 - a0) * HellScale, lineH));
+            }
+            return;
         }
-        else
-        {
-            double scale = Math.Min(Bounds.Width / src.Width, Bounds.Height / src.Height);
-            dst = new Rect((Bounds.Width - src.Width * scale) / 2, 0, src.Width * scale, src.Height * scale);
-        }
+        double scale = Math.Min(Bounds.Width / src.Width, Bounds.Height / src.Height);
+        var dst = new Rect((Bounds.Width - src.Width * scale) / 2, 0, src.Width * scale, src.Height * scale);
         ctx.DrawImage(_bmp, src, dst);
     }
 }

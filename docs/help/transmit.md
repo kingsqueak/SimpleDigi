@@ -126,6 +126,15 @@ With [wideband IQ](iq-input.md) the radio's dial moves before a
 transmission so the signal goes out on the decoder's frequency; the line
 says where.
 
+While you transmit, the waterfall shows your own signal where it goes out,
+so a glance tells you that you are on the air and where. It is the signal
+SimpleDigi sends to the radio, not what the antenna radiates: it shows
+even when the radio makes no power. Two settings on the **All modes** page
+of [Settings](settings.md) control it: **Show my
+signal on the waterfall while transmitting** turns it off, and
+**Brightness of my signal on the waterfall** makes it brighter or dimmer.
+Neither changes what is sent.
+
 ## Sending to a file instead
 
 **Macros ▾**, then **Send the text box to a WAV file…**, makes the sound of

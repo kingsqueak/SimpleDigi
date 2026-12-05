@@ -3924,6 +3924,37 @@ def test_iq():
         after = [j for j in c.events if j.get("event") == "rx.frequency" and "rfHz" in j][-1]["rfHz"]
         check(abs(after - dec) < 2, "after the transmission the decoder is where it was (%.2f)" % after)
 
+        # the transmitted signal is drawn in the window while keyed (modem.viewXmtSignal)
+        c.keep_wideband = True
+        c.must("stream.set", wideband={"enabled": True})
+
+        def keyed_rows(what):
+            n = len(c.events)
+            c.must("tx.tune", on=True)
+            wait_ptt(fake, True, 6, "PTT on (%s)" % what)
+            c.pump(0.5)
+            k = c.frame_count
+            c.pump(1.5)
+            rows, last = c.frame_count - k, c.frames[-1]
+            c.must("tx.tune", on=False)
+            wait_tx_end(c, 20, "the end of the tune (%s)" % what, n)
+            wait_ptt(fake, False, 3, "PTT off")
+            return rows, last
+
+        rows, b = keyed_rows("signal shown")
+        d = b["data"]
+        peak = b["startHz"] + max(range(len(d)), key=d.__getitem__) * b["hzPerBin"]
+        level = b["refDb"] - (255 - max(d)) * b["dbPerStep"]
+        check(rows >= 15 and abs(centre + peak - dec) <= 2 and -60 < level < -30 and min(d) == 0,
+              "while keyed the window shows the transmitted signal: %d rows in 1.5 s, peak at %+.0f Hz (the decoder is at %+.0f), %.1f dB, nothing elsewhere" % (rows, peak, dec - centre, level))
+        c.must("settings.set", key="modem.viewXmtSignal", value=False)
+        rows, _ = keyed_rows("signal not shown")
+        check(rows == 0, "modem.viewXmtSignal off: no rows while keyed (%d)" % rows)
+        c.must("settings.set", key="modem.viewXmtSignal", value=True)
+        c.must("stream.set", wideband={"enabled": False})
+        c.keep_wideband = False
+        c.pump(1.0)
+
         # ---- C. the same station from a swapped stream -------------------------------
         fake.iq_swapped = True
         n = len(c.events)

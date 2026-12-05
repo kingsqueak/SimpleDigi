@@ -1704,6 +1704,14 @@ This is the same spectrum the modems use for squelch and AFC. Stream 1
 rows are described in "Wideband IQ input": 9000 bins for the whole window,
 about 140 kB a second.
 
+While transmitting nothing is received, and the rows show the signal sent
+to the radio in its place (as fldigi's "view transmit signal"), while the
+setting `modem.viewXmtSignal` is on (the default): the transmit audio, drawn
+`modem.TxMonitorDb` (-20) dB down. Stream 0 rows then have the radio's VFO
+as `refRfHz`; stream 1 rows are empty but for that signal, which is put
+where it is in the window, a further 20 dB down. With the setting off no
+rows are sent while transmitting.
+
 ### Type 2: scope (`headerLen` 32)
 
 | Offset | Type | Field |

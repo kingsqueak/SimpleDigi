@@ -70,6 +70,9 @@ newest at the top. Signals are the bright stripes. The yellow lines mark
 where the decoder is tuned and how wide its signal is. Tags above the
 stripes name signals that SimpleDigi has recognised.
 
+While you transmit, nothing is received: the waterfall then shows your own
+signal as it is sent to the radio. See [Transmitting](transmit.md).
+
 How to read it: [Reading the waterfall](waterfall-basics.md). How to tune
 with it: [Tuning in a signal](tuning.md).
 

@@ -856,6 +856,96 @@ struct Host::Impl : Shared {
 		txo.cw_id(text, m->get_txfreq_woffset(), S().get_int("CWIDwpm"));
 	}
 
+	// ---- the transmitted signal on the waterfall ------------------------------
+	// While transmitting nothing is received, so the waterfall would stand
+	// still. As fldigi's "view transmit signal": the audio that goes to the
+	// radio is drawn in its place, at modem.TxMonitorDb, while
+	// modem.viewXmtSignal is on. Rows of stream 0 as the receive ones (their
+	// dial is the radio's VFO, which a transmission on an IQ source has moved);
+	// for an IQ source also rows of stream 1, the same picture put where the
+	// signal is in the window.
+	simpledigi::AudioSpectrum tx_spectrum;
+	SRC_STATE *txv_src = 0;
+	int txv_rate = 0;
+	std::vector<double> txv_acc;
+	void tx_view_reset()
+	{
+		tx_spectrum.clear();
+		txv_acc.clear();
+		if (txv_src) src_reset(txv_src);
+	}
+	void tx_view(const double *s, size_t n, int rate)
+	{
+		if (n == 0 || rate < 1000 || !S().get_bool("viewXmtSignal")) return;
+		if (!h.spectrum_wanted && !h.wideband_wanted) return;
+		const double gain = pow(10.0, S().get_int("TxMonitorDb") / 20.0);
+		if (rate == BASE_RATE) {
+			for (size_t i = 0; i < n; i++) txv_acc.push_back(s[i] * gain);
+		} else {
+			if (!txv_src || txv_rate != rate) {
+				if (txv_src) src_delete(txv_src);
+				int e = 0;
+				txv_src = src_new(SRC_SINC_FASTEST, 1, &e);
+				txv_rate = rate;
+				if (!txv_src) return;
+			}
+			float in[512], out[2048];
+			for (size_t at = 0; at < n; at += 512) {
+				const size_t k = n - at < 512 ? n - at : 512;
+				for (size_t i = 0; i < k; i++) in[i] = (float)(s[at + i] * gain);
+				SRC_DATA sd{};
+				sd.data_in = in; sd.input_frames = (long)k;
+				sd.data_out = out; sd.output_frames = 2048;
+				sd.src_ratio = (double)BASE_RATE / rate;
+				if (src_process(txv_src, &sd)) return;
+				for (long i = 0; i < sd.output_frames_gen; i++) txv_acc.push_back(out[i]);
+			}
+		}
+		size_t at = 0;
+		for (; txv_acc.size() - at >= (size_t)BLOCK; at += BLOCK) {
+			tx_spectrum.feed(txv_acc.data() + at, BLOCK);
+			const int span = tx_spectrum.span_hz();
+			std::vector<uint8_t> row((size_t)span);
+			for (int i = 0; i < span; i++) {
+				double p = tx_spectrum.power(i);
+				int v = p > 0 ? (int)lround(255.0 + 2.0 * (10.0 * log10(p) + 7.535)) : 0;
+				row[(size_t)i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+			}
+			const double vfo = (double)radio.vfo_hz;
+			if (h.wideband_wanted && iq && center > 0 && vfo > 0) {
+				Event e(Event::SPECTRUM);
+				e.b = 1;
+				e.time_ms = stamp();
+				e.disc = disc;
+				e.rf = center;
+				e.a = 1;
+				e.bytes.assign((size_t)iq::SPAN_HZ, 0);
+				// The window's byte scale ends at IqSpectrum::REF_DB (-40 dBFS), the
+				// audio one at 0: 40 bytes up puts the signal 20 dB lower in the
+				// window, where a strong received signal is, with the skirts of
+				// the transform below the noise.
+				for (int i = 1; i < span; i++) {
+					if (!row[(size_t)i]) continue;
+					const int v = row[(size_t)i] + 40 > 255 ? 255 : row[(size_t)i] + 40;
+					const double rf = radio.usb ? vfo + i : vfo - i;
+					const long k = lround(rf - (center - iq::HALF_SPAN_HZ));
+					if (k >= 0 && k < iq::SPAN_HZ && v > e.bytes[(size_t)k]) e.bytes[(size_t)k] = (uint8_t)v;
+				}
+				batch.push_back(std::move(e));
+			}
+			if (h.spectrum_wanted) {
+				Event e(Event::SPECTRUM);
+				e.time_ms = stamp();
+				e.disc = disc;
+				e.rf = vfo;
+				e.a = vfo > 0 ? (radio.usb ? 1 : -1) : 0;
+				e.bytes = std::move(row);
+				batch.push_back(std::move(e));
+			}
+		}
+		txv_acc.erase(txv_acc.begin(), txv_acc.begin() + (long)at);
+	}
+
 	// To the audio ring at the radio's rate, in pieces of 512 samples, each
 	// waiting for room: that paces the modem, and no write, however long,
 	// makes the ring grow. After an abort the samples are thrown away.
@@ -864,6 +954,7 @@ struct Host::Impl : Shared {
 		TxControl &t = h.tx;
 		tx_wrote = true;
 		if (t.abort || rate < 1000) return;
+		tx_view(s, n, rate);
 		tx_seconds += (double)n / rate;
 		if (tx_seconds > t.limit_s) { t.abort_with("timeout"); return; }   // audio produced, not time passed: a modem cannot outrun it
 		const int to = t.tx_rate;
@@ -1991,6 +2082,7 @@ bool Host::tx_begin(unsigned tx_id, int limit_s, Err &err)
 	// From here the TCI thread keys the radio and starts asking for audio.
 	d->tx_active = true;
 	d->tuning = tx.state == TxControl::TUNE;
+	d->tx_view_reset();
 	return true;
 }
 
@@ -2096,6 +2188,10 @@ void Host::tx_step()
 			buf[(size_t)i] = (float)(amp * d->tune_gain * sin(d->tune_phase));
 			d->tune_phase += step;
 			if (d->tune_phase > 2.0 * M_PI) d->tune_phase -= 2.0 * M_PI;
+		}
+		{
+			std::vector<double> seen(buf.begin(), buf.end());
+			d->tx_view(seen.data(), seen.size(), rate);
 		}
 		d->tx_seconds += 0.02;
 		if (d->tx_seconds > tx.limit_s) { tx.abort_with("timeout"); tx_finish("timeout"); return; }

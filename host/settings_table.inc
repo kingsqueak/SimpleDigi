@@ -263,6 +263,8 @@ SD_ROW(DOUBLE, VIEWER_psksquelch, 3.0, "Signal browser squelch (PSK)", "How stro
 SD_LIMITS(VIEWER_psksquelch, -3, 20, 0, 6, "dB")
 SD_ROW(DOUBLE, VIEWER_rttysquelch, 0.0, "Signal browser squelch (RTTY)", "How strong an RTTY signal must be before the signal browser lists it. Lower it to list weaker stations; raise it if the browser fills with rows of nonsense from noise. The slider above the signal browser sets the same thing.")
 SD_LIMITS(VIEWER_rttysquelch, -12, 20, -3, 6, "dB")
+SD_ROW(DOUBLE, VIEWER_cwsquelch, 12.0, "Signal browser squelch (CW)", "How far a Morse signal must stand out of the noise before the signal browser lists it. Lower it to list weaker stations; raise it if rows of nonsense appear. The slider above the signal browser sets the same thing.")
+SD_LIMITS(VIEWER_cwsquelch, 3, 40, 9, 20, "dB")
 SD_ROW(INT, wefax_filter, 0, "Receive filter", "Narrow gives the cleanest picture on a noisy signal but softens fine detail; wide gives the sharpest lines on a strong, clean signal.")
 SD_CHOICES(wefax_filter, "0=Narrow|1=Medium|2=Wide")
 SD_ROW(INT, WEFAX_Shift, 800, "Black to white shift", "The frequency difference between black and white in the fax signal. Almost every weather fax station uses 800 Hz; set it only if a station's pictures come out washed out or too dark.")

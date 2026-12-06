@@ -35,6 +35,14 @@ add_test(NAME jtty_corpus
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/jtty_check.py --decoder $<TARGET_FILE:jtty_decode>)
 set_tests_properties(jtty_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
+# The CW scanner (modems/cw/view_cw): Morse stations at seven speeds mixed
+# into noise are each listed once with their text, and noise alone and a
+# steady carrier are not listed.
+add_test(NAME cw_scan
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cw_scan_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/cw_scan)
+set_tests_properties(cw_scan PROPERTIES TIMEOUT 300)
+
 # Every registered mode builds and reports the bandwidth its registry entry gives.
 add_test(NAME registry COMMAND modem_decode --check-registry)
 
@@ -165,6 +173,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/thor/thorvaricode.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/cw.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/morse.cxx
+  ${PROJECT_SOURCE_DIR}/modems/cw/view_cw.cxx
   ${PROJECT_SOURCE_DIR}/modems/feld/feld.cxx
   ${PROJECT_SOURCE_DIR}/modems/feld/feldfonts.cxx
   ${PROJECT_SOURCE_DIR}/tools/hell_ocr.cxx

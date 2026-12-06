@@ -431,13 +431,16 @@ public sealed partial class MainViewModel
     }
 
     // The browser's own squelch: how strong a signal must be to get a row.
-    // PSK and RTTY each have one (settings modem.VIEWER_psksquelch and
-    // modem.VIEWER_rttysquelch); JTTY lists whatever it decodes.
-    private double _pskBrowserSql = 3.0, _rttyBrowserSql;
+    // PSK, RTTY and CW each have one (settings modem.VIEWER_psksquelch,
+    // modem.VIEWER_rttysquelch and modem.VIEWER_cwsquelch); JTTY lists
+    // whatever it decodes.
+    private double _pskBrowserSql = 3.0, _rttyBrowserSql, _cwBrowserSql = 12.0;
     private string BrowserSquelchKey => ModeName == "RTTY" ? "modem.VIEWER_rttysquelch"
+        : ModeName == "CW" ? "modem.VIEWER_cwsquelch"
         : SimpleDigi.Protocol.ModeFamilies.Of(ModeName) is "BPSK" or "QPSK" or "PSK-R" ? "modem.VIEWER_psksquelch" : "";
     public bool HasBrowserSquelch => BrowserSquelchKey.Length > 0;
-    public double BrowserSquelchMin => ModeName == "RTTY" ? -12 : -3;
+    public double BrowserSquelchMin => ModeName == "RTTY" ? -12 : ModeName == "CW" ? 3 : -3;
+    public double BrowserSquelchMax => ModeName == "CW" ? 40 : 20;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(BrowserSquelchText))] private double _browserSquelch = 3.0;
     public string BrowserSquelchText => BrowserSquelch.ToString("0.0", CultureInfo.InvariantCulture);
 
@@ -449,8 +452,10 @@ public sealed partial class MainViewModel
         try
         {
             OnPropertyChanged(nameof(HasBrowserSquelch));
-            OnPropertyChanged(nameof(BrowserSquelchMin));
-            BrowserSquelch = ModeName == "RTTY" ? _rttyBrowserSql : _pskBrowserSql;
+            // the wider range first, so neither end cuts the other off on the way
+            if (ModeName == "CW") { OnPropertyChanged(nameof(BrowserSquelchMax)); OnPropertyChanged(nameof(BrowserSquelchMin)); }
+            else { OnPropertyChanged(nameof(BrowserSquelchMin)); OnPropertyChanged(nameof(BrowserSquelchMax)); }
+            BrowserSquelch = ModeName == "RTTY" ? _rttyBrowserSql : ModeName == "CW" ? _cwBrowserSql : _pskBrowserSql;
         }
         finally { _applying = was; }
     }
@@ -464,13 +469,14 @@ public sealed partial class MainViewModel
     {
         if (key == "modem.VIEWER_psksquelch") _pskBrowserSql = v?.GetValue<double>() ?? 3.0;
         else if (key == "modem.VIEWER_rttysquelch") _rttyBrowserSql = v?.GetValue<double>() ?? 0;
+        else if (key == "modem.VIEWER_cwsquelch") _cwBrowserSql = v?.GetValue<double>() ?? 12.0;
         else return;
         if (_browserSqlDebounce is null or { IsCancellationRequested: true }) ShowBrowserSquelch();   // not while the slider is being dragged
     }
 
     private async Task LoadBrowserSettings()
     {
-        foreach (var key in new[] { "modem.VIEWER_psksquelch", "modem.VIEWER_rttysquelch" })
+        foreach (var key in new[] { "modem.VIEWER_psksquelch", "modem.VIEWER_rttysquelch", "modem.VIEWER_cwsquelch" })
         {
             var r = await Ask("settings.get", new JsonObject { ["key"] = key });
             if (r is { Ok: true }) Ui(() => NoteBrowserSetting(key, r.Json["value"]));
@@ -483,7 +489,7 @@ public sealed partial class MainViewModel
         if (_applying || !HasBrowserSquelch) return;
         string key = BrowserSquelchKey;
         double v = Math.Round(value * 2) / 2;
-        if (key.EndsWith("rttysquelch")) _rttyBrowserSql = v; else _pskBrowserSql = v;
+        if (key.EndsWith("rttysquelch")) _rttyBrowserSql = v; else if (key.EndsWith("cwsquelch")) _cwBrowserSql = v; else _pskBrowserSql = v;
         // A slider sends a stream of values: send the last one only.
         _browserSqlDebounce?.Cancel();
         var cts = _browserSqlDebounce = new CancellationTokenSource();

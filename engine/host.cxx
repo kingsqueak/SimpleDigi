@@ -759,7 +759,7 @@ struct Host::Impl : Shared {
 	};
 	std::vector<std::unique_ptr<WideSigid>> wide_sigid;
 	double wide_sigid_center = 0;       // the window's centre they were made for
-	// The signal browser across an IQ window. A scanner (PSK's and RTTY's
+	// The signal browser across an IQ window. A scanner (PSK's, RTTY's and CW's
 	// viewers, JTTY's search) is part of a modem and looks at a stretch of the
 	// 4 kHz channel that modem hears: about 3 kHz of a 9 kHz window, and which
 	// 3 kHz moves with the decoder. So with an IQ source in one of those modes
@@ -920,6 +920,11 @@ struct Host::Impl : Shared {
 			lo = st.get_int("LowFreqCutoff");
 			hi = std::min(lo + 100 * st.get_int("VIEWERchannels"), 3900);
 			tol = 40;
+			return true;
+		case MODE_CW:   // view_cw: every signal between the two cutoffs
+			lo = std::max(100, st.get_int("LowFreqCutoff"));
+			hi = std::min(st.get_int("HighFreqCutoff"), 3900);
+			tol = 50;
 			return true;
 		case MODE_PSK31: case MODE_PSK63: case MODE_PSK63F: case MODE_PSK125: case MODE_PSK250: case MODE_PSK500:
 		case MODE_PSK125R: case MODE_PSK250R: case MODE_PSK500R:
@@ -2319,7 +2324,7 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 			dc->modem->settings_changed();   // a modem holds its own copy of its settings
 			// The signal browser's squelch is read as it is used: no restart,
 			// which would empty the browser at every step of its slider.
-			if (key == "modem.VIEWER_psksquelch" || key == "modem.VIEWER_rttysquelch") continue;
+			if (key == "modem.VIEWER_psksquelch" || key == "modem.VIEWER_rttysquelch" || key == "modem.VIEWER_cwsquelch") continue;
 			dc->modem->restart();
 			dc->modem->set_freq(dc->carrier);
 		}

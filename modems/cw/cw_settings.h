@@ -23,9 +23,9 @@
 //   shape the keying edges and the shortest pause at the start and the end;
 //   CWpost is the silence at the end of the transmission (S4j; fldigi read
 //   it only beside the QSK signal);
-// - the multi-channel CW viewer (view_cw), which ran only while fldigi's
-//   viewer window or its channel list was shown, never in SimpleDigi; with it
-//   VIEWERchannels and VIEWERtimeout for CW;
+// - fldigi's multi-channel CW viewer, which listened on fixed 100 Hz slots:
+//   the scanner here (view_cw.h) is new, finds the signals itself, and reads
+//   VIEWER_cwsquelch and VIEWERtimeout; VIEWERchannels is not used for CW;
 // - the speed keys of fldigi's window (one faster, slower, the default speed,
 //   defCWspeed), which wrote CWspeed;
 // - CWupper and CWlower, which the decoder overwrote with its own thresholds
@@ -62,6 +62,9 @@ struct CwSettings {
 	int    CW_noise = '*';
 	bool   CW_prosign_display = false;
 	bool   rx_lowercase = false;         // the echo of a word space only
+	// the scanner (view_cw), for the signal browser
+	double VIEWER_cwsquelch = 12.0;      // a signal's peak over its noise, dB
+	int    VIEWERtimeout = 300;          // a row goes this long after its last text, s
 	// the Morse table (morse.cxx)
 	std::string CW_prosigns = "=~<>%+&{}";
 	bool   CW_apostrophe = true;
@@ -111,6 +114,8 @@ static const simpledigi::SettingDecl cw_setting_decls[] = {
 	SD_SETTING(CwSettings, CW_noise, "use CW_noise character to display invalid CW decodes"),
 	SD_SETTING(CwSettings, CW_prosign_display, "Display decoded prosign as assigned short cut key"),
 	SD_SETTING(CwSettings, rx_lowercase, "Print Rx in lowercase for CW, RTTY, CONTESTIA and THROB"),
+	SD_SETTING(CwSettings, VIEWER_cwsquelch, "Signal Viewer squelch (dB)"),
+	SD_SETTING(CwSettings, VIEWERtimeout, "Signal Viewer inactivity timeout (to clear text)"),
 	SD_SETTING(CwSettings, CW_prosigns, "CW prosigns BT AA AS AR SK KN INT HM VE"),
 	SD_SETTING(CwSettings, CW_apostrophe, "encode/decode apostrophe character"),
 	SD_SETTING(CwSettings, CW_quote, "encode/decode quote character"),

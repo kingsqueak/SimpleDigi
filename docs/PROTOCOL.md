@@ -1002,7 +1002,7 @@ Every `rx.*` and `image.*` event also carries:
 | `rx.status` | `slot` (`main`, `s1`, `s2`, `mode`), `text`, `timeoutS`, `dim` | A status line changed. `mode` is the mode label as the modem words it; no modem sends it yet. |
 | `rx.metric` | `value` (0 to 100), `squelchOpen` | Signal quality, at most 5 a second. |
 | `rx.frequency` | `audioHz`, `bandwidthHz`, `rfHz` | The modem's tracked carrier or width changed (AFC), at most 5 a second; also when the radio's dial moved. |
-| `rx.channelText` | `channel`, `audioHz`, `rfHz`, `text` | Text from the multi-signal scanner (PSK, RTTY, JTTY). `channel` only names the row. With an IQ source the whole window is scanned, by scanners at fixed places in it and not by decoder 0's own: their rows have `channel` 1000 and up, `audioHz` is still counted from decoder 0's channel (so it may be below 0 or above 4000, and is stale once the decoder is tuned elsewhere), and `rfHz` is the one to show and to tune by. All rows are cleared when the window's centre, the mode or the scanned range changes. How strong a signal must be to get a row: settings `modem.VIEWER_psksquelch` and `modem.VIEWER_rttysquelch` (dB); changing them clears nothing. |
+| `rx.channelText` | `channel`, `audioHz`, `rfHz`, `text` | Text from the multi-signal scanner (PSK, RTTY, CW, JTTY). `channel` only names the row. With an IQ source the whole window is scanned, by scanners at fixed places in it and not by decoder 0's own: their rows have `channel` 1000 and up, `audioHz` is still counted from decoder 0's channel (so it may be below 0 or above 4000, and is stale once the decoder is tuned elsewhere), and `rfHz` is the one to show and to tune by. All rows are cleared when the window's centre, the mode or the scanned range changes. How strong a signal must be to get a row: settings `modem.VIEWER_psksquelch` and `modem.VIEWER_rttysquelch` (dB); changing them clears nothing. |
 | `rx.channelClear` | `channel` | That scanner channel went quiet. Sent only for a channel that has shown text since it was last cleared. |
 | `audio` | `source` (`none`, `tci`, `soundcard`, `wav`), `state` (`closed`, `connecting`, `running`, `ended`, `error`), `detail`, `sampleRate`, `gainDb`, `kind` (`audio`, `iq`), `rev`; with `kind` `iq` also `centerRfHz` (null until known), `centerMinHz` and `centerMaxHz` (once the stream has started), `spanHz`, `iqSwap` | The audio source changed state, or (IQ) its centre or swap changed. `ended` means a file was played to its end and the decoder has been flushed. |
 | `audio.timeline` | `discontinuity`, `sample`, `sampleRate`, `timeMs`, `reason` (`source`, `gap`, `periodic`) | Ties sample numbers to time. See "Time". |
@@ -1531,8 +1531,8 @@ per-client filter.
 - A binary frame's `stream` says what its data is a picture of: 0, the
   audio that the frame's `decoder` hears. Numbers from 1 are for the
   spectrum of a whole wideband source, which belongs to no decoder.
-- `rx.channelText` and `rx.channelClear` are fldigi's own multi-signal
-  scanner inside one PSK or RTTY modem. They stay for as long as that code
+- `rx.channelText` and `rx.channelClear` are the multi-signal scanner
+  inside one PSK, RTTY or CW modem (fldigi's own for PSK and RTTY). They stay for as long as that code
   is used, and are replaced by real decoders with their own `rx.text`.
 - A client that wants only some decoders will say so with the per-client
   filter in point 4.

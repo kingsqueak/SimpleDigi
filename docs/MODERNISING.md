@@ -573,7 +573,8 @@ marker that reported nothing); `put_freq` is the host's one call.
   (`view_cw`) ran only while fldigi's viewer window or channel list was
   shown; `progStatus` here has neither, so no reference could show what it
   did. It is deleted, as SCAMP's was, rather than converted untested. A CW
-  scanner is a feature of its own if one is wanted.
+  scanner is a feature of its own if one is wanted. (One was written on
+  2026-12-06, as new code: `modems/cw/view_cw`, tested by `cw_scan`.)
 - **A second audio channel is hardware.** With QSK on, fldigi wrote a
   switching tone on the right channel; the left was the same signal. A host
   sends one channel, so QSK, its level and its tone frequency go; QSKshape

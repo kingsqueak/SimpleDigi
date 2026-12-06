@@ -94,7 +94,7 @@ You do not have to recognise modes by eye.
 - Many stations send a short burst called **RSID** before they start, which
   names their mode exactly. When one is heard, SimpleDigi offers to switch
   and tune for you. Turn on **Listen for RSID** in **Settings**.
-- In PSK and RTTY the **Signal browser** at the right decodes every signal
+- In PSK, RTTY and CW the **Signal browser** at the right decodes every signal
   on the waterfall at once. Read down the list and click the one you want.
 
 See [Signals heard: RSID, SigID and the signal browser](signals-heard.md).

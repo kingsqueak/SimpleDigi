@@ -42,6 +42,7 @@
 
 #include "morse.h"
 #include "cw_settings.h"
+#include "view_cw.h"
 
 #define	CW_SAMPLERATE	8000
 
@@ -105,6 +106,7 @@ protected:
 	{ decls = cw_setting_decls; n = CW_SETTING_COUNT; obj = &cfg; }
 
 	cMorse		morse;			// fldigi: the base class's, one table for the program
+	view_cw		*cwviewer = 0;	// every other Morse signal in the passband, for the signal browser
 	bool		cwTrack;		// fldigi: the base class's
 
 	// fldigi's file and function statics, one set per modem

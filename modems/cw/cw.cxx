@@ -223,6 +223,9 @@ void cw::init()
 
 	morse.init();
 
+	if (!cwviewer) cwviewer = new view_cw(cfg, base, ctx.events, &morse);
+	else cwviewer->restart();
+
 	rx_init();
 
 	stopflag = false;
@@ -233,6 +236,7 @@ void cw::init()
 }
 
 cw::~cw() {
+	delete cwviewer;
 	if (cw_filter) delete cw_filter;
 	if (bitfilter) delete bitfilter;
 	if (trackingfilter) delete trackingfilter;
@@ -477,7 +481,7 @@ inline void cw::update_tracking(int dur_1, int dur_2)
 	if ((dur_1 > dur_2) && (dur_1 > 4 * dur_2)) return;
 	if ((dur_2 > dur_1) && (dur_2 > 4 * dur_1)) return;
 	if (dur_1 < min_dot || dur_2 < min_dot) return;
-	if (dur_2 > max_dash || dur_2 > max_dash) return;
+	if (dur_1 > max_dash || dur_2 > max_dash) return;
 
 	two_dots = trackingfilter->run((dur_1 + dur_2) / 2);
 
@@ -679,6 +683,8 @@ void cw::rx_FFTprocess(const double *buf, int len)
 int cw::rx_process(const double *buf, int len)
 {
 	if (first_time) return 0; // wait for initialization to complete
+
+	if (cwviewer) cwviewer->rx_process(buf, len);
 
 	if (cwprocessing)
 		return 0;

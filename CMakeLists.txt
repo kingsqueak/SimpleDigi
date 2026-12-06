@@ -112,6 +112,7 @@ add_library(simpledigi_modems OBJECT
   modems/cw/cw.cxx
   modems/cw/morse.cxx
   modems/cw/register.cxx
+  modems/cw/view_cw.cxx
   modems/dominoex/register.cxx
   modems/dominoex/dominoex.cxx
   modems/dominoex/dominovar.cxx

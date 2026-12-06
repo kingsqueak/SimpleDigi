@@ -4141,6 +4141,16 @@ def test_iq():
         window_rows("RTTY", centre - 3800.0, centre + 3800.0, 60, "RTTY: stations 3.8 kHz below and above the centre are in the signal browser", 90)
         c.must("settings.set", key="modem.VIEWER_rttysquelch", value=0.0)
 
+        # CW's scanner finds its signals itself, between the two cutoffs.
+        fake.clear_signals()
+        cwav = os.path.join(work, "cw.wav")
+        subprocess.run([A.decoder, "tx", "CW", "1500", cwav, "CQ CQ CQ DE K1ABC K1ABC K1ABC PSE K   " * 3, "-set", "CWspeed=25"], capture_output=True)
+        rate, au = fm.read_wav_mono(cwav)
+        morse = fm.iq_from_audio(fm.resample_linear(au, rate, 48000), 1500.0)
+        fake.add_audio(morse, centre - 3800.0)
+        fake.add_audio(morse, centre + 3800.0)
+        window_rows("CW", centre - 3800.0, centre + 3800.0, 60, "CW: stations 3.8 kHz below and above the centre are in the signal browser", 90)
+
         fake.clear_signals()
         jwav = os.path.join(os.path.expanduser(os.environ.get("SIGID_CORPUS") or "~/src/sigid-corpus"), "jtty", "wav", "wsjtx-sample_261105_101915_567.wav")
         if not os.path.exists(jwav):

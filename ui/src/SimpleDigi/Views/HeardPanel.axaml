@@ -31,12 +31,12 @@
   <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="Transparent" />
   <Grid Grid.Row="3" RowDefinitions="Auto,*">
   <StackPanel Margin="2,6,0,6">
-    <TextBlock Text="Signal browser (PSK, RTTY, JTTY) · click to tune" Classes="muted" />
+    <TextBlock Text="Signal browser (PSK, RTTY, CW, JTTY) · click to tune" Classes="muted" />
     <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding HasBrowserSquelch}">
       <TextBlock Text="Squelch" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-      <Slider Grid.Column="1" Minimum="{Binding BrowserSquelchMin}" Maximum="20"
+      <Slider Grid.Column="1" Minimum="{Binding BrowserSquelchMin}" Maximum="{Binding BrowserSquelchMax}"
               Value="{Binding BrowserSquelch}" TickFrequency="0.5" IsSnapToTickEnabled="True" VerticalAlignment="Center"
-              ToolTip.Tip="The signal browser's squelch: how strong a signal must be before it gets a line here. Slide left to list weaker stations; slide right if lines of nonsense from noise appear. It is separate from SQL beside the waterfall, which is for the station you are tuned to. PSK and RTTY each keep their own; JTTY has none." />
+              ToolTip.Tip="The signal browser's squelch: how strong a signal must be before it gets a line here. Slide left to list weaker stations; slide right if lines of nonsense from noise appear. It is separate from SQL beside the waterfall, which is for the station you are tuned to. PSK, RTTY and CW each keep their own; JTTY has none." />
       <TextBlock Grid.Column="2" Text="{Binding BrowserSquelchText}" Classes="muted" FontSize="11" Width="30" TextAlignment="Right" VerticalAlignment="Center" />
     </Grid>
   </StackPanel>

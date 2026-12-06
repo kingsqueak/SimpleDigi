@@ -36,6 +36,11 @@ sending, which is where it is listening.
    station's speed. The speed it measures is shown in the middle of the
    main window, such as `22 WPM`.
 
+Faster than hunting by eye: the **Signal browser**, at the right, reads
+every Morse signal on the waterfall at once, a line each, whatever their
+speeds. Read down it for a CQ or a call you want and **click the line** to
+tune to it. See [Signals heard](signals-heard.md).
+
 In CW, tuning is by hand: **AFC** and **REV** have no effect. The
 receive filter is narrow, so a signal 100 Hz off prints nothing. If a
 station drifts, click it again.
@@ -65,6 +70,24 @@ On the **CW** page of [Settings](settings.md):
 
 The radio's own narrow filter helps as well: 500 Hz or less keeps strong
 neighbours out of the audio altogether.
+
+### The signal browser in CW
+
+- A line appears a few characters into a transmission, once the text is
+  plainly Morse, and then shows it from its first character.
+- Each line measures its own station's speed, from about 5 to 60 WPM, and
+  measures it again after a pause, so an answer at another speed on the
+  same frequency is read too.
+- Stations closer together than about 60 Hz share a line and spoil each
+  other.
+- A steady carrier gets no line, and neither does noise. If lines of
+  nonsense do appear, slide the browser's **Squelch** to the right; slide
+  it left to list weaker stations.
+- It reads what the main decoder reads: clean, steady Morse. Weak signals
+  and uneven hand sending come out with gaps.
+
+With **Wideband IQ** on it covers the whole 9 kHz window: on a busy band
+that is every station of a pile-up or a contest at a glance.
 
 ## Sending
 

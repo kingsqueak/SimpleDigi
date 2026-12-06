@@ -33,7 +33,7 @@ audio hertz and, when the radio's dial is known, on the air.
 | Type in **Carrier** and press Enter | The decoder goes to that audio frequency, in hertz |
 | **◀** or **▶** | Jumps to the next signal below or above. Works in PSK, RTTY and SCAMP; the other modes stay where they are. "No signal found" in the status line means there is none that way. |
 | Click a tag, or a line in **Heard** | Changes to that signal's mode and tunes to it |
-| Click a line in the **Signal browser** | Tunes to that PSK or RTTY signal |
+| Click a line in the **Signal browser** | Tunes to that PSK, RTTY or CW signal |
 | A spot in the [Cluster](cluster.md) window | Retunes the radio and sets the mode |
 
 With [wideband IQ](iq-input.md) the box is called **Frequency** and holds

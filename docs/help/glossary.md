@@ -82,7 +82,7 @@ here as well as anywhere else.
 | REV | Reverse: swaps the high and low tones, for a station that is upside down. See [Tuning in a signal](tuning.md#rev-reverse). |
 | RSID | A short burst at the start of a transmission that names its mode, so the other station's program can switch to it. See [Signals heard](signals-heard.md#rsid). |
 | SigID | SimpleDigi naming the mode of a signal by its look, with no help from the sender. See [Signals heard](signals-heard.md#sigid). |
-| Signal browser | The list that reads every PSK, RTTY or JTTY signal on the waterfall at once, each on its own line |
+| Signal browser | The list that reads every PSK, RTTY, CW or JTTY signal on the waterfall at once, each on its own line |
 | SQL, squelch | Printing only while a signal is there, so noise does not print as random letters. See [Tuning in a signal](tuning.md#sql-squelch). |
 | Waterfall | The moving picture of the band: frequency from left to right, time running down, brightness for strength. See [Reading the waterfall](waterfall-basics.md). |
 | Yellow lines | Two things have this name. On the waterfall, the pair of lines that mark where the decoder is. Under the top bar, a line of text that warns of a problem. |

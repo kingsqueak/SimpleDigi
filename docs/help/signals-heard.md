@@ -8,7 +8,7 @@ helpers, each switched on its own:
 |---|---|---|
 | **RSID** | Hears the short burst some stations send to announce their mode, and names it | Very little |
 | **SigID** | Looks at the shape of each signal and guesses its mode, even with no RSID | More computer power; each name is a best guess |
-| **Signal browser** | Decodes every PSK or RTTY signal on the waterfall at once, a line each | Always on in PSK, RTTY and JTTY |
+| **Signal browser** | Decodes every PSK, RTTY or CW signal on the waterfall at once, a line each | Always on in PSK, RTTY, CW and JTTY |
 
 ## The Heard list
 
@@ -125,10 +125,15 @@ Heard title says what it is doing.
 
 ## The signal browser
 
-The lower list, **Signal browser (PSK, RTTY, JTTY) · click to tune**, shows the
-text of every PSK or RTTY signal on the waterfall at once, a line each,
-with its audio frequency. It works in the PSK modes, RTTY and JTTY, in the
-mode chosen in the mode list: in BPSK31 it reads BPSK31 signals only.
+The lower list, **Signal browser (PSK, RTTY, CW, JTTY) · click to tune**, shows the
+text of every PSK, RTTY or CW signal on the waterfall at once, a line each,
+with its audio frequency. It works in the PSK modes, RTTY, CW and JTTY, in
+the mode chosen in the mode list: in BPSK31 it reads BPSK31 signals only.
+
+In CW each line follows its own station's speed, so a slow station and a
+fast one are read side by side. A line appears once a few characters of
+real Morse have been read, and starts with the first of them. See
+[CW](mode-cw.md) for what it reads well and what it does not.
 
 Read down it for a CQ, a call you want, or a net, and **click the line** to
 tune the main decoder to it. A line goes away when its signal has been
@@ -146,15 +151,16 @@ before it gets a line. Slide it left to list weaker stations. Slide it
 right if lines of nonsense appear: that is noise being read as text.
 
 It is separate from **SQL** beside the waterfall, which is for the one
-station you are tuned to. PSK and RTTY each keep their own value (PSK
-starts at 3, RTTY at 0). JTTY has no squelch: it lists what it decodes.
+station you are tuned to. PSK, RTTY and CW each keep their own value (PSK
+starts at 3, RTTY at 0, CW at 12). JTTY has no squelch: it lists what it
+decodes.
 
 On the **All modes** page of [Settings](settings.md):
 
 | Setting | What it does |
 |---|---|
-| **Signal browser squelch (PSK)**, **(RTTY)** | The same as the Squelch slider above the list. |
-| **Scanner channels** | How many 100 Hz slots it watches, from the lowest audio frequency up. 30 covers 3000 Hz. |
+| **Signal browser squelch (PSK)**, **(RTTY)**, **(CW)** | The same as the Squelch slider above the list. |
+| **Scanner channels** | PSK and RTTY: how many 100 Hz slots it watches, from the lowest audio frequency up. 30 covers 3000 Hz. CW watches everything between the lowest and highest audio frequency. |
 | **Clear scanner text after** | How long a quiet signal's line stays |
 | **Lowest audio frequency for a signal** | Where the browser starts |
 
@@ -166,7 +172,7 @@ On the **All modes** page of [Settings](settings.md):
 | RSID is on, but stations you know send one are not heard | Turn on **Listen for RSID across the whole waterfall**, or tune closer to them |
 | SigID names a signal wrongly | Raise **Smallest confidence to tag**; check the mode by eye with [Reading the waterfall](waterfall-basics.md) |
 | **SigID** and **Follow** cannot be pressed | This window is in monitor-only mode; see [A tour of the main window](main-window.md) |
-| The signal browser is empty | It works only in PSK, RTTY and JTTY, and only for signals in the chosen mode |
+| The signal browser is empty | It works only in PSK, RTTY, CW and JTTY, and only for signals in the chosen mode |
 | The decoder keeps jumping | **Follow** is on. Turn it off. |
 
 More help: [Troubleshooting](troubleshooting.md).

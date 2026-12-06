@@ -120,8 +120,8 @@ At the left, three tabs:
   See [Messages and pictures](messages-pictures.md).
 
 At the right, two lists: **Heard**, the signals named by RSID and SigID,
-and the **Signal browser**, the text of every PSK or RTTY signal on the
-waterfall at once. Both are in [Signals heard](signals-heard.md).
+and the **Signal browser**, the text of every PSK, RTTY or CW signal on
+the waterfall at once. Both are in [Signals heard](signals-heard.md).
 
 Drag the line between the two lists to give one of them more room.
 **Undock** moves both into a window of their own, which you can put

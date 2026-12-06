@@ -532,7 +532,11 @@ void Nbems::wrap_done()
 #ifdef _WIN32
 	gmtime_s(&tmv, &now);
 #else
+#ifdef _WIN32
+	gmtime_s(&tmv, &now);
+#else
 	gmtime_r(&now, &tmv);
+#endif
 #endif
 	strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv);
 	const std::string dir = nbems_dir() + "WRAP" + (char)std::filesystem::path::preferred_separator + "recv";

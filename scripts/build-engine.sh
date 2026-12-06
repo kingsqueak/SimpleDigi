@@ -17,12 +17,18 @@ mkdir -p "$out"
 
 if [ -n "${ENGINE_DOCKER_IMAGE:-}" ]; then
   # The script again, inside the image; the result is handed back to this user.
+  # Only the source folder is shared with the image, so it builds into a
+  # folder there and the binary is copied to OUTDIR out here (OUTDIR is
+  # often under /tmp, which the image does not see).
+  inside="build-package-$arch/out"
   docker run --rm -v "$PWD":/src -w /src "$ENGINE_DOCKER_IMAGE" sh -c "
     set -e
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends cmake ninja-build g++ python3 xz-utils ca-certificates binutils libasound2-dev >/dev/null
-    scripts/build-engine.sh '$out' '$arch'
-    chown -R $(id -u):$(id -g) '$out' build-package-$arch"
+    scripts/build-engine.sh '$inside' '$arch'
+    chown -R $(id -u):$(id -g) build-package-$arch"
+  cp "$inside/simpledigi-engine" "$out/simpledigi-engine"
+  ls -l "$out/simpledigi-engine"
   exit 0
 fi
 

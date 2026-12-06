@@ -171,7 +171,11 @@ static std::string zstring(time_t t, const char *fmt)
 {
 	char buf[32];
 	struct tm tm;
+#ifdef _WIN32
+	gmtime_s(&tm, &t);
+#else
 	gmtime_r(&t, &tm);
+#endif
 	strftime(buf, sizeof buf, fmt, &tm);
 	return buf;
 }

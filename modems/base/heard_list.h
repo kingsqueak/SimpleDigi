@@ -23,7 +23,11 @@ public:
 	{
 		char hhmm[8];
 		struct tm tm;
+#ifdef _WIN32
+		gmtime_s(&tm, &now);
+#else
 		gmtime_r(&now, &tm);
+#endif
 		strftime(hhmm, sizeof hhmm, "%H:%M", &tm);
 		for (size_t i = 0; i < list.size(); i++)
 			if (list[i].call == call) { list.erase(list.begin() + i); break; }

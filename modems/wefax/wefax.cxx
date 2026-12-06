@@ -1548,7 +1548,11 @@ std::string fax_implementation::generate_filename(const char *extra_msg) const
 {
 	time_t tmp_time = time(NULL);
 	struct tm tmp_tm ;
+#ifdef _WIN32
+	localtime_s(&tmp_tm, &tmp_time);
+#else
 	localtime_r(&tmp_time, &tmp_tm);
+#endif
 
 	char buf_fil_nam[256] ;
 	unsigned long long tmp_fl = rfcarrier() ;

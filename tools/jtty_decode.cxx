@@ -12,6 +12,7 @@
 //
 // Used by tests/jtty_check.py to check SimpleDigi's JTTY decoder against
 // WSJT-X's on the corpus in ~/src/sigid-corpus/jtty.
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

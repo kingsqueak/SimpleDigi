@@ -33,6 +33,7 @@ if [ -n "${ENGINE_BIN:-}" ]; then
 else
   scripts/build-engine.sh "$APP/engine"
 fi
+[ -x "$APP/engine/simpledigi-engine" ] || { echo "the engine is missing from the package" >&2; exit 1; }
 
 install -m 0644 ui/src/SimpleDigi/Assets/icon.png "$STAGE/usr/share/icons/hicolor/512x512/apps/simpledigi.png"
 

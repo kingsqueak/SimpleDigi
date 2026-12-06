@@ -1,6 +1,6 @@
 # This is very alpha
 
-Until there are packages under Releases, realize this is extremely alpha and likely incomplete or broken.
+This is a very early release, only tested on Mac here so far due to limited hardware.
 
 ![SimpleDigi 0.2.0's main window, receiving BPSK63](docs/main.png)
 

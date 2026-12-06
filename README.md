@@ -21,13 +21,6 @@ designed for SDRs and operating on their I/Q streams via TCI connections.
 My test equipment consists of an Anan 7000dle MkII and a SunSDR2dx using
 SimpleHPSDR and ExpertSDR3 software with SimpleDigi as the client/modem
 
-# SimpleDigi
-
-A standalone modem engine for amateur-radio digital modes, with no GUI
-toolkit in it. A separate Avalonia UI will talk to it over a WebSocket. The
-modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
-TCIdigi; fldigi upstream is no longer tracked.
-
 ## The Purpose
 
 This is designed to be optimized for SDR rigs over TCI using I/Q streams
@@ -49,6 +42,13 @@ Made essentially for my preferences for operating with a nod towards compatibili
 with the NBEMS suite fldigi pioneered. SimpleDigi will work with flmsg, flarq, flamp  
 if you have them installed. I may make parallel versions to match the overall UI
 in the future.
+
+# SimpleDigi
+
+A standalone modem engine for amateur-radio digital modes, with no GUI
+toolkit in it. A separate Avalonia UI will talk to it over a WebSocket. The
+modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
+TCIdigi; fldigi upstream is no longer tracked.
 
 Status: milestone 1, groups A, B and C. PSK, MT63, DominoEX, Throb,
 NAVTEX/SITOR-B, SCAMP, RTTY, MFSK, Olivia, Contestia, THOR, CW, Hell, FSQ,

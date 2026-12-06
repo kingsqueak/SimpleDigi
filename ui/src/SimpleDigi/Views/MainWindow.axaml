@@ -509,8 +509,7 @@
         <TextBox Name="TxBox" Text="{Binding TxInput}" AcceptsReturn="True" TextWrapping="Wrap"
                  FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
                  PlaceholderText="Text to send. Ctrl+T transmits it and what you type next; Ctrl+R returns to receive; Escape unkeys at once."
-                 IsEnabled="{Binding Connected}"
-                 ToolTip.Tip="Type what you want to send. Ctrl+T, TX or a macro starts transmitting it. While you transmit, each word goes out as you finish it; the word you are typing can still be corrected. What has been sent stays here, greyed, until you return to receive; Backspace over it sends a backspace to correct it at the other end. Ctrl+R or RX sends the rest and returns to receive. Ctrl+Enter (⌘+Enter) sends the box and returns to receive by itself." />
+                 IsEnabled="{Binding Connected}" />
         <c:SentShade Name="SentShade" Chars="{Binding TxSentChars}" />
         </Grid>
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">

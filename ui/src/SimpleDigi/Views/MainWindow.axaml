@@ -147,6 +147,7 @@
           </StackPanel>
           <TextBlock Text="Gain" Classes="label" />
           <Slider Minimum="-40" Maximum="20" Value="{Binding GainDb}" Width="90" VerticalAlignment="Center"
+                  c:WheelAdjust.Step="1" c:WheelAdjust.Readout="Gain {0:0.#} dB"
                   ToolTip.Tip="{Binding GainDb, StringFormat='Receive gain {0:0.0} dB. Raise it when the meter shows only a sliver, lower it when the meter turns red.'}" />
         </StackPanel>
       </Border>
@@ -317,6 +318,7 @@
           <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="REV swaps the high and low tones. Try it when a well tuned RTTY signal prints rubbish; leave it off otherwise." />
           <ToggleButton Classes="seg" Content="SQL" IsChecked="{Binding Squelch}" ToolTip.Tip="Squelch: text prints only while a signal is there. Off, noise prints as random letters between overs." />
           <Slider Minimum="0" Maximum="100" Value="{Binding SquelchLevel}" Width="90" VerticalAlignment="Center"
+                  c:WheelAdjust.Step="1" c:WheelAdjust.Readout="Squelch {0:0}"
                   ToolTip.Tip="{Binding SquelchLevel, StringFormat='Squelch level {0:0}: how good a signal must be to print. Move it left when a weak station prints in bursts.'}" />
           <StackPanel VerticalAlignment="Center" Width="100" Spacing="2" ToolTip.Tip="How good the signal is, 0 to 100. Green: above the squelch level, so text prints. Under it, the frequency being followed.">
             <ProgressBar Classes="metric" Classes.open="{Binding SquelchOpen}" Minimum="0" Maximum="100" Value="{Binding Metric}" />
@@ -344,6 +346,7 @@
           <Button Classes="chip" Content="Zoom" Click="OnZoom" ToolTip.Tip="Show 2 kHz around the frequency you are tuned to. Press again for 1 kHz, again for 500 Hz (to tune a narrow signal by eye), and once more for 2 kHz. The View buttons beside it go back." />
           <TextBlock Text="Contrast" Classes="label" Margin="8,0,4,0" />
           <Slider Minimum="20" Maximum="90" Value="{Binding WaterfallRangeDb}" Width="80" IsDirectionReversed="True"
+                  c:WheelAdjust.Step="2"
                   ToolTip.Tip="{Binding WaterfallRangeDb, StringFormat='{}{0:0} dB from the noise floor to the top colour'}" />
         </StackPanel>
       </Grid>
@@ -619,6 +622,7 @@
           <StackPanel Orientation="Horizontal" Spacing="4">
             <TextBlock Text="Level" Classes="label" />
             <Slider Minimum="-30" Maximum="0" Value="{Binding TxLevelDb}" Width="110" IsEnabled="{Binding IsHolder}"
+                    c:WheelAdjust.Step="0.5" c:WheelAdjust.Readout="Level {0:0.0} dB"
                     ToolTip.Tip="{Binding TxLevelDb, StringFormat='Transmit audio level {0:0.0} dB. Set it on Tune so the ALC meter of the radio barely moves: more is not stronger, only wider.'}" />
           </StackPanel>
         </StackPanel>

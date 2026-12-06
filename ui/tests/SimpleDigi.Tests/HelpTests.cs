@@ -126,7 +126,7 @@ public class HelpTests
     [Fact]
     public void EveryControlHasATooltip()
     {
-        // H7: no control lacks a tooltip. Lists, the waterfall and the picture have none (it would cover what they show);
+        // H7: no control lacks a tooltip. Lists, the waterfall, the picture and the transmit box have none (it would cover what they show);
         // a setting's switch or list has its help written beside it.
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "SimpleDigi.slnx"))) dir = dir.Parent;
@@ -142,6 +142,8 @@ public class HelpTests
                 bool inSetting = e.Ancestors().Any(a => a.Name.LocalName == "DataTemplate"
                     && a.Attributes().Any(x => x.Name.LocalName == "DataType" && x.Value == "vm:SettingItem"));
                 if (inSetting && e.Name.LocalName == "ComboBox") continue;
+                // The transmit box says what it is for in its placeholder; a tooltip would cover the text being typed.
+                if (e.Attribute("Name")?.Value == "TxBox") continue;
                 seen++;
                 string? tip = e.Attribute("ToolTip.Tip")?.Value;
                 if (string.IsNullOrWhiteSpace(tip))

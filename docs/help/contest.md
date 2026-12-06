@@ -11,7 +11,7 @@ Contest mode makes SimpleDigi keep up with a contest's pace. It:
 It does not keep score. The contest's own log checker works the score out
 from your Cabrillo file.
 
-**Contest…**, at the end of the contact row, opens the Contest window.
+**Contest…**, in the top bar, opens the Contest window.
 Changes there take effect at once.
 
 ## Before the contest

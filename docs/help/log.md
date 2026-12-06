@@ -91,7 +91,7 @@ can sign off and log in one press. See [Macro tags](macro-tags.md).
 
 ## The Log window
 
-**Log…** opens the list of your contacts, the newest at the top. The line
+**Log…**, in the top bar, opens the list of your contacts, the newest at the top. The line
 above the list says how many there are and which file they are in.
 
 | Column | What it shows |

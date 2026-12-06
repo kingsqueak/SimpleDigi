@@ -10,7 +10,7 @@ alert:
 - highlights what it found in the received text, on a dark yellow
   background.
 
-**Alerts…**, beside the received text, opens the window. Changes take
+**Alerts…**, above the received text, opens the window. Changes take
 effect at once.
 
 ## What you can be told about

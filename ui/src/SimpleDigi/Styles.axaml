@@ -1,16 +1,178 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Styles.Resources>
-    <SolidColorBrush x:Key="AppBg" Color="#0F1115" />
-    <SolidColorBrush x:Key="PanelBg" Color="#171A21" />
-    <SolidColorBrush x:Key="ControlBg" Color="#1F232C" />
-    <SolidColorBrush x:Key="TextMain" Color="#E6E8EB" />
-    <SolidColorBrush x:Key="TextMuted" Color="#8A93A3" />
-    <SolidColorBrush x:Key="TxRed" Color="#E5484D" />
-    <SolidColorBrush x:Key="WarnText" Color="#F2A93B" />
-    <SolidColorBrush x:Key="WarnPanel" Color="#3A2E12" />
-    <SolidColorBrush x:Key="Accent" Color="#FFC828" />
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <!-- Fluent's own brushes, overridden: buttons and choosers one grey with a faint line,
+             entry boxes a dark inset whose line turns blue only while you type in one. -->
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="ButtonBackground" Color="#252A35" />
+          <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#2F3644" />
+          <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#394152" />
+          <SolidColorBrush x:Key="ButtonBorderBrush" Color="#333A48" />
+          <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#414A5C" />
+          <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#414A5C" />
+          <SolidColorBrush x:Key="ToggleButtonBackground" Color="#252A35" />
+          <SolidColorBrush x:Key="ToggleButtonBackgroundPointerOver" Color="#2F3644" />
+          <SolidColorBrush x:Key="ToggleButtonBackgroundPressed" Color="#394152" />
+          <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="#333A48" />
+          <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="#414A5C" />
+          <SolidColorBrush x:Key="ToggleButtonBorderBrushPressed" Color="#414A5C" />
+          <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#2D6CDF" />
+          <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#3D7BEA" />
+          <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#3D7BEA" />
+          <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#2D6CDF" />
+          <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#3D7BEA" />
+          <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#3D7BEA" />
+          <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="White" />
+          <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="White" />
+          <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="White" />
+          <SolidColorBrush x:Key="ComboBoxBackground" Color="#252A35" />
+          <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#2F3644" />
+          <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#2F3644" />
+          <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="#252A35" />
+          <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#333A48" />
+          <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#414A5C" />
+          <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#414A5C" />
+          <SolidColorBrush x:Key="TextControlBackground" Color="#0C0E12" />
+          <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#0C0E12" />
+          <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#0C0E12" />
+          <SolidColorBrush x:Key="TextControlBorderBrush" Color="#2A303D" />
+          <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#3D4556" />
+          <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#4B8BF0" />
+          <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#14171D" />
+          <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#232834" />
+          <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <SolidColorBrush x:Key="AppBg" Color="#0F1115" />
+      <SolidColorBrush x:Key="PanelBg" Color="#171A21" />
+      <SolidColorBrush x:Key="ControlBg" Color="#1F232C" />
+      <SolidColorBrush x:Key="TextMain" Color="#E6E8EB" />
+      <SolidColorBrush x:Key="TextMuted" Color="#8A93A3" />
+      <SolidColorBrush x:Key="TxRed" Color="#E5484D" />
+      <SolidColorBrush x:Key="WarnText" Color="#F2A93B" />
+      <SolidColorBrush x:Key="WarnPanel" Color="#3A2E12" />
+      <SolidColorBrush x:Key="Accent" Color="#FFC828" />
+      <SolidColorBrush x:Key="Blue" Color="#4B8BF0" />
+      <SolidColorBrush x:Key="Line" Color="#2A303D" />
+      <SolidColorBrush x:Key="Track" Color="#333A48" />
+    </ResourceDictionary>
   </Styles.Resources>
+
+  <!-- ===== Compact controls, in every window: buttons, choosers and entry boxes 26 high, 12.5 text ===== -->
+  <Style Selector="Button, ToggleButton">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="7,3" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="Padding" Value="9,0,4,0" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ComboBoxItem">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="10,5" />
+  </Style>
+  <Style Selector="NumericUpDown">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="NumericUpDown TextBox">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="7,0" />
+  </Style>
+  <Style Selector="CheckBox">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="MinHeight" Value="26" />
+  </Style>
+  <Style Selector="TabItem">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+  </Style>
+  <Style Selector="TabItem:selected">
+    <Setter Property="Foreground" Value="{StaticResource TextMain}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Sliders: a 3 px track, filled up to a 13 px thumb. Fluent's keep room for tick marks above and below. -->
+  <Style Selector="Slider:horizontal">
+    <Setter Property="MinHeight" Value="18" />
+    <Setter Property="Height" Value="18" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent">
+          <Border Height="3" CornerRadius="2" VerticalAlignment="Center" Background="{StaticResource Track}" Margin="2,0" />
+          <Track Name="PART_Track" Orientation="Horizontal" Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
+                 IsDirectionReversed="{TemplateBinding IsDirectionReversed}">
+            <Track.DecreaseButton>
+              <RepeatButton Name="PART_DecreaseButton" Classes="slidefill" Focusable="False" />
+            </Track.DecreaseButton>
+            <Track.IncreaseButton>
+              <RepeatButton Name="PART_IncreaseButton" Classes="slidegap" Focusable="False" />
+            </Track.IncreaseButton>
+            <Thumb Name="thumb" Width="13" Height="13">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Width="13" Height="13" CornerRadius="6.5" Background="{StaticResource Blue}" />
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RepeatButton.slidefill">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent">
+          <Border Height="3" CornerRadius="2" VerticalAlignment="Center" Margin="2,0,0,0" Background="{StaticResource Blue}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RepeatButton.slidegap">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Slider:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+
+  <!-- The thin line between groups of controls in a strip -->
+  <Style Selector="Border.div">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Height" Value="18" />
+    <Setter Property="Background" Value="{StaticResource Line}" />
+    <Setter Property="Margin" Value="4,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
 
   <Style Selector="Window">
     <Setter Property="Background" Value="{StaticResource AppBg}" />
@@ -18,7 +180,7 @@
   <Style Selector="Border.panel">
     <Setter Property="Background" Value="{StaticResource PanelBg}" />
     <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="Padding" Value="8" />
   </Style>
   <Style Selector="TextBlock.muted">
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
@@ -26,28 +188,20 @@
   </Style>
   <Style Selector="TextBlock.label">
     <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="11.5" />
     <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="Margin" Value="0,0,4,0" />
   </Style>
   <Style Selector="TextBlock.big">
     <Setter Property="FontSize" Value="20" />
     <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
-  <Style Selector="TextBox.freqsm">
-    <Setter Property="FontSize" Value="12" />
+  <!-- The dial, the window's centre and the decoder's frequency: figures in a fixed-width face, like every other box in size -->
+  <Style Selector="TextBox.freq, TextBox.freqsm">
     <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
-    <Setter Property="MinWidth" Value="96" />
-    <Setter Property="MinHeight" Value="22" />
-    <Setter Property="Padding" Value="4,1" />
+    <Setter Property="Width" Value="100" />
     <Setter Property="HorizontalContentAlignment" Value="Right" />
-  </Style>
-  <Style Selector="TextBox.freq">
-    <Setter Property="FontSize" Value="18" />
-    <Setter Property="FontFamily" Value="Menlo, Consolas, DejaVu Sans Mono, monospace" />
-    <Setter Property="MinWidth" Value="140" />
-    <Setter Property="HorizontalContentAlignment" Value="Right" />
+    <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
   <!-- The contact's call: green when not in the log, amber when already logged on this band and mode -->
@@ -64,8 +218,8 @@
 
   <!-- Small toggles and buttons in the control strips -->
   <Style Selector="ToggleButton.seg, Button.seg">
-    <Setter Property="Padding" Value="10,4" />
-    <Setter Property="MinWidth" Value="48" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="MinWidth" Value="50" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
   </Style>
   <Style Selector="ToggleButton.seg:checked /template/ ContentPresenter">
@@ -84,9 +238,13 @@
   <Style Selector="Button.macro.light:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="#6B7791" />
   </Style>
+  <Style Selector="Button.macro">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
   <Style Selector="Button.chip">
-    <Setter Property="Padding" Value="8,2" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="FontSize" Value="11.5" />
     <Setter Property="Margin" Value="0,0,4,0" />
   </Style>
   <Style Selector="Button.chip.current">
@@ -98,7 +256,8 @@
     <Setter Property="Background" Value="{StaticResource TxRed}" />
     <Setter Property="Foreground" Value="White" />
     <Setter Property="FontWeight" Value="Bold" />
-    <Setter Property="Padding" Value="14,8" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
   </Style>
@@ -108,12 +267,12 @@
   <Style Selector="Button.tx">
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Padding" Value="10,6" />
   </Style>
   <Style Selector="Border.onair">
     <Setter Property="Background" Value="#3A3F4B" />
     <Setter Property="CornerRadius" Value="4" />
-    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Height" Value="26" />
   </Style>
   <Style Selector="Border.onair.on">
     <Setter Property="Background" Value="{StaticResource TxRed}" />
@@ -136,16 +295,20 @@
     <Setter Property="MinWidth" Value="0" />
   </Style>
   <Style Selector="ProgressBar.meter">
-    <Setter Property="MinHeight" Value="8" />
-    <Setter Property="Height" Value="8" />
+    <Setter Property="MinHeight" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Background" Value="{StaticResource Track}" />
     <Setter Property="Foreground" Value="#3DD68C" />
   </Style>
   <Style Selector="ProgressBar.meter.clip">
     <Setter Property="Foreground" Value="{StaticResource TxRed}" />
   </Style>
   <Style Selector="ProgressBar.metric">
-    <Setter Property="MinHeight" Value="8" />
-    <Setter Property="Height" Value="8" />
+    <Setter Property="MinHeight" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Background" Value="{StaticResource Track}" />
     <Setter Property="Foreground" Value="#4BA3F0" />
   </Style>
   <Style Selector="ProgressBar.metric.open">
@@ -179,10 +342,10 @@
 
   <!-- The ? that opens the help at this window's topic -->
   <Style Selector="Button.help">
-    <Setter Property="MinWidth" Value="30" />
-    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Padding" Value="0" />
     <Setter Property="FontWeight" Value="Bold" />
-    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="CornerRadius" Value="13" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
   </Style>
 

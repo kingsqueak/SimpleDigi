@@ -236,6 +236,11 @@ public partial class MainWindow : Window
     }
 
     private void OnHelp(object? sender, RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Main);
+    // The Help menu of the menu bar (a Mac).
+    private void OnHelpMenu(object? sender, EventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Start);
+    private void OnHelpMainMenu(object? sender, EventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Main);
+    private void OnHelpModesMenu(object? sender, EventArgs e) => HelpWindow.Open("choosing-a-mode");
+    private void OnHelpTroubleMenu(object? sender, EventArgs e) => HelpWindow.Open("troubleshooting");
 
     private EventLogWindow? _eventsWindow;
 

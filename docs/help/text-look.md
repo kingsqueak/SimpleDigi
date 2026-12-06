@@ -5,7 +5,7 @@ received text and of the box you type in to transmit, as in TCIdigi's
 and fldigi's **Colours and Fonts** settings. A light background is
 easier to read in a bright room; a bigger font helps across the shack.
 
-**Colours…**, beside the received text, opens the window. So does
+**Colours…**, above the received text, opens the window. So does
 **Text colours and fonts…** at the bottom of the
 [Settings](settings.md) window.
 

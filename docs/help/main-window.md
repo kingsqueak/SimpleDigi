@@ -21,13 +21,11 @@ can the line between the received text and the list of signals heard.
 
 ## The top bar
 
-From left to right:
+It has two lines. On the first, from left to right:
 
 - **The lamp and the connection**: green when SimpleDigi is talking to its
   engine (the part that decodes and transmits), red when not. The text
   beside it says which engine.
-- **Settings**, **Events** and **?**: the [Settings](settings.md) window,
-  the [Events](events.md) window, and this help.
 - **The audio source button**: it shows where the audio comes from and
   whether it is running, such as "Sound card · running". Click it to
   choose: a TCI
@@ -40,14 +38,24 @@ From left to right:
 - **I/Q swap**: only with [wideband IQ](iq-input.md).
 - **The level meter and Gain**: how loud the audio reaching the decoder is.
   See [Setting receive and transmit levels](levels.md).
-- **The radio's frequency**: the dial in MHz, and the radio's mode (USB)
-  and name under it. Type a frequency and press Enter to tune the radio.
-  With wideband IQ there are two boxes, **Dial** and **Centre**. It reads
+- **Log…**, **Contest…** and **Cluster…**, at the right: the windows of
+  [the log](log.md), [contests](contest.md) and
+  [the DX cluster](cluster.md).
+- **Settings**, **Events** and **?**: the [Settings](settings.md) window,
+  the [Events](events.md) window, and this help.
+- **ON AIR**: lit while you transmit, or whenever the radio may be keyed.
+  Point at it to see the transmit state in words.
+
+In a narrow window the groups at the left go onto a line of their own.
+
+On the second line:
+
+- **Dial**: the radio's frequency in MHz, with the radio's mode (USB) and
+  name beside it. Type a frequency and press Enter to tune the radio.
+  With wideband IQ there is a second box, **Centre**. It reads
   "no radio" when SimpleDigi cannot reach the radio's controls.
 - **The mode list**: pick the mode here. Beside it, buttons for the modes
   you used last, as many as fit.
-- **ON AIR**: lit while you transmit, or whenever the radio may be keyed.
-  Point at it to see the transmit state in words.
 
 ## The yellow lines
 
@@ -98,10 +106,9 @@ and amber when you already have it on this band and mode. Under the row,
 their country, zones, distance and bearing, and what your log already has
 for them.
 
-The buttons: **Look up**, **QRZ ↗**, **Log contact**, **Clear**, and the
-windows **Log…**, **Contest…** and **Cluster…**. See [The log](log.md),
-[Looking up a call](lookup.md), [Contests](contest.md) and
-[The DX cluster](cluster.md). In contest mode a second row holds the
+The buttons: **Look up**, **QRZ ↗**, **Log contact** and **Clear**. See
+[The log](log.md) and [Looking up a call](lookup.md). The windows
+**Log…**, **Contest…** and **Cluster…** are in the top bar. In contest mode a second row holds the
 exchange you received.
 
 ## Text and signals
@@ -126,7 +133,7 @@ dividers you moved, and whether the lists were undocked.
 
 ## Transmit
 
-The text box, the **Macros ▾** button with the macro bank button under it, the macro buttons, and at the
+The text box, the **Macros ▾** button with the macro bank button beside it, the macro buttons, and at the
 right **Unlock TX**, **TX**, **RX**, **Tune**, **ABORT** and the transmit
 **Level**. Under the text box, a line that says what transmit is doing.
 See [Transmitting](transmit.md) and [Macros](macros.md).
@@ -158,5 +165,5 @@ unless you hold **fn** as you press them. To use them without fn, open
 System Settings, **Keyboard**, **Keyboard Shortcuts…**, **Function Keys**,
 and turn on **Use F1, F2, etc. keys as standard function keys**.
 
-F1 is a macro key here, not help. Use **?** for help in this window; in the
+F1 is a macro key here, not help. Use **?** or the **Help** menu for help in this window; in the
 other windows F1 opens their help.

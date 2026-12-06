@@ -17,7 +17,7 @@ arrives.
 | Amber, slanted, in brackets | A gap: "[…40 lost…]" means text was received but not shown, for example while this window was not connected to the engine |
 | Dark yellow background | Something an [alert](alerts.md) was waiting for: your call, a station you watch for, or a word |
 
-These are the colours SimpleDigi comes with. **Colours…** beside the text
+These are the colours SimpleDigi comes with. **Colours…** above the text
 changes them, and the font and its size: see
 [Text colours and fonts](text-look.md).
 
@@ -49,7 +49,7 @@ call is looked up at once and the empty fields are filled in.
 Select text with the mouse and use **Copy** in the right-click menu, or the
 usual copy keys.
 
-## The buttons beside the text
+## The buttons above the text
 
 | Button | What it does |
 |---|---|

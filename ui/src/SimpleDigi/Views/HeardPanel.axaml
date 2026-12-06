@@ -4,11 +4,11 @@
              x:Class="SimpleDigi.Views.HeardPanel"
              x:DataType="vm:MainViewModel">
 <Grid Name="Rows" RowDefinitions="Auto,35*,5,65*">
-  <Grid Margin="2,2,0,4">
-    <StackPanel VerticalAlignment="Center" Margin="0,0,0,4">
+  <Grid Margin="2,0,0,0" MinHeight="28">
+    <StackPanel VerticalAlignment="Center">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Text="Heard · click to tune" Classes="muted" VerticalAlignment="Center" />
-        <Button Grid.Column="1" Name="DockButton" Content="Undock" Padding="8,1" FontSize="11" Click="OnDock"
+        <Button Grid.Column="1" Name="DockButton" Content="Undock" Classes="chip" Margin="0" Click="OnDock"
                 ToolTip.Tip="Move the Heard list and the signal browser into a window of their own, or put them back. Drag the line between the two lists to give one more room." />
       </Grid>
       <TextBlock Text="{Binding FollowText}" Classes="muted" FontSize="10" Foreground="{StaticResource Accent}"
@@ -30,7 +30,7 @@
   </ListBox>
   <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="Transparent" />
   <Grid Grid.Row="3" RowDefinitions="Auto,*">
-  <StackPanel Margin="2,4,0,4">
+  <StackPanel Margin="2,6,0,6">
     <TextBlock Text="Signal browser (PSK, RTTY, JTTY) · click to tune" Classes="muted" />
     <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding HasBrowserSquelch}">
       <TextBlock Text="Squelch" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />

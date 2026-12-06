@@ -127,7 +127,7 @@ When the contact is ending, click **73**. It thanks them, signs off with
 Then click **Log contact**. The call, time, frequency, mode and reports go
 into your log, and the fields are cleared for the next station. If no radio
 frequency is known (a sound card without rigctld), type it first under
-**More ▾**. The **Log…** button shows your contacts. See [The log](log.md).
+**More ▾**. The **Log…** button in the top bar shows your contacts. See [The log](log.md).
 
 ## Calling CQ yourself
 

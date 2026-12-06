@@ -1,6 +1,7 @@
 # Using this help
 
-Help opens with the **?** button in any window. It opens at the topic for
+Help opens with the **?** button in any window, and on a Mac from the
+**Help** menu in the menu bar. It opens at the topic for
 the window you were in. In every window but the main one, **F1** does the
 same; in the main window F1 to F12 run your [macros](macros.md).
 

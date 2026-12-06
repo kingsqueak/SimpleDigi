@@ -8,6 +8,20 @@
         Icon="avares://SimpleDigi/Assets/icon.png"
         Title="SimpleDigi" Width="1280" Height="940" MinWidth="900" MinHeight="640">
 
+  <!-- The menu bar on a Mac: a Help menu beside the application's own. -->
+  <NativeMenu.Menu>
+    <NativeMenu>
+      <NativeMenuItem Header="Help">
+        <NativeMenu>
+          <NativeMenuItem Header="SimpleDigi Help" Click="OnHelpMenu" />
+          <NativeMenuItem Header="The main window" Click="OnHelpMainMenu" />
+          <NativeMenuItem Header="Choosing a mode" Click="OnHelpModesMenu" />
+          <NativeMenuItem Header="Troubleshooting" Click="OnHelpTroubleMenu" />
+        </NativeMenu>
+      </NativeMenuItem>
+    </NativeMenu>
+  </NativeMenu.Menu>
+
   <Window.KeyBindings>
     <!-- Escape unkeys, from anywhere in the window. -->
     <KeyBinding Gesture="Escape" Command="{Binding AbortCommand}" />
@@ -35,24 +49,24 @@
     <!-- Two lines, so that nothing is cut off in a window of ordinary width:
          the engine and the audio source above, the radio and the mode below. -->
     <Grid Grid.Row="0" RowDefinitions="Auto,Auto" Margin="0,0,0,6">
-    <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,6">
-      <Border Grid.Column="0" Classes="panel" Margin="0,0,6,0">
-        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Ellipse Width="10" Height="10" Fill="#E5484D" IsVisible="{Binding !Connected}" />
-          <Ellipse Width="10" Height="10" Fill="#3DD68C" IsVisible="{Binding Connected}" />
-          <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" MaxWidth="230" TextTrimming="CharacterEllipsis"
-                     ToolTip.Tip="{Binding ConnectionText}" />
-          <Button Content="Settings" Click="OnSettings" ToolTip.Tip="Your call, and the settings of each mode and of the program. Each has a line that says what it does." />
-          <Button Content="Events" Click="OnOpenEvents"
-                  ToolTip.Tip="What has happened: connections, the audio source and radio, transmissions, recordings, and every warning or error, with the time" />
-          <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help: how to use SimpleDigi, every mode and every window" />
-        </StackPanel>
-      </Border>
-
-      <Border Grid.Column="1" Classes="panel" Margin="0,0,6,0">
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button MinWidth="150" MaxWidth="180" ToolTip.Tip="{Binding AudioText}">
-            <TextBlock Text="{Binding AudioText}" TextTrimming="CharacterEllipsis" />
+    <!-- Strip 1: the engine, the audio source and its level; at the right the other windows and ON AIR.
+         The groups at the left go onto a second line in a narrow window. -->
+    <Border Classes="panel" Padding="8,6" Margin="0,0,0,6">
+      <Grid ColumnDefinitions="*,Auto">
+        <WrapPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,6,2" Height="26">
+            <Ellipse Width="10" Height="10" Fill="#E5484D" IsVisible="{Binding !Connected}" />
+            <Ellipse Width="10" Height="10" Fill="#3DD68C" IsVisible="{Binding Connected}" />
+            <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" MaxWidth="230" TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding ConnectionText}" />
+            <Border Classes="div" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,6,2">
+          <Button Width="160" HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding AudioText}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="{Binding AudioText}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Grid.Column="1" Text="▾" Margin="6,0,0,0" Opacity="0.7" />
+            </Grid>
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnSourceFlyoutOpened">
                 <StackPanel Spacing="8" Width="320">
@@ -137,63 +151,66 @@
             </Button.Flyout>
           </Button>
           <Button Content="{Binding RecordText}" IsVisible="{Binding Recording}" Command="{Binding StopRecordingCommand}" VerticalAlignment="Center"
-                  Foreground="{StaticResource TxRed}" Padding="6,2"
+                  Foreground="{StaticResource TxRed}"
                   ToolTip.Tip="{Binding RecordPath, StringFormat='Recording the received audio to {0}. Click to stop.'}" />
           <ToggleButton Classes="seg" Content="I/Q swap" IsChecked="{Binding IqSwap}" IsVisible="{Binding IsIq}" VerticalAlignment="Center"
                         ToolTip.Tip="Swaps I and Q, for a radio whose IQ stream is mirrored. Check it with a station you know: tune the radio's dial below it and the station must show above the dial on the waterfall, at its own frequency. If it shows below, turn this on. Remembered for this TCI server." />
-          <StackPanel VerticalAlignment="Center" Width="130" Spacing="2" ToolTip.Tip="The receive level after Gain. Green around the middle on band noise is right (about -40 to -10 dB). Red: too loud, lower Gain.">
-            <ProgressBar Classes="meter" Classes.clip="{Binding Clipping}" Minimum="-80" Maximum="0" Value="{Binding LevelDb}" />
-            <TextBlock Text="{Binding LevelText}" Classes="muted" FontSize="10" />
+            <Border Classes="div" />
           </StackPanel>
-          <TextBlock Text="Gain" Classes="label" />
-          <Slider Minimum="-40" Maximum="20" Value="{Binding GainDb}" Width="90" VerticalAlignment="Center"
-                  c:WheelAdjust.Step="1" c:WheelAdjust.Readout="Gain {0:0.#} dB"
-                  ToolTip.Tip="{Binding GainDb, StringFormat='Receive gain {0:0.0} dB. Raise it when the meter shows only a sliver, lower it when the meter turns red.'}" />
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,6,2" Height="26">
+            <StackPanel Orientation="Horizontal" Spacing="6" Background="Transparent"
+                        ToolTip.Tip="The receive level after Gain. Green around the middle on band noise is right (about -40 to -10 dB). Red: too loud, lower Gain.">
+              <ProgressBar Classes="meter" Classes.clip="{Binding Clipping}" Minimum="-80" Maximum="0" Value="{Binding LevelDb}" Width="90" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding LevelText}" Classes="label" Width="58" />
+            </StackPanel>
+            <TextBlock Text="Gain" Classes="label" />
+            <Slider Minimum="-40" Maximum="20" Value="{Binding GainDb}" Width="90" VerticalAlignment="Center"
+                    c:WheelAdjust.Step="1" c:WheelAdjust.Readout="Gain {0:0.#} dB"
+                    ToolTip.Tip="{Binding GainDb, StringFormat='Receive gain {0:0.0} dB. Raise it when the meter shows only a sliver, lower it when the meter turns red.'}" />
+          </StackPanel>
+        </WrapPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="6,2,0,2" VerticalAlignment="Top">
+          <Button Content="Log…" Click="OnOpenLog" ToolTip.Tip="Your log: the contacts made, and new, open, merge and export" />
+          <Button Content="Contest…" Click="OnOpenContest"
+                  ToolTip.Tip="Contest mode: the contest, your exchange, serial numbers, dupes and the Cabrillo file" />
+          <Button Content="Cluster…" Click="OnOpenCluster"
+                  ToolTip.Tip="DX cluster: stations spotted on the air in the digital modes; a click tunes to one and sets the mode" />
+          <Border Classes="div" />
+          <Button Content="Settings" Click="OnSettings" ToolTip.Tip="Your call, and the settings of each mode and of the program. Each has a line that says what it does." />
+          <Button Content="Events" Click="OnOpenEvents"
+                  ToolTip.Tip="What has happened: connections, the audio source and radio, transmissions, recordings, and every warning or error, with the time" />
+          <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help: how to use SimpleDigi, every mode and every window" />
+          <Border Classes="onair" Classes.on="{Binding OnAir}" Margin="4,0,0,0" ToolTip.Tip="{Binding TxLine}">
+            <TextBlock Text="ON AIR" FontWeight="Bold" VerticalAlignment="Center" />
+          </Border>
         </StackPanel>
-      </Border>
-      <Border Grid.Column="3" Classes="onair" Classes.on="{Binding OnAir}" VerticalAlignment="Center" ToolTip.Tip="{Binding TxLine}">
-        <TextBlock Text="ON AIR" FontWeight="Bold" />
-      </Border>
-    </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+      </Grid>
+    </Border>
 
-      <Border Grid.Column="0" Classes="panel" Margin="0,0,6,0">
-        <StackPanel Orientation="Horizontal" Spacing="8">
+    <!-- Strip 2: the radio's dial, and the mode. -->
+    <Border Grid.Row="1" Classes="panel" ClipToBounds="True">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Text="Dial" Classes="label" />
           <TextBox Classes="freq" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
-                   IsVisible="{Binding IsAudioView}"
-                   ToolTip.Tip="The radio's dial in MHz. Type and press Enter to tune the radio.">
+                   ToolTip.Tip="The radio's dial (VFO) in MHz. Type and press Enter to tune the radio. With wideband IQ, a transmission moves it so that the signal goes out on the decoder's frequency.">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitRigFrequencyCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
           <!-- Wideband IQ: the dial (VFO) and the window's centre (a piece of the radio's stream) are two frequencies. -->
-          <Grid IsVisible="{Binding IsIq}" ColumnDefinitions="Auto,6,Auto" RowDefinitions="Auto,2,Auto" VerticalAlignment="Center">
-            <TextBlock Text="Dial" Classes="label" VerticalAlignment="Center" />
-            <TextBox Grid.Column="2" Classes="freqsm" Text="{Binding RigFrequencyText}" IsEnabled="{Binding RigConnected}" PlaceholderText="no radio"
-                     ToolTip.Tip="The radio's dial (VFO) in MHz. Type and press Enter to tune the radio. A transmission moves it so that the signal goes out on the decoder's frequency.">
-              <TextBox.KeyBindings>
-                <KeyBinding Gesture="Enter" Command="{Binding CommitRigFrequencyCommand}" />
-              </TextBox.KeyBindings>
-            </TextBox>
-            <TextBlock Grid.Row="2" Text="Centre" Classes="label" VerticalAlignment="Center" />
-            <TextBox Grid.Row="2" Grid.Column="2" Classes="freqsm" Text="{Binding CenterText}" PlaceholderText="not known"
-                     ToolTip.Tip="The middle of the 9 kHz window in MHz. The window is a piece of the radio's IQ stream: moving it never retunes the radio, and it goes as far as the stream reaches (tune the radio to go further). Type and press Enter, or drag the waterfall's scale. Not while transmitting.">
-              <TextBox.KeyBindings>
-                <KeyBinding Gesture="Enter" Command="{Binding CommitCenterCommand}" />
-              </TextBox.KeyBindings>
-            </TextBox>
-          </Grid>
-          <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="{Binding RigModulation}" FontWeight="SemiBold" IsVisible="{Binding RigConnected}" />
-            <TextBlock Text="{Binding RigText}" Classes="muted" FontSize="10" />
-          </StackPanel>
+          <TextBlock Text="Centre" Classes="label" Margin="4,0,0,0" IsVisible="{Binding IsIq}" />
+          <TextBox Classes="freq" Text="{Binding CenterText}" PlaceholderText="not known" IsVisible="{Binding IsIq}"
+                   ToolTip.Tip="The middle of the 9 kHz window in MHz. The window is a piece of the radio's IQ stream: moving it never retunes the radio, and it goes as far as the stream reaches (tune the radio to go further). Type and press Enter, or drag the waterfall's scale. Not while transmitting.">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding CommitCenterCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <TextBlock Text="{Binding RigModulation}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0" IsVisible="{Binding RigConnected}" />
+          <TextBlock Text="{Binding RigText}" Classes="label" MaxWidth="160" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RigText}" />
+          <Border Classes="div" />
         </StackPanel>
-      </Border>
-
-      <Border Grid.Column="1" Classes="panel" ClipToBounds="True">
-        <Grid ColumnDefinitions="Auto,*,Auto">
-          <!-- The modes by family (Olivia, BPSK, ...): each family opens onto its modes. Filled by FillModeMenu. -->
-          <Button Name="ModeButton" Width="180" VerticalAlignment="Center" HorizontalContentAlignment="Stretch"
+          <Button Name="ModeButton" Grid.Column="1" Width="180" VerticalAlignment="Center" HorizontalContentAlignment="Stretch"
                   ToolTip.Tip="The mode you receive and send in: choose the family, then the mode in it. Both stations must use the same one. Not sure which? See Choosing a mode in the help (?).">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="{Binding ModeButtonText}" TextTrimming="CharacterEllipsis" />
@@ -204,7 +221,7 @@
             </Button.Flyout>
           </Button>
           <!-- Recent modes: only the chips that fit whole are shown. -->
-          <ItemsControl Grid.Column="1" ItemsSource="{Binding RecentModes}" VerticalAlignment="Center"
+          <ItemsControl Grid.Column="2" ItemsSource="{Binding RecentModes}" VerticalAlignment="Center"
                         Margin="8,0,0,0" ClipToBounds="True">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate><c:FitPanel Spacing="0" /></ItemsPanelTemplate>
@@ -217,7 +234,7 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
           <!-- RSID and SigID switches, at the far right of the mode box. -->
-          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
             <ToggleButton Classes="seg" Content="Scope" IsChecked="{Binding ShowScope}" IsVisible="{Binding ModeHasScope}"
                           ToolTip.Tip="Show the tuning scope beside the waterfall. It says whether the signal is tuned in. Modes without a scope do not show this button." />
             <ToggleButton Classes="seg" Content="RxID" IsChecked="{Binding RxIdOn}" IsEnabled="{Binding IsControl}"
@@ -229,9 +246,8 @@
             <ToggleButton Classes="seg" Content="Follow" IsChecked="{Binding Follow}" IsEnabled="{Binding IsControl}"
                           ToolTip.Tip="Move the decoder by itself to each new signal SigID names. It waits while the current signal still prints, for 10 s after any move (yours too), and while transmit is unlocked." />
           </StackPanel>
-        </Grid>
-      </Border>
-    </Grid>
+      </Grid>
+    </Border>
     </Grid>
 
     <!-- ===== Banners: alarms and offers ===== -->
@@ -293,9 +309,9 @@
     <!-- ===== Receive controls ===== -->
     <Border Grid.Row="4" Classes="panel" Margin="0,0,0,6">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="8">
+        <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Text="Carrier" Classes="label" IsVisible="{Binding IsAudioView}" />
-          <TextBox Text="{Binding CarrierText}" Width="70" HorizontalContentAlignment="Right" IsVisible="{Binding IsAudioView}"
+          <TextBox Text="{Binding CarrierText}" Classes="freq" Width="70" IsVisible="{Binding IsAudioView}"
                    ToolTip.Tip="Audio frequency of the decoder. Or click the waterfall (PSK moves onto a signal near the click; Shift+click tunes exactly); the wheel moves it 10 Hz (Shift: 1 Hz).">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitCarrierCommand}" />
@@ -303,36 +319,37 @@
           </TextBox>
           <TextBlock Text="Hz" Classes="label" IsVisible="{Binding IsAudioView}" />
           <TextBlock Text="Frequency" Classes="label" IsVisible="{Binding IsIq}" />
-          <TextBox Text="{Binding RxRfText}" Width="110" HorizontalContentAlignment="Right" IsVisible="{Binding IsIq}"
+          <TextBox Text="{Binding RxRfText}" Classes="freq" IsVisible="{Binding IsIq}"
                    ToolTip.Tip="The decoder's frequency on the air, MHz: it receives and transmits there. Or click the waterfall (PSK moves onto a signal near the click; Shift+click tunes exactly); the wheel moves it 10 Hz (Shift: 1 Hz).">
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding CommitRxRfCommand}" />
             </TextBox.KeyBindings>
           </TextBox>
           <TextBlock Text="MHz" Classes="label" IsVisible="{Binding IsIq}" />
-          <Button Content="◀" Command="{Binding SearchDownCommand}" Padding="6,2"
+          <Button Content="◀" Command="{Binding SearchDownCommand}" Width="26" Padding="0" HorizontalContentAlignment="Center"
                   ToolTip.Tip="Find the next signal below (PSK, RTTY and SCAMP)" />
-          <Button Content="▶" Command="{Binding SearchUpCommand}" Padding="6,2"
+          <Button Content="▶" Command="{Binding SearchUpCommand}" Width="26" Padding="0" HorizontalContentAlignment="Center"
                   ToolTip.Tip="Find the next signal above (PSK, RTTY and SCAMP)" />
+          <Border Classes="div" />
           <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="AFC keeps the decoder on a signal that drifts. Leave it on for PSK and RTTY. It does nothing in Olivia, MT63, Thor and some other modes." />
           <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="REV swaps the high and low tones. Try it when a well tuned RTTY signal prints rubbish; leave it off otherwise." />
           <ToggleButton Classes="seg" Content="SQL" IsChecked="{Binding Squelch}" ToolTip.Tip="Squelch: text prints only while a signal is there. Off, noise prints as random letters between overs." />
-          <Slider Minimum="0" Maximum="100" Value="{Binding SquelchLevel}" Width="90" VerticalAlignment="Center"
+          <Slider Minimum="0" Maximum="100" Value="{Binding SquelchLevel}" Width="80" VerticalAlignment="Center"
                   c:WheelAdjust.Step="1" c:WheelAdjust.Readout="Squelch {0:0}"
                   ToolTip.Tip="{Binding SquelchLevel, StringFormat='Squelch level {0:0}: how good a signal must be to print. Move it left when a weak station prints in bursts.'}" />
-          <StackPanel VerticalAlignment="Center" Width="100" Spacing="2" ToolTip.Tip="How good the signal is, 0 to 100. Green: above the squelch level, so text prints. Under it, the frequency being followed.">
-            <ProgressBar Classes="metric" Classes.open="{Binding SquelchOpen}" Minimum="0" Maximum="100" Value="{Binding Metric}" />
-            <TextBlock Text="{Binding TrackedText}" Classes="muted" FontSize="10" />
+          <StackPanel Orientation="Horizontal" Spacing="6" Background="Transparent" ToolTip.Tip="How good the signal is, 0 to 100. Green: above the squelch level, so text prints. Beside it, the frequency being followed.">
+            <ProgressBar Classes="metric" Classes.open="{Binding SquelchOpen}" Minimum="0" Maximum="100" Value="{Binding Metric}" Width="90" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding TrackedText}" Classes="label" />
           </StackPanel>
-          <TextBlock Text="{Binding BandwidthText}" Classes="muted" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding BandwidthText}" Classes="label" Margin="4,0,0,0" />
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="14" Margin="14,0" VerticalAlignment="Center">
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" Margin="12,0" VerticalAlignment="Center" ClipToBounds="True">
           <TextBlock Text="{Binding S1}" Classes="muted" />
           <TextBlock Text="{Binding S2}" Classes="muted" />
           <TextBlock Text="{Binding CwWpm}" Classes="muted" />
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-          <TextBlock Text="View" Classes="label" />
+          <TextBlock Text="View" Classes="label" Margin="0,0,4,0" />
           <Button Classes="chip" Content="0–4000" Command="{Binding SetSpanCommand}" CommandParameter="0-4000" IsVisible="{Binding IsAudioView}"
                   ToolTip.Tip="Show 0 to 4000 Hz: everything in the audio" />
           <Button Classes="chip" Content="0–3000" Command="{Binding SetSpanCommand}" CommandParameter="0-3000" IsVisible="{Binding IsAudioView}"
@@ -344,8 +361,9 @@
           <Button Classes="chip" Content="4 kHz" Command="{Binding SetIqSpanCommand}" CommandParameter="around" IsVisible="{Binding IsIq}"
                   ToolTip.Tip="4 kHz around the decoder" />
           <Button Classes="chip" Content="Zoom" Click="OnZoom" ToolTip.Tip="Show 2 kHz around the frequency you are tuned to. Press again for 1 kHz, again for 500 Hz (to tune a narrow signal by eye), and once more for 2 kHz. The View buttons beside it go back." />
-          <TextBlock Text="Contrast" Classes="label" Margin="8,0,4,0" />
-          <Slider Minimum="20" Maximum="90" Value="{Binding WaterfallRangeDb}" Width="80" IsDirectionReversed="True"
+          <Border Classes="div" />
+          <TextBlock Text="Contrast" Classes="label" Margin="0,0,2,0" />
+          <Slider Minimum="20" Maximum="90" Value="{Binding WaterfallRangeDb}" Width="90" IsDirectionReversed="True" VerticalAlignment="Center"
                   c:WheelAdjust.Step="2"
                   ToolTip.Tip="{Binding WaterfallRangeDb, StringFormat='{}{0:0} dB from the noise floor to the top colour'}" />
         </StackPanel>
@@ -354,26 +372,26 @@
 
     <!-- ===== The contact being made, and the log ===== -->
     <Border Grid.Row="5" Classes="panel" Margin="0,0,0,6">
-      <Grid ColumnDefinitions="Auto,100,Auto,90,Auto,*,Auto,74,Auto,46,Auto,46,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
-        <TextBlock Grid.Column="0" Text="Call" Classes="label" />
+      <Grid ColumnDefinitions="Auto,110,Auto,110,Auto,*,Auto,78,Auto,48,Auto,48,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
+        <TextBlock Grid.Column="0" Text="Call" Classes="label" Margin="0,0,5,0" />
         <TextBox Grid.Column="1" Name="CallBox" Classes="call" Classes.new="{Binding ContactIsNew}"
                  Classes.dupe="{Binding ContactIsDupe}"
                  Text="{Binding ContactCall}" PlaceholderText="call"
                  ToolTip.Tip="The other station's call. Double-click a call in the received text to put it here, or right-click a word for the other fields. Green: not in your log yet; amber: already logged on this band and mode." />
-        <TextBlock Grid.Column="2" Text="Name" Classes="label" Margin="8,0,4,0" />
+        <TextBlock Grid.Column="2" Text="Name" Classes="label" Margin="10,0,5,0" />
         <TextBox Grid.Column="3" Text="{Binding ContactName}"
                  ToolTip.Tip="Their name. Right-click it in the received text to put it here." />
-        <TextBlock Grid.Column="4" Text="QTH" Classes="label" Margin="8,0,4,0" />
+        <TextBlock Grid.Column="4" Text="QTH" Classes="label" Margin="10,0,5,0" />
         <TextBox Grid.Column="5" Text="{Binding ContactQth}" MinWidth="60"
                  ToolTip.Tip="Their town or place. Right-click it in the received text to put it here." />
-        <TextBlock Grid.Column="6" Text="Loc" Classes="label" Margin="8,0,4,0" />
+        <TextBlock Grid.Column="6" Text="Loc" Classes="label" Margin="10,0,5,0" />
         <TextBox Grid.Column="7" Text="{Binding ContactLocator}" PlaceholderText="FN42ab"
                  ToolTip.Tip="Their Maidenhead locator (grid square), 4 or 6 characters" />
-        <TextBlock Grid.Column="8" Text="Sent" Classes="label" Margin="8,0,4,0" />
+        <TextBlock Grid.Column="8" Text="Sent" Classes="label" Margin="10,0,5,0" />
         <TextBox Grid.Column="9" Text="{Binding ContactRstSent}" ToolTip.Tip="The report you sent them" />
-        <TextBlock Grid.Column="10" Text="Rcvd" Classes="label" Margin="8,0,4,0" />
+        <TextBlock Grid.Column="10" Text="Rcvd" Classes="label" Margin="10,0,5,0" />
         <TextBox Grid.Column="11" Text="{Binding ContactRstRcvd}" ToolTip.Tip="The report they sent you" />
-        <Button Grid.Column="12" Content="More ▾" Margin="8,0,0,0" ToolTip.Tip="State, county, power, notes, the time and the frequency">
+        <Button Grid.Column="12" Content="More ▾" Margin="6,0,0,0" ToolTip.Tip="State, county, power, notes, the time and the frequency">
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedRight">
               <Grid ColumnDefinitions="Auto,8,220" RowDefinitions="Auto,6,Auto,6,Auto,6,Auto,6,Auto,6,Auto" Width="300">
@@ -398,19 +416,15 @@
             </Flyout>
           </Button.Flyout>
         </Button>
-        <StackPanel Grid.Column="13" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
+        <StackPanel Grid.Column="13" Orientation="Horizontal" Spacing="6" Margin="6,0,0,0">
+          <Border Classes="div" />
           <Button Content="Look up" Command="{Binding LookUpContactCommand}"
                   ToolTip.Tip="Look the call up on QRZ or HamQTH (chosen in the Log window, Online…) and fill the fields still empty" />
-          <Button Content="QRZ ↗" Command="{Binding OpenQrzPageCommand}" Padding="6,4"
+          <Button Content="QRZ ↗" Command="{Binding OpenQrzPageCommand}"
                   ToolTip.Tip="Open the call's page on QRZ.com in your web browser" />
           <Button Content="Log contact" Command="{Binding LogContactCommand}" FontWeight="SemiBold"
                   ToolTip.Tip="Add this contact to your log, with the time, frequency and mode, then clear the fields" />
           <Button Content="Clear" Command="{Binding ClearContactCommand}" ToolTip.Tip="Clear the fields without logging" />
-          <Button Content="Log…" Click="OnOpenLog" ToolTip.Tip="Your log: the contacts made, and new, open, merge and export" />
-          <Button Content="Contest…" Click="OnOpenContest"
-                  ToolTip.Tip="Contest mode: the contest, your exchange, serial numbers, dupes and the Cabrillo file" />
-          <Button Content="Cluster…" Click="OnOpenCluster"
-                  ToolTip.Tip="DX cluster: stations spotted on the air in the digital modes; a click tunes to one and sets the mode" />
         </StackPanel>
         <!-- Contest mode: the exchange received, and what you send -->
         <StackPanel Grid.Row="1" Grid.ColumnSpan="14" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ContestOn}">
@@ -443,26 +457,11 @@
     <!-- ===== Received text, messages, pictures | heard signals, browser ===== -->
     <Grid Grid.Row="6" Name="TextRow" ColumnDefinitions="*,5,320">
       <TabControl Grid.Column="0" Padding="0" SelectedIndex="{Binding RxTab}">
-        <TabItem Header="Receive" ToolTip.Tip="The text decoded from the signal you are tuned to">
-          <Grid ColumnDefinitions="*,Auto">
+        <TabItem Name="ReceiveTab" Header="Receive" ToolTip.Tip="The text decoded from the signal you are tuned to">
+          <Grid>
             <Border Name="RxPane" Background="{StaticResource PanelBg}" CornerRadius="6">
               <c:TextLog Name="RxLog" />
             </Border>
-            <StackPanel Grid.Column="1" Spacing="4" Margin="4,0,0,0" VerticalAlignment="Top">
-              <Button Content="Clear" Command="{Binding ClearRxCommand}" Padding="8,2" FontSize="11"
-                      ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
-              <Button Content="Alerts…" Click="OnOpenAlerts" Padding="8,2" FontSize="11"
-                      ToolTip.Tip="A sound and a highlight when your call, a station you watch for or a word turns up" />
-              <Button Content="Colours…" Click="OnOpenTextLook" Padding="8,2" FontSize="11"
-                      ToolTip.Tip="The background, colours and font of the received text and of the transmit box" />
-              <Button Content="Save…" Click="OnSaveRxText" Padding="8,2" FontSize="11"
-                      ToolTip.Tip="Save the received text shown here to a text file" />
-              <Button Content="Capture…" Click="OnStartCapture" Padding="8,2" FontSize="11" IsVisible="{Binding !CaptureOn}"
-                      ToolTip.Tip="Keep adding everything received to a text file, from now on, with the time, frequency and mode at each change. Stays on until you stop it, also after a restart." />
-              <Button Content="■ Capture" Command="{Binding StopCaptureCommand}" Padding="8,2" FontSize="11" IsVisible="{Binding CaptureOn}"
-                      Foreground="{StaticResource Accent}"
-                      ToolTip.Tip="{Binding CapturePath, StringFormat='Received text is being added to {0}. Click to stop.'}" />
-            </StackPanel>
           </Grid>
         </TabItem>
         <TabItem Header="Messages" ToolTip.Tip="What some modes send besides plain text: FSQ, IFKP, Navtex, fax and JTTY messages, the newest at the top">
@@ -489,13 +488,30 @@
           <Grid RowDefinitions="Auto,*">
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="4">
               <TextBlock Name="PictureCaption" Text="No picture yet" Classes="muted" VerticalAlignment="Center" />
-              <Button Content="Save as PNG…" Click="OnSavePicture" Padding="8,2"
+              <Button Content="Save as PNG…" Click="OnSavePicture" Classes="chip"
                       ToolTip.Tip="Save the picture shown to a file. The next picture replaces it, so save the ones you want to keep." />
             </StackPanel>
             <c:PictureView Grid.Row="1" Name="Picture" />
           </Grid>
         </TabItem>
       </TabControl>
+      <!-- The Receive tab's own buttons, on the line of the tabs. -->
+      <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Height="28"
+                  IsVisible="{Binding #ReceiveTab.IsSelected}">
+              <Button Content="Clear" Command="{Binding ClearRxCommand}" Classes="chip"
+                      ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
+              <Button Content="Alerts…" Click="OnOpenAlerts" Classes="chip"
+                      ToolTip.Tip="A sound and a highlight when your call, a station you watch for or a word turns up" />
+              <Button Content="Colours…" Click="OnOpenTextLook" Classes="chip"
+                      ToolTip.Tip="The background, colours and font of the received text and of the transmit box" />
+              <Button Content="Save…" Click="OnSaveRxText" Classes="chip"
+                      ToolTip.Tip="Save the received text shown here to a text file" />
+              <Button Content="Capture…" Click="OnStartCapture" Classes="chip" IsVisible="{Binding !CaptureOn}"
+                      ToolTip.Tip="Keep adding everything received to a text file, from now on, with the time, frequency and mode at each change. Stays on until you stop it, also after a restart." />
+              <Button Content="■ Capture" Command="{Binding StopCaptureCommand}" Classes="chip" IsVisible="{Binding CaptureOn}"
+                      Foreground="{StaticResource Accent}"
+                      ToolTip.Tip="{Binding CapturePath, StringFormat='Received text is being added to {0}. Click to stop.'}" />
+      </StackPanel>
       <GridSplitter Grid.Column="1" Name="TextSplitter" ResizeDirection="Columns" Background="Transparent" />
       <v:HeardPanel Grid.Column="2" Name="Heard" />
     </Grid>
@@ -507,14 +523,14 @@
         <!-- The text stays in the box for the whole transmission; SentShade dims what has been sent. -->
         <Grid>
         <TextBox Name="TxBox" Text="{Binding TxInput}" AcceptsReturn="True" TextWrapping="Wrap"
-                 FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14"
+                 FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="14" VerticalContentAlignment="Top" Padding="8,6"
                  PlaceholderText="Text to send. Ctrl+T transmits it and what you type next; Ctrl+R returns to receive; Escape unkeys at once."
                  IsEnabled="{Binding Connected}" />
         <c:SentShade Name="SentShade" Chars="{Binding TxSentChars}" />
         </Grid>
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
-        <StackPanel VerticalAlignment="Top" Margin="0,0,6,4" Spacing="4">
-        <Button Name="MacrosButton" Content="Macros ▾" HorizontalAlignment="Stretch"
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="0,0,6,4" Spacing="6">
+        <Button Name="MacrosButton" Content="Macros ▾"
                 ToolTip.Tip="Edit, import or export the macros, add one, and the station details the macros use">
           <Button.Flyout>
             <MenuFlyout>
@@ -569,8 +585,10 @@
           </FlyoutBase.AttachedFlyout>
         </Button>
         <!-- Which bank of twelve the buttons beside it are: click for the next. -->
-        <Button Content="{Binding MacroBankText}" Command="{Binding NextMacroBankCommand}" HorizontalAlignment="Stretch"
-                HorizontalContentAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="{Binding MacroBankTip}" />
+        <Button Command="{Binding NextMacroBankCommand}" FontWeight="SemiBold" ToolTip.Tip="{Binding MacroBankTip}">
+          <TextBlock Text="{Binding MacroBankText, StringFormat='Bank {0}'}" />
+        </Button>
+        <Border Classes="div" />
         </StackPanel>
         <Panel Grid.Column="1">
         <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Top" Margin="0,6,0,0"
@@ -582,7 +600,7 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:MacroButton">
-              <Button Classes="macro" Classes.light="{Binding LightGroup}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
+              <Button Classes="macro" Classes.light="{Binding LightGroup}" Margin="0,0,6,4" MinWidth="76" HorizontalContentAlignment="Center"
                       Click="OnMacro" ToolTip.Tip="{Binding Tip}" IsVisible="{Binding IsAssigned}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <TextBlock Text="{Binding Key}" FontSize="9" Opacity="0.65" VerticalAlignment="Center" IsVisible="{Binding HasKey}" />
@@ -633,12 +651,12 @@
           </Grid>
           <Button Classes="abort" Content="ABORT  (Esc)" Command="{Binding AbortCommand}" IsEnabled="{Binding Connected}"
                   ToolTip.Tip="Unkey now and drop the queue. Never refused." />
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <Grid ColumnDefinitions="Auto,8,*">
             <TextBlock Text="Level" Classes="label" />
-            <Slider Minimum="-30" Maximum="0" Value="{Binding TxLevelDb}" Width="110" IsEnabled="{Binding IsHolder}"
+            <Slider Grid.Column="2" Minimum="-30" Maximum="0" Value="{Binding TxLevelDb}" IsEnabled="{Binding IsHolder}" VerticalAlignment="Center"
                     c:WheelAdjust.Step="0.5" c:WheelAdjust.Readout="Level {0:0.0} dB"
                     ToolTip.Tip="{Binding TxLevelDb, StringFormat='Transmit audio level {0:0.0} dB. Set it on Tune so the ALC meter of the radio barely moves: more is not stronger, only wider.'}" />
-          </StackPanel>
+          </Grid>
         </StackPanel>
       </Grid>
     </Border>

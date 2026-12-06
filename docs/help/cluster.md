@@ -5,8 +5,8 @@ interesting station types its call and frequency, a "spot", and everyone
 connected sees it within seconds. SimpleDigi shows the spots for the
 modes it works, and a click on one tunes your radio to it.
 
-It needs an internet connection. **Cluster…**, at the end of the contact
-row, opens the window.
+It needs an internet connection. **Cluster…**, in the top bar, opens the
+window.
 
 ## Connecting
 

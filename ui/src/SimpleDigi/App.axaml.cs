@@ -23,6 +23,45 @@ public partial class App : Application
         Name = "SimpleDigi";
     }
 
+    private static Avalonia.Controls.Window? s_about;
+
+    /// <summary>About SimpleDigi, from the application menu: the name, the version and what it is.</summary>
+    private void OnAbout(object? sender, EventArgs e)
+    {
+        if (s_about != null) { s_about.Activate(); return; }
+        var icon = new Avalonia.Controls.Image
+        {
+            Width = 72, Height = 72,
+            Source = new Avalonia.Media.Imaging.Bitmap(Avalonia.Platform.AssetLoader.Open(new Uri("avares://SimpleDigi/Assets/icon.png"))),
+        };
+        var panel = new Avalonia.Controls.StackPanel { Margin = new Thickness(28, 22), Spacing = 6, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center };
+        Avalonia.Controls.TextBlock Line(string text, double size, bool bold = false, bool muted = false)
+        {
+            var t = new Avalonia.Controls.TextBlock
+            {
+                Text = text, FontSize = size, TextAlignment = Avalonia.Media.TextAlignment.Center,
+                FontWeight = bold ? Avalonia.Media.FontWeight.SemiBold : Avalonia.Media.FontWeight.Normal,
+            };
+            if (muted) t.Classes.Add("muted");
+            return t;
+        }
+        panel.Children.Add(icon);
+        panel.Children.Add(Line("SimpleDigi", 18, bold: true));
+        panel.Children.Add(Line("Version " + Version, 12.5));
+        panel.Children.Add(Line("Digital modes for amateur radio", 12, muted: true));
+        var help = new Avalonia.Controls.Button { Content = "Help", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+        help.Click += (_, _) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Main);
+        panel.Children.Add(help);
+        s_about = new Avalonia.Controls.Window
+        {
+            Title = "About SimpleDigi", Content = panel, CanResize = false,
+            SizeToContent = Avalonia.Controls.SizeToContent.WidthAndHeight,
+            WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.CenterScreen,
+        };
+        s_about.Closed += (_, _) => s_about = null;
+        s_about.Show();
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

@@ -10,7 +10,7 @@ card, so changing between the two does not upset either.
 ## Receive level
 
 Look at the meter beside **Gain**, at the top of the main window. It shows
-how loud the audio reaching the decoder is, and the number under it is the
+how loud the audio reaching the decoder is, and the number beside it is the
 loudest peak in dBFS (0 is the most a computer can represent).
 
 | The meter | What it means |

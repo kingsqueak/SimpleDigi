@@ -21,7 +21,7 @@ can be brought in as they are.
 The macros are kept in four banks of twelve, as fldigi's four rows of F1
 to F12. The buttons show one bank at a time.
 
-- The button under **Macros ▾** shows the bank's number, **1** to **4**.
+- The button beside **Macros ▾** shows the bank, **Bank 1** to **Bank 4**.
   Click it for the next bank; after **4** comes **1** again.
 - **F1** to **F12** run the macros of the bank shown.
 - A slot with no macro has no button, so a bank of five macros shows five

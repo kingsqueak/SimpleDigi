@@ -402,6 +402,12 @@ public sealed partial class MainViewModel
     // ---- multi-signal browser ----
     public ObservableCollection<ChannelRow> Channels { get; } = [];
 
+    /// <summary>The browser's Clear button: every row goes. A station still
+    /// sending gets a new row with its next text (the engine's scanners are
+    /// not told: they keep their channels).</summary>
+    [RelayCommand]
+    private void ClearBrowser() => Channels.Clear();
+
     private void OnChannelText(JsonObject e)
     {
         int ch = e["channel"]?.GetValue<int>() ?? 0;
@@ -413,7 +419,7 @@ public sealed partial class MainViewModel
         var row = Channels.FirstOrDefault(r => r.Channel == ch);
         if (row == null)
         {
-            row = new ChannelRow { Channel = ch, AudioHz = hz, RfHz = rf };
+            row = new ChannelRow { Channel = ch, AudioHz = hz, RfHz = rf, FormWords = ModeName == "CW" };
             int i = 0;
             while (i < Channels.Count && Channels[i].SortHz < row.SortHz) i++;
             Channels.Insert(i, row);

@@ -200,11 +200,13 @@ void view_cw::find_signals()
 			release(ch);
 			continue;
 		}
-		// a signal that has moved a little, or was first seen on its skirt
+		// a signal first seen on its skirt, or one that has moved a little:
+		// the strongest of its first bin and the two beside it, and no
+		// further, or noise would walk a channel off its signal
 		int to = c.bin;
-		if (c.bin < hi_bin && peak[c.bin + 1] > 1.5 * peak[c.bin] && peak[c.bin + 1] >= peak[c.bin - 1]) to = c.bin + 1;
-		else if (c.bin > lo_bin && peak[c.bin - 1] > 1.5 * peak[c.bin]) to = c.bin - 1;
-		if (to != c.bin) {
+		for (int k = std::max(lo_bin, c.home - 1); k <= std::min(hi_bin, c.home + 1); k++)
+			if (peak[k] > 1.5 * peak[to]) to = k;
+		if (to != c.bin && !c.key) {
 			bool taken = false;
 			for (int o = 0; o < CHANNELS; o++)
 				if (o != ch && chan[o].used && abs(chan[o].bin - to) <= 1) taken = true;
@@ -238,7 +240,7 @@ void view_cw::find_signals()
 		}
 		Channel &c = chan[ch];
 		c.used = true;
-		c.bin = k;
+		c.bin = c.home = k;
 		c.freq = bin_freq(k);
 		c.born = c.last_mark = c.last_text = frame;
 		// what it missed while its signal was coming up: from the first dot
@@ -265,7 +267,11 @@ void view_cw::run_channel(int ch, double p)
 	const double n = std::max(noise[c.bin], floor_);
 	const double sq = squelch();
 	const double pk = peak[c.bin];
-	const double on = std::max(0.35 * pk, 0.4 * sq * n);
+	// Key-down is 9 dB under the recent peak or more: off the air the first
+	// dash after a pause is often some dB weaker than the rest, and signals
+	// fade. That low, the filter's skirts make every key-down a little longer
+	// and every gap as much shorter, which decode_gap() allows for.
+	const double on = std::max(0.12 * pk, 0.4 * sq * n);
 	const bool now = c.key ? p > 0.5 * on : (pk >= sq * n && !masked[c.bin] && p > on);
 
 	c.run++;
@@ -437,9 +443,12 @@ void view_cw::decode_mark(Channel &c, int len)
 // dots, of a word at five.
 void view_cw::decode_gap(Channel &c, int ch, int len)
 {
+	// A dash is two units longer than a dot however much longer the
+	// detector makes them both; a gap is shorter by what a dot is longer.
 	const double u = unit(c);
-	if (!c.rep.empty() && len >= 2 * u) put_char(c, ch);
-	if (c.dot > 0 && !c.space_sent && len >= 5 * u) {
+	const double g = len + std::max(-0.4 * u, std::min(c.dot - u, 0.6 * u));
+	if (!c.rep.empty() && g >= 2 * u) put_char(c, ch);
+	if (c.dot > 0 && !c.space_sent && g >= 5 * u) {
 		c.space_sent = true;
 		if (!c.lone.empty()) {
 			// a word of one dot or one dash: far more often noise than an E or a T

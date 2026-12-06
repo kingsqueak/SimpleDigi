@@ -31,7 +31,11 @@
   <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="Transparent" />
   <Grid Grid.Row="3" RowDefinitions="Auto,*">
   <StackPanel Margin="2,6,0,6">
-    <TextBlock Text="Signal browser (PSK, RTTY, CW, JTTY) · click to tune" Classes="muted" />
+    <Grid ColumnDefinitions="*,Auto">
+      <TextBlock Text="Signal browser (PSK, RTTY, CW, JTTY) · click to tune" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <Button Grid.Column="1" Content="Clear" Classes="chip" Margin="0" Command="{Binding ClearBrowserCommand}"
+              ToolTip.Tip="Empty the signal browser. Stations still on the air are listed again as they are read. Use it after moving the Squelch slider, to see what the new setting lets through." />
+    </Grid>
     <Grid ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding HasBrowserSquelch}">
       <TextBlock Text="Squelch" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
       <Slider Grid.Column="1" Minimum="{Binding BrowserSquelchMin}" Maximum="{Binding BrowserSquelchMax}"

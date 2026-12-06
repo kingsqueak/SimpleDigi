@@ -18,6 +18,7 @@
     <AvaloniaResource Include="Assets/icon.png" />
     <!-- AD1C's country file (country-files.com), used until the user fetches a newer one. -->
     <EmbeddedResource Include="Assets/cty.dat" LogicalName="cty.dat" />
+    <EmbeddedResource Include="Cw/cw-words.txt" LogicalName="cw-words.txt" />
   </ItemGroup>
 
   <ItemGroup>

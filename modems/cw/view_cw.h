@@ -36,9 +36,14 @@
 //    the speed from there. Every channel has its own speed.
 // 5. A channel gets a row in the browser only once it has read a few
 //    characters that are Morse: noise is not.
+//
+// Tuned on generated stations in noise (tests/cw_scan_check.py) and on
+// off-air recordings of a contest: there the first dash after a pause came
+// in some dB weak, which is why key-down is taken 9 dB under the peak.
 #ifndef VIEW_CW_H
 #define VIEW_CW_H
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -75,6 +80,7 @@ private:
 	struct Channel {
 		bool   used = false;
 		int    bin = 0;
+		int    home = 0;         // the bin it was first given
 		double freq = 0;
 		// the key
 		bool   key = false;
@@ -144,7 +150,8 @@ private:
 	void   out(Channel &c, int ch, const std::string &s);
 	void   release(int ch);
 	double squelch() const;
-	double unit(const Channel &c) const { return 0.5 * (c.dot + c.dash / 3.0); }
+	// the length of a dot as sent, frames
+	double unit(const Channel &c) const { return std::max(0.5 * (c.dash - c.dot), 0.5 * c.dot); }
 };
 
 #endif

@@ -255,7 +255,7 @@ SD_ROW(INT, sample_converter, 2, "Resampling quality", "How received audio is co
 SD_CHOICES(sample_converter, "0=Best|1=Medium|2=Fast|3=Zero-order hold (lowest)|4=Linear (low)")
 SD_ROW(INT, TxOffset, 0, "Transmit offset", "Sends your signal this many hertz below the frequency you receive on (a negative value sends above). Only for a radio whose transmit and receive differ; leave it at 0 otherwise. Not used with an I/Q source.")
 SD_LIMITS(TxOffset, -1000, 1000, -50, 50, "Hz")
-SD_ROW(INT, VIEWERchannels, 30, "Scanner channels", "How many 100 Hz slots the multi-signal scanner watches in PSK and RTTY, starting from the lowest audio frequency. 30 covers 3000 Hz of the waterfall; fewer watches less of it.")
+SD_ROW(INT, VIEWERchannels, 30, "Scanner channels", "How many 100 Hz slots one scanner watches in PSK and RTTY, starting from the lowest audio frequency. 30 covers 3000 Hz, the whole of an ordinary waterfall; fewer watches less of it. With Wideband IQ on, several scanners work side by side and cover the whole 9 kHz window whatever is set here: leave it at 30. Not used in CW.")
 SD_LIMITS(VIEWERchannels, 1, 30, 20, 30, "")
 SD_ROW(INT, VIEWERtimeout, 300, "Clear scanner text after", "A scanner channel's text is cleared when its signal has been gone this long, and the channel then looks for a new signal. Lower it on a busy band to see new stations sooner.")
 SD_LIMITS(VIEWERtimeout, 1, SD_ANY, 60, 600, "s")

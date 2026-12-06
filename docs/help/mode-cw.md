@@ -78,6 +78,10 @@ neighbours out of the audio altogether.
 - Each line measures its own station's speed, from about 5 to 60 WPM, and
   measures it again after a pause, so an answer at another speed on the
   same frequency is read too.
+- Words the decoder ran together are split again where every piece is
+  something known: a callsign, a report, a number, or a common CW word or
+  abbreviation (`CQSSK1XM` is shown as `CQ SS K1XM`). Anything else is
+  left as it was read.
 - Stations closer together than about 60 Hz share a line and spoil each
   other.
 - A steady carrier gets no line, and neither does noise. If lines of

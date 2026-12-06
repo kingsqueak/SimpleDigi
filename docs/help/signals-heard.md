@@ -150,6 +150,10 @@ The **Squelch** slider above the list sets how strong a signal must be
 before it gets a line. Slide it left to list weaker stations. Slide it
 right if lines of nonsense appear: that is noise being read as text.
 
+**Clear**, above the list, empties it. Stations still on the air are listed
+again as they are read, so after moving the slider press it to see what
+the new setting lets through.
+
 It is separate from **SQL** beside the waterfall, which is for the one
 station you are tuned to. PSK, RTTY and CW each keep their own value (PSK
 starts at 3, RTTY at 0, CW at 12). JTTY has no squelch: it lists what it
@@ -160,7 +164,7 @@ On the **All modes** page of [Settings](settings.md):
 | Setting | What it does |
 |---|---|
 | **Signal browser squelch (PSK)**, **(RTTY)**, **(CW)** | The same as the Squelch slider above the list. |
-| **Scanner channels** | PSK and RTTY: how many 100 Hz slots it watches, from the lowest audio frequency up. 30 covers 3000 Hz. CW watches everything between the lowest and highest audio frequency. |
+| **Scanner channels** | PSK and RTTY: how many 100 Hz slots one scanner watches, from the lowest audio frequency up. 30, the most, covers 3000 Hz: the whole of an ordinary waterfall. With **Wideband IQ** on, several scanners work side by side and cover the whole 9 kHz window, so there is no need for more: leave it at 30. CW does not use it: it watches everything between the lowest and highest audio frequency. |
 | **Clear scanner text after** | How long a quiet signal's line stays |
 | **Lowest audio frequency for a signal** | Where the browser starts |
 

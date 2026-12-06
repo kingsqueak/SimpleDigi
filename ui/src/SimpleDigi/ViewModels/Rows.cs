@@ -28,10 +28,18 @@ public sealed partial class ChannelRow : ObservableObject
     partial void OnAudioHzChanged(double value) => OnPropertyChanged(nameof(HzText));
     partial void OnRfHzChanged(double? value) => OnPropertyChanged(nameof(HzText));
 
+    /// <summary>A CW row: word spaces the decoder missed are put back
+    /// (<see cref="SimpleDigi.Cw.CwWordFormer"/>), over the whole line each
+    /// time, since a callsign seen later settles an earlier run.</summary>
+    public bool FormWords { get; init; }
+    private string _raw = "";
+
     /// <summary>Keep the newest characters of a line, one line only.</summary>
     public void Append(string s)
     {
-        var t = (Text + s.Replace('\r', ' ').Replace('\n', ' '));
+        var t = (_raw + s.Replace('\r', ' ').Replace('\n', ' '));
+        _raw = t.Length > 120 ? t[^120..] : t;
+        t = FormWords ? SimpleDigi.Cw.CwWordFormer.Form(_raw) : _raw;
         Text = t.Length > 120 ? t[^120..] : t;
         LastHeard = DateTime.Now;
     }

@@ -93,7 +93,7 @@ Section: hamradio
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${SIZE}
-Depends: libc6, libstdc++6, libgcc-s1, zlib1g, libssl3t64 | libssl3, libx11-6, libice6, libsm6, libfontconfig1
+Depends: libc6, libstdc++6, libgcc-s1, zlib1g, libssl3t64 | libssl3, libx11-6, libice6, libsm6, libfontconfig1, libasound2t64 | libasound2
 Maintainer: KC2RGW Chris <2788495+kingsqueak@users.noreply.github.com>
 Homepage: https://github.com/kingsqueak/SimpleDigi
 Description: Amateur radio digital modes
@@ -113,8 +113,8 @@ if command -v fpm > /dev/null; then
         --description "Amateur radio digital modes" "$@" usr
   }
   fpm_common -t rpm -p "dist/simpledigi-${VERSION}-1.${LINUX_ARCH}.rpm" \
-      -d glibc -d libstdc++ -d libgcc -d zlib -d openssl-libs -d libX11 -d libICE -d libSM -d fontconfig
+      -d glibc -d libstdc++ -d libgcc -d zlib -d openssl-libs -d libX11 -d libICE -d libSM -d fontconfig -d alsa-lib
   fpm_common -t pacman -p "dist/simpledigi-${VERSION}-1-${LINUX_ARCH}.pkg.tar.zst" \
-      -d glibc -d gcc-libs -d zlib -d openssl -d libx11 -d libice -d libsm -d fontconfig
+      -d glibc -d gcc-libs -d zlib -d openssl -d libx11 -d libice -d libsm -d fontconfig -d alsa-lib
 fi
 ls -la dist/

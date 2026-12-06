@@ -109,6 +109,48 @@ public sealed partial class MainViewModel
         }
     }
 
+    // ---- the banks ----
+
+    /// <summary>Four banks of twelve, as fldigi's four rows of macros.</summary>
+    public IReadOnlyList<MacroBankVm> MacroBanks { get; }
+
+    /// <summary>The bank under the text box, from 0.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Macros), nameof(CurrentMacroBank), nameof(MacroBankText), nameof(MacroBankTip))]
+    private int _macroBank;
+
+    public MacroBankVm CurrentMacroBank => MacroBanks[Math.Clamp(MacroBank, 0, MacroBanks.Count - 1)];
+    /// <summary>The twelve buttons of the bank shown; the unused ones are hidden.</summary>
+    public IReadOnlyList<MacroButton> Macros => CurrentMacroBank.Slots;
+    public string MacroBankText => CurrentMacroBank.Number.ToString(CultureInfo.InvariantCulture);
+    public string MacroBankTip =>
+        $"Macro bank {CurrentMacroBank.Number} of {MacroBanks.Count} is shown. Click for the next bank: each holds twelve macros, run by F1 to F12. " +
+        "Macros ▾ → Edit macros… edits every bank.";
+
+    private List<MacroBankVm> BuildMacroBanks(UiSettings settings)
+    {
+        settings.NormaliseMacros();
+        var banks = new List<MacroBankVm>();
+        for (int b = 0; b < settings.MacroBanks!.Count; b++)
+        {
+            var slots = settings.MacroBanks[b].Select((d, i) => new MacroButton(d, b, i)).ToList();
+            // Kept as it is typed, in the editor or a button's own panel.
+            foreach (var m in slots)
+                m.PropertyChanged += (_, e) => { if (!_macroBulk && e.PropertyName is nameof(MacroButton.Label) or nameof(MacroButton.Text)) _settings.Save(); };
+            banks.Add(new MacroBankVm(b, slots));
+        }
+        return banks;
+    }
+
+    partial void OnMacroBankChanged(int value)
+    {
+        _settings.MacroBank = value;
+        _settings.Save();
+    }
+
+    [RelayCommand]
+    private void NextMacroBank() => MacroBank = (MacroBank + 1) % MacroBanks.Count;
+
     [RelayCommand]
     private void RunMacro(MacroButton? m)
     {
@@ -116,11 +158,11 @@ public sealed partial class MainViewModel
         _ = Runner.Press(m.Label, m.Text);
     }
 
-    /// <summary>F1 to F12: the first twelve macros, as fldigi's first row.</summary>
+    /// <summary>F1 to F12: the twelve macros of the bank shown, as fldigi's row.</summary>
     [RelayCommand]
     private void RunMacroKey(string? n)
     {
-        if (int.TryParse(n, out var i) && i >= 1 && i <= Macros.Count) RunMacro(Macros[i - 1]);
+        if (int.TryParse(n, out var i) && i >= 1 && i <= Macros.Count && Macros[i - 1].IsAssigned) RunMacro(Macros[i - 1]);
     }
 
     [RelayCommand] private void CancelMacro() => Runner.Cancel();
@@ -175,22 +217,33 @@ public sealed partial class MainViewModel
 
     // ---- the macro set ----
 
+    /// <summary>A new macro in the first unused slot of the bank shown.</summary>
     [RelayCommand]
     private void AddMacro()
     {
-        var d = new MacroDef { Label = "New", Text = "<TX>\n\n<RX>" };
-        _settings.Macros.Add(d);
-        Macros.Add(new MacroButton(d));
+        var bank = CurrentMacroBank;
+        if (bank.Slots.FirstOrDefault(m => !m.IsAssigned) is not { } free)
+        {
+            Notify($"Bank {bank.Number} is full: switch to another bank, or use Macros ▾ → Edit macros…", error: true);
+            return;
+        }
+        free.Text = "<TX>\n\n<RX>";
+        free.Label = "New";
         _settings.Save();
-        Notify("Added a macro at the end: right-click it to edit it");
+        Notify($"Added a macro as {free.Key} of bank {bank.Number}: right-click it to edit it");
     }
 
+    /// <summary>Empties the macro's slot: its button goes away.</summary>
     public void RemoveMacro(MacroButton m)
     {
-        _settings.Macros.Remove(m.Def);
-        Macros.Remove(m);
+        m.Label = "";
+        m.Text = "";
         _settings.Save();
     }
+
+    private bool _macroBulk;   // many slots change at once: saved once, after
+
+    private IEnumerable<MacroButton> AllMacros => MacroBanks.SelectMany(b => b.Slots);
 
     /// <summary>fldigi's or TCIdigi's macro file: its macros replace these. Station
     /// details still empty here are taken from the fldigi_def.xml beside it.</summary>
@@ -205,16 +258,23 @@ public sealed partial class MainViewModel
         }
         var used = read.Where(m => !m.IsEmpty).ToList();
         if (used.Count == 0) { Notify($"{Path.GetFileName(path)} has no macros", error: true); return; }
-        _settings.Macros.Clear();
-        Macros.Clear();
+        // fldigi's slot 0 to 47 is F1 to F12 of its four rows: here the four banks.
+        _macroBulk = true;
+        try
+        {
+        foreach (var m in AllMacros) { m.Label = ""; m.Text = ""; }
         foreach (var m in used)
         {
-            var d = new MacroDef { Label = Mdf.ButtonLabel(m.Label) is { Length: > 0 } l ? l : $"F{m.Slot % 12 + 1}", Text = m.Text };
-            _settings.Macros.Add(d);
-            Macros.Add(new MacroButton(d));
+            int bank = m.Slot / UiSettings.MacrosPerBank, slot = m.Slot % UiSettings.MacrosPerBank;
+            if (bank >= MacroBanks.Count) continue;
+            var b = MacroBanks[bank].Slots[slot];
+            b.Text = m.Text;
+            b.Label = Mdf.ButtonLabel(m.Label) is { Length: > 0 } l ? l : $"F{slot + 1}";
         }
+        }
+        finally { _macroBulk = false; }
         _settings.Save();
-        int marked = Macros.Count(b => b.HasUnsupported);
+        int marked = AllMacros.Count(b => b.HasUnsupported);
         var station = ImportStation(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(path)!)!, "fldigi_def.xml"));
         Notify($"Imported {used.Count} macros from {Path.GetFileName(path)}" +
                (marked > 0 ? $"; {marked} use tags SimpleDigi does not run yet (marked ⚠)" : "; every tag runs") +
@@ -247,8 +307,9 @@ public sealed partial class MainViewModel
     {
         try
         {
-            File.WriteAllText(path, Mdf.Write(Macros.Select((m, i) => new MdfMacro(i, m.Label, m.Text)).Take(Mdf.Slots)));
-            Notify($"Wrote {Math.Min(Macros.Count, Mdf.Slots)} macros to {path}" + (Macros.Count > Mdf.Slots ? $" (fldigi holds {Mdf.Slots}; the rest were left out)" : ""));
+            var used = AllMacros.Where(m => m.IsAssigned).ToList();
+            File.WriteAllText(path, Mdf.Write(used.Select(m => new MdfMacro(m.Bank * UiSettings.MacrosPerBank + m.Slot, m.Label, m.Text))));
+            Notify($"Wrote {used.Count} macros to {path}, bank by bank as fldigi's four rows");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notify($"Could not write {path}: {e.Message}", error: true); }
     }

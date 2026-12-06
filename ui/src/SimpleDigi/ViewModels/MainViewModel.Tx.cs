@@ -29,7 +29,6 @@ public sealed partial class MainViewModel
     /// <summary>Set while this window has asked for a transmission that has not ended.</summary>
     [ObservableProperty] private bool _txIsSending;
 
-    public ObservableCollection<MacroButton> Macros { get; } = [];
 
     public bool IsHolder => !TxLocked && TxHolder != null && TxHolder == ClientId;
     public bool CanUnlock => HasTxCapability && IsControl;

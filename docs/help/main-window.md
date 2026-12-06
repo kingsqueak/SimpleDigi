@@ -126,7 +126,7 @@ dividers you moved, and whether the lists were undocked.
 
 ## Transmit
 
-The text box, the **Macros ▾** button and the macro buttons, and at the
+The text box, the **Macros ▾** button with the macro bank button under it, the macro buttons, and at the
 right **Unlock TX**, **TX**, **RX**, **Tune**, **ABORT** and the transmit
 **Level**. Under the text box, a line that says what transmit is doing.
 See [Transmitting](transmit.md) and [Macros](macros.md).
@@ -146,11 +146,12 @@ engine's version at the right. Notices fade after a while; the
 | **Ctrl+T** | Starts transmitting the text box and what you type next |
 | **Ctrl+R** | Sends what is left and returns to receive |
 | **Ctrl+Enter** (**⌘+Enter** on a Mac) | Sends the text box and returns to receive |
-| **F1** to **F12** | Run the first twelve macros |
+| **F1** to **F12** | Run the twelve macros of the bank shown |
 
-Each of the first twelve macro buttons shows its key, and the buttons are
-shaded in groups of four, darker and lighter in turn, so F1 to F4, F5 to
-F8 and F9 to F12 are easy to tell apart.
+Each macro button shows its key, and the buttons are shaded in groups of
+four, darker and lighter in turn, so F1 to F4, F5 to F8 and F9 to F12 are
+easy to tell apart. The keys follow the bank shown: see
+[Macros](macros.md#banks).
 
 **On a Mac** the function keys change the brightness, the volume and so on
 unless you hold **fn** as you press them. To use them without fn, open

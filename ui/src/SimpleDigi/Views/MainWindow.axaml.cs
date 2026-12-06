@@ -292,6 +292,18 @@ public partial class MainWindow : Window
 
     private void OnMacroEdited(object? sender, EventArgs e) => Vm?.SaveMacros();
 
+    private MacroEditorWindow? _macroEditor;
+
+    private void OnEditMacros(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_macroEditor is { } open) { open.Activate(); return; }
+        var w = new MacroEditorWindow { DataContext = vm };
+        _macroEditor = w;
+        w.Closed += (_, _) => _macroEditor = null;
+        w.Show(this);
+    }
+
     private void OnRemoveMacro(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: MacroButton m }) Vm?.RemoveMacro(m);

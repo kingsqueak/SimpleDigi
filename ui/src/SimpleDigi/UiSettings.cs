@@ -145,7 +145,21 @@ public sealed class UiSettings
 
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA-8/500", "FELDHELL"];
 
-    public List<MacroDef> Macros { get; set; } =
+    /// <summary>The macros before banks: a plain list, read from an older ui.json
+    /// and laid into the banks in order. Never written.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<MacroDef>? Macros { get; set; }
+
+    public const int MacroBankCount = 4, MacrosPerBank = 12;
+
+    /// <summary>Four banks of twelve macros, as fldigi's four rows of F1 to F12
+    /// (its slots 0 to 47, in order). A slot with neither label nor text is unused.</summary>
+    public List<List<MacroDef>>? MacroBanks { get; set; }
+
+    /// <summary>The bank shown under the text box, from 0.</summary>
+    public int MacroBank { get; set; }
+
+    public static List<MacroDef> DefaultMacros() =>
     [
         new() { Label = "CQ", Text = "<TX>\nCQ CQ CQ de <MYCALL> <MYCALL> <MYCALL> pse k\n<RX>" },
         new() { Label = "Answer", Text = "<TX>\n<CALL> <CALL> de <MYCALL> <MYCALL> kn\n<RX>" },
@@ -156,6 +170,30 @@ public sealed class UiSettings
         new() { Label = "Log", Text = "<LOG>" },
         new() { Label = "T/R", Text = "<TX/RX>" },
     ];
+
+    /// <summary>Banks always four of twelve: an older plain list (or the defaults)
+    /// laid in, short banks filled with unused slots, any beyond left out.</summary>
+    public void NormaliseMacros()
+    {
+        if (MacroBanks == null)
+        {
+            var flat = Macros ?? DefaultMacros();
+            MacroBanks = [];
+            for (int b = 0; b < MacroBankCount; b++)
+                MacroBanks.Add(flat.Skip(b * MacrosPerBank).Take(MacrosPerBank).ToList());
+        }
+        Macros = null;
+        while (MacroBanks.Count < MacroBankCount) MacroBanks.Add([]);
+        if (MacroBanks.Count > MacroBankCount) MacroBanks.RemoveRange(MacroBankCount, MacroBanks.Count - MacroBankCount);
+        for (int b = 0; b < MacroBankCount; b++)
+        {
+            var bank = MacroBanks[b] ??= [];
+            for (int i = 0; i < bank.Count; i++) bank[i] ??= new();
+            while (bank.Count < MacrosPerBank) bank.Add(new());
+            if (bank.Count > MacrosPerBank) bank.RemoveRange(MacrosPerBank, bank.Count - MacrosPerBank);
+        }
+        MacroBank = Math.Clamp(MacroBank, 0, MacroBankCount - 1);
+    }
 
     [JsonIgnore] public string? Path { get; private set; }
 
@@ -174,6 +212,7 @@ public sealed class UiSettings
         try { s = JsonSerializer.Deserialize<UiSettings>(File.ReadAllText(path), Options) ?? new(); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
         s.Path = path;
+        s.NormaliseMacros();
         if (Program.EnginePort is { } port) s.EnginePort = port;
         return s;
     }

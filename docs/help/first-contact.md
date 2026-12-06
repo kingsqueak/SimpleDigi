@@ -145,7 +145,7 @@ When someone answers, double-click their call and carry on from step 6.
 
 - The macros are yours to rewrite. Right-click one to edit its text. See
   [Macros](macros.md).
-- **F1** to **F12** run the first twelve macros from the keyboard.
+- **F1** to **F12** run the twelve macros of the bank shown, from the keyboard.
 - Leave the settings alone until you have a reason. They are set for
   ordinary operating.
 

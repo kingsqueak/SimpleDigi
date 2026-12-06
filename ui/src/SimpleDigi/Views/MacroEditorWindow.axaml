@@ -1,0 +1,112 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        xmlns:help="using:SimpleDigi.Help"
+        x:Class="SimpleDigi.Views.MacroEditorWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Macros" Width="1100" Height="720" MinWidth="820" MinHeight="480">
+
+  <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,10,380" Margin="10">
+    <TextBlock Grid.ColumnSpan="3" Classes="muted" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"
+               Text="Four banks of twelve macros, run by F1 to F12. The bank button under Macros ▾ chooses which bank the main window shows; unused slots have no button. Pick a slot on the left and edit it; changes are kept as you type." />
+
+    <!-- The banks, a tab each -->
+    <TabControl Name="Banks" Grid.Row="1" ItemsSource="{Binding MacroBanks}" Padding="0,6,0,0">
+      <TabControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:MacroBankVm">
+          <TextBlock Text="{Binding Header}" ToolTip.Tip="This bank, and how many of its twelve slots hold a macro" />
+        </DataTemplate>
+      </TabControl.ItemTemplate>
+      <TabControl.ContentTemplate>
+        <DataTemplate x:DataType="vm:MacroBankVm">
+          <Grid ColumnDefinitions="200,10,*">
+            <ListBox Classes="rows" ItemsSource="{Binding Slots}" SelectedItem="{Binding Selected}"
+                     ToolTip.Tip="The twelve slots of this bank, F1 to F12. Pick one to edit it.">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:MacroButton">
+                  <Grid ColumnDefinitions="34,*">
+                    <TextBlock Text="{Binding Key}" Classes="muted" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding ListLabel}" Classes.muted="{Binding !IsAssigned}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+
+            <ContentControl Grid.Column="2" Content="{Binding Selected}">
+              <ContentControl.ContentTemplate>
+                <DataTemplate x:DataType="vm:MacroButton">
+                  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="6">
+                    <TextBlock Text="{Binding Place}" FontWeight="SemiBold" />
+                    <TextBox Grid.Row="1" Text="{Binding Label}" PlaceholderText="Label on the button"
+                             ToolTip.Tip="The name on the button. Keep it short. A slot with neither label nor text is unused: it has no button." />
+                    <TextBox Grid.Row="2" Name="MacroText" Text="{Binding Text}" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalContentAlignment="Top" PlaceholderText="Text it sends, tags and all. Click a tag on the right to put it here."
+                             FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace"
+                             ToolTip.Tip="What the macro sends. Words in &lt; &gt; are tags: filled in or carried out, not sent as they are. Put action tags such as &lt;TX&gt; and &lt;RX&gt; on lines of their own." />
+                    <TextBlock Grid.Row="3" Text="{Binding Unsupported}" Foreground="{StaticResource WarnText}" FontSize="11" TextWrapping="Wrap"
+                               IsVisible="{Binding HasUnsupported}" />
+                    <Button Grid.Row="4" Content="Clear this slot" Click="OnClearSlot" HorizontalAlignment="Right"
+                            ToolTip.Tip="Empties this slot: its button goes away. Export your macros first if you may want it back." />
+                  </Grid>
+                </DataTemplate>
+              </ContentControl.ContentTemplate>
+            </ContentControl>
+          </Grid>
+        </DataTemplate>
+      </TabControl.ContentTemplate>
+    </TabControl>
+
+    <!-- The tags, by example: read from the help's Macro tags page -->
+    <Border Grid.Row="1" Grid.Column="2" Classes="panel">
+      <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="6">
+        <TextBlock Text="Tags, by example" FontWeight="SemiBold" />
+        <TextBlock Grid.Row="1" Classes="muted" FontSize="11" TextWrapping="Wrap"
+                   Text="Click a tag to put it in the macro where the cursor is. Action tags go on a line of their own. Change the example's value to suit: &lt;TIMER:60&gt; can be &lt;TIMER:30&gt;." />
+        <TextBox Grid.Row="2" Name="Find" PlaceholderText="Find a tag: time, log, mode…" TextChanged="OnFind"
+                 ToolTip.Tip="Shows only the tags whose name or description holds these letters" />
+        <ScrollViewer Grid.Row="3">
+          <ItemsControl Name="TagList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="help:MacroTagGroup">
+                <StackPanel Margin="0,0,0,10" Spacing="4">
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
+                  <ItemsControl ItemsSource="{Binding Entries}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="help:MacroTagEntry">
+                        <StackPanel Margin="0,0,0,6">
+                          <ItemsControl ItemsSource="{Binding Tags}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="x:String">
+                                <Button Content="{Binding}" Click="OnInsertTag" Focusable="False" Padding="5,1" Margin="0,0,4,2"
+                                        FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12"
+                                        ToolTip.Tip="Put this tag in the macro, where the cursor is" />
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <TextBlock Text="{Binding Does}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="2" Grid.ColumnSpan="3" ColumnDefinitions="*,Auto" Margin="0,10,0,0">
+      <TextBlock Text="{Binding Notice}" Classes.error="{Binding NoticeIsError}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+        <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help on macros (F1)" />
+        <Button Content="Close" Click="OnClose" ToolTip.Tip="Close the editor. Your changes are already kept." />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

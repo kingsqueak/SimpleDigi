@@ -14,7 +14,7 @@
     <!-- Ctrl+T transmits the text box and what is typed next; Ctrl+R returns to receive. -->
     <KeyBinding Gesture="Ctrl+T" Command="{Binding StartTxCommand}" />
     <KeyBinding Gesture="Ctrl+R" Command="{Binding ReturnToRxCommand}" />
-    <!-- F1 to F12 run the first twelve macros, as in fldigi. -->
+    <!-- F1 to F12 run the twelve macros of the bank shown, as in fldigi. -->
     <KeyBinding Gesture="F1" Command="{Binding RunMacroKeyCommand}" CommandParameter="1" />
     <KeyBinding Gesture="F2" Command="{Binding RunMacroKeyCommand}" CommandParameter="2" />
     <KeyBinding Gesture="F3" Command="{Binding RunMacroKeyCommand}" CommandParameter="3" />
@@ -512,16 +512,20 @@
         <c:SentShade Name="SentShade" Chars="{Binding TxSentChars}" Shade="#A0101216" />
         </Grid>
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
-        <Button Name="MacrosButton" Content="Macros ▾" Margin="0,0,6,4" VerticalAlignment="Top"
-                ToolTip.Tip="Import fldigi's or TCIdigi's macros, export them, add one, and the station details the macros use">
+        <StackPanel VerticalAlignment="Top" Margin="0,0,6,4" Spacing="4">
+        <Button Name="MacrosButton" Content="Macros ▾" HorizontalAlignment="Stretch"
+                ToolTip.Tip="Edit, import or export the macros, add one, and the station details the macros use">
           <Button.Flyout>
             <MenuFlyout>
+              <MenuItem Header="Edit macros…" Click="OnEditMacros"
+                        ToolTip.Tip="Every macro of the four banks, a tab each, with the tags listed by example" />
+              <Separator />
               <MenuItem Header="Import fldigi or TCIdigi macros (.mdf)…" Click="OnImportMacros"
                         ToolTip.Tip="Reads a macro file. Its macros replace yours: export yours first if you want them back." />
               <MenuItem Header="Export as an fldigi macro file (.mdf)…" Click="OnExportMacros"
-                        ToolTip.Tip="Writes your macros as a file fldigi or TCIdigi can read. fldigi holds 48; any more are left out." />
+                        ToolTip.Tip="Writes your macros as a file fldigi or TCIdigi can read: the four banks are fldigi's four rows of F1 to F12." />
               <MenuItem Header="Add a macro" Command="{Binding AddMacroCommand}"
-                        ToolTip.Tip="Adds a new button at the end. Right-click it to give it a name and its text." />
+                        ToolTip.Tip="Adds a button in the first unused slot of the bank shown. Right-click it to give it a name and its text." />
               <Separator />
               <MenuItem Header="Station details for macros…" Click="OnStationDetails"
                         ToolTip.Tip="Your call, name, place, locator, antenna and power: what the macros fill in for you" />
@@ -563,14 +567,22 @@
             </Flyout>
           </FlyoutBase.AttachedFlyout>
         </Button>
-        <ItemsControl Grid.Column="1" ItemsSource="{Binding Macros}">
+        <!-- Which bank of twelve the buttons beside it are: click for the next. -->
+        <Button Content="{Binding MacroBankText}" Command="{Binding NextMacroBankCommand}" HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="{Binding MacroBankTip}" />
+        </StackPanel>
+        <Panel Grid.Column="1">
+        <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Top" Margin="0,6,0,0"
+                   IsVisible="{Binding CurrentMacroBank.IsEmpty}"
+                   Text="This bank has no macros yet. Macros ▾ → Edit macros… fills it, or click the bank button for another bank." />
+        <ItemsControl ItemsSource="{Binding Macros}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:MacroButton">
               <Button Classes="macro" Classes.light="{Binding LightGroup}" Margin="0,0,6,4" MinWidth="70" HorizontalContentAlignment="Center"
-                      Click="OnMacro" ToolTip.Tip="{Binding Tip}">
+                      Click="OnMacro" ToolTip.Tip="{Binding Tip}" IsVisible="{Binding IsAssigned}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <TextBlock Text="{Binding Key}" FontSize="9" Opacity="0.65" VerticalAlignment="Center" IsVisible="{Binding HasKey}" />
                   <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
@@ -596,6 +608,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        </Panel>
         </Grid>
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="12">
           <TextBlock Text="{Binding TxLine}" Classes="muted" VerticalAlignment="Center" />

@@ -11,10 +11,25 @@ can be brought in as they are.
 ## Running a macro
 
 - **Click** the button, or
-- press **F1** to **F12** for the first twelve buttons (on a Mac hold
-  **fn** as well; see [The main window](main-window.md)).
+- press **F1** to **F12** for the buttons of the bank shown (on a Mac
+  hold **fn** as well; see [The main window](main-window.md)).
 
 **Right-click** a button to edit it. Point at a button to see its text.
+
+## Banks
+
+The macros are kept in four banks of twelve, as fldigi's four rows of F1
+to F12. The buttons show one bank at a time.
+
+- The button under **Macros ▾** shows the bank's number, **1** to **4**.
+  Click it for the next bank; after **4** comes **1** again.
+- **F1** to **F12** run the macros of the bank shown.
+- A slot with no macro has no button, so a bank of five macros shows five
+  buttons. Each button keeps its key: a macro in slot F7 is run by F7
+  even when F5 and F6 are empty.
+- A bank with no macros at all says so, where the buttons would be.
+
+SimpleDigi remembers the bank shown when you close it.
 
 ## The macros you start with
 
@@ -65,13 +80,41 @@ status line says "transmit is locked: press Unlock TX first".
 
 ## Editing a macro
 
+There are two ways: right-click a button to edit that one, or open the
+macro editor to edit any of them.
+
+### The macro editor
+
+**Macros ▾**, then **Edit macros…**. It has:
+
+- a **tab for each bank**, with the number of macros it holds (**Bank 2
+  (5)**). It opens at the bank shown under the text box.
+- in each tab, the **twelve slots**, F1 to F12, unused ones marked
+  "(unused)". Pick one to edit it on the right: its **label**, its
+  **text**, a yellow note when it uses a tag SimpleDigi does not carry
+  out, and **Clear this slot**, which empties it and takes its button
+  away.
+- at the right, **Tags, by example**: every tag SimpleDigi carries out, in
+  groups (your station, date and time, transmit and receive, the log…),
+  each with an example and what it sends or does. **Click a tag** to put it
+  in the macro where the cursor is. An action tag, such as `<TX>` or
+  `<LOG>`, is put on a line of its own. Change the example's value to suit:
+  `<TIMER:60>` can be `<TIMER:30>`. Type in **Find a tag** to narrow the
+  list.
+
+To fill an empty slot, pick it and type a label or a text: its button
+appears as you type. Changes are kept as you type; **Close** or Escape
+closes the editor. **?** or F1 opens this page.
+
+### A button's own panel
+
 Right-click the button. A panel opens with:
 
 - the **label** on the button;
 - the **text** it sends, tags and all;
 - a short reminder of the most used tags;
 - a yellow note when it uses a tag SimpleDigi does not carry out;
-- **Remove this macro**.
+- **Remove this macro**, which empties its slot.
 
 Close the panel by clicking elsewhere; the changes are kept then.
 
@@ -95,9 +138,10 @@ All under **Macros ▾**:
 
 | Item | What it does |
 |---|---|
-| **Import fldigi or TCIdigi macros (.mdf)…** | Reads a macro file. Its macros **replace** yours. Your name, locator and antenna are taken from fldigi's settings beside it, if you have not filled them in here. |
-| **Export as an fldigi macro file (.mdf)…** | Writes your macros as a file fldigi or TCIdigi can read. fldigi holds 48; any more are left out. |
-| **Add a macro** | Adds a new button at the end, for you to edit |
+| **Edit macros…** | Opens the macro editor: see above |
+| **Import fldigi or TCIdigi macros (.mdf)…** | Reads a macro file. Its macros **replace** yours, in all four banks: fldigi's first row of F1 to F12 becomes bank 1, its second row bank 2, and so on. Your name, locator and antenna are taken from fldigi's settings beside it, if you have not filled them in here. |
+| **Export as an fldigi macro file (.mdf)…** | Writes your macros as a file fldigi or TCIdigi can read, each bank as one of fldigi's rows |
+| **Add a macro** | Puts a new macro in the first unused slot of the bank shown, for you to edit. When the bank is full it says so. |
 | **Station details for macros…** | Your call, name, QTH and the rest, which the tags send |
 | **Contest counter back to its start** | Puts the serial number back to where your contest starts. See [Contests](contest.md). |
 | **Send the text box to a WAV file…** | Not a macro; see [Recording and playing audio](recording.md) |
@@ -145,5 +189,7 @@ time limit), or while transmit is locked.
 | "left out …" in the status line | It uses a tag SimpleDigi does not carry out; see [Macro tags](macro-tags.md) |
 | `<LOG>`: "no call to log" | Put the call in **Call** first |
 | Imported macros look wrong | Import replaces the whole set; import again from another file, or edit the buttons |
+| A macro I had has gone | It may be in another bank: click the bank button, or look through the tabs of **Edit macros…** |
+| F5 does nothing | The bank shown has no macro in slot F5 |
 
 More help: [Troubleshooting](troubleshooting.md).

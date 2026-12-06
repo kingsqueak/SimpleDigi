@@ -35,8 +35,10 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(UiSettings settings)
     {
         _settings = settings;
-        Macros.CollectionChanged += (_, _) => { for (int i = 0; i < Macros.Count; i++) Macros[i].Index = i; };
-        foreach (var m in settings.Macros) Macros.Add(new MacroButton(m));
+        MacroBanks = BuildMacroBanks(settings);
+#pragma warning disable MVVMTK0034
+        _macroBank = settings.MacroBank;
+#pragma warning restore MVVMTK0034
         _viewLoHz = settings.ViewLoHz;
         _viewHiHz = settings.ViewHiHz;
         _waterfallRangeDb = settings.WaterfallRangeDb;

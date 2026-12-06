@@ -138,7 +138,7 @@ public sealed partial class MainViewModel
             if (t.Source != "sigid" || (now - t.Heard).TotalSeconds > FollowFreshS || _followed.Contains(t)) continue;
             if (Find(t.Mode) is not { } m) continue;
             bool here = string.Equals(m.Name, ModeName, StringComparison.OrdinalIgnoreCase)
-                        && Math.Abs(t.AudioHz - CarrierHz) < Math.Max(25, BandwidthHz);
+                        && (IsIq && t.RfHz is { } trf && RxRfHz is { } here_rf ? Math.Abs(trf - here_rf) : Math.Abs(t.AudioHz - CarrierHz)) < Math.Max(25, BandwidthHz);
             if (here) { _followed.Add(t); continue; }
             pick = t;
             break;
@@ -150,14 +150,16 @@ public sealed partial class MainViewModel
             (now - _lastPresent).TotalSeconds < FollowQuietS ? "waits: the current signal still prints" :
             (now - _lastMove).TotalSeconds < FollowDwellS ? "waits after the last move" :
             null;
-        if (wait != null) { FollowState = $"Follow {wait} ({pick.Mode} at {pick.AudioHz:0} Hz)"; return; }
+        if (wait != null) { FollowState = $"Follow {wait} ({pick.Mode} at {pick.HzText})"; return; }
 
         var mode = Find(pick.Mode)!;
         _lastMove = now;
         _followed.Add(pick);
         if (!string.Equals(mode.Name, ModeName, StringComparison.OrdinalIgnoreCase))
             Send("mode.set", new JsonObject { ["mode"] = mode.Name });
-        Send("rx.set", new JsonObject { ["carrierHz"] = Math.Clamp(Math.Round(pick.AudioHz), 0, 4000) });
-        FollowState = $"Followed to {mode.Name} at {pick.AudioHz:0} Hz";
+        // IQ: by the frequency on the air (the signal may be anywhere in the window)
+        if (IsIq && pick.RfHz is { } rf) TuneRf(rf);
+        else Send("rx.set", new JsonObject { ["carrierHz"] = Math.Clamp(Math.Round(pick.AudioHz), 0, 4000) });
+        FollowState = $"Followed to {mode.Name} at {pick.HzText}";
     }
 }

@@ -509,7 +509,7 @@ public sealed partial class MainViewModel
     private void OnSigid(JsonObject e)
     {
         var tag = new SignalTag("sigid", e["mode"]?.GetValue<string>() ?? "", e["label"]?.GetValue<string>() ?? "",
-            e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), (int)(e["confidence"]?.GetValue<double>() ?? 0), DateTime.Now);
+            e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), (int)(e["confidence"]?.GetValue<double>() ?? 0), DateTime.Now, IsIq);
         AddTag(tag);
         TryFollow();
     }
@@ -517,7 +517,7 @@ public sealed partial class MainViewModel
     private void OnRsid(JsonObject e)
     {
         var mode = e["mode"]?.GetValue<string>() ?? "";
-        var tag = new SignalTag("rsid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 100, DateTime.Now);
+        var tag = new SignalTag("rsid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 100, DateTime.Now, IsIq);
         AddTag(tag);
         bool eot = e["endOfTransmission"]?.GetValue<bool>() ?? false;
         string where = tag.HzText;
@@ -554,10 +554,16 @@ public sealed partial class MainViewModel
     {
         // One tag per signal: a new report near the same frequency replaces the old.
         for (int i = Tags.Count - 1; i >= 0; i--)
-            if (Math.Abs(Tags[i].AudioHz - tag.AudioHz) < 30) Tags.RemoveAt(i);
+            if (SameSignal(Tags[i], tag)) Tags.RemoveAt(i);
         Tags.Insert(0, tag);
         while (Tags.Count > 40) Tags.RemoveAt(Tags.Count - 1);
     }
+
+    // With an IQ source a tag's audio frequency is one of the decoder's channel
+    // as it lay when the tag was made, and the channel moves with the decoder:
+    // two tags are compared by their frequencies on the air.
+    private static bool SameSignal(SignalTag a, SignalTag b) =>
+        a.Iq && b.Iq && a.RfHz is { } ra && b.RfHz is { } rb ? Math.Abs(ra - rb) < 30 : Math.Abs(a.AudioHz - b.AudioHz) < 30;
 
     /// <summary>Tune to a named signal in its mode.</summary>
     [RelayCommand]

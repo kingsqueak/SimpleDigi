@@ -20,7 +20,8 @@ have found, the newest at the top:
 14:31:50  OLIVIA-8/500 63%    820 Hz
 ```
 
-Each line has the time it was heard, the mode, and the audio frequency.
+Each line has the time it was heard, the mode, and the audio frequency
+(with Wideband IQ, the frequency on the air).
 SigID adds how sure it is, as a percentage. The same names appear as tags
 on the waterfall: pink for RSID, light blue for SigID.
 
@@ -94,6 +95,11 @@ not on at start, because it uses more of the computer's power.
 
 A signal is named only after it has held the same answer for a while, and
 then not again for 5 minutes. The one you are decoding is not named.
+
+With **Wideband IQ** on, SigID looks at the whole 9 kHz window, not only
+around where you are tuned, and the Heard list shows each signal's
+frequency on the air in kHz (`14071.20 kHz`) in place of an audio frequency.
+[Follow](#follow) goes to a signal anywhere in the window.
 
 | Setting | When to change it |
 |---|---|

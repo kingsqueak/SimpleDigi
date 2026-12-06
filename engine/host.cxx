@@ -661,6 +661,39 @@ struct Host::Impl : Shared {
 	// channels, each with a detector of its own, cover the whole window
 	// (-4500 to -500, -500 to +3500 and +500 to +4500 Hz around its centre)
 	// while modem.rsid and modem.rsidWideSearch are on.
+	// A channel of an IQ window brought to a sound card's level. fldigi's
+	// scanners (and SigID's floor) hold fixed small numbers against the noise
+	// they measure, and an IQ stream can be 80 dB under that (a radio's
+	// samples as they come), where those numbers hide every signal. The gain
+	// goes by the channel's noise: the quietest block of the last SLOTS
+	// seconds is brought to NOISE. A gain set by the whole level would rise
+	// in every pause of a strong station, and a scanner would start on the
+	// noise. The receive gain is not used for these channels.
+	struct FloorGain {
+		enum { SLOTS = 16 };
+		static constexpr double NOISE = 1e-3;   // RMS
+		double slot[SLOTS] = {};            // the quietest block (mean square) of each of the last seconds
+		int at = 0, used = 1;
+		long blocks = 0;
+		void apply(double *buf, int n)      // n: a block (BLOCK samples)
+		{
+			double sq = 0;
+			for (int k = 0; k < n; k++) sq += buf[k] * buf[k];
+			sq /= n;
+			if (blocks == 0 || sq < slot[at]) slot[at] = sq;
+			if (++blocks % (BASE_RATE / n) == 0) {
+				at = (at + 1) % SLOTS;
+				slot[at] = sq;
+				if (used < SLOTS) used++;
+			}
+			double fl = slot[0];
+			for (int k = 1; k < used; k++) fl = std::min(fl, slot[k]);
+			if (fl > 1e-30) {
+				const double g = std::min(1e9, NOISE / sqrt(fl));
+				for (int k = 0; k < n; k++) buf[k] *= g;
+			}
+		}
+	};
 	struct WideRsid {
 		double offset;
 		iq::IqChannel chan;
@@ -669,6 +702,63 @@ struct Host::Impl : Shared {
 		WideRsid(double off, simpledigi::SettingsStore &st, const simpledigi::ListenerContext &lc) : offset(off), det(st, lc) { chan.set_offset(off); }
 	};
 	std::vector<std::unique_ptr<WideRsid>> wide;
+	// SigID across an IQ window, as RSID above: it looks at the 4 kHz channel
+	// it is given, so with an IQ source three of them listen, each on a
+	// channel at a fixed place in the window, and the one beside decoder 0
+	// rests. Their stretches overlap; each reports only the signals whose
+	// middle lies in its own third of the window, so one signal is named
+	// once. Hits go out as decoder 0's rx.sigid, with audioHz as a frequency
+	// of its channel (it may lie below 0 or above 4000) and rfHz.
+	struct WideSigid : simpledigi::EventSink {
+		Impl &im;
+		const double offset;                // the channel's dial, Hz from the window's centre
+		const double lo, hi;                // its share of the window, Hz from the centre
+		iq::IqChannel chan;
+		FloorGain level;
+		simpledigi::ListenerContext lc;
+		SigIdReceiver det;
+		std::vector<float> audio, acc;
+		WideSigid(Impl &i, double off, double lo_hz, double hi_hz)
+			: im(i), offset(off), lo(lo_hz), hi(hi_hz), lc(make_lc(this)), det(settings::modem(), lc)
+		{
+			chan.set_offset(off);
+			det.start();
+		}
+		static simpledigi::ListenerContext make_lc(simpledigi::EventSink *me)
+		{
+			simpledigi::ListenerContext c;   // no modem: what decoder 0 receives is left out below
+			c.events = me;
+			return c;
+		}
+		void feed(const float *iqs, size_t n)
+		{
+			audio.clear();
+			chan.process(iqs, n, audio);
+			acc.insert(acc.end(), audio.begin(), audio.end());
+			size_t at = 0;
+			for (; acc.size() - at >= BLOCK; at += BLOCK) {
+				double buf[BLOCK];
+				float f[BLOCK];
+				for (int k = 0; k < BLOCK; k++) buf[k] = acc[at + k];
+				level.apply(buf, BLOCK);
+				for (int k = 0; k < BLOCK; k++) f[k] = (float)buf[k];
+				det.receive(f, BLOCK, iq::AUDIO_RATE);
+			}
+			acc.erase(acc.begin(), acc.begin() + (long)at);
+		}
+		void sigid(int mode, const char *label, double freq, int confidence) override
+		{
+			const double rel = offset + freq;
+			if (rel < lo || rel >= hi || !im.main) return;
+			const double hz = im.center + rel - im.chan_dial;   // as an audio frequency of decoder 0's channel
+			// the signal decoder 0 is receiving in that mode is not news (as SigID itself leaves it out)
+			simpledigi::Modem *m = im.mm();
+			if (m && (int)m->get_mode() == mode && fabs(m->get_freq() - hz) < std::max(25.0, m->get_bandwidth() / 2)) return;
+			im.main->sigid(mode, label, hz, confidence);
+		}
+	};
+	std::vector<std::unique_ptr<WideSigid>> wide_sigid;
+	double wide_sigid_center = 0;       // the window's centre they were made for
 	// The signal browser across an IQ window. A scanner (PSK's and RTTY's
 	// viewers, JTTY's search) is part of a modem and looks at a stretch of the
 	// 4 kHz channel that modem hears: about 3 kHz of a 9 kHz window, and which
@@ -693,6 +783,7 @@ struct Host::Impl : Shared {
 		std::vector<float> audio;
 		std::vector<double> acc;
 		std::map<int, double> shown;        // scanner channel -> the RF frequency of the text it has shown
+		FloorGain level;
 
 		WideScan(Impl &i, int idx, double off, double tol_hz, const simpledigi::mode_entry *mi)
 			: im(i), index(idx), offset(off), tol(tol_hz)
@@ -735,7 +826,8 @@ struct Host::Impl : Shared {
 			acc.insert(acc.end(), audio.begin(), audio.end());
 			size_t at = 0;
 			for (; acc.size() - at >= BLOCK; at += BLOCK) {
-				const double *buf = acc.data() + at;
+				double *buf = acc.data() + at;
+				level.apply(buf, BLOCK);
 				if (!src) modem->rx_process(buf, BLOCK);
 				else {
 					float in[BLOCK], out[4096];
@@ -760,6 +852,7 @@ struct Host::Impl : Shared {
 		void restart_rx()
 		{
 			acc.clear();
+			level = FloorGain();
 			chan.reset();
 			spec.clear();
 			if (src) src_reset(src);
@@ -1641,6 +1734,7 @@ void Host::process(Chunk &c)
 		d->spec.reset();
 		d->chan.reset();
 		for (auto &w : d->wide) { w->chan.reset(); w->det.reset(); }
+		d->wide_sigid.clear();
 		for (auto &w : d->scans) w->restart_rx();
 	} else if (!c.end) {
 		// Where the clock says this chunk should start, against where its
@@ -1762,6 +1856,18 @@ void Host::iq_block(Chunk &c)
 			w->det.receive(w->audio.data(), w->audio.size());
 		}
 	}
+	if (d->center > 0 && d->chan_dial != 0 && S().get_bool("sigid")) {
+		if (d->wide_sigid.empty() || d->wide_sigid_center != d->center) {
+			// a window that moved: the signals are others
+			d->wide_sigid.clear();
+			d->wide_sigid_center = d->center;
+			// SigID looks at 100 to 3900 Hz of its channel
+			d->wide_sigid.emplace_back(new Impl::WideSigid(*d, -4500.0, -1e9, -1500.0));
+			d->wide_sigid.emplace_back(new Impl::WideSigid(*d, -2000.0, -1500.0, 1500.0));
+			d->wide_sigid.emplace_back(new Impl::WideSigid(*d, 500.0, 1500.0, 1e9));
+		}
+		for (auto &w : d->wide_sigid) w->feed(c.s.data(), n);
+	} else if (!d->wide_sigid.empty()) d->wide_sigid.clear();
 	d->scan_window(c.s.data(), n);
 	d->chan_audio.clear();
 	d->chan.process(c.s.data(), n, d->chan_audio);
@@ -1795,7 +1901,9 @@ void Host::listen(const double *buf, int n)
 	if (n > 4096) n = 4096;
 	for (int i = 0; i < n; i++) f[i] = (float)buf[i];
 	if (d->rsid && S().get_bool("rsid")) d->rsid->receive(f, n);
-	if (d->sigid && S().get_bool("sigid")) {
+	// with an IQ source SigID listens across the window instead (Impl::WideSigid)
+	if (!d->wide_sigid.empty()) d->sigid_on = false;
+	else if (d->sigid && S().get_bool("sigid")) {
 		if (!d->sigid_on) { d->sigid->start(); d->sigid_on = true; }
 		d->sigid->receive(f, n, d->mm()->get_samplerate());
 	}

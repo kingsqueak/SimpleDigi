@@ -4058,6 +4058,45 @@ def test_iq():
         c.pump(2.0)
         check(not [j for j in c.events[n:] if j.get("event") == "rx.channelClear"], "browser: moving its squelch clears no row")
         check(err_of(c, "settings.set", key="modem.VIEWER_psksquelch", value=99) is not None, "browser squelch: out of range is refused")
+        # A radio's IQ samples are small numbers: 80 dB down, noise and all, a
+        # station that comes up then is found like the others.
+        c.must("settings.set", key="modem.VIEWER_psksquelch", value=3)
+        fake.iq_scale = 1e-4
+        c.pump(3.0)
+        quiet = centre - 2000.0
+        n = len(c.events)
+        fake.add_audio(bb, quiet)
+        qrows = {}
+
+        def found(j):
+            if j.get("event") == "rx.channelText" and "rfHz" in j and abs(j["rfHz"] - quiet) < 20:
+                qrows.setdefault(j["channel"], []).append(j["text"])
+            return any(len("".join(t)) >= 8 for t in qrows.values())
+
+        wait_for(c, found, 60, "a station in an IQ stream 80 dB down, in the signal browser", n)
+        check(len(qrows) == 1, "browser: in an IQ stream 80 dB down (noise at about -120 dBFS) a new station is listed, once (channels %r)" % sorted(qrows))
+        # SigID hears the whole window too, at that level: the stations far from
+        # the decoder are named by their frequency on the air, each once, and
+        # the one the decoder is receiving in this mode is not.
+        n = len(c.events)
+        c.must("settings.set", key="modem.sigid", value=True)
+        hits = []
+
+        def named(j):
+            if j.get("event") == "rx.sigid":
+                hits.append(j)
+            return all(any(abs(h.get("rfHz", 0) - f) < 30 for h in hits) for f in (low, quiet, high))
+
+        wait_for(c, named, 90, "SigID names the stations across the window", n)
+        c.pump(5.0)
+        hits = [j for j in c.events[n:] if j.get("event") == "rx.sigid"]
+        for f in (low, quiet, high):
+            h = [x for x in hits if abs(x.get("rfHz", 0) - f) < 30]
+            check(len(h) == 1 and h[0]["mode"].startswith("PSK") or len(h) == 1 and "PSK" in h[0]["label"], "SigID: the station at %+.0f Hz from the centre is named once, by its frequency on the air: %r" % (f - centre, [(x["label"], x["audioHz"]) for x in h]))
+        check(any(not 0 <= x["audioHz"] <= 4000 for x in hits), "SigID: a hit outside the decoder's channel has an audio frequency outside 0 to 4000 and its rfHz")
+        check(not [x for x in hits if abs(x.get("rfHz", 0) - sig) < 30], "SigID: the signal the decoder is receiving in its own mode is not named")
+        c.must("settings.set", key="modem.sigid", value=False)
+        fake.iq_scale = 1.0
         c.must("settings.set", key="modem.VIEWER_psksquelch", value=3.0)
         # a window that moves: the rows go, and come back at the same frequencies on the air
         n = len(c.events)

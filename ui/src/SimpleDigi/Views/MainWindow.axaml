@@ -71,7 +71,7 @@
                     </StackPanel>
                   </Grid>
                   <CheckBox IsChecked="{Binding TciIq}"
-                            ToolTip.Tip="Off: the radio's audio, about 3 kHz wide. On: 9 kHz of the band at once, for a radio program that sends IQ over TCI. Tick it, then press Connect.">
+                            ToolTip.Tip="Off: the radio's audio, about 3 kHz wide. On: 9 kHz of the band at once, for a radio program that sends IQ over TCI. When a radio program is connected the change is made at once; otherwise press Connect.">
                     <TextBlock TextWrapping="Wrap" Text="Wideband IQ: a 9 kHz window around the radio's centre, tuned by frequency. A transmission moves the radio's dial to the decoder's frequency." />
                   </CheckBox>
                   <Separator />

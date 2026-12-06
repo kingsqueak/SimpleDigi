@@ -20,10 +20,19 @@ home with it.
 
 1. Click the audio button at the top of the main window.
 2. Under **TCI server (the radio)**, tick **Wideband IQ**.
-3. Click **Connect**.
+3. Click **Connect**. If the radio program is connected already, ticking the
+   box is enough: SimpleDigi reconnects for IQ at once.
 
 The button now reads **TCI IQ**. If the waterfall stays black, look in your
 radio program for a setting that turns on its IQ output over TCI.
+
+### The level reads very low: that is normal
+
+IQ is the receiver's samples as they are, before the radio program's AGC and
+gain, so those two no longer matter. The level meter reads far lower than with
+audio: around -100 dBFS on a quiet band is usual. Nothing needs turning up.
+The decoders, the waterfall and the signal browser all work at that level,
+and the receive gain can stay at 0.
 
 ## What changes in the window
 

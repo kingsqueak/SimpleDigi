@@ -36,6 +36,12 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _rxRfText = "";
     /// <summary>Connect to TCI for its IQ rather than its audio (the UI's choice, kept in ui.json).</summary>
     [ObservableProperty] private bool _tciIq;
+    // Connected to a radio program already: the box works at once. Ticked and
+    // left for a Connect that never came, the radio's audio stayed in use.
+    partial void OnTciIqChanged(bool value)
+    {
+        if (AudioSource == "tci" && value != IsIq) ConnectTci();
+    }
     private double? _trackedRfHz;
 
     // What the waterfall is bound to.

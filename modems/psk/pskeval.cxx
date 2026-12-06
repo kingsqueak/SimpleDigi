@@ -72,7 +72,10 @@ void pskeval::sigdensity() {
 		if (sig < sigmin) sigmin = sig;
 	}
 
-	if (sigmin < 1e-8) sigmin = 1e-8;
+	// Only to keep peak() from dividing by nothing in silence. fldigi has
+	// 1e-8 here, which is above the noise of quiet audio (a radio's IQ
+	// stream, a low sound card level): no signal was ever found in it.
+	if (sigmin < 1e-30) sigmin = 1e-30;
 	delete [] vals;
 }
 

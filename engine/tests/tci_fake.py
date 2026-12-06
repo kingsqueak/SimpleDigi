@@ -215,6 +215,7 @@ class FakeTci:
         self.iq_rate = RATE
         self.iq_swapped = False         # True: Q before I (a mirrored source)
         self.iq_noise = 1e-4            # rms of the noise in each of I and Q
+        self.iq_scale = 1.0             # everything in the IQ stream times this
         self.signals = []               # what the IQ stream holds, by RF frequency (add_tone, add_audio)
         self.dds = 14071000             # the receiver's DDC centre: the middle of the IQ stream
         self.ignore_vfo = False         # True: a radio that does not take VFO changes (and does not answer them)
@@ -571,6 +572,10 @@ class FakeTci:
                     cr, ci = cr * sr - ci * si, cr * si + ci * sr
                 sg["pos"] = pos
             sg["ph"] = (ph + w * BLOCK) % (2 * math.pi)
+        if self.iq_scale != 1.0:      # a radio whose samples are small numbers
+            sc = self.iq_scale
+            for k in range(2 * BLOCK):
+                out[k] *= sc
         if self.iq_swapped:
             out[0::2], out[1::2] = out[1::2], out[0::2]
         return out

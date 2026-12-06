@@ -28,6 +28,28 @@ toolkit in it. A separate Avalonia UI will talk to it over a WebSocket. The
 modem DSP code comes from [fldigi](https://www.w1hkj.org/) by way of
 TCIdigi; fldigi upstream is no longer tracked.
 
+## The Purpose
+
+This is designed to be optimized for SDR rigs over TCI using I/Q streams
+at 9kHz width (the full width of the keyboard modes window on all bands).
+
+SDRs allow for decoding and transmitting anywhere in the span range as there
+are no limitations of roofing filters or sound card pass bands to worry about
+frequency rolloff that would negatively affect encoding or decoding
+
+The dial frequency is indicated on the waterfall and you should open your RX
+and TX filters from 0-9000 on the SDR. If you click tune a signal below the 
+dial frequency, the software will slide the tuning so that you will TX within
+the set filters.
+
+I separated out the modems and ported them to C++ for modularity and designed
+the engine process to allow for more efficient multi-mode decoding of streams.
+
+Made essentially for my preferences for operating with a nod towards compatibility 
+with the NBEMS suite fldigi pioneered. SimpleDigi will work with flmsg, flarq, flamp  
+if you have them installed. I may make parallel versions to match the overall UI
+in the future.
+
 Status: milestone 1, groups A, B and C. PSK, MT63, DominoEX, Throb,
 NAVTEX/SITOR-B, SCAMP, RTTY, MFSK, Olivia, Contestia, THOR, CW, Hell, FSQ,
 IFKP and WEFAX build and decode with no FLTK and no Qt, and so do RSID and

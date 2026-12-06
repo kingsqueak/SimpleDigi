@@ -50,6 +50,58 @@ public partial class MainWindow : Window
         Waterfall.TuneRequested += vm.TuneView;
         Waterfall.CenterRequested += vm.SetCenter;
         Waterfall.TagClicked += vm.GoToTag;
+        _lookVm = new TextLookViewModel(vm.Settings);
+        _lookVm.Changed += ApplyLook;
+        ApplyLook(vm.Settings.Look);
+    }
+
+    // ---- the colours and fonts of the received text and the transmit box ----
+    private TextLookViewModel? _lookVm;
+    private TextLookWindow? _lookWindow;
+
+    private void OnOpenTextLook(object? sender, RoutedEventArgs e) => OpenTextLook();
+
+    /// <summary>One Colours window; a second click brings it to the front. Also opened from Settings.</summary>
+    public void OpenTextLook()
+    {
+        if (_lookVm is not { } lvm) return;
+        if (_lookWindow is { } open) { open.Activate(); return; }
+        lvm.LoadFonts();   // before the window, so its font boxes start with their list
+        var w = new TextLookWindow { DataContext = lvm };
+        _lookWindow = w;
+        w.Closed += (_, _) => _lookWindow = null;
+        w.Show(this);
+    }
+
+    private void ApplyLook(TextLook look)
+    {
+        static Avalonia.Media.Color C(string hex) => Avalonia.Media.Color.TryParse(hex, out var c) ? c : Avalonia.Media.Colors.Magenta;
+        static Avalonia.Media.SolidColorBrush B(Avalonia.Media.Color c, byte a = 255) => new(Avalonia.Media.Color.FromArgb(a, c.R, c.G, c.B));
+        RxPane.Background = B(C(look.RxBackground));
+        RxLog.ApplyLook(look);
+        // The transmit box is Fluent's TextBox: its colours in each state come
+        // from these resources, so they are set on the box itself.
+        var bg = C(look.TxBackground);
+        var fg = C(look.TxText);
+        var sel = C(look.Selection);
+        var res = TxBox.Resources;
+        foreach (var k in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" })
+            res[k] = B(bg);
+        res["TextControlBackgroundDisabled"] = B(bg, 0xA0);
+        foreach (var k in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" })
+            res[k] = B(fg);
+        res["TextControlForegroundDisabled"] = B(fg, 0x80);
+        foreach (var k in new[] { "TextControlPlaceholderForeground", "TextControlPlaceholderForegroundPointerOver",
+                     "TextControlPlaceholderForegroundFocused", "TextControlPlaceholderForegroundDisabled" })
+            res[k] = B(fg, 0x80);
+        res["TextControlSelectionHighlightColor"] = B(sel);
+        TxBox.SelectionBrush = B(sel);
+        TxBox.SelectionForegroundBrush = B(fg);
+        TxBox.CaretBrush = B(fg);
+        TxBox.FontFamily = TextLookViewModel.FamilyOf(look.TxFont);
+        TxBox.FontSize = look.TxSize;
+        // What has been sent is dimmed toward the background.
+        SentShade.Shade = B(bg, 0xA0);
     }
 
     /// <summary>Ctrl+Enter (Cmd+Enter on a Mac) sends the text box.</summary>

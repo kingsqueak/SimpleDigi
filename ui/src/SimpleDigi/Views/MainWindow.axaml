@@ -445,7 +445,7 @@
       <TabControl Grid.Column="0" Padding="0" SelectedIndex="{Binding RxTab}">
         <TabItem Header="Receive" ToolTip.Tip="The text decoded from the signal you are tuned to">
           <Grid ColumnDefinitions="*,Auto">
-            <Border Background="{StaticResource PanelBg}" CornerRadius="6">
+            <Border Name="RxPane" Background="{StaticResource PanelBg}" CornerRadius="6">
               <c:TextLog Name="RxLog" />
             </Border>
             <StackPanel Grid.Column="1" Spacing="4" Margin="4,0,0,0" VerticalAlignment="Top">
@@ -453,6 +453,8 @@
                       ToolTip.Tip="Clear the received text (in the engine too: every window sees it)" />
               <Button Content="Alerts…" Click="OnOpenAlerts" Padding="8,2" FontSize="11"
                       ToolTip.Tip="A sound and a highlight when your call, a station you watch for or a word turns up" />
+              <Button Content="Colours…" Click="OnOpenTextLook" Padding="8,2" FontSize="11"
+                      ToolTip.Tip="The background, colours and font of the received text and of the transmit box" />
               <Button Content="Save…" Click="OnSaveRxText" Padding="8,2" FontSize="11"
                       ToolTip.Tip="Save the received text shown here to a text file" />
               <Button Content="Capture…" Click="OnStartCapture" Padding="8,2" FontSize="11" IsVisible="{Binding !CaptureOn}"
@@ -509,7 +511,7 @@
                  PlaceholderText="Text to send. Ctrl+T transmits it and what you type next; Ctrl+R returns to receive; Escape unkeys at once."
                  IsEnabled="{Binding Connected}"
                  ToolTip.Tip="Type what you want to send. Ctrl+T, TX or a macro starts transmitting it. While you transmit, each word goes out as you finish it; the word you are typing can still be corrected. What has been sent stays here, greyed, until you return to receive; Backspace over it sends a backspace to correct it at the other end. Ctrl+R or RX sends the rest and returns to receive. Ctrl+Enter (⌘+Enter) sends the box and returns to receive by itself." />
-        <c:SentShade Name="SentShade" Chars="{Binding TxSentChars}" Shade="#A0101216" />
+        <c:SentShade Name="SentShade" Chars="{Binding TxSentChars}" />
         </Grid>
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
         <StackPanel VerticalAlignment="Top" Margin="0,0,6,4" Spacing="4">

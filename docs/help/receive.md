@@ -17,6 +17,10 @@ arrives.
 | Amber, slanted, in brackets | A gap: "[…40 lost…]" means text was received but not shown, for example while this window was not connected to the engine |
 | Dark yellow background | Something an [alert](alerts.md) was waiting for: your call, a station you watch for, or a word |
 
+These are the colours SimpleDigi comes with. **Colours…** beside the text
+changes them, and the font and its size: see
+[Text colours and fonts](text-look.md).
+
 The text follows the newest line as it arrives. Scroll back to read
 something earlier, and it stays where you put it; scroll to the bottom
 again to follow.
@@ -51,6 +55,7 @@ usual copy keys.
 |---|---|
 | **Clear** | Empties the received text. It is cleared in the engine too, so every window connected to it sees it cleared. |
 | **Alerts…** | A sound and a highlight when your call, a station you watch for, or a word appears. See [Alerts](alerts.md). |
+| **Colours…** | The background, colours and font of the received text and the transmit box. See [Text colours and fonts](text-look.md). |
 | **Save…** | Saves the text shown here to a text file, once |
 | **Capture…** | Adds everything received from now on to a text file, until you stop it |
 | **■ Capture** | Shown while capturing. Click it to stop. |

@@ -33,7 +33,9 @@ transmit unlocked.
 
 ## The text box
 
-Type what you want to send. Then:
+Type what you want to send. Its colours, font and size can be changed
+with **Colours…** beside the received text: see
+[Text colours and fonts](text-look.md). Then:
 
 The box works as in fldigi:
 

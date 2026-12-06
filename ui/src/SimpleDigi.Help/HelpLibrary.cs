@@ -34,8 +34,9 @@ public static class HelpContext
     public const string Online = "online";
     public const string Help = "using-help";
     public const string Macros = "macros";
+    public const string TextLook = "text-look";
 
-    public static IReadOnlyList<string> All { get; } = [Start, Main, Settings, Events, Heard, Log, Contest, Cluster, Alerts, Online, Help, Macros];
+    public static IReadOnlyList<string> All { get; } = [Start, Main, Settings, Events, Heard, Log, Contest, Cluster, Alerts, Online, Help, Macros, TextLook];
 }
 
 /// <summary>

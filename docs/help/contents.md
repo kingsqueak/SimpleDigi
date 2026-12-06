@@ -26,6 +26,7 @@
 - [Messages and pictures](messages-pictures.md)
 - [Recording and playing audio](recording.md)
 - [Settings](settings.md)
+- [Text colours and fonts](text-look.md)
 - [The Events window](events.md)
 
 ## Modes

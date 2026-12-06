@@ -143,6 +143,9 @@ public sealed class UiSettings
     /// <summary>Where the last recording or transmit-to-file went, to start the next file dialog there.</summary>
     public string LastAudioFolder { get; set; } = "";
 
+    /// <summary>The colours and fonts of the received text and the transmit box.</summary>
+    public TextLook Look { get; set; } = new();
+
     public List<string> RecentModes { get; set; } = ["BPSK31", "RTTY", "CW", "MFSK16", "OLIVIA-8/500", "FELDHELL"];
 
     /// <summary>The macros before banks: a plain list, read from an older ui.json
@@ -213,6 +216,7 @@ public sealed class UiSettings
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
         s.Path = path;
         s.NormaliseMacros();
+        (s.Look ??= new()).Normalise();
         if (Program.EnginePort is { } port) s.EnginePort = port;
         return s;
     }

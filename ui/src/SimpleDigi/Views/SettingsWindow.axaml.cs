@@ -31,5 +31,7 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnTextLook(object? sender, RoutedEventArgs e) => (Owner as MainWindow)?.OpenTextLook();
+
     private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Settings);
 }

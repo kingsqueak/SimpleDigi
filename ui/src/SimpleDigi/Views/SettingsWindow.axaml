@@ -33,9 +33,13 @@
       </ListBox.ItemTemplate>
     </ListBox>
 
-    <Button Grid.Row="2" Grid.Column="0" Content="Import from fldigi or TCIdigi…" Command="{Binding StartImportCommand}"
-            IsEnabled="{Binding CanImport}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,8,0"
-            ToolTip.Tip="Brings over the settings you changed in fldigi or TCIdigi, such as your call, CW speed and idle text. You see the list first." />
+    <StackPanel Grid.Row="2" Grid.Column="0" Spacing="6" Margin="0,8,8,0">
+      <Button Content="Import from fldigi or TCIdigi…" Command="{Binding StartImportCommand}"
+              IsEnabled="{Binding CanImport}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+              ToolTip.Tip="Brings over the settings you changed in fldigi or TCIdigi, such as your call, CW speed and idle text. You see the list first." />
+      <Button Content="Text colours and fonts…" Click="OnTextLook" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+              ToolTip.Tip="The background, colours and font of the received text and of the transmit box. Kept by this window, not by the engine." />
+    </StackPanel>
 
     <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,8" Spacing="4">
       <TextBlock Text="{Binding Heading}" FontSize="18" FontWeight="SemiBold" />

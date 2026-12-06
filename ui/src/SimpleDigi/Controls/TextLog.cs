@@ -32,11 +32,12 @@ public sealed class TextLog : UserControl
         _block = new SelectableTextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            FontFamily = new FontFamily("Menlo, Consolas, DejaVu Sans Mono, monospace"),
+            FontFamily = new FontFamily(TextLook.DefaultFont),
             FontSize = 14,
             Margin = new Thickness(6, 4),
             Inlines = [],
         };
+        ApplyLook(new TextLook());
         _scroll = new ScrollViewer { Content = _block, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Content = _scroll;
 
@@ -144,16 +145,16 @@ public sealed class TextLog : UserControl
                 if (r is MarkRun old)
                 {
                     // already a call: an alert only adds the highlight
-                    if (alert) { old.Background = AlertBg; old.FontWeight = FontWeight.SemiBold; }
+                    if (alert) { old.Alert = true; old.Background = _alertBg; old.FontWeight = FontWeight.SemiBold; }
                     return;
                 }
                 var kind = r is KindRun kr ? kr.Kind : TextKind.Rx;
                 string before = r.Text![..(found - at)], mid = r.Text.Substring(found - at, word.Length), after = r.Text[(found - at + word.Length)..];
                 var mark = new MarkRun(mid)
                 {
-                    Call = call, Foreground = call.Length > 0 ? CallBrush : r.Foreground,
+                    Call = call, Kind = kind, Alert = alert, Foreground = call.Length > 0 ? _callBrush : r.Foreground,
                     TextDecorations = call.Length > 0 ? TextDecorations.Underline : null,
-                    Background = alert ? AlertBg : null, FontWeight = alert ? FontWeight.SemiBold : FontWeight.Normal,
+                    Background = alert ? _alertBg : null, FontWeight = alert ? FontWeight.SemiBold : FontWeight.Normal,
                 };
                 var parts = new List<Inline>();
                 if (before.Length > 0) parts.Add(new KindRun(before) { Kind = kind, Foreground = r.Foreground, FontStyle = r.FontStyle });
@@ -179,8 +180,40 @@ public sealed class TextLog : UserControl
         return null;
     }
 
-    private static readonly IBrush CallBrush = new SolidColorBrush(Color.FromRgb(124, 196, 255));
-    private static readonly IBrush AlertBg = new SolidColorBrush(Color.FromRgb(110, 84, 0));
+    // The colours, from the look (TextLook): SimpleDigi's own until ApplyLook.
+    private IBrush _callBrush = null!, _alertBg = null!;
+    private readonly Dictionary<TextKind, IBrush> _kindBrush = [];
+
+    /// <summary>The font, size and colours of the received text (Colours…).
+    /// The text already shown takes them too. The background is the pane's.</summary>
+    public void ApplyLook(TextLook look)
+    {
+        static IBrush B(string hex) => new SolidColorBrush(Color.TryParse(hex, out var c) ? c : Colors.Magenta);
+        _kindBrush[TextKind.Rx] = B(look.RxText);
+        _kindBrush[TextKind.Echo] = B(look.RxSent);
+        _kindBrush[TextKind.Ctrl] = B(look.RxControl);
+        _kindBrush[TextKind.Secondary] = B(look.RxSecondary);
+        _kindBrush[TextKind.Gap] = B(look.RxNote);
+        _callBrush = B(look.RxCall);
+        _alertBg = B(look.RxAlert);
+        _block.FontFamily = new FontFamily(look.RxFont.Length > 0 ? look.RxFont + ", " + TextLook.DefaultFont : TextLook.DefaultFont);
+        _block.FontSize = look.RxSize;
+        _block.SelectionBrush = B(look.Selection);
+        _block.Foreground = _kindBrush[TextKind.Rx];
+        foreach (var r in _block.Inlines!.OfType<Run>())
+        {
+            switch (r)
+            {
+                case MarkRun m:
+                    m.Foreground = m.Call.Length > 0 ? _callBrush : BrushFor(m.Kind);
+                    if (m.Alert) m.Background = _alertBg;
+                    break;
+                case KindRun k:
+                    k.Foreground = BrushFor(k.Kind);
+                    break;
+            }
+        }
+    }
 
     /// <summary>The selection when there is a short one, else the word right-clicked.</summary>
     private string Picked()
@@ -271,14 +304,7 @@ public sealed class TextLog : UserControl
         if (atEnd) Dispatcher.UIThread.Post(() => _scroll.ScrollToEnd(), DispatcherPriority.Background);
     }
 
-    private static IBrush BrushFor(TextKind k) => k switch
-    {
-        TextKind.Echo => new SolidColorBrush(Color.FromRgb(255, 107, 107)),
-        TextKind.Ctrl => new SolidColorBrush(Color.FromRgb(120, 130, 150)),
-        TextKind.Secondary => new SolidColorBrush(Color.FromRgb(140, 180, 220)),
-        TextKind.Gap => new SolidColorBrush(Color.FromRgb(242, 169, 59)),
-        _ => new SolidColorBrush(Color.FromRgb(230, 232, 235)),
-    };
+    private IBrush BrushFor(TextKind k) => _kindBrush.TryGetValue(k, out var b) ? b : _kindBrush[TextKind.Rx];
 }
 
 /// <summary>A marked piece of the received text: a spotted call (Call set:
@@ -287,6 +313,10 @@ public sealed class TextLog : UserControl
 internal sealed class MarkRun(string text) : Run(text)
 {
     public string Call { get; init; } = "";
+    /// <summary>The kind of text it was marked in, for its colour when the colours change.</summary>
+    public TextKind Kind { get; init; }
+    /// <summary>An alert found it: it has the alert background.</summary>
+    public bool Alert { get; set; }
 }
 
 /// <summary>A run that remembers what kind of text it holds, so the next piece

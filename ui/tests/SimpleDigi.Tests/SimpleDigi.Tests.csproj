@@ -15,4 +15,8 @@
     <ProjectReference Include="../../src/SimpleDigi.Online/SimpleDigi.Online.csproj" />
     <ProjectReference Include="../../src/SimpleDigi.Help/SimpleDigi.Help.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The UI's text colours and fonts: plain settings, no Avalonia in them. -->
+    <Compile Include="../../src/SimpleDigi/TextLook.cs" Link="Linked/TextLook.cs" />
+  </ItemGroup>
 </Project>

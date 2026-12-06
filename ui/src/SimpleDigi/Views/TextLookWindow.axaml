@@ -1,0 +1,161 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        xmlns:s="using:SimpleDigi"
+        x:Class="SimpleDigi.Views.TextLookWindow"
+        x:DataType="vm:TextLookViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Text colours and fonts" Width="860" Height="660" MinWidth="720" MinHeight="480">
+
+  <!-- The colours and fonts of the received text and the transmit box, as
+       TCIdigi's Colours and Fonts → Text Ctrls. Each change shows at once. -->
+  <Window.Styles>
+    <Style Selector="ColorPicker">
+      <Setter Property="IsAlphaEnabled" Value="False" />
+      <Setter Property="IsAlphaVisible" Value="False" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Width" Value="76" />
+    </Style>
+    <Style Selector="Grid.look > TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="10">
+    <StackPanel Spacing="6" Margin="0,0,0,10">
+      <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
+                 Text="The colours and fonts of the received text and of the box you type in to transmit. Click a colour to change it. Each change shows in the main window at once and is kept." />
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="Ready-made colours" Classes="label" />
+        <ItemsControl ItemsSource="{Binding Presets}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="s:TextLookPreset">
+              <Button Content="{Binding Name}" Padding="8,2" FontSize="12" ToolTip.Tip="{Binding Tip}"
+                      Command="{Binding $parent[Window].((vm:TextLookViewModel)DataContext).UsePresetCommand}"
+                      CommandParameter="{Binding}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </StackPanel>
+
+    <ScrollViewer Grid.Row="1">
+      <Grid ColumnDefinitions="*,10,*">
+
+        <!-- ===== Received text ===== -->
+        <Border Classes="panel" VerticalAlignment="Top">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Received text" FontWeight="SemiBold" />
+            <Grid Classes="look" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="4">
+              <TextBlock Grid.Row="0" Text="Background" />
+              <ColorPicker Grid.Row="0" Grid.Column="1" Color="{Binding RxBackground}"
+                           ToolTip.Tip="Behind the received text" />
+              <TextBlock Grid.Row="1" Text="Received text" />
+              <ColorPicker Grid.Row="1" Grid.Column="1" Color="{Binding RxText}"
+                           ToolTip.Tip="The text decoded from the signal you are tuned to" />
+              <TextBlock Grid.Row="2" Text="What you sent" />
+              <ColorPicker Grid.Row="2" Grid.Column="1" Color="{Binding RxSent}"
+                           ToolTip.Tip="Your own transmission, shown in the received text as it goes out (TCIdigi's XMIT)" />
+              <TextBlock Grid.Row="3" Text="Control characters" />
+              <ColorPicker Grid.Row="3" Grid.Column="1" Color="{Binding RxControl}"
+                           ToolTip.Tip="Characters that are not letters, shown by name, and skipped text (TCIdigi's CTRL and SKIP)" />
+              <TextBlock Grid.Row="4" Text="Second channel" />
+              <ColorPicker Grid.Row="4" Grid.Column="1" Color="{Binding RxSecondary}"
+                           ToolTip.Tip="The secondary text some modes send beside the main text, such as DominoEX and THOR" />
+              <TextBlock Grid.Row="5" Text="SimpleDigi's notes" />
+              <ColorPicker Grid.Row="5" Grid.Column="1" Color="{Binding RxNote}"
+                           ToolTip.Tip="What SimpleDigi adds in brackets: an RxID heard, text that was lost" />
+              <TextBlock Grid.Row="6" Text="Calls" />
+              <ColorPicker Grid.Row="6" Grid.Column="1" Color="{Binding RxCall}"
+                           ToolTip.Tip="Calls sent after DE, CQ or QRZ: they are underlined, and a click puts one in the Call box" />
+              <TextBlock Grid.Row="7" Text="Alert background" />
+              <ColorPicker Grid.Row="7" Grid.Column="1" Color="{Binding RxAlert}"
+                           ToolTip.Tip="Behind what an alert found: your call, a station you watch for, one of your words" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <ComboBox ItemsSource="{Binding Fonts}" SelectedItem="{Binding RxFontChoice}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="The font of the received text">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:FontChoice">
+                    <TextBlock Text="{Binding Label}" FontFamily="{Binding Family}" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <NumericUpDown Grid.Column="1" Value="{Binding RxSize}" Minimum="{Binding MinSize}" Maximum="{Binding MaxSize}"
+                             Increment="1" FormatString="0" Width="110" ToolTip.Tip="The size of the received text, in points" />
+            </Grid>
+            <!-- A sample of each kind of text -->
+            <Border Background="{Binding RxBackgroundBrush}" CornerRadius="6" Padding="6,4" MinHeight="96">
+              <SelectableTextBlock TextWrapping="Wrap" FontFamily="{Binding RxFamily}" FontSize="{Binding RxSizeD}"
+                                   SelectionBrush="{Binding SelectionBrush}">
+                <Run Text="CQ CQ de " Foreground="{Binding RxTextBrush}" /><Run Text="K1ABC" Foreground="{Binding RxCallBrush}" TextDecorations="Underline" /><Run Text=" K1ABC pse k" Foreground="{Binding RxTextBrush}" />
+                <LineBreak />
+                <Run Text="K1ABC de W1XYZ W1XYZ kn" Foreground="{Binding RxSentBrush}" />
+                <LineBreak />
+                <Run Text="W1XYZ" Foreground="{Binding RxTextBrush}" Background="{Binding RxAlertBrush}" FontWeight="SemiBold" /><Run Text=" de K1ABC " Foreground="{Binding RxTextBrush}" /><Run Text="&lt;CR&gt;&lt;LF&gt;" Foreground="{Binding RxControlBrush}" />
+                <LineBreak />
+                <Run Text="tnx fer call " Foreground="{Binding RxSecondaryBrush}" /><Run Text="[RxID: BPSK31 at 1500 Hz]" Foreground="{Binding RxNoteBrush}" FontStyle="Italic" />
+              </SelectableTextBlock>
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <!-- ===== Transmit text ===== -->
+        <StackPanel Grid.Column="2" Spacing="10" VerticalAlignment="Top">
+          <Border Classes="panel">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Transmit text" FontWeight="SemiBold" />
+              <Grid Classes="look" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4">
+                <TextBlock Grid.Row="0" Text="Background" />
+                <ColorPicker Grid.Row="0" Grid.Column="1" Color="{Binding TxBackground}"
+                             ToolTip.Tip="Behind the text you type to send. What has been sent is dimmed toward it." />
+                <TextBlock Grid.Row="1" Text="Text" />
+                <ColorPicker Grid.Row="1" Grid.Column="1" Color="{Binding TxText}"
+                             ToolTip.Tip="The text you type to send" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <ComboBox ItemsSource="{Binding Fonts}" SelectedItem="{Binding TxFontChoice}" HorizontalAlignment="Stretch"
+                          ToolTip.Tip="The font of the transmit text">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FontChoice">
+                      <TextBlock Text="{Binding Label}" FontFamily="{Binding Family}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <NumericUpDown Grid.Column="1" Value="{Binding TxSize}" Minimum="{Binding MinSize}" Maximum="{Binding MaxSize}"
+                               Increment="1" FormatString="0" Width="110" ToolTip.Tip="The size of the transmit text, in points" />
+              </Grid>
+              <Border Background="{Binding TxBackgroundBrush}" CornerRadius="6" Padding="6,4" MinHeight="48">
+                <TextBlock TextWrapping="Wrap" FontFamily="{Binding TxFamily}" FontSize="{Binding TxSizeD}"
+                           Foreground="{Binding TxTextBrush}" Text="K1ABC de W1XYZ, name Pat, QTH Boston. Sent text is dimmed." />
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="panel">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Both" FontWeight="SemiBold" />
+              <Grid Classes="look" ColumnDefinitions="*,Auto">
+                <TextBlock Text="Selected text" />
+                <ColorPicker Grid.Column="1" Color="{Binding Selection}"
+                             ToolTip.Tip="Behind text you select with the mouse, to copy it or use it as a call" />
+              </Grid>
+              <CheckBox IsChecked="{Binding FixedOnly}" Content="List only fixed-width fonts"
+                        ToolTip.Tip="Fonts whose letters are all the same width keep columns of text lined up, as in RTTY pictures and tables. Untick to list every font." />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+
+    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" Margin="0,10,0,0">
+      <Button Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
+      <Button Content="Back to SimpleDigi's own" Command="{Binding ResetAllCommand}"
+              ToolTip.Tip="Puts every colour, font and size here back to how SimpleDigi comes" />
+      <Button Content="Close" Click="OnClose" ToolTip.Tip="Close this window. The colours and fonts stay as they are." />
+    </StackPanel>
+  </Grid>
+</Window>

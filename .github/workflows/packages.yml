@@ -1,11 +1,14 @@
 name: Packages
 
-# Builds the macOS DMGs, the deb, RPM and Arch packages for x86-64 and arm64,
-# and the Windows installer, each with simpledigi-engine inside, and starts
+# Builds the macOS DMGs (arm64 and x86-64), the deb, RPM and Arch packages
+# for x86-64, and the Windows installer, each with simpledigi-engine inside, and starts
 # every one of them on a clean machine of its kind: the program has to open,
 # start its engine, connect and read the modes and settings (--smoke).
 # Runs by hand only; the packages are the run's artifacts. A release is made
-# from a run on main, checked, and tagged afterwards. The pipeline is SimpleHPSDR's.
+# from a run on main, checked, and tagged afterwards. The pipeline is SimpleHPSDR's,
+# without the arm64 Linux packages: those are for the Raspberry Pi, which is too
+# slow for this program (2026-12-06). To bring them back, add ubuntu-24.04-arm
+# to the linux job's runners and ARM64 rows to the debian job.
 on:
   workflow_dispatch:
     inputs:
@@ -26,7 +29,7 @@ jobs:
     if: ${{ !inputs.windows_only }}
     strategy:
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -52,8 +55,7 @@ jobs:
             dist/*.pkg.tar.zst
           if-no-files-found: error
 
-  # The debs on what people run: Debian 13 (Trixie, also Raspberry Pi OS) and
-  # Debian 12 (Bookworm). Install with apt, check every bundled library
+  # The deb on what people run: Debian 13 (Trixie) and Debian 12 (Bookworm). Install with apt, check every bundled library
   # resolves, then start it under a virtual display.
   debian:
     if: ${{ !inputs.windows_only }}
@@ -63,9 +65,7 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-24.04, arch: X64, os: trixie }
-          - { runner: ubuntu-24.04-arm, arch: ARM64, os: trixie }
           - { runner: ubuntu-24.04, arch: X64, os: bookworm }
-          - { runner: ubuntu-24.04-arm, arch: ARM64, os: bookworm }
     runs-on: ${{ matrix.runner }}
     container: debian:${{ matrix.os }}
     steps:

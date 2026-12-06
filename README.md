@@ -2,6 +2,10 @@
 
 Until there are packages under Releases, realize this is extremely alpha and likely incomplete or broken.
 
+![SimpleDigi 0.2.0's main window, receiving BPSK63](docs/main.png)
+
+The main window of version 0.2.0, reading a test signal.
+
 # A Special Thanks
 
 For years I've used fldigi the immense body of work by Dave Freese Jr W1HKJ

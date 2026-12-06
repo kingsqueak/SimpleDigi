@@ -26,7 +26,7 @@ simpledigi-engine [--config FILE] [--port N] [--bind loopback|lan|ADDRESS]
 ```
 
 `--port 0` takes any free port; the first line on stdout says which
-(`simpledigi-engine 0.1.0 listening on ws://127.0.0.1:52701`), which is what
+(`simpledigi-engine 0.2.0 listening on ws://127.0.0.1:52701`), which is what
 a program that starts the engine should read. The second line names the
 token file (`simpledigi-engine token file: PATH`).
 

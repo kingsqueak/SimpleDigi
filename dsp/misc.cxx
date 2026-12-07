@@ -93,14 +93,6 @@ unsigned short int rbits16(unsigned short int w)
 	return w;
 }
 
-unsigned char rbits8(unsigned char w)
-{
-	w = ((w >> 1) & 0x55) | ((w << 1) & 0xFF);
-	w = ((w >> 2) & 0x33) | ((w << 2) & 0xCC);
-	w = ((w >> 4) & 0x0F) | ((w << 4) & 0xF0);
-	return w;
-}
-
 // ----------------------------------------------------------------------------
 
 // Integer base-2 logarithm

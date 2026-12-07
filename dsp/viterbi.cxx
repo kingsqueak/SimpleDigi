@@ -195,20 +195,21 @@ int viterbi::decode(unsigned char *sym, int *metric)
 
 	ptr = (ptr + 1) % PATHMEM;
 
+	// SimpleDigi: renormalise before the traceback returns (fldigi did it
+	// after, never reached with a chunk size of 1), and downwards by adding
+	// to the metrics, not by lowering them further. All move together, so
+	// the decisions and the metric differences stay as they were.
+	int adjust = 0;
+	if (metrics[currptr][0] > INT_MAX / 2) adjust = -(INT_MAX / 2);
+	else if (metrics[currptr][0] < INT_MIN / 2) adjust = INT_MAX / 2;
+	if (adjust) {
+		for (int i = 0; i < PATHMEM; i++)
+			for (int j = 0; j < nstates; j++)
+				metrics[i][j] += adjust;
+	}
+
 	if ((ptr % _chunksize) == 0)
 		return traceback(metric);
-
-	if (metrics[currptr][0] > INT_MAX / 2) {
-		for (int i = 0; i < PATHMEM; i++)
-			for (int j = 0; j < nstates; j++)
-				metrics[i][j] -= INT_MAX / 2;
-	}
-
-	if (metrics[currptr][0] < INT_MIN / 2) {
-		for (int i = 0; i < PATHMEM; i++)
-			for (int j = 0; j < nstates; j++)
-				metrics[i][j] += INT_MIN / 2;
-	}
 
 	return -1;
 }

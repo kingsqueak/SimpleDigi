@@ -244,14 +244,14 @@ void viewpsk::restart(trx_mode pskmode)
 			if (channel[i].dec) delete channel[i].dec;
 			channel[i].dec = new viterbi(K, POLY1, POLY2);
 
-			if (channel[i].dec2) delete channel[i].dec;
+			if (channel[i].dec2) delete channel[i].dec2;
 			channel[i].dec2 = 0;
 		} else {
 			if (channel[i].dec) delete channel[i].dec;
 			channel[i].dec = new viterbi(PSKR_K, PSKR_POLY1, PSKR_POLY2);
 			channel[i].dec->setchunksize(4);
 
-			if (channel[i].dec2) delete channel[i].dec;
+			if (channel[i].dec2) delete channel[i].dec2;
 			channel[i].dec2 = new viterbi(PSKR_K, PSKR_POLY1, PSKR_POLY2);
 			channel[i].dec2->setchunksize(4);
 		}
@@ -593,7 +593,9 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		}
 	// Then apply impact of amplitude. Finally, re-centre on 127-128
 	// as the decoder needs values between 0-255
-		softbit = (unsigned char) ((softangle / (1 + softamp)) - 127);
+		// SimpleDigi: through int, so a negative value wraps as fldigi's does
+	// on Intel (a direct cast is undefined, and gave 0 on ARM)
+		softbit = (unsigned char) (int) ((softangle / (1 + softamp)) - 127);
 	}
 
 	channel[ch].dcdshreg <<= (symbits + 1);

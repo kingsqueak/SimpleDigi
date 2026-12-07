@@ -341,7 +341,7 @@ void  fsq::tx_init()
 	txpic_staged = false;
 	mycall = cfg.myCall;
 	if (cfg.fsq_lowercase)
-		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
+		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower((unsigned char)mycall[n]);
 	// SimpleDigi: the video ID is the host's (host/txout.h)
 }
 
@@ -440,7 +440,7 @@ void fsq::restart()
 
 	mycall = cfg.myCall;
 	if (cfg.fsq_lowercase)
-		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);
+		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower((unsigned char)mycall[n]);
 
 	movavg_size = movavg_limit(cfg.fsq_movavg);
 
@@ -897,7 +897,10 @@ void fsq::parse_carat(std::string relay)
 
 void fsq::parse_pcnt()
 {
-	switch (rx_text[2]) {
+	// SimpleDigi: from the air. A directive too short, or with a size letter
+	// that is none of these, opens no picture (fldigi read past the end, or
+	// went on with the last size)
+	switch (rx_text.length() > 2 ? rx_text[2] : 0) {
 		case 'L' :
 			image_mode = 0; picW = 320; picH = 240;
 			break;
@@ -922,7 +925,9 @@ void fsq::parse_pcnt()
 		case 'm' :
 			image_mode = 7; picW = 120; picH = 150;
 			break;
-
+		default :
+			display_fsq_rx_text(toprint.append(rx_text).append("\n"), FSQ_STYLE_DIR);
+			return;
 	}
 	fsq_showRxViewer(picW, picH);
 
@@ -1130,6 +1135,9 @@ void fsq::process_tones()
 
 // examine FFT bin contents over bandwidth +/- ~ 50 Hz
 	int firstbin = frequency * FSQ_SYMLEN / samplerate - NUMBINS / 2;
+	// SimpleDigi: keep the window inside the FFT (below about 211 Hz fldigi
+	// read before it)
+	firstbin = CLAMP(firstbin, 0, FFTSIZE - NUMBINS);
 
 	double sigval = 0;
 
@@ -1366,6 +1374,7 @@ void fsq::send_char(int ch)
 {
 	if (!ch) return send_idle();
 
+	ch &= 0xFF;	// SimpleDigi: a char above 127 arrives negative
 	int sym1 = fsq_varicode[ch][0];
 	int sym2 = fsq_varicode[ch][1];
 

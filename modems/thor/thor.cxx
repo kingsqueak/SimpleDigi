@@ -106,6 +106,9 @@ void thor::rx_init()
 	state = TEXT;
 	pic_str = "     ";
 	img_phase = 0.0;
+	// SimpleDigi: a picture cut off here is ended
+	picRx.finish();
+	avatarRx.finish();
 }
 
 void thor::reset_filters()
@@ -964,10 +967,13 @@ void thor::eval_s2n()
 
 	val = 20*log10(sig / noise);
 
+	// SimpleDigi: outside the table, extend its first or last step (fldigi
+	// read past the end); no signal and no noise give 0/0
+	if (!std::isfinite(val)) val = 0;
+	const size_t last = sizeof(snvals) / sizeof(*snvals) - 2;
 	size_t i = 0;
-	for (i = 0; i < sizeof(snvals) / sizeof(*snvals) - 1; i++)
-		if (val >= snvals[i].val && val < snvals[i+1].val)
-			break;
+	while (i < last && val >= snvals[i+1].val)
+		i++;
 	s2n = (int)ceil(
 		snvals[i].s2n +
 		(snvals[i+1].s2n - snvals[i].s2n) * (val - snvals[i].val)/(snvals[i+1].val - snvals[i].val)
@@ -1075,7 +1081,9 @@ void thor::recvpic(double smpl)
 					++row;
 				}
 			}
-			if (row > picH) {
+			// SimpleDigi: fldigi tested row > picH, taking one more row of
+			// whatever followed the picture
+			if (row >= picH) {
 				state = TEXT;
 				thor_enableshift();
 			}

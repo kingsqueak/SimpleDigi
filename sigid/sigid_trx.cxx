@@ -31,6 +31,7 @@
 #include <config.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -85,6 +86,7 @@ struct SigIdReceiver::impl {
 
 	// The waterfall labels, rebuilt on the receiving thread and read by any.
 	std::mutex labels_mutex;
+	std::atomic<bool> enabled{false};	// the setting, for labels()
 	std::vector<sigid_label> labels;
 	std::chrono::steady_clock::time_point labels_time;
 
@@ -230,7 +232,7 @@ void SigIdReceiver::start()
 
 size_t SigIdReceiver::labels(sigid_label *out, size_t max)
 {
-	if (!p->cfg.get_bool("sigid"))
+	if (!p->enabled)
 		return 0;
 	std::lock_guard<std::mutex> lock(p->labels_mutex);
 	std::chrono::duration<double> age = std::chrono::steady_clock::now() - p->labels_time;
@@ -244,6 +246,7 @@ size_t SigIdReceiver::labels(sigid_label *out, size_t max)
 
 void SigIdReceiver::receive(const float *buf, size_t len, int samplerate)
 {
+	p->enabled = p->cfg.get_bool("sigid");
 	if (!p->sigid)
 		return;
 	p->sigid->receive(buf, len, samplerate);

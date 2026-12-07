@@ -465,6 +465,7 @@ void mfsk::recvchar(int c)
 		};
 
 		rxstate = RX_STATE_PICTURE_START;
+		prevz = cmplx(0, 0);	// SimpleDigi: not the last picture's
 		picturesize = RXspp * picW * picH * (color ? 3 : 1);
 		pixelnbr = 0;
 		col = 0;

@@ -1727,8 +1727,10 @@ public:
 			Modulator.SymbolLen = 
 				(size_t)1 << (BitsPerSymbol + 7 - Log2(Bandwidth / 125));
 			Bandwidth = Exp2(Log2(Bandwidth / 125)) * 125;
-			Modulator.FirstCarrier =
-				(size_t) ((Modulator.SymbolLen / 16) * FirstCarrierMultiplier) + 1;
+	// SimpleDigi: a signal reaching below 0 Hz starts at the first bin
+	// (a negative number cast to size_t is undefined)
+			{ float Carrier = (Modulator.SymbolLen / 16) * FirstCarrierMultiplier;
+			  Modulator.FirstCarrier = (Carrier > 0 ? (size_t) Carrier : 0) + 1; }
 			Modulator.Reverse = Reverse;
 			if (Modulator.Preset() < 0) goto Error;
 
@@ -2067,8 +2069,10 @@ public:
 			Demodulator.BitsPerSymbol = BitsPerSymbol;
 			Demodulator.SymbolLen = Exp2(BitsPerSymbol + 7 - Log2(Bandwidth/125));
 			Bandwidth = Exp2(Log2(Bandwidth/125)) * 125;
-			Demodulator.FirstCarrier = 
-				(size_t) ((Demodulator.SymbolLen/16) * FirstCarrierMultiplier) + 1;
+	// SimpleDigi: a signal reaching below 0 Hz starts at the first bin
+	// (a negative number cast to size_t is undefined)
+			{ float Carrier = (Demodulator.SymbolLen / 16) * FirstCarrierMultiplier;
+			  Demodulator.FirstCarrier = (Carrier > 0 ? (size_t) Carrier : 0) + 1; }
 			Demodulator.Reverse = Reverse;
 			Demodulator.DecodeMargin = SyncMargin;
 			if (Demodulator.Preset() < 0) goto Error;

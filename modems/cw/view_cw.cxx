@@ -191,7 +191,7 @@ void view_cw::find_signals()
 		}
 	}
 	const double sq = squelch();
-	const long text_hold = (long)std::max(1, cfg.VIEWERtimeout) * FPS;
+	const long long text_hold = (long long)std::max(1, cfg.VIEWERtimeout) * FPS;
 
 	for (int ch = 0; ch < CHANNELS; ch++) {
 		Channel &c = chan[ch];
@@ -227,7 +227,7 @@ void view_cw::find_signals()
 		if (ch < 0) {
 			// none free: the one that has waited longest without a row, or
 			// else the row that has been silent longest
-			long oldest = frame;
+			long long oldest = frame;
 			for (int i = 0; i < CHANNELS; i++)
 				if (!chan[i].shown && chan[i].last_mark < oldest) { oldest = chan[i].last_mark; ch = i; }
 			if (ch < 0) {
@@ -244,8 +244,8 @@ void view_cw::find_signals()
 		c.freq = bin_freq(k);
 		c.born = c.last_mark = c.last_text = frame;
 		// what it missed while its signal was coming up: from the first dot
-		const long back = std::min<long>(HISTORY - 1, frame - WARM);
-		for (long f = frame - back; f <= frame; f++)
+		const long long back = std::min<long long>(HISTORY - 1, frame - WARM);
+		for (long long f = frame - back; f <= frame; f++)
 			run_channel(ch, history[(size_t)(f % HISTORY) * NBIN + k]);
 	}
 }

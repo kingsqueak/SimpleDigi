@@ -27,7 +27,7 @@ public:
 	std::string sval(std::string s) {
 		val = 0x00;
 		for ( size_t i = 0; i < s.length(); i++ ) {
-			val = table[(val) ^ s[i]];
+			val = table[(val) ^ (unsigned char)s[i]];
 			val &= 0xFF;
 		}
 		snprintf(ss, sizeof(ss), "%02x", val);

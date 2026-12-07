@@ -104,9 +104,9 @@ private:
 		int    good = 0, bad = 0, elements = 0, mixed = 0;
 		int    misfit = 0;       // key-downs that were neither a dot nor a dash of this speed
 		int    recent_bad = 0;   // of the last characters, how many were not Morse
-		long   last_text = 0;    // frame of the last character
-		long   last_mark = 0;    // frame of the last key-down
-		long   born = 0;
+		long long last_text = 0;    // frame of the last character
+		long long last_mark = 0;    // frame of the last key-down
+		long long born = 0;
 	};
 
 	const CwSettings &cfg;
@@ -121,7 +121,7 @@ private:
 	float  ring[NFFT];
 	int    ring_at = 0;
 	int    hop_fill = 0;
-	long   frame = 0;
+	long long frame = 0;	// long is 32 bits on Windows: 49 days
 	double power[NBIN];
 	double peak[NBIN];
 	double logq[NBIN];           // ln of the low percentile of the power

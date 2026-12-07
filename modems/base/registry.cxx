@@ -44,13 +44,14 @@ void register_modes(const mode_entry *e, int n)
 		copy(t.esub, sizeof t.esub, m.adif_submode);
 		copy(t.vid, sizeof t.vid, m.vid_name);
 	}
+	// sorted here, before main(): all_modes() is called from several threads
+	std::sort(store().begin(), store().end(),
+	          [](const mode_entry *a, const mode_entry *b) { return a->mode < b->mode; });
 }
 
 const std::vector<const mode_entry *> &all_modes()
 {
-	std::vector<const mode_entry *> &v = store();
-	std::sort(v.begin(), v.end(), [](const mode_entry *a, const mode_entry *b) { return a->mode < b->mode; });
-	return v;
+	return store();
 }
 
 static bool same_name(const char *a, const char *b)

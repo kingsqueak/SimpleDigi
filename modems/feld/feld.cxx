@@ -248,6 +248,7 @@ feld::~feld()
 	if (hilbert) delete hilbert;
 	if (lpfilt)  delete lpfilt;
 	if (average) delete average;
+	delete bbfilt;
 }
 
 feld::feld(trx_mode m, const simpledigi::ModemContext &context)
@@ -399,7 +400,8 @@ void feld::rx(cmplx z)
 		peakhold = x;
 	else
 		peakhold *= (1.0 - 0.02 / RxColumnLen);
-	ix = CLAMP(255 * x / peakhold, 0, 255);
+	// SimpleDigi: digital silence leaves both zero
+	ix = peakhold > 0 ? (int)CLAMP(255 * x / peakhold, 0, 255) : 0;
 
 	if (avg > agc)
 		agc = avg;

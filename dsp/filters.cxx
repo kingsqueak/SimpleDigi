@@ -217,37 +217,6 @@ int C_FIR_filter::Irun (const double &in, double &out) {
 }
 
 //=====================================================================
-// Run the filter for the Imaginary part of the cmplx variable
-//=====================================================================
-
-int C_FIR_filter::Qrun (const double &in, double &out) {
-	double *qptr = ibuffer + pointer;
-
-	pointer++;
-	counter++;
-
-	*qptr = in;
-
-	if (counter == decimateratio) {
-		out = mac(qptr - length, qfilter, length);
-	}
-
-	if (pointer == FIRBufferLen) {
-		qptr = qbuffer + FIRBufferLen - length;
-		memcpy(qbuffer, qptr, length * sizeof(double));
-		pointer = length;
-	}
-
-	if (counter == decimateratio) {
-		counter = 0;
-		return 1;
-	}
-
-	return 0;
-}
-
-
-//=====================================================================
 // Moving average filter
 //
 // Simple in concept, sublime in implementation ... the fastest filter
@@ -262,6 +231,8 @@ Cmovavg::Cmovavg (int filtlen)
 {
 	len = filtlen;
 	in = new double[len];
+	out = 0;
+	pint = 0;
 	empty = true;
 }
 

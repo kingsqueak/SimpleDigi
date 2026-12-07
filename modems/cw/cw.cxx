@@ -172,6 +172,7 @@ std::string cw::find_winner (float *inbuf, int twodots)
 	}
 
 	std::string sc;
+	if (winner < 0) return sc;	// SimpleDigi: nothing compared (NaN)
 	if (!som_table[winner].rpr.empty()) {
 		sc = morse.rx_lookup(som_table[winner].rpr);
 		if (sc.empty()) 

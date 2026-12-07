@@ -105,7 +105,6 @@ public:
 	void clear();
 	int run (const cmplx &in, cmplx &out);
 	int Irun (const double &in, double &out);
-	int Qrun (const double &in, double &out);
 };
 
 //=====================================================================

@@ -147,7 +147,7 @@ protected:
 	CW_RX_STATE		old_cw_receive_state;
 	CW_EVENT		cw_event;			// functions used by cw process routine 
 	 
-	double pipe[MAX_PIPE_SIZE+1];			// storage for sync scope data
+	double pipe[MAX_PIPE_SIZE+1] = {0};			// storage for sync scope data
 	double clearpipe[MAX_PIPE_SIZE+1];
 	mbuffer<double, MAX_PIPE_SIZE + 1, 4> scopedata;
 	int pipeptr;
@@ -189,7 +189,7 @@ protected:
 	std::string rx_rep_buf;
 	int cw_rr_current;				// Receive buffer current location 
 	unsigned int cw_rr_start_timestamp;		// Tone start timestamp 
-	unsigned int cw_rr_end_timestamp;		// Tone end timestamp 
+	unsigned int cw_rr_end_timestamp = 0;		// Tone end timestamp 
 
 	long int two_dots;		// 2-dot threshold for adaptive speed 
 	int in_replay; 					//AG1LE: if we have replay even, set to 1 otherwise = 0 ; 
@@ -211,7 +211,7 @@ protected:
 	void	update_tracking(int dot, int dash);
 
 	static const SOM_TABLE som_table[];
-	float cw_buffer[512];
+	float cw_buffer[512] = {0};
 	int cw_ptr;
 	int clrcount;
 

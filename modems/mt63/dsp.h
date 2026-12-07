@@ -173,26 +173,37 @@ template <class type> dspSeq<type>::dspSeq() {
 }
 
 template <class type> dspSeq<type>::~dspSeq() { 
-	free(Data);
+	delete [] Data;
 }
 
 template <class type> int dspSeq<type>::EnsureSpace(int ReqSpace)
 { 
 	if (ReqSpace <= Space) 
 		return 0;
-	// SimpleDigi: (2026-12-01) the only change in this file: "()" zeroes
+	// SimpleDigi: (2026-12-01) "()" zeroes
 	// the new buffer. fldigi left it uninitialised, and the MT63 receiver
 	// reads part of it before writing it. In a fresh process new memory
 	// happens to be zero; in a process that ran another modem first it is
 	// not, and MT63 then decodes nothing (seen in CI on Windows, and on any
 	// system when malloc is made to return memory filled with 0xFF).
-	Data = new type[ReqSpace * sizeof(type)]();
-	if (Data == NULL) { 
-		Space = Len = 0; 
-		return -1; 
+	// SimpleDigi: (2026-12-07) the old buffer was dropped without being
+	// freed, and its contents with it: a caller that appends (the MT63
+	// receiver's Output, one character per symbol) lost what it already
+	// held. The first Len elements are now kept and the old buffer freed.
+	// The allocation stays as fldigi sized it (ReqSpace * sizeof(type)).
+	type *NewData = new type[ReqSpace * sizeof(type)]();
+	if (NewData == NULL) {
+		Space = Len = 0;
+		return -1;
 	}
-	Space = ReqSpace; 
-	return 0; 
+	if (Data) {
+		if (Len > 0)
+			dspCopyArray(NewData, Data, Len < Space ? Len : Space);
+		delete [] Data;
+	}
+	Data = NewData;
+	Space = ReqSpace;
+	return 0;
 }
 
 template <class type> void dspSeq<type>::Free(void)
@@ -234,7 +245,7 @@ template <class type> dspFIFO<type>::dspFIFO() {
 }
 
 template <class type> dspFIFO<type>::~dspFIFO() {
-	free(Buff);
+	delete [] Buff;
 }
 
 template <class type> void dspFIFO<type>::Free(void) { 

@@ -65,15 +65,15 @@ MT63tx::MT63tx()
 
 MT63tx::~MT63tx()
 {
-	free(TxVect);
-	free(dspPhaseCorr);
+	delete [] TxVect;
+	delete [] dspPhaseCorr;
 }
 
 void MT63tx::Free(void)
 {
-	free(TxVect);
+	delete [] TxVect;
 	TxVect = NULL;
-	free(dspPhaseCorr);
+	delete [] dspPhaseCorr;
 	dspPhaseCorr = NULL;
 	Encoder.Free();
 	FFT.Free();
@@ -98,7 +98,6 @@ int MT63tx::Preset(double freq, int BandWidth, int LongInterleave)
 	omega_low *= (M_PI / 4000);
 	omega_high *= (M_PI / 4000);
 
-	mask = FFT.Size - 1;
 	DataCarriers = 64;
 
 	switch(BandWidth) {
@@ -148,6 +147,11 @@ int MT63tx::Preset(double freq, int BandWidth, int LongInterleave)
 		goto Error;
 	if (FFT.Preset(WindowLen))
 		goto Error;
+	// SimpleDigi: the mask is taken once the FFT has its size. fldigi took it
+	// at the top of Preset(), from FFT.Size before FFT.Preset(): on the first
+	// Preset() of a transmitter that was a value never set, and the phase
+	// indexes below (into FFT.Twiddle[]) were masked with it.
+	mask = FFT.Size - 1;
 	if (Window.Preset(WindowLen, SymbolSepar / 2, TxWindow))
 		goto Error;
 
@@ -348,18 +352,18 @@ MT63encoder::MT63encoder()
 
 MT63encoder::~MT63encoder()
 {
-	free(IntlvPipe);
-	free(WalshBuff);
-	free(Output);
-	free(IntlvPatt);
+	delete [] IntlvPipe;
+	delete [] WalshBuff;
+	delete [] Output;
+	delete [] IntlvPatt;
 }
 
 void MT63encoder::Free()
 {
-	free(IntlvPipe);
-	free(WalshBuff);
-	free(Output);
-	free(IntlvPatt);
+	delete [] IntlvPipe;
+	delete [] WalshBuff;
+	delete [] Output;
+	delete [] IntlvPatt;
 	IntlvPipe = NULL;
 	WalshBuff = NULL;
 	Output = NULL;
@@ -448,27 +452,27 @@ MT63decoder::MT63decoder()
 
 MT63decoder::~MT63decoder()
 {
-	free(IntlvPipe);
-	free(IntlvPatt);
-	free(WalshBuff);
-	free(DecodeSnrMid);
-	free(DecodeSnrOut);
-	free(DecodePipe);
+	delete [] IntlvPipe;
+	delete [] IntlvPatt;
+	delete [] WalshBuff;
+	delete [] DecodeSnrMid;
+	delete [] DecodeSnrOut;
+	delete [] DecodePipe;
 }
 
 void MT63decoder::Free()
 {
-	free(IntlvPipe);
+	delete [] IntlvPipe;
 	IntlvPipe = NULL;
-	free(IntlvPatt);
+	delete [] IntlvPatt;
 	IntlvPatt = NULL;
-	free(WalshBuff);
+	delete [] WalshBuff;
 	WalshBuff = NULL;
-	free(DecodeSnrMid);
-	free(DecodeSnrOut);
+	delete [] DecodeSnrMid;
+	delete [] DecodeSnrOut;
 	DecodeSnrMid = NULL;
 	DecodeSnrOut = NULL;
-	free(DecodePipe);
+	delete [] DecodePipe;
 	DecodePipe = NULL;
 }
 
@@ -626,41 +630,41 @@ MT63rx::~MT63rx()
 {
 	int s;
 
-	free(FFTbuff);
-	free(FFTbuff2);
+	delete [] FFTbuff;
+	delete [] FFTbuff2;
 
 	for (s = 0; s < 4; s++)
-		free(SyncPipe[s]);
-	free(SyncPhCorr);
+		delete [] SyncPipe[s];
+	delete [] SyncPhCorr;
 	for (s = 0; s < 4; s++) {
-		free(CorrelMid[s]);
-		free(CorrelOut[s]);
+		delete [] CorrelMid[s];
+		delete [] CorrelOut[s];
 	}
-	free(dspPowerMid);
-	free(dspPowerOut);
+	delete [] dspPowerMid;
+	delete [] dspPowerOut;
 	for (s = 0; s < 4; s++)
-		free(CorrelNorm[s]);
+		delete [] CorrelNorm[s];
 	for (s = 0; s < 4; s++)
-		free(CorrelAver[s]);
-	free(SymbFit);
-	free(SymbPipe);
-	free(FreqPipe);
+		delete [] CorrelAver[s];
+	delete [] SymbFit;
+	delete [] SymbPipe;
+	delete [] FreqPipe;
 
-	free(RefDataSlice);
+	delete [] RefDataSlice;
 
 	dspFreeArray2D(DataPipe, DataPipeLen);
 // for (s=0; s<DataPipeLen; s++) free(DataPipe[s]); free(DataPipe);
-	free(DataPwrMid);
-	free(DataPwrOut);
-	free(DataSqrMid);
-	free(DataSqrOut);
+	delete [] DataPwrMid;
+	delete [] DataPwrOut;
+	delete [] DataSqrMid;
+	delete [] DataSqrOut;
 
-	free(DataVect);
+	delete [] DataVect;
 
-	free(DatadspPhase);
-	free(DatadspPhase2);
+	delete [] DatadspPhase;
+	delete [] DatadspPhase2;
 
-	free(SpectradspPower);
+	delete [] SpectradspPower;
 }
 
 void MT63rx::Free(void)
@@ -671,43 +675,43 @@ void MT63rx::Free(void)
 	TestOfs.Free();
 	ProcLine.Free();
 
-	free(FFTbuff);
+	delete [] FFTbuff;
 	FFTbuff = NULL;
-	free(FFTbuff2);
+	delete [] FFTbuff2;
 	FFTbuff2 = NULL;
 
 	for (s = 0; s < 4; s++) {
-		free(SyncPipe[s]);
+		delete [] SyncPipe[s];
 		SyncPipe[s] = NULL;
 	}
-	free(SyncPhCorr);
+	delete [] SyncPhCorr;
 	SyncPhCorr = NULL;
 	for (s = 0; s < 4; s++) {
-		free(CorrelMid[s]);
+		delete [] CorrelMid[s];
 		CorrelMid[s] = NULL;
-		free(CorrelOut[s]);
+		delete [] CorrelOut[s];
 		CorrelOut[s] = NULL;
 	}
-	free(dspPowerMid);
+	delete [] dspPowerMid;
 	dspPowerMid = NULL;
-	free(dspPowerOut);
+	delete [] dspPowerOut;
 	dspPowerOut = NULL;
 	for (s = 0; s < 4; s++) {
-		free(CorrelNorm[s]);
+		delete [] CorrelNorm[s];
 		CorrelNorm[s] = NULL;
 	}
 	for (s = 0; s < 4; s++) {
-		free(CorrelAver[s]);
+		delete [] CorrelAver[s];
 		CorrelAver[s] = NULL;
 	}
-	free(SymbFit);
+	delete [] SymbFit;
 	SymbFit = NULL;
-	free(SymbPipe);
+	delete [] SymbPipe;
 	SymbPipe = NULL;
-	free(FreqPipe);
+	delete [] FreqPipe;
 	FreqPipe = NULL;
 
-	free(RefDataSlice);
+	delete [] RefDataSlice;
 	RefDataSlice = NULL;
 
 	dspFreeArray2D(DataPipe, DataPipeLen);
@@ -716,26 +720,26 @@ void MT63rx::Free(void)
 	DataPipeLen = 0;
 	DataPipe = NULL;
 
-	free(DataPwrMid);
-	free(DataPwrOut);
+	delete [] DataPwrMid;
+	delete [] DataPwrOut;
 	DataPwrMid = NULL;
 	DataPwrOut = NULL;
-	free(DataSqrMid);
-	free(DataSqrOut);
+	delete [] DataSqrMid;
+	delete [] DataSqrOut;
 	DataSqrMid = NULL;
 	DataSqrOut = NULL;
 
-	free(DataVect);
+	delete [] DataVect;
 	DataVect = NULL;
 
-	free(DatadspPhase);
+	delete [] DatadspPhase;
 	DatadspPhase = NULL;
-	free(DatadspPhase2);
+	delete [] DatadspPhase2;
 	DatadspPhase2 = NULL;
 
 	Decoder.Free();
 
-	free(SpectradspPower);
+	delete [] SpectradspPower;
 	SpectradspPower = NULL;
 }
 
@@ -895,6 +899,15 @@ int MT63rx::Preset(double freq, int BandWidth, int LongInterleave, int Integ,
 
 	DataScanLen = DataCarriers + 2 * DataScanMargin;
 	DataScanFirst = FirstDataCarr - DataScanMargin * DataCarrSepar;
+	// SimpleDigi: wrapped into the FFT, as every later bin of the scan is in
+	// DataProcess(). fldigi left it as it was: below 0 at the lowest
+	// carriers (MT63-2000 at 1000 Hz: -32), and past the end for MT63-500
+	// above 1312 Hz and MT63-1000 above 2625 Hz (MT63-500 at 1500 Hz: 608),
+	// so the first bin of every symbol was read from outside FFTbuff.
+	// The FFT is periodic, so bin c and bin c & WindowLenMask are the same
+	// bin; the phase index p = TimeDist * DataScanFirst is unchanged modulo
+	// WindowLen.
+	DataScanFirst &= WindowLenMask;
 
 	if (dspRedspAllocArray(&RefDataSlice, DataScanLen)) goto Error;
 	dspClearArray(RefDataSlice, DataScanLen);

@@ -32,7 +32,6 @@ extern unsigned char hweight8(unsigned char w);
 extern int parity(unsigned long w);
 extern unsigned long rbits32(unsigned long w);
 extern unsigned short int rbits16(unsigned short int w);
-extern unsigned char rbits8(unsigned char w);
 
 extern unsigned int log2u(unsigned int x);
 
@@ -131,22 +130,6 @@ void BlackmanWindow(X *array, int n) {
 		array[i] = blackman((double)i * inv_n);
 		pwr += array[i] * array[i];
 	}
-	pwr = sqrt((double)n/pwr);
-	for (int i = 0; i < n; i++)
-		array[i] *= pwr;
-}
-
-// Simple about effective as Hamming or Hanning
-template <class X>
-void TriangularWindow(X *array, int n) {
-	double pwr = 0.0;
-	for (int i = 0; i < n; i++) array[i] = 1.0;
-	double inv_n = 1.0 / (double)n;
-	for (int i = 0; i < n / 4; i++) {
-		array[i] = 4.0 * (double)i * inv_n ;
-		array[n-i] = array[i];
-	}
-	for (int i = 0; i < n; i++)	pwr += array[i] * array[i];
 	pwr = sqrt((double)n/pwr);
 	for (int i = 0; i < n; i++)
 		array[i] *= pwr;

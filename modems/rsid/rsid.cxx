@@ -247,6 +247,7 @@ void cRsId::receive(const float* buf, size_t len)
 	}
 
 	while (srclen > 0) {
+		src_data.src_ratio = src_ratio;	// SimpleDigi: reset(), below, zeroes it
 		src_data.data_in = const_cast<float*>(buf);
 		src_data.input_frames = srclen;
 		src_data.data_out = &aInputSamples[inptr];
@@ -326,8 +327,11 @@ void cRsId::search(void)
 	int bucket_low = 3;
 	int bucket_high = RSID_FFT_SIZE - 32;
 	if (bReverse) {
-		bucket_low  = RSID_FFT_SIZE - bucket_high;
-		bucket_high = RSID_FFT_SIZE - bucket_low;
+		// SimpleDigi: both from the bounds as they were (fldigi used the new
+		// low for the high, and left the top 29 mirrored bins out)
+		const int low = bucket_low, high = bucket_high;
+		bucket_low  = RSID_FFT_SIZE - high;
+		bucket_high = RSID_FFT_SIZE - low;
 	}
 
 	memmove(fft_buckets,

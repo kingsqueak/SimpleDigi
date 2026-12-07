@@ -23,6 +23,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // ---------------------------------------------------------------------
 
+#include <chrono>
 #include <config.h>
 
 #include <unistd.h>
@@ -293,44 +294,45 @@ static int ioc_to_width(int ioc)
 
 class fax_implementation {
 	wefax * m_ptr_wefax ;  // Points to the modem of which this is the implementation.
-	fax_state m_rx_state ; // RXPHASING, RXIMAGE etc...
+	fax_state m_rx_state = {} ; // RXPHASING, RXIMAGE etc...
 	bool  rx_state_changed;
-	int m_sample_rate;     // Set at startup: 8000, 11025 etc...
-	int m_current_value;   // Latest received pixel value.
-	bool m_apt_high;
-	int m_apt_trans;       // APT low-high transitions
-	int m_apt_count;       // samples counted for m_apt_trans
-	int m_apt_start_freq;  // Standard APT frequency. Set at startup.
-	int m_apt_stop_freq;   // Standard APT frequency.
-	bool m_phase_high;     // When state=RXPHASING
-	int m_curr_phase_len;  // Counts the len of the image band used for phasing
-	int m_curr_phase_high; // Counts the len of the white part of the phasing image band.
-	int m_curr_phase_low;  // Counts the len of the black part of the phasing image band.
-	int m_phase_lines;
-	int m_num_phase_lines;
-	int m_phasing_calls_nb;// Number of calls to decode_phasing for the current image.
-	double m_lpm_img;      // Lines per minute.
-	double m_lpm_sum_rx;   // Sum of the latest LPM values, when RXPHASING.
-	int m_default_lpm;     // 120 for WEFAX_576, 60 for WEFAX_288.
-	int m_img_width;       // Calculated with IOC=576 or 288.
-	int m_img_sample;      // Current received samples number when in RXIMAGE.
-	int m_last_col;        // Current col based on samples number, decides to set a pixel when changes.
-	int m_pixel_val;       // Accumulates received samples, then averaged to set a pixel.
-	int m_pix_samples_nb;  // Number of samples read for the next pixel, and current column. About 4 if 11025 Hz.
-	bool m_img_color;      // Whether this is a color image or not.
-	fax_state m_tx_state;  // Modem state when transmitting.
-	int m_tx_phasing_lin;  // Nb of phasing lines sent when transmitting an image.
-	int m_start_duration;  // Number of seconds for sending ATP start.
-	int m_stop_duration;   // Number of seconds for sending APT stop.
+	int m_sample_rate = {} ;     // Set at startup: 8000, 11025 etc...
+	int m_current_value = {} ;   // Latest received pixel value.
+	bool m_apt_high = {} ;
+	int m_apt_trans = {} ;       // APT low-high transitions
+	int m_apt_count = {} ;       // samples counted for m_apt_trans
+	int m_apt_start_freq = {} ;  // Standard APT frequency. Set at startup.
+	int m_apt_stop_freq = {} ;   // Standard APT frequency.
+	bool m_phase_high = {} ;     // When state=RXPHASING
+	int m_curr_phase_len = {} ;  // Counts the len of the image band used for phasing
+	int m_curr_phase_high = {} ; // Counts the len of the white part of the phasing image band.
+	int m_curr_phase_low = {} ;  // Counts the len of the black part of the phasing image band.
+	int m_phase_lines = {} ;
+	int m_num_phase_lines = {} ;
+	int m_phasing_calls_nb = {} ;// Number of calls to decode_phasing for the current image.
+	double m_lpm_img = {} ;      // Lines per minute.
+	double m_lpm_sum_rx = {} ;   // Sum of the latest LPM values, when RXPHASING.
+	int m_default_lpm = {} ;     // 120 for WEFAX_576, 60 for WEFAX_288.
+	bool m_ioc_288 = false ;
+	int m_img_width = {} ;       // Calculated with IOC=576 or 288.
+	int m_img_sample = {} ;      // Current received samples number when in RXIMAGE.
+	int m_last_col = {} ;        // Current col based on samples number, decides to set a pixel when changes.
+	int m_pixel_val = {} ;       // Accumulates received samples, then averaged to set a pixel.
+	int m_pix_samples_nb = {} ;  // Number of samples read for the next pixel, and current column. About 4 if 11025 Hz.
+	bool m_img_color = {} ;      // Whether this is a color image or not.
+	fax_state m_tx_state = {} ;  // Modem state when transmitting.
+	int m_tx_phasing_lin = {} ;  // Nb of phasing lines sent when transmitting an image.
+	int m_start_duration = {} ;  // Number of seconds for sending ATP start.
+	int m_stop_duration = {} ;   // Number of seconds for sending APT stop.
 	int m_img_tx_cols = 0; // Number of columns when transmitting. (SimpleDigi: initialised)
 	int m_img_tx_rows = 0; // Number of rows when transmitting.
-	int m_carrier;         // Normalised fax carrier frequency. Should be identical to modem::get_freq().
-	int m_fax_pix_num;     // Index of current pixel in received image.
+	int m_carrier = {} ;         // Normalised fax carrier frequency. Should be identical to modem::get_freq().
+	int m_fax_pix_num = {} ;     // Index of current pixel in received image.
 	const unsigned char * m_xmt_pic_buf = 0 ; // Bytes to send. Number of pixels by three.
-	bool m_manual_mode ;   // Tells whether everything is read, or apt+phasing detection.
+	bool m_manual_mode = {} ;   // Tells whether everything is read, or apt+phasing detection.
 
 	/// The number of samples sent for one line. The LPM is given by the GUI. Typically 5512.
-	double m_smpl_per_lin ;// Recalculated each time m_lpm_img is updated.
+	double m_smpl_per_lin = {} ;// Recalculated each time m_lpm_img is updated.
 
 	double deviation_ratio;
 
@@ -347,8 +349,8 @@ class fax_implementation {
 	lookup_table<double> m_dbl_arc_sine;
 
 	/// Stores a result based on the previous received sample.
-	double m_i_fir_old;
-	double m_q_fir_old;
+	double m_i_fir_old = {} ;
+	double m_q_fir_old = {} ;
 	cmplx currz;
 	cmplx prevz;
 
@@ -366,6 +368,7 @@ class fax_implementation {
 		mutable double m_dev ;
 
 	public:
+		statistics() : m_hist(), m_avg(0), m_dev(0) {}
 		void add_bw(int pix_val) {
 			pix_val = pix_val < 0 ? 0 : pix_val > 255 ? 255 : pix_val ;
 			m_hist[ pix_val ]++;
@@ -1275,6 +1278,7 @@ fax_implementation::fax_implementation(int fax_mode, wefax * ptr_wefax )
 	}
 
 	m_img_width = ioc_to_width(index_of_correlation);
+	m_ioc_288 = fax_mode == MODE_WEFAX_288 ;
 
 	for(size_t i = 0; i<m_dbl_sine.size(); i++) {
 		m_dbl_sine[i] = std::sin(2.0*M_PI*i/m_dbl_sine.size());// * 32768.0;
@@ -1305,6 +1309,9 @@ void fax_implementation::init_rx(int the_smpl_rat)
 	m_corr_calls_nb = 0;
 
 	deviation_ratio = (m_sample_rate / cfg().WEFAX_Shift) / TWOPI;
+
+	// SimpleDigi: a modem kept for reuse takes a changed setting here
+	m_default_lpm = lpm_at(m_ioc_288 ? cfg().wefax_lpm_288 : cfg().wefax_lpm_576);
 
 	lpm_set();
 }
@@ -2314,60 +2321,12 @@ const char * wefax::log_name(void) const
 
 /// This must return the current time in seconds with high precision.
 
-#if defined(__WIN32__) || defined(__APPLE__)
-#include <ctime>
-/// This is much less accurate.
+// SimpleDigi: one monotonic clock everywhere. fldigi used clock() on Windows
+// and macOS, which counts CPU time, not time passed.
 static double current_time(void)
 {
-	clock_t clks = clock();
-
-	return clks * 1.0 / CLOCKS_PER_SEC;
+	return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-#else
-#if defined(HAVE_CLOCK_GETTIME)
-
-#include <sys/time.h>
-
-static double current_time(void)
-{
-//  DJV/AB3NR
-// Replace call to deprecated ftime() function with call to
-// clock_gettime(2).  clock_gettime(2) is POSIX.1 compliant.
-// Replace ifdef __linux__ with autoconf generated guard.
-// (Note __linux__ fails for *BSD, which all have better functions
-// than the fallback Windows routine.  Note, clock(2) on Unix systems
-// returns CPU time used so far.  It's not a "clock" in any generally
-// accepted sense of the word.
-//
-// Check system call return codes and abort on failure.
-//  DJV/AB3NR
-
-	struct timespec ts;
-	double curtime;
-
-// Do not know if CLOCK_MONOTONIC or CLOCK_REALTIME is appropriate. DJV
-
-	if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
-                // SimpleDigi: fldigi called abort(); the time is only used to
-                // notice lost samples, so carry on with a coarser clock
-                return (double)time(0);
-        }
-	curtime = ts.tv_nsec*1e-09 + (double)ts.tv_sec;
-	return curtime;
-}
-#else
-#include <ctime>
-// This is much less accurate.
-// Add compile time warning  DJV/AB3NR
-#warning imprecise clock() call in function current_time in wefax.cxx
-static double current_time(void)
-{
-	clock_t clks = clock();
-
-	return clks * 1.0 / CLOCKS_PER_SEC;
-}
-#endif // HAVE_CLOCK_GETTIME
-#endif //__WIN32__
 
 /// Callback continuously called by fldigi modem class.
 int wefax::rx_process(const double *buf, int len)

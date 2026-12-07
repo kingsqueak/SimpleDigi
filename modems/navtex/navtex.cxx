@@ -591,7 +591,7 @@ class navtex_implementation {
 	double					m_space_phase;
 	double                  m_bit_sample_count;
 	State                 m_state;
-	int                 m_sample_count;
+	long long           m_sample_count;	// SimpleDigi: int ran out after 54 hours
 	double                  m_next_early_event;
 	double                  m_next_prompt_event;
 	double                  m_next_late_event;

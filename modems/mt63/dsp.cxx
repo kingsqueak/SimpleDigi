@@ -315,12 +315,12 @@ dspPulseLimiter::dspPulseLimiter()
 
 dspPulseLimiter::~dspPulseLimiter()
 {
-	free(Tap);
+	delete [] Tap;
 }
 
 void dspPulseLimiter::Free(void)
 {
-	free(Tap);
+	delete [] Tap;
 	Tap = NULL;
 }
 
@@ -491,16 +491,16 @@ dspPeriodLowPass2::dspPeriodLowPass2()
 
 dspPeriodLowPass2::~dspPeriodLowPass2()
 {
-	free(TapMid);
-	free(TapOut);
+	delete [] TapMid;
+	delete [] TapOut;
 	Output.Free();
 }
 
 void dspPeriodLowPass2::Free(void)
 {
-	free(TapMid);
+	delete [] TapMid;
 	TapMid = NULL;
-	free(TapOut);
+	delete [] TapOut;
 	TapOut = NULL;
 }
 
@@ -566,12 +566,12 @@ dspBoxFilter::dspBoxFilter()
 
 dspBoxFilter::~dspBoxFilter()
 {
-	free(Tap);
+	delete [] Tap;
 }
 
 void dspBoxFilter::Free(void)
 {
-	free(Tap);
+	delete [] Tap;
 	Tap = NULL;
 	Output.Free();
 }
@@ -627,12 +627,12 @@ dspCmpxBoxFilter::dspCmpxBoxFilter()
 
 dspCmpxBoxFilter::~dspCmpxBoxFilter()
 {
-	free(Tap);
+	delete [] Tap;
 }
 
 void dspCmpxBoxFilter::Free(void)
 {
-	free(Tap);
+	delete [] Tap;
 	Tap = NULL;
 	Output.Free();
 }
@@ -702,17 +702,17 @@ dspFirFilter::dspFirFilter()
 
 dspFirFilter::~dspFirFilter()
 {
-	free(Tap);
+	delete [] Tap;
 	if (!ExternShape)
-		free(Shape);
+		delete [] Shape;
 }
 
 void dspFirFilter::Free(void)
 {
-	free(Tap);
+	delete [] Tap;
 	Tap = NULL;
 	if (!ExternShape)
-		free(Shape);
+		delete [] Shape;
 	Shape = NULL;
 	Output.Free();
 }
@@ -726,7 +726,7 @@ int dspFirFilter::Preset(int FilterLen, double *FilterShape)
 	Len = FilterLen;
 	TapPtr = 0;
 	if (!ExternShape)
-		free(Shape);
+		delete [] Shape;
 	Shape = FilterShape;
 	return 0;
 }
@@ -797,8 +797,8 @@ dspQuadrSplit::dspQuadrSplit()
 dspQuadrSplit::~dspQuadrSplit()
 {
 	if (!ExternShape) {
-		free(ShapeI);
-		free(ShapeQ);
+		delete [] ShapeI;
+		delete [] ShapeQ;
 	}
 }
 
@@ -806,8 +806,8 @@ void dspQuadrSplit::Free(void)
 {
 	Tap.Free();
 	if (!ExternShape) {
-		free(ShapeI);
-		free(ShapeQ);
+		delete [] ShapeI;
+		delete [] ShapeQ;
 	}
 	ShapeI = NULL;
 	ShapeQ = NULL;
@@ -821,8 +821,8 @@ int dspQuadrSplit::Preset(
 {
 	Len = FilterLen;
 	if (!ExternShape) {
-		free(ShapeI);
-		free(ShapeQ);
+		delete [] ShapeI;
+		delete [] ShapeQ;
 	}
 	ShapeI = FilterShape_I;
 	ShapeQ = FilterShape_Q;
@@ -895,20 +895,20 @@ dspQuadrComb::dspQuadrComb()
 
 dspQuadrComb::~dspQuadrComb()
 {
-	free(Tap);
+	delete [] Tap;
 	if (!ExternShape) {
-		free(ShapeI);
-		free(ShapeQ);
+		delete [] ShapeI;
+		delete [] ShapeQ;
 	}
 }
 
 void dspQuadrComb::Free(void)
 {
-	free(Tap);
+	delete [] Tap;
 	Tap = NULL;
 	if (!ExternShape) {
-		free(ShapeI);
-		free(ShapeQ);
+		delete [] ShapeI;
+		delete [] ShapeQ;
 	}
 	ShapeI = NULL;
 	ShapeQ = NULL;
@@ -924,8 +924,8 @@ int dspQuadrComb::Preset(
 	Len = FilterLen;
 	if (dspRedspAllocArray(&Tap, Len)) return -1;
 	if (!ExternShape) {
-		free(ShapeI);
-		free(ShapeQ);
+		delete [] ShapeI;
+		delete [] ShapeQ;
 	}
 	ShapeI = FilterShape_I;
 	ShapeQ = FilterShape_Q;
@@ -1296,13 +1296,13 @@ dspRateConvBL::~dspRateConvBL()
 void dspRateConvBL::Free(void)
 {
 	int s;
-	free(Tap);
+	delete [] Tap;
 	Tap = NULL;
 	if (ExternShape) return;
 	if (Shape) {
 		for (s = 0; s < ShapeNum; s++)
-			free(Shape[s]);
-		free(Shape);
+			delete [] Shape[s];
+		delete [] Shape;
 		Shape = NULL;
 	}
 }
@@ -1362,8 +1362,11 @@ int dspRateConvBL::Process(double_buff *Input)
 	if (err) return err;
 	Out = Output.Data;
 	if ((Len + InpLen) > TapSize) {
-		Tap = (double*)realloc(Tap, (Len+InpLen)*sizeof(double));
-		if (Tap == NULL) return -1;
+		// SimpleDigi: Tap comes from new[]; fldigi grew it with realloc()
+		double *NewTap = new double[Len + InpLen];
+		dspCopyArray(NewTap, Tap, TapSize);
+		delete [] Tap;
+		Tap = NewTap;
 		TapSize = Len + InpLen;
 	}
 	memcpy(Tap + Len, Inp, InpLen*sizeof(double));
@@ -1399,8 +1402,11 @@ int dspRateConvBL::ProcessLinI(double_buff *Input)
 	if (err) return err;
 	Out = Output.Data;
 	if ((Len + InpLen) > TapSize) {
-		Tap = (double*)realloc(Tap, (Len + InpLen)*sizeof(double));
-		if (Tap == NULL) return -1;
+		// SimpleDigi: Tap comes from new[]; fldigi grew it with realloc()
+		double *NewTap = new double[Len + InpLen];
+		dspCopyArray(NewTap, Tap, TapSize);
+		delete [] Tap;
+		Tap = NewTap;
 		TapSize = Len + InpLen;
 	}
 	memcpy(Tap + Len, Inp, InpLen*sizeof(double));
@@ -1444,17 +1450,17 @@ dspCmpxSlideWindow::dspCmpxSlideWindow()
 
 dspCmpxSlideWindow::~dspCmpxSlideWindow()
 {
-	free(Buff);
+	delete [] Buff;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 }
 
 void dspCmpxSlideWindow::Free(void)
 {
-	free(Buff);
+	delete [] Buff;
 	Buff = NULL;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 	Window = NULL;
 }
 
@@ -1469,7 +1475,7 @@ int dspCmpxSlideWindow::Preset(int WindowLen, int SlideDist, double *WindowShape
 		Buff[i].re = Buff[i].im = 0.0;
 	Ptr = 0;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 	Window = WindowShape;
 	ExternWindow = 1;
 	return 0;
@@ -1480,7 +1486,7 @@ int dspCmpxSlideWindow::SetWindow(double (*NewWindow)(double dspPhase), double S
 	int idx;
 	if (NewWindow == NULL) {
 		if (!ExternWindow)
-			free(Window);
+			delete [] Window;
 		Window = NULL;
 		ExternWindow = 1;
 		return 0;
@@ -1536,17 +1542,17 @@ dspCmpxOverlapWindow::dspCmpxOverlapWindow()
 
 dspCmpxOverlapWindow::~dspCmpxOverlapWindow()
 {
-	free(Buff);
+	delete [] Buff;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 }
 
 void dspCmpxOverlapWindow::Free(void)
 {
-	free(Buff);
+	delete [] Buff;
 	Buff=NULL;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 	Window = NULL;
 }
 
@@ -1560,7 +1566,7 @@ int dspCmpxOverlapWindow::Preset(int WindowLen, int SlideDist, double *WindowSha
 	for (i = 0; i < Len; i++)
 		Buff[i].re = Buff[i].im = 0.0;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 	Window = WindowShape;
 	ExternWindow = 1;
 	return 0;
@@ -1571,7 +1577,7 @@ int dspCmpxOverlapWindow::SetWindow(double (*NewWindow)(double dspPhase), double
 	int idx;
 	if (NewWindow == NULL) {
 		if (!ExternWindow)
-			free(Window);
+			delete [] Window;
 		Window = NULL;
 		ExternWindow = 1;
 		return 0;
@@ -1664,12 +1670,12 @@ dspFFT_TimeShift::dspFFT_TimeShift()
 
 dspFFT_TimeShift::~dspFFT_TimeShift()
 {
-	free(FreqTable);
+	delete [] FreqTable;
 }
 
 void dspFFT_TimeShift::Free(void)
 {
-	free(FreqTable);
+	delete [] FreqTable;
 	FreqTable = NULL;
 }
 
@@ -2008,6 +2014,7 @@ short unsigned int dspAX25CRC(char *Data, int Len)
 // constructor
 dsp_r2FFT::dsp_r2FFT()
 {
+	Size = 0;	// SimpleDigi: fldigi left it unset until Preset()
 	BitRevIdx = NULL;
 	Twiddle = NULL; /* Window=NULL; */
 }
@@ -2015,15 +2022,15 @@ dsp_r2FFT::dsp_r2FFT()
 // destructor: free twiddles, bit-reverse lookup and window tables
 dsp_r2FFT::~dsp_r2FFT()
 {
-	free(BitRevIdx);
-	free(Twiddle); /* free(Window); */
+	delete [] BitRevIdx;
+	delete [] Twiddle; /* delete [] Window; */
 }
 
 void dsp_r2FFT::Free(void)
 {
-	free(BitRevIdx);
+	delete [] BitRevIdx;
 	BitRevIdx = NULL;
-	free(Twiddle);
+	delete [] Twiddle;
 	Twiddle = NULL;
 }
 
@@ -2210,20 +2217,20 @@ dspSlideWinFFT::dspSlideWinFFT()
 
 dspSlideWinFFT::~dspSlideWinFFT()
 {
-	free(SlideBuff);
-	free(FFTbuff);
+	delete [] SlideBuff;
+	delete [] FFTbuff;
 	if (!ExternWindow)
-	 free(Window);
+	 delete [] Window;
 }
 
 void dspSlideWinFFT::Free(void)
 {
-	free(SlideBuff);
+	delete [] SlideBuff;
 	SlideBuff = NULL;
-	free(FFTbuff);
+	delete [] FFTbuff;
 	FFTbuff = NULL;
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 	Window = NULL;
 	ExternWindow = 1;
 	Output.Free();
@@ -2239,7 +2246,7 @@ int dspSlideWinFFT::Preset(int size, int step, double *window)
 	if (err) goto Error;
 
 	if (!ExternWindow) {
-		free(Window);
+		delete [] Window;
 		ExternWindow = 1;
 	}
 	Window = window;
@@ -2268,7 +2275,7 @@ int dspSlideWinFFT::SetWindow(double (*NewWindow)(double dspPhase), double Scale
 	int idx, err;
 	if (NewWindow == NULL) {
 		if (!ExternWindow)
-			free(Window);
+			delete [] Window;
 		Window = NULL;
 		ExternWindow = 1;
 		return 0;
@@ -2302,7 +2309,7 @@ int dspSlideWinFFT::Preset(
 int dspSlideWinFFT::SetWindow(double *window)
 {
 	if (!ExternWindow) {
-		free(Window);
+		delete [] Window;
 		ExternWindow = 1;
 	}
 	Window = window;
@@ -2377,30 +2384,30 @@ dspSlideWinFFTproc::dspSlideWinFFTproc()
 
 dspSlideWinFFTproc::~dspSlideWinFFTproc()
 {
-	free(SlideBuff);
-	free(OvlapBuff);
-	free(FFTbuff);
-	free(Spectr[0]);
-	free(Spectr[1]);
+	delete [] SlideBuff;
+	delete [] OvlapBuff;
+	delete [] FFTbuff;
+	delete [] Spectr[0];
+	delete [] Spectr[1];
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 }
 
 void dspSlideWinFFTproc::Free(void)
 {
 	int i;
-	free(SlideBuff);
+	delete [] SlideBuff;
 	SlideBuff=NULL;
-	free(OvlapBuff);
+	delete [] OvlapBuff;
 	OvlapBuff=NULL;
-	free(FFTbuff);
+	delete [] FFTbuff;
 	FFTbuff = NULL;
 	for (i = 0; i < 2; i++) {
-		free(Spectr[0]);
+		delete [] Spectr[0];
 		Spectr[0] = NULL;
 	}
 	if (!ExternWindow)
-		free(Window);
+		delete [] Window;
 	Window = NULL;
 	ExternWindow = 1;
 	Output.Free();
@@ -2418,7 +2425,7 @@ int dspSlideWinFFTproc::Preset(
 	if (err) goto Error;
 
 	if (!ExternWindow) {
-		free(Window);
+		delete [] Window;
 		ExternWindow = 1;
 	}
 	Window = window;
@@ -2474,7 +2481,7 @@ int dspSlideWinFFTproc::Preset(int size, int step,
 int dspSlideWinFFTproc::SetWindow(double *window)
 {
 	if (!ExternWindow) {
-		free(Window);
+		delete [] Window;
 		ExternWindow = 1;
 	}
 	Window = window;
@@ -2486,7 +2493,7 @@ int dspSlideWinFFTproc::SetWindow(double (*NewWindow)(double dspPhase), double S
 	int idx, err;
 	if (NewWindow == NULL) {
 		if (!ExternWindow)
-			free(Window);
+			delete [] Window;
 		Window = NULL;
 		ExternWindow = 1;
 		return 0;

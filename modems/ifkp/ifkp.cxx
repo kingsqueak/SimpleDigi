@@ -226,6 +226,9 @@ void  ifkp::rx_init()
 	prevz = cmplx(0,0);
 	image_counter = 0;
 	state = TEXT;
+	// SimpleDigi: a picture cut off here is ended
+	picRx.finish();
+	avatarRx.finish();
 
 	rx_text.clear();
 	for (int i = 0; i < IFKP_NUMBINS; i++) {
@@ -441,6 +444,8 @@ void ifkp::process_tones()
 	peak = IFKP_NUMBINS / 2;
 
 	int firstbin = frequency * IFKP_SYMLEN / samplerate - IFKP_NUMBINS / 2;
+	// SimpleDigi: keep the window inside the FFT at the edges of the band
+	firstbin = CLAMP(firstbin, 0, IFKP_FFTSIZE - IFKP_NUMBINS);
 	double sigval = 0;
 	double min = 3.0e8;
 
@@ -465,7 +470,9 @@ void ifkp::process_tones()
 
 	if ((peak_counter >= peak_hits) &&
 		(peak != last_peak)) {
-		sigval = (tones[peak-1] + tones[peak] + tones[peak+1]);
+		// SimpleDigi: a peak in the first or last bin wraps (fldigi read past)
+		sigval = (tones[(peak + IFKP_NUMBINS - 1) % IFKP_NUMBINS] + tones[peak] +
+				  tones[(peak + 1) % IFKP_NUMBINS]);
 		if (min == 0) min = max / 1000;
 		if (min > 0 && max > 0) {
 			s2n = 20 * log10( snfilt->run(sigval/min));
@@ -670,6 +677,7 @@ void ifkp::send_char(int ch)
 {
 	if (ch <= 0) return send_idle();
 
+	ch &= 0xFF;	// SimpleDigi: a char above 127 arrives negative
 	int sym1 = ifkp_varicode[ch][0];
 	int sym2 = ifkp_varicode[ch][1];
 

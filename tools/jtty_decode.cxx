@@ -77,8 +77,9 @@ int main(int argc, char **argv)
 	const int ndebug = atoi(argv[a + 1]), nsps = atoi(argv[a + 2]);
 	p.f0 = (float)atof(argv[a + 3]);
 	p.ftol = (float)atof(argv[a + 4]);
-	if (nsps != 240 && nsps != 320 && nsps != 384 && nsps != 480) {
-		fprintf(stderr, "nsps choices are: 240, 320, 384, 480 samples/symbol\n");
+	// not 480: it needs longer FFTs than the receiver has
+	if (nsps != 240 && nsps != 320 && nsps != 384) {
+		fprintf(stderr, "nsps choices are: 240, 320, 384 samples/symbol\n");
 		return 2;
 	}
 	jtty::Receiver rx(nsps);

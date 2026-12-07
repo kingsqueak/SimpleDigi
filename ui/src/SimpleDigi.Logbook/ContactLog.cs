@@ -27,6 +27,17 @@ public sealed class ContactLog
 
     private ContactLog(string path) => Path = path;
 
+    /// <summary>Why the file could not be read, or null. Such a log is empty and
+    /// refuses every write, so the file is left as it is.</summary>
+    public string? Problem { get; private init; }
+
+    // The file as this log last read or wrote it, and each contact's line in it:
+    // what tells another window's changes from ours.
+    private (long Length, DateTime Written)? _stamp;
+    private readonly Dictionary<AdifRecord, string> _onDisk = new();
+
+    public static ContactLog Unreadable(string path, string why) => new(path) { Problem = why };
+
     /// <summary>Opens a log file; one that does not exist yet starts empty and is
     /// made at the first contact.</summary>
     public static ContactLog Open(string path, string programVersion = "0")
@@ -34,9 +45,11 @@ public sealed class ContactLog
         var log = new ContactLog(path) { ProgramVersion = programVersion };
         if (File.Exists(path))
         {
+            var stamp = log.Stamp();   // before the read: a later change is then seen
             var r = Adif.ReadFile(path);
             log.Skipped = r.Skipped;
-            foreach (var rec in r.Records) log.Index(rec);
+            foreach (var rec in r.Records) { log.Index(rec); log._onDisk[rec] = Adif.Write(rec); }
+            log._stamp = stamp;
         }
         return log;
     }
@@ -45,7 +58,7 @@ public sealed class ContactLog
     public static ContactLog Create(string path, string programVersion = "0")
     {
         var log = new ContactLog(path) { ProgramVersion = programVersion };
-        log.WriteAll();
+        log.WriteAll([]);
         return log;
     }
 
@@ -61,28 +74,44 @@ public sealed class ContactLog
     /// <summary>Adds a contact to the log and to the end of its file.</summary>
     public void Add(AdifRecord r)
     {
+        Writable();
+        bool unchanged = _stamp == Stamp();
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!);
         if (!File.Exists(Path) || new FileInfo(Path).Length == 0)
             File.WriteAllText(Path, Adif.Header(ProgramVersion), new UTF8Encoding(false));
+        else if (CutShort(Path))
+            // a last record with no <EOR> would run into this one
+            File.AppendAllText(Path, "<EOR>\n", new UTF8Encoding(false));
         else if (!EndsWithNewline(Path))
             File.AppendAllText(Path, "\n", new UTF8Encoding(false));
-        File.AppendAllText(Path, Adif.Write(r), new UTF8Encoding(false));
+        var line = Adif.Write(r);
+        File.AppendAllText(Path, line, new UTF8Encoding(false));
         Index(r);
+        _onDisk[r] = line;
+        if (unchanged) _stamp = Stamp();
     }
 
-    /// <summary>Removes contacts and writes the file again.</summary>
+    /// <summary>Removes contacts and writes the file again. Nothing changes here
+    /// when the file cannot be written.</summary>
     public void Remove(IEnumerable<AdifRecord> gone)
     {
         var set = gone.ToHashSet();
         if (set.Count == 0) return;
-        var keep = _records.Where(r => !set.Contains(r)).ToList();
-        Rebuild(keep);
-        WriteAll();
+        Writable();
+        Refresh();
+        // One that another window changed meanwhile is a new object here: it goes too.
+        var changed = set.Where(g => !_records.Contains(g)).ToList();
+        WriteAll(_records.Where(r => !set.Contains(r) && !changed.Any(g => SameContact(g, r))).ToList());
     }
 
     /// <summary>Writes the whole file again, after contacts in it were changed
     /// (an upload marked on them).</summary>
-    public void Save() => WriteAll();
+    public void Save()
+    {
+        Writable();
+        Refresh();
+        WriteAll(_records.ToList());
+    }
 
     public sealed record MergeResult(int Added, int Duplicates, int Skipped);
 
@@ -90,33 +119,75 @@ public sealed class ContactLog
     /// log (same call, band, mode and day, starting within two minutes).</summary>
     public MergeResult Merge(string otherPath)
     {
+        Writable();
         var r = Adif.ReadFile(otherPath);
-        int added = 0, dup = 0;
-        var all = _records.ToList();
+        Refresh();
+        int dup = 0;
+        // A second copy within the other file is found too.
+        var seen = new ContactLog(Path);
+        var added = new List<AdifRecord>();
         foreach (var rec in r.Records)
         {
-            if (IsDuplicate(rec)) { dup++; continue; }
-            all.Add(rec);
-            Index(rec);   // so a second copy in the same file is found too
-            added++;
+            if (IsDuplicate(rec) || seen.IsDuplicate(rec)) { dup++; continue; }
+            seen.Index(rec);
+            added.Add(rec);
         }
-        Rebuild(all.OrderBy(x => x.TimeOn ?? DateTime.MinValue).ToList());
-        if (added > 0) WriteAll();
-        return new MergeResult(added, dup, r.Skipped);
+        if (added.Count > 0) WriteAll(_records.Concat(added).OrderBy(x => x.TimeOn ?? DateTime.MinValue).ToList());
+        return new MergeResult(added.Count, dup, r.Skipped);
     }
 
-    public bool IsDuplicate(AdifRecord rec)
+    /// <summary>Takes in what another window or program did to the file since this
+    /// log read or wrote it: its new contacts, its deletions, its changes.</summary>
+    private void Refresh()
     {
-        if (!_byCall.TryGetValue(Callsign.Base(rec.Call), out var list)) return false;
-        var t = rec.TimeOn;
-        foreach (var o in list)
+        var stamp = Stamp();
+        if (stamp == null || stamp == _stamp) return;
+        var disk = Adif.ReadFile(Path);
+        var lines = disk.Records.Select(Adif.Write).ToList();
+        var left = lines.GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+        var keep = new List<AdifRecord>();
+        foreach (var r in _records)
         {
-            if (o.Call != rec.Call || o.Band != rec.Band || o.ModeShown != rec.ModeShown) continue;
-            if (t is { } a && o.TimeOn is { } b && Math.Abs((a - b).TotalMinutes) <= 2) return true;
-            if (t == null && o.TimeOn == null) return true;
+            if (!_onDisk.TryGetValue(r, out var was)) { keep.Add(r); continue; }
+            if (left.GetValueOrDefault(was) > 0) { left[was]--; keep.Add(r); }
+            else if (Adif.Write(r) != was) keep.Add(r);   // changed here as well: ours stays
+            else _onDisk.Remove(r);                       // deleted or changed there
         }
-        return false;
+        Rebuild(keep);
+        for (int i = 0; i < disk.Records.Count; i++)
+        {
+            if (left.GetValueOrDefault(lines[i]) <= 0) continue;
+            left[lines[i]]--;
+            var rec = disk.Records[i];
+            if (_records.Any(o => _onDisk.TryGetValue(o, out var was) && Adif.Write(o) != was && SameContact(o, rec))) continue;
+            Index(rec);
+            _onDisk[rec] = lines[i];
+        }
+        Skipped = disk.Skipped;
+        _stamp = stamp;
     }
+
+    private (long, DateTime)? Stamp()
+    {
+        var f = new FileInfo(Path);
+        return f.Exists ? (f.Length, f.LastWriteTimeUtc) : null;
+    }
+
+    private void Writable()
+    {
+        if (Problem != null) throw new IOException($"the log could not be read ({Problem}), so nothing is written to it");
+    }
+
+    private static bool SameContact(AdifRecord a, AdifRecord b)
+    {
+        if (a.Call != b.Call || a.Band != b.Band || a.ModeShown != b.ModeShown) return false;
+        // With no start time there is nothing to tell two contacts apart by.
+        if (!a.Has("TIME_ON") || !b.Has("TIME_ON")) return Adif.Write(a) == Adif.Write(b);
+        return a.TimeOn is { } x && b.TimeOn is { } y && Math.Abs((x - y).TotalMinutes) <= 2;
+    }
+
+    public bool IsDuplicate(AdifRecord rec) =>
+        _byCall.TryGetValue(Callsign.Base(rec.Call), out var list) && list.Any(o => SameContact(o, rec));
 
     /// <summary>The call worked before: any band, this band, this band and mode.
     /// A call worked from or at a portable location counts as the same call.</summary>
@@ -143,17 +214,44 @@ public sealed class ContactLog
         foreach (var r in records) Index(r);
     }
 
-    private void WriteAll()
+    /// <summary>Writes these contacts as the log, then holds them. The file before
+    /// is kept as .bak.</summary>
+    private void WriteAll(List<AdifRecord> records)
     {
         var full = System.IO.Path.GetFullPath(Path);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
         var tmp = full + ".tmp";
-        using (var w = new StreamWriter(tmp, false, new UTF8Encoding(false)))
+        var lines = records.Select(Adif.Write).ToList();
+        using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
         {
+            using var w = new StreamWriter(f, new UTF8Encoding(false), 4096, leaveOpen: true);
             w.Write(Adif.Header(ProgramVersion));
-            foreach (var r in _records) w.Write(Adif.Write(r));
+            foreach (var l in lines) w.Write(l);
+            w.Flush();
+            f.Flush(flushToDisk: true);
+        }
+        if (File.Exists(full))
+        {
+            File.Copy(full, full + ".bak", overwrite: true);
+            // Records that could not be read are not written back: keep the file that had them.
+            if (Skipped > 0 && !File.Exists(full + ".damaged")) File.Copy(full, full + ".damaged");
         }
         File.Move(tmp, full, overwrite: true);
+        Rebuild(records);
+        _onDisk.Clear();
+        for (int i = 0; i < records.Count; i++) _onDisk[records[i]] = lines[i];
+        _stamp = Stamp();
+    }
+
+    private static bool CutShort(string path)
+    {
+        using var f = File.OpenRead(path);
+        var tail = new byte[(int)Math.Min(f.Length, 64)];
+        f.Seek(-tail.Length, SeekOrigin.End);
+        f.ReadExactly(tail);
+        var end = Encoding.ASCII.GetString(tail).TrimEnd();
+        return end.Length > 0 && !end.EndsWith("<EOR>", StringComparison.OrdinalIgnoreCase)
+                              && !end.EndsWith("<EOH>", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool EndsWithNewline(string path)
@@ -212,7 +310,13 @@ public sealed class ContactLog
         return v;
     }
 
-    private static string Csv(string v) =>
+    // A spreadsheet runs a cell that starts like a formula: put ' in front of one
+    // that is not just a number (a report of -05 stays as it is).
+    private static string Csv(string v) => Quote(
+        v.Length > 0 && "=+-@\t".Contains(v[0]) && !double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
+            ? "'" + v : v);
+
+    private static string Quote(string v) =>
         v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
 }
 

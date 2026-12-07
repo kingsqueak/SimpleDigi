@@ -285,9 +285,9 @@ internal sealed class SecretTool(string service) : ISecretStore
         if (input != null) p.StandardInput.Write(input);
         p.StandardInput.Close();
         var outTask = p.StandardOutput.ReadToEndAsync();
-        var err = p.StandardError.ReadToEnd();
+        var errTask = p.StandardError.ReadToEndAsync();   // reading to the end first would never time out
         if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (InvalidOperationException) { } throw new IOException("secret-tool did not answer"); }
-        return (p.ExitCode, outTask.Result, err);
+        return (p.ExitCode, outTask.Result, errTask.Result);
     }
 
     public string? Get(string name)
@@ -305,7 +305,10 @@ internal sealed class SecretTool(string service) : ISecretStore
         var (rc, _, err) = string.IsNullOrEmpty(value)
             ? Run(["clear", "service", service, "account", name], null)
             : Run(["store", "--label", $"{service} {name}", "service", service, "account", name], value);
-        if (rc != 0 && !string.IsNullOrEmpty(value))
+        if (rc == 0) return;
+        if (!string.IsNullOrEmpty(value))
             throw new SecretStoreException($"The keyring would not keep {name}: {err.Trim()}");
+        if (err.Trim().Length > 0)   // silent: there was nothing to remove
+            throw new SecretStoreException($"The keyring would not remove {name}: {err.Trim()}");
     }
 }

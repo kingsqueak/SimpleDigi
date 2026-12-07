@@ -164,7 +164,7 @@ The counter and the exchanges are set in the **Contest…** window and under
 
 | Tag | Does |
 |---|---|
-| `<FILE:name.txt>` | Sends the text of a file, up to 16,000 characters. A name without a folder is looked for in the `macros` folder of SimpleDigi's settings folder. Tags in the file work too. |
+| `<FILE:name.txt>` | Sends the text of a file, up to 16,000 characters. The file must be in the `macros` folder of SimpleDigi's settings folder (or a folder inside it): a full path, or one with `..`, is refused. Tags in the file work too, up to 20 files in one macro. |
 | `<COMMENT:text>`, `<#text>` | A note to yourself: removed, nothing sent |
 
 SimpleDigi's settings folder:

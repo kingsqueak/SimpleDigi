@@ -393,6 +393,8 @@ public sealed partial class MainViewModel
         if (_log == null || !recs.Any(r => _log.Records.Contains(r))) return;   // another log was opened meanwhile
         try { _log.Save(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notify($"The log could not be written: {e.Message}", error: true); return; }
+        // The save may have taken in another window's contacts: show those too.
+        if (LogRows.Count != _log.Records.Count) { RefreshLogRows(); return; }
         for (int i = 0; i < LogRows.Count; i++)
             if (recs.Contains(LogRows[i].Record)) LogRows[i] = new LogRow(LogRows[i].Record);
     }

@@ -75,7 +75,10 @@ public class OnlineTests
         Assert.StartsWith("A subscription", a.Info.Note);
         Assert.True(b.Found);
         Assert.Equal(3, h.Seen.Count);   // one login, two lookups
-        Assert.Equal("pw&;x", Query(h.Seen[0].Req, "password"));
+        // the password goes in a POST body, never in the address
+        Assert.Equal(HttpMethod.Post, h.Seen[0].Req.Method);
+        Assert.DoesNotContain("password", h.Seen[0].Req.RequestUri!.Query);
+        Assert.Contains("password=pw%26%3Bx", h.Seen[0].Body);
         Assert.Equal("KEY1", Query(h.Seen[1].Req, "s"));
         Assert.Equal("DL1ABC", Query(h.Seen[1].Req, "callsign"));
     }
@@ -84,9 +87,9 @@ public class OnlineTests
     public async Task QrzLogsInAgainWhenTheSessionEnds()
     {
         int lookups = 0;
-        var h = new FakeHttp((r, _) =>
+        var h = new FakeHttp((r, body) =>
         {
-            if (Query(r, "username").Length > 0) return (HttpStatusCode.OK, QrzLogin);
+            if (body.Contains("username=")) return (HttpStatusCode.OK, QrzLogin);
             return ++lookups == 2
                 ? (HttpStatusCode.OK, """<QRZDatabase xmlns="http://xmldata.qrz.com"><Session><Error>Session Timeout</Error></Session></QRZDatabase>""")
                 : (HttpStatusCode.OK, QrzRecord);
@@ -95,13 +98,13 @@ public class OnlineTests
         q.SetLogin("n0call", "pw");
         Assert.True((await q.LookupAsync("DL1ABC")).Found);
         Assert.True((await q.LookupAsync("DL1ABC")).Found);
-        Assert.Equal(2, h.Seen.Count(s => Query(s.Req, "username").Length > 0));
+        Assert.Equal(2, h.Seen.Count(s => s.Body.Contains("username=")));
     }
 
     [Fact]
     public async Task QrzSaysWhatWentWrong()
     {
-        var notFound = new FakeHttp((r, _) => Query(r, "username").Length > 0
+        var notFound = new FakeHttp((r, body) => body.Contains("username=")
             ? (HttpStatusCode.OK, QrzLogin)
             : (HttpStatusCode.OK, """<QRZDatabase xmlns="http://xmldata.qrz.com"><Session><Key>KEY1</Key><Error>Not found: ZZ9ZZZ</Error></Session></QRZDatabase>"""));
         var q = new QrzLookup(new HttpClient(notFound));

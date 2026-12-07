@@ -30,9 +30,10 @@ public sealed partial class MainViewModel
         RecentModes.Clear();
         foreach (var r in _settings.RecentModes)
             if (Find(r) is { } m && RecentModes.Count < 5) RecentModes.Add(m.Name);
+        bool was = _applying;
         _applying = true;
         try { SelectedMode = Find(ModeName); }
-        finally { _applying = false; }
+        finally { _applying = was; }
     }
 
     private ModeInfo? Find(string name) =>
@@ -221,7 +222,7 @@ public sealed partial class MainViewModel
             case "s2": S2 = text; _s2Until = until; break;
             case "main": StatusMain = text; _mainUntil = until; break;
         }
-        if (until != null) Notify(Notice);   // starts the clock that clears it
+        if (until != null) StartClock();   // starts the clock that clears it
     }
 
     // ---- audio source ----
@@ -247,7 +248,7 @@ public sealed partial class MainViewModel
         AudioSource = e["source"]?.GetValue<string>() ?? "none";
         AudioState = e["state"]?.GetValue<string>() ?? "closed";
         var detail = e["detail"]?.GetValue<string>() ?? "";
-        if (e["gainDb"] is { } g) { _applying = true; try { GainDb = g.GetValue<double>(); } finally { _applying = false; } }
+        if (e["gainDb"] is { } g) { bool was = _applying; _applying = true; try { GainDb = g.GetValue<double>(); } finally { _applying = was; } }
         var what = AudioSource switch
         {
             "tci" when e["kind"]?.GetValue<string>() == "iq" => "TCI IQ " + detail,
@@ -557,7 +558,7 @@ public sealed partial class MainViewModel
             RsidPrompt = tag;
             _rsidPromptKeeps = keep;
             _rsidUntil = DateTime.Now.AddSeconds(30);
-            Notify(Notice);
+            StartClock();
         }
     }
     private bool _rsidPromptKeeps;      // the offer on show changes the mode only

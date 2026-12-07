@@ -18,6 +18,7 @@
   <ItemGroup>
     <!-- The UI's text colours and fonts: plain settings, no Avalonia in them. -->
     <Compile Include="../../src/SimpleDigi/TextLook.cs" Link="Linked/TextLook.cs" />
+    <Compile Include="../../src/SimpleDigi/UiSettings.cs" Link="Linked/UiSettings.cs" />
     <Compile Include="../../src/SimpleDigi/Cw/CwWordFormer.cs" Link="Linked/CwWordFormer.cs" />
     <EmbeddedResource Include="../../src/SimpleDigi/Cw/cw-words.txt" LogicalName="cw-words.txt" />
   </ItemGroup>

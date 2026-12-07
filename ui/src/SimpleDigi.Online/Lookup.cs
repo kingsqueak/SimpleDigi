@@ -98,11 +98,13 @@ public abstract class XmlLookup : ICallLookup
         finally { _one.Release(); }
     }
 
+    protected virtual HttpRequestMessage Request(Uri uri) => new(HttpMethod.Get, uri);
+
     private async Task<(XElement? Root, string Error)> GetXml(Uri uri, CancellationToken ct)
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            using var req = Request(uri);
             req.Headers.UserAgent.ParseAdd(Agent);
             using var resp = await _http.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
@@ -132,6 +134,14 @@ public sealed class QrzLookup(HttpClient http) : XmlLookup(http)
 {
     public const string Url = "https://xmldata.qrz.com/xml/current/";
     public override string Name => "QRZ";
+
+    // QRZ takes GET or POST: the login goes in a POST body, so the password is in
+    // no address that a proxy or server writes to its log.
+    protected override HttpRequestMessage Request(Uri uri) =>
+        uri.Query.Contains("password=", StringComparison.Ordinal)
+            ? new(HttpMethod.Post, uri.GetLeftPart(UriPartial.Path))
+              { Content = new StringContent(uri.Query[1..], System.Text.Encoding.ASCII, "application/x-www-form-urlencoded") }
+            : base.Request(uri);
 
     protected override Uri LoginUri(string user, string password) =>
         new($"{Url}?username={Q(user)}&password={Q(password)}&agent={Q(Agent)}");

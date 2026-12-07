@@ -202,12 +202,12 @@ public sealed partial class MainViewModel
         };
     }
 
-    // <FILE:name>: a text file, by its path or beside the macro files.
+    // <FILE:name>: a text file in the macros folder.
     private string? ReadMacroFile(string name)
     {
         try
         {
-            var path = Path.IsPathRooted(name) ? name : Path.Combine(Path.GetDirectoryName(UiSettings.EngineConfig)!, "macros", name);
+            if (MacroFiles.Resolve(Path.Combine(Path.GetDirectoryName(UiSettings.EngineConfig)!, "macros"), name) is not { } path) return null;
             var info = new FileInfo(path);
             if (!info.Exists || info.Length > 16000) return null;
             return File.ReadAllText(path);
@@ -275,7 +275,9 @@ public sealed partial class MainViewModel
         finally { _macroBulk = false; }
         _settings.Save();
         int marked = AllMacros.Count(b => b.HasUnsupported);
-        var station = ImportStation(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(path)!)!, "fldigi_def.xml"));
+        // A file at the top of a drive has no folder above its folder.
+        var above = Path.GetDirectoryName(Path.GetDirectoryName(path));
+        var station = above == null ? "" : ImportStation(Path.Combine(above, "fldigi_def.xml"));
         Notify($"Imported {used.Count} macros from {Path.GetFileName(path)}" +
                (marked > 0 ? $"; {marked} use tags SimpleDigi does not run yet (marked ⚠)" : "; every tag runs") +
                (station.Length > 0 ? $"; from fldigi's settings: {station}" : ""));

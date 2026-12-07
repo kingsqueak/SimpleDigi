@@ -55,12 +55,15 @@ public static class EnginePaths
                  })
             if (File.Exists(c)) return Path.GetFullPath(c);
 
+#if DEBUG
         // Development: ui/src/SimpleDigi/bin/... up to the repository, then build/engine.
+        // Not in a release: any folder above the program would do.
         for (var dir = new DirectoryInfo(baseDir); dir is not null; dir = dir.Parent)
         {
             var dev = Path.Combine(dir.FullName, "build", "engine", exe);
             if (File.Exists(dev)) return dev;
         }
+#endif
         return null;
     }
 }
@@ -92,7 +95,11 @@ public sealed class EngineProcess : IDisposable
         LogPath = logPath;
     }
 
-    /// <summary>Starts the engine and waits until it listens. <paramref name="args"/>
+    /// <summary>How long a start waits for the engine to listen.</summary>
+    public TimeSpan StartTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Starts the engine and waits until it listens; a start that fails or
+    /// is cancelled leaves no process behind. <paramref name="args"/>
     /// are passed as they are (--config, --port, --token-file).</summary>
     public async Task StartAsync(IEnumerable<string> args, CancellationToken ct, IDictionary<string, string>? env = null)
     {
@@ -132,13 +139,24 @@ public sealed class EngineProcess : IDisposable
         _p.BeginOutputReadLine();
         _p.BeginErrorReadLine();
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        await using (timeout.Token.Register(() => _listening.TrySetCanceled()))
+        try
         {
-            Uri = await _listening.Task;
-            // The token line follows the listening line at once.
-            TokenFile = await _tokenFile.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(StartTimeout);
+            await using (timeout.Token.Register(() => _listening.TrySetCanceled()))
+            {
+                Uri = await _listening.Task;
+                // The token line follows the listening line at once.
+                TokenFile = await _tokenFile.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            }
+        }
+        catch (Exception e)
+        {
+            await StopAsync(TimeSpan.Zero);
+            if (e is OperationCanceledException && !ct.IsCancellationRequested)
+                throw new TimeoutException($"the engine did not start in {StartTimeout.TotalSeconds:0} s" +
+                    (LogPath != null ? $"; see {LogPath}" : ""));
+            throw;
         }
     }
 
@@ -186,7 +204,16 @@ public sealed class EngineProcess : IDisposable
 
     public void Dispose()
     {
-        try { if (_p is { HasExited: false }) _p.Kill(); } catch (InvalidOperationException) { }
+        // Asked to end first where that can be done: a killed engine cannot unkey.
+        try
+        {
+            if (_p is { HasExited: false })
+            {
+                if (!OperatingSystem.IsWindows() && Kill(_p.Id, 15) == 0) _p.WaitForExit(3000);
+                if (!_p.HasExited) _p.Kill();
+            }
+        }
+        catch (InvalidOperationException) { }
         _p?.Dispose();
         lock (this) { _log?.Dispose(); _log = null; }
     }

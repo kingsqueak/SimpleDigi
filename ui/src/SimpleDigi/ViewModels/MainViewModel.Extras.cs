@@ -91,6 +91,7 @@ public sealed partial class MainViewModel
     private void OnMonitorEvent(JsonObject e, bool fresh)
     {
         bool wasError = MonitorError.Length > 0;
+        bool was = _applying;
         _applying = true;
         try
         {
@@ -100,7 +101,7 @@ public sealed partial class MainViewModel
             _monitorOutputName = output == "" ? DefaultDevice : output;
             RestoreMonitorOutput();
         }
-        finally { _applying = false; }
+        finally { _applying = was; }
         MonitorError = MonitorOn ? e["error"]?.GetValue<string>() ?? "" : "";
         if (MonitorError.Length > 0 && (!wasError || !fresh)) Notify("Cannot play the received audio: " + MonitorError, error: true);
     }

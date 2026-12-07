@@ -3,16 +3,6 @@ using Avalonia.Controls;
 
 namespace SimpleDigi;
 
-/// <summary>Where a window was and how big, kept in ui.json.</summary>
-public sealed class WindowPlace
-{
-    public int X { get; set; }
-    public int Y { get; set; }
-    public double Width { get; set; }
-    public double Height { get; set; }
-    public bool Maximized { get; set; }
-}
-
 /// <summary>Every window opens where it was last closed, at the size it had
 /// (kept by the window's class name). A place that is on no screen any more
 /// (a monitor was taken away) is not used: the size alone is.</summary>

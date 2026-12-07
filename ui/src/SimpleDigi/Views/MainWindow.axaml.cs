@@ -264,8 +264,12 @@ public partial class MainWindow : Window
             DefaultExtension = "png",
         });
         if (file == null) return;
-        await using var stream = await file.OpenWriteAsync();
-        bmp.Save(stream, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        try
+        {
+            await using var stream = await file.OpenWriteAsync();
+            bmp.Save(stream, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        }
+        catch (Exception x) { Vm?.Notify($"The picture could not be saved: {x.Message}", error: true); }
     }
 
     private SettingsWindow? _settingsWindow;

@@ -52,11 +52,13 @@ public sealed class PictureView : Control
         Touch();
     }
 
+    private const int MaxRows = 20000;   // far past any picture; a Hell strip is trimmed sooner
+
     public void Row(ImageRow r)
     {
         if (r.ImageId != _imageId) return;
         long i = _imgBase + r.Row - _rowBase;
-        if (i < 0) return;
+        if (i < 0 || i >= MaxRows) return;
         while (_rows.Count <= i) _rows.Add(null);
         _rows[(int)i] = r.Pixels;
         if (_kind == "hell" && _rows.Count > HellKeep * 2)

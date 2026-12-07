@@ -113,6 +113,9 @@ In SimpleDigi's settings folder, which also holds the macros folder:
 | Windows | `SimpleDigi` in `%APPDATA%` |
 | Linux | `~/.config/simpledigi` |
 
+If `ui.json` is damaged, SimpleDigi says so, keeps it as `ui.json.bad` and
+starts with the defaults.
+
 `engine.json` holds the engine's settings and `ui.json` this program's,
 your macros and your station details. Copy the folder to keep them safe or
 to move them to another computer. Change them in this window rather than

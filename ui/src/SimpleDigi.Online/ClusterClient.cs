@@ -29,6 +29,7 @@ public sealed partial class ClusterClient : IAsyncDisposable
     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     private readonly object _gate = new();
+    private readonly object _writing = new();   // one line at a time on the stream
     private CancellationTokenSource? _run;
     private Task? _loop;
     private NetworkStream? _stream;
@@ -50,7 +51,7 @@ public sealed partial class ClusterClient : IAsyncDisposable
         NetworkStream? s;
         lock (_gate) { cts = _run; _run = null; s = _stream; }
         if (cts == null) return;
-        try { if (s != null) { var bye = Encoding.ASCII.GetBytes("bye\r\n"); s.Write(bye); } } catch (Exception e) when (e is IOException or ObjectDisposedException or SocketException) { }
+        try { if (s != null) { var bye = Encoding.ASCII.GetBytes("bye\r\n"); lock (_writing) s.Write(bye); } } catch (Exception e) when (e is IOException or ObjectDisposedException or SocketException) { }
         cts.Cancel();
         try { s?.Dispose(); } catch (IOException) { }
         SetState(ClusterState.Off, "Not connected.");
@@ -64,7 +65,7 @@ public sealed partial class ClusterClient : IAsyncDisposable
         if (s == null || Current != ClusterState.Connected) return false;
         try
         {
-            s.Write(Encoding.Latin1.GetBytes(text + "\r\n"));
+            lock (_writing) s.Write(Encoding.Latin1.GetBytes(text + "\r\n"));
             Sent?.Invoke(text);
             return true;
         }
@@ -143,6 +144,10 @@ public sealed partial class ClusterClient : IAsyncDisposable
         var telnet = new TelnetFilter();
         var pending = new StringBuilder();
         bool loginSent = false, passwordSent = false;
+        // A password is asked for straight after the call. Later, a line ending
+        // "password:" is somebody's text, and must not be answered.
+        int linesSinceLogin = 0;
+        long loginAt = 0;
         while (true)
         {
             int n = await stream.ReadAsync(buf, ct);
@@ -157,9 +162,10 @@ public sealed partial class ClusterClient : IAsyncDisposable
                     pending.Clear();
                     Line?.Invoke(line);
                     Prompt(line);
+                    if (loginSent) linesSinceLogin++;
                 }
                 else if (ch == '\t') pending.Append(' ');
-                else if (ch >= ' ' && ch != '\x7f') pending.Append(ch);
+                else if (ch >= ' ' && ch != '\x7f' && pending.Length < 4096) pending.Append(ch);
             }
             // A prompt has no line end: look at what is waiting too.
             if (pending.Length > 0) Prompt(pending.ToString());
@@ -170,10 +176,12 @@ public sealed partial class ClusterClient : IAsyncDisposable
             if (!loginSent && LoginPromptRe().IsMatch(text))
             {
                 loginSent = true;
+                loginAt = Environment.TickCount64;
                 Write(o.Login);
                 if (o.Password.Length == 0) LoggedIn?.Invoke();
             }
-            else if (loginSent && !passwordSent && o.Password.Length > 0 && PasswordPromptRe().IsMatch(text))
+            else if (loginSent && !passwordSent && o.Password.Length > 0 && PasswordPromptRe().IsMatch(text)
+                     && linesSinceLogin <= 8 && Environment.TickCount64 - loginAt < 30_000)
             {
                 passwordSent = true;
                 Write(o.Password, secret: true);
@@ -183,7 +191,7 @@ public sealed partial class ClusterClient : IAsyncDisposable
 
         void Write(string text, bool secret = false)
         {
-            stream.Write(Encoding.Latin1.GetBytes(text + "\r\n"));
+            lock (_writing) stream.Write(Encoding.Latin1.GetBytes(text + "\r\n"));
             Sent?.Invoke(secret ? new string('*', text.Length) : text);
         }
     }

@@ -3,6 +3,16 @@ using System.Text.Json.Serialization;
 
 namespace SimpleDigi;
 
+/// <summary>Where a window was and how big, kept in ui.json.</summary>
+public sealed class WindowPlace
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public bool Maximized { get; set; }
+}
+
 /// <summary>A macro button: a label and its text, in fldigi's macro language
 /// (&lt;TX&gt;, &lt;CALL&gt;, &lt;RX&gt;...; SimpleDigi.Macros).</summary>
 public sealed class MacroDef
@@ -212,18 +222,55 @@ public sealed class UiSettings
     {
         path ??= DefaultPath;
         UiSettings s;
+        string problem = "";
+        bool keep = false;
         try { s = JsonSerializer.Deserialize<UiSettings>(File.ReadAllText(path), Options) ?? new(); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { s = new(); }
+        catch (JsonException)
+        {
+            s = new();
+            try
+            {
+                File.Move(path, path + ".bad", overwrite: true);
+                problem = $"Your settings file was damaged, so the defaults are in use. It was kept as {path}.bad";
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                keep = true;
+                problem = $"Your settings file {path} is damaged and could not be moved aside: changes are not saved";
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            s = new();
+            keep = true;
+            problem = $"Your settings could not be read ({e.Message}): the defaults are in use and changes are not saved";
+        }
         s.Path = path;
+        s.LoadProblem = problem;
+        s._keepFile = keep;
         s.NormaliseMacros();
         (s.Look ??= new()).Normalise();
-        if (Program.EnginePort is { } port) s.EnginePort = port;
+        if (Program.EnginePort is { } port)
+        {
+            s._portInFile = s.EnginePort;
+            s._portGiven = s.EnginePort = port;
+        }
         return s;
     }
 
+    /// <summary>What went wrong reading the file, for the user; "" when nothing did.</summary>
+    [JsonIgnore] public string LoadProblem { get; private set; } = "";
+    /// <summary>A save did not work: a sentence for the user.</summary>
+    public event Action<string>? SaveFailed;
+    private bool _keepFile;             // the file could not be read: never write over it
+    private int? _portInFile, _portGiven;   // --port is for this run only
+
     public void Save()
     {
-        if (Path == null) return;
+        if (Path == null || _keepFile) return;
+        int port = EnginePort;
+        if (port == _portGiven) EnginePort = _portInFile!.Value;
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
@@ -231,6 +278,10 @@ public sealed class UiSettings
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, Options));
             File.Move(tmp, Path, overwrite: true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            SaveFailed?.Invoke($"Your settings could not be saved: {e.Message}");
+        }
+        finally { EnginePort = port; }
     }
 }

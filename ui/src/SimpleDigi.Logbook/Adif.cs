@@ -122,12 +122,14 @@ public static class Adif
             if (name == "EOH") { cur = new AdifRecord(); continue; }
             if (parts.Length < 2 || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int len))
                 continue;   // a tag with no length carries no data
-            if (pos + len > b.Length) { bad = true; break; }
+            if (len > b.Length - pos) { bad = true; break; }   // not pos + len: that can overflow
             var value = Encoding.UTF8.GetString(b, pos, len);
             pos += len;
             if (name.Length > 0) cur.Set(name, value);
         }
         if (bad) skipped++;
+        // A last record with no <EOR> still counts, when it says who was worked.
+        else if (cur.Has("CALL")) records.Add(cur);
         return new ReadResult(header, records, skipped);
     }
 

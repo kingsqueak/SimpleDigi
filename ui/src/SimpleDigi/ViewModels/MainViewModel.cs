@@ -56,6 +56,7 @@ public sealed partial class MainViewModel : ObservableObject
         LoadContest();
         LoadCluster();
         LoadCapture();
+        settings.SaveFailed += text => Ui(() => Notify(text, error: true));
     }
 
     public UiSettings Settings => _settings;
@@ -96,8 +97,13 @@ public sealed partial class MainViewModel : ObservableObject
         // One clock for time-outs, ageing and Follow.
         _statusTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => Tick());
         _statusTimer.Start();
-        _ = Task.Run(() => ConnectLoop(_quit.Token));
+        if (_settings.LoadProblem.Length > 0) Notify(_settings.LoadProblem, error: true);
+        _loop = Task.Run(() => ConnectLoop(_quit.Token));
     }
+
+    private Task? _loop;
+    private volatile bool _closing;
+    private volatile EngineConnection? _live;   // the loop's connection, known before _conn is
 
     private Uri EngineUri => new($"ws://{_settings.EngineHost}:{_settings.EnginePort}/");
 
@@ -107,7 +113,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task ConnectLoop(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        while (!ct.IsCancellationRequested && !_closing)
         {
             var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             EngineConnection? conn = null;
@@ -115,15 +121,19 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 conn = await TryConnect(closed, ct);
             }
-            catch (OperationCanceledException) { return; }
+            // Only quitting ends the loop; a time-out is a failure to try again after.
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception e)
             {
                 Ui(() => { Connected = false; ConnectionText = "No engine: " + Short(e); });
             }
             if (conn != null)
             {
+                _live = conn;
                 Ui(() => { _conn = conn; Connected = true; });
                 var why = await closed.Task.WaitAsync(ct).ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : "closed");
+                if (_closing || ct.IsCancellationRequested) return;   // Shutdown closes it
+                _live = null;
                 Ui(() =>
                 {
                     if (_conn == conn) _conn = null;
@@ -162,6 +172,7 @@ public sealed partial class MainViewModel : ObservableObject
                 var log = Path.Combine(Path.GetDirectoryName(UiSettings.EngineConfig)!, "engine.log");
                 _child = new EngineProcess(exe, log);
                 _child.Exited += code => Ui(() => Notify($"The engine stopped (exit code {code}); see {log}", error: true));
+                // (A start that fails or is cancelled stops its own process.)
                 await _child.StartAsync(["--config", UiSettings.EngineConfig, "--port", _settings.EnginePort.ToString()], ct);
                 return await Open(_child.Uri!, EnginePaths.ReadToken(_child.TokenFile!), closed, ct);
             }
@@ -198,7 +209,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
             t.CancelAfter(TimeSpan.FromSeconds(5));
-            await c.ConnectAsync(uri, token, t.Token);
+            try { await c.ConnectAsync(uri, token, t.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { throw new TimeoutException("it did not answer in 5 s"); }
         }
         catch
         {
@@ -239,6 +252,11 @@ public sealed partial class MainViewModel : ObservableObject
         Notice = text;
         NoticeIsError = error;
         _noticeUntil = DateTime.Now.AddSeconds(error ? 10 : 5);
+        StartClock();
+    }
+
+    private void StartClock()
+    {
         _statusTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => Tick());
         _statusTimer.Start();
     }
@@ -272,30 +290,35 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.Save();
         ShutdownCluster();
         StopCapture(save: false);
-        _quit.Cancel();
-        var conn = _conn;
-        var child = _child;
+        _closing = true;
+        var conn = _live ?? _conn;
         try
         {
             Task.Run(async () =>
             {
+                // Say goodbye before the loop is cancelled: it must not close the
+                // connection, or start another engine, under these.
                 if (conn != null)
                 {
                     // Never leave the radio keyed or the lock open behind a closed UI.
                     if (TxHolder == ClientId && ClientId != null)
                         try { await conn.SendAsync("tx.lock", timeout: TimeSpan.FromSeconds(1)); } catch { }
-                    if (child != null && _settings.StopEngineOnExit)
+                    if (_child != null && _settings.StopEngineOnExit)
                         try { await conn.SendAsync("engine.quit", timeout: TimeSpan.FromSeconds(1)); } catch { }
-                    await conn.DisposeAsync();
                 }
-                if (child != null && _settings.StopEngineOnExit)
+                _quit.Cancel();
+                // An engine still starting is stopped by the loop's own cancel.
+                if (_loop != null) try { await _loop.WaitAsync(TimeSpan.FromSeconds(6)); } catch { }
+                if (_live is { } open) await open.DisposeAsync();
+                if (_child is { } child && _settings.StopEngineOnExit)
                 {
                     await child.StopAsync(TimeSpan.FromSeconds(3));
                     child.Dispose();
                 }
-            }).Wait(TimeSpan.FromSeconds(6));
+            }).Wait(TimeSpan.FromSeconds(10));
         }
         catch (AggregateException) { }
+        _quit.Cancel();
     }
 
     // ---- events ----
@@ -307,6 +330,7 @@ public sealed partial class MainViewModel : ObservableObject
         // can run more (decoder.create, from another client): their events
         // carry their number and are not this window's.
         if (e["decoder"] is JsonValue dv && dv.TryGetValue<int>(out var dn) && dn != 0) return;
+        bool was = _applying;
         _applying = true;
         try
         {
@@ -342,7 +366,9 @@ public sealed partial class MainViewModel : ObservableObject
                 case "audio.monitor": OnMonitorEvent(e, fresh: true); break;
             }
         }
-        finally { _applying = false; }
+        // One event the window cannot take must not close the program.
+        catch (Exception x) { LogEvent($"The engine's {name} event could not be shown: {x.Message}", error: true); }
+        finally { _applying = was; }
     }
 
     private void OnFrame(object f)
@@ -371,6 +397,9 @@ public sealed partial class MainViewModel : ObservableObject
             Tags.Clear();
             TextCleared?.Invoke();
             _textAlerts.Reset();
+            Recording = false;
+            MonitorOn = false;      // _applying is set by OnEvent: nothing is sent
+            MonitorError = "";
         }
         Role = e["role"]?.GetValue<string>() ?? "";
         ClientId = e["clientId"]?.GetValue<long>();
@@ -386,9 +415,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OnState(EngineConnection c, JsonObject s)
     {
+        // tx first: nothing is moved while another window is on the air.
+        if (s["tx"] is JsonObject t) ApplyTx(t);
         if (s["audio"] is JsonObject a) ApplyAudio(a);
         if (s["rig"] is JsonObject r) ApplyRig(r);
-        if (s["tx"] is JsonObject t) ApplyTx(t);
         if (s["nbems"] is JsonObject nb) OnNbems(nb, fresh: false);
         if (s["pskReporter"] is JsonObject pr) OnPskReporter(pr);
         if (s["record"] is JsonObject rec && rec.Count > 0) OnRecordEvent(rec, fresh: false);

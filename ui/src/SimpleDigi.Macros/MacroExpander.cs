@@ -154,7 +154,7 @@ public static class MacroExpander
         var p = new MacroPlan { Counter = ctx.Counter };
         var s = new StringBuilder(macro);
         bool expand = true, saveAll = false;
-        int idx = 0, xbeg = -1, xend = -1;
+        int idx = 0, xbeg = -1, xend = -1, files = 0;
         while ((idx = IndexOf(s, '<', idx)) >= 0)
         {
             int end = IndexOf(s, '>', idx);
@@ -187,8 +187,10 @@ public static class MacroExpander
                 // fldigi: the file's text, a space added when it does not end in a
                 // space or a newline, in place of the tag (and the newline before it).
                 // Its tags are worked out in turn.
-                var t = ctx.ReadFile?.Invoke(arg.Trim());
-                if (t == null) p.Warnings.Add($"{whole}: the file could not be read");
+                // A file that names itself would go on for ever.
+                var t = ++files <= MacroFiles.MaxPerMacro ? ctx.ReadFile?.Invoke(arg.Trim()) : null;
+                if (files > MacroFiles.MaxPerMacro) p.Warnings.Add($"{whole}: too many files in one macro");
+                else if (t == null) p.Warnings.Add($"{whole}: the file could not be read");
                 else if (t.Length > 0 && t[^1] != ' ' && t[^1] != '\n') t += " ";
                 int at = idx;
                 Substitute(s, ref at, end, t ?? "", true);

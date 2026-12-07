@@ -83,10 +83,10 @@ public sealed partial class MainViewModel
         {
             if (_log != null) return _log;
             try { _log = ContactLog.Open(LogPath, ProgramVersion); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Notify($"The log {LogPath} could not be read: {e.Message}", error: true);
-                _log = ContactLog.Open(Path.Combine(Path.GetTempPath(), "simpledigi-unsaved.adi"), ProgramVersion);
+                Notify($"The log {LogPath} could not be read: {e.Message}. Nothing can be logged until it can.", error: true);
+                _log = ContactLog.Unreadable(LogPath, e.Message);
             }
             RefreshLogRows();
             return _log;
@@ -279,6 +279,7 @@ public sealed partial class MainViewModel
         if (!rec.Has("MODE")) { Notify("The mode is not known yet: is the engine connected?", error: true); return; }
         bool dupe = ContestOn && ContactIsDupe;
         var serial = AddContestFields(rec, counterAtTag);
+        RetryLog();
         try
         {
             Log.Add(rec);
@@ -314,8 +315,15 @@ public sealed partial class MainViewModel
 
     // ---- the log window ----
 
-    private string LogSummary() =>
-        $"{Log.Records.Count} contacts in {LogPath}" + (Log.Skipped > 0 ? $" ({Log.Skipped} could not be read)" : "");
+    private string LogSummary() => Log.Problem != null
+        ? $"{LogPath} could not be read: nothing can be logged"
+        : $"{Log.Records.Count} contacts in {LogPath}" + (Log.Skipped > 0 ? $" ({Log.Skipped} could not be read)" : "");
+
+    // A log that could not be read is tried again: the file may be free now.
+    private void RetryLog()
+    {
+        if (_log?.Problem != null) _log = null;
+    }
 
     public void RefreshLogRows()
     {
@@ -328,6 +336,7 @@ public sealed partial class MainViewModel
     /// <summary>The log window opens: read the log if it has not been.</summary>
     public void EnsureLog()
     {
+        RetryLog();
         _ = Log;
         LogText = LogSummary();
     }

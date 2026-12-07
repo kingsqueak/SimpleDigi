@@ -137,6 +137,10 @@ callsign".
 Unless you chose another with **New…** or **Open…**, the log is the file
 `logbook.adi` in SimpleDigi's settings folder:
 
+Before it rewrites the log (a delete, a merge, an upload mark), SimpleDigi
+keeps the file as it was in `logbook.adi.bak`. If the log cannot be read,
+nothing is written to it, and logging says so until the file can be read again.
+
 | System | Folder |
 |---|---|
 | macOS | `~/Library/Application Support/SimpleDigi` |

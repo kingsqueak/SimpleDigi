@@ -35,6 +35,8 @@ unless you changed them in the message programs.
 [Transmitting](transmit.md). The message programs transmit through
 SimpleDigi and under its rules. While transmit is locked, what they give
 to send is thrown away, and a red notice says so. It is not sent later.
+**Stop** in SimpleDigi also throws away what a message program still had
+waiting to send, so the radio does not key again by itself.
 
 Then work in the message program as its own help describes. In flmsg:
 write the message and press **AutoSend**. SimpleDigi goes to transmit,
@@ -102,5 +104,7 @@ Notices from this part of SimpleDigi are also kept in
 | A red notice: "flmsg/flamp/flarq: ARQ port 7322: …" | Another program has the port, nearly always fldigi. Close it; SimpleDigi tries again every ten seconds. |
 | "…asked to transmit, but transmit is locked" | Press **Unlock TX**, then send again from the message program |
 | "…asked to transmit, but no radio is connected" | See [Connecting your radio](connect-radio.md) |
+| "…gave text to send but did not start a transmission for it…" | The message program handed over text and did not ask to transmit within ten seconds, so the text was dropped rather than sent later by surprise. Send again from the message program. |
+| "Something that looks like a web page tried to use the NBEMS ports…" | A web page in your browser tried to reach the message programs' ports, and was refused. If it was a script of your own, it must send XML-RPC with `Content-Type: text/xml`. |
 | "An flmsg message stopped before its end: given up." | The signal was lost part way. Ask for a repeat, or agree on a sturdier mode. |
 | The message arrives but flmsg reports a checksum error | Characters were damaged on the way. Ask for a repeat; a slower or sturdier mode helps. |

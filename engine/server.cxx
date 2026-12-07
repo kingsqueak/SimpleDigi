@@ -332,6 +332,9 @@ private:
 	int nb_arq = Nbems::ARQ_PORT, nb_rpc = Nbems::XMLRPC_PORT;
 	sock_t lsock = SOCK_NONE, wake_rd = SOCK_NONE, wake_wr = SOCK_NONE;
 	std::list<Client> clients;
+	// watch_holder(): a transmission is starting or running, and since when.
+	bool holder_watch = false;
+	std::chrono::steady_clock::time_point holder_watch_from;
 	int next_id = 1;
 	bool quit = false;
 	std::map<std::string, Json> cache;   // latest audio, rig, tx, audio.timeline
@@ -542,14 +545,20 @@ private:
 		// gone now, not when the last of its output has been written.
 		for (Client &c : clients)
 			if (holder != 0 && c.id == holder && (c.closing || c.dead)) { host.tx.lock("client_gone"); break; }
-		if (host.tx.state == TxControl::RX) return;
+		if (host.tx.state == TxControl::RX) { holder_watch = false; return; }
 		const auto now = std::chrono::steady_clock::now();
+		// The silence counts from the start of the transmission at the
+		// earliest: one that flmsg or flarq started while the holder had had
+		// nothing to say for a while is not taken for the holder being gone.
+		// It is pinged at once.
+		if (!holder_watch) { holder_watch = true; holder_watch_from = now; }
 		for (Client &c : clients) {
 			if (c.id != holder || !c.open || c.dead) continue;
-			if (now - c.heard > std::chrono::seconds(HOLDER_SILENCE_S)) {
+			const auto heard = c.heard > holder_watch_from ? c.heard : holder_watch_from;
+			if (now - heard > std::chrono::seconds(HOLDER_SILENCE_S)) {
 				fprintf(stderr, "simpledigi-engine: PTT watchdog: nothing from the client that holds transmit for %d s: dropped\n", HOLDER_SILENCE_S);
 				c.dead = true;   // reap() unkeys, empties the queue and locks
-			} else if (now - c.pinged > std::chrono::seconds(HOLDER_PING_S)) {
+			} else if (now - c.pinged > std::chrono::seconds(HOLDER_PING_S) || c.pinged < holder_watch_from) {
 				c.pinged = now;
 				std::string f;
 				ws::encode(f, ws::OP_PING, "tx", 2, false);
@@ -1675,6 +1684,7 @@ private:
 				});
 			} else if (cmd == "tx.stop") {
 				t.request_stop(j["afterQueue"].boolean(false));   // also cancels a tx.start that has not begun yet
+				nbems.stopped();   // text from flmsg, flamp or flarq still waiting does not key the radio again
 				send_json(c, reply_ok(cmd, id));
 			} else if (cmd == "tx.set") {
 				if (!j["levelDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "levelDb must be a number")); return; }

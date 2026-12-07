@@ -457,9 +457,17 @@ Transmit follows the rules of "Transmit" unchanged. With `rigctld` PTT the
 radio counts as connected (`no_radio` otherwise) while rigctld answers;
 nothing but `T 0` is sent to it while keyed; rigctld closing the link while
 keyed ends the transmission (`reason` `radio`, `ptt` `lost`: the radio
-may still be transmitting). A card that takes no audio for 3 s ends the
-transmission (`reason` `radio`). The engine sends `T 0`, or drops the
-serial line, when it stops or crashes while keyed.
+may still be transmitting). So does rigctld not answering a PTT command
+within a second: the engine sends `T 0` once more before it drops the
+link. While `ptt` is `lost` the radio is not connected (`no_radio`), and
+the first command on every new link is `T 0`; when rigctld confirms it,
+`ptt` is `off` and transmitting works again. A card that takes no audio
+for 3 s ends the transmission (`reason` `radio`). At the end of a
+transmission the card plays out what it holds, for as long as that should
+take and half a second more (3 s at most); PTT goes off then even if the
+card has not finished (the log says so). The engine sends `T 0`, or drops
+the serial line, when it stops or crashes while keyed. Opening the serial
+port for `rts` or `dtr` PTT sets both lines low.
 
 ### The audio monitor
 
@@ -840,7 +848,10 @@ is waiting (null when nothing is).
   seconds. If nothing at all arrives from the holder for 10 seconds, the
   engine takes it as gone: a client on another machine that loses power or
   network cannot leave the transmitter on. A client that transmits must
-  therefore keep reading its connection.
+  therefore keep reading its connection. The 10 seconds count from the
+  start of the transmission at the earliest (the first ping goes at once),
+  so a holder that was quiet before flmsg or flarq started one is not
+  dropped for that.
 - While it is closed the engine's TCI client refuses to send the command
   that keys the radio, whatever the rest of the engine asks of it.
 
@@ -934,7 +945,17 @@ turns it on and reads the `nbems` event.
   stops a transmission" (time limit, watchdogs, the holder going away).
   While transmit is locked nothing they send goes out, and their text is
   dropped, not kept for later; the `nbems` event says so (`note`,
-  `noteIsProblem`).
+  `noteIsProblem`). Text that waits 10 seconds with nothing starting or
+  running for it (`text.add_tx` and no `main.tx`) is dropped too, and so is
+  text still waiting when a client sends `tx.stop`: it never goes out with
+  some later transmission.
+- **Web pages are refused.** A page in a browser on the same machine can
+  send requests to 127.0.0.1. An XML-RPC request with an `Origin` header,
+  or with a `Content-Type` that is not XML, is answered 403 and the
+  connection closed; a connection to the ARQ port that begins with an HTTP
+  request line is closed. The programs send `text/xml` and no `Origin`.
+  Turning `engine.nbems` off closes the programs' connections as well as
+  the ports.
 - Text from the ARQ socket starts a transmission that ends when the text
   has gone, then the ARQ client is sent ASCII ACK (6), as fldigi does.
   `<cmd><mode>NAME</mode></cmd>` changes decoder 0's mode (fldigi's mode

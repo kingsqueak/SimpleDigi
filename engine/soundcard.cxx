@@ -10,12 +10,23 @@
 // than the card will take without waiting, so that it never blocks in a
 // write and looks at the lock, the abort flag and its watchdogs every few
 // milliseconds. At the end the output plays out what it holds (an abort
-// throws it away), and only then is PTT released.
+// throws it away), and only then is PTT released. The play-out is watched
+// here, not left to Pa_StopStream(), and has a deadline: a sound system that
+// never finishes playing must not keep the radio keyed. PTT goes off before
+// the output is stopped, so that it never waits for the sound system.
+//
+// PTT through rigctld: a PTT command rigctld does not answer makes the link
+// go, but the radio may still be keyed. "T 0" is sent on the link before it
+// is closed, and after that every new connection begins with a "T 0" that
+// rigctld has to confirm; until it has, PTT is "lost", nothing is keyed and
+// the emergency unkey stays armed.
 //
 // Test only (engine/tests/e2e.py): SIMPLEDIGI_TEST_SOUNDCARD="out=FILE.wav,
-// stall=MS,in=FILE.wav" adds a device named "test" that takes audio at the
-// rate a card would and writes it to FILE.wav (out), stops taking any MS
-// after it starts (stall), and plays a WAV file in a loop as its input (in;
+// stall=MS,endhang=1,in=FILE.wav" adds a device named "test" that takes
+// audio at the rate a card would and writes it to FILE.wav (out), stops
+// taking any MS after it starts (stall), stops playing once it is asked to
+// play out the end of a transmission, as a sound system whose stop never
+// returns (endhang), and plays a WAV file in a loop as its input (in;
 // silence without it). Without the variable there is no such device.
 #include "net.h"
 #include "soundcard.h"
@@ -52,6 +63,8 @@ enum {
 	RIG_RETRY_MS = 3000,     // a lost rigctld is tried again after this long
 	RIG_REPLY_MS = 1000,     // rigctld has this long to answer a command
 	PTT_REPLY_MS = 1000,     // ... and to confirm a PTT command
+	PLAY_OUT_SLACK_MS = 500, // the end of a transmission: this long more than the card should need to play what it holds
+	PLAY_OUT_MAX_MS = 3000,  // ... and never more than this
 	OUT_BLOCK = 480,         // frames taken from the ring at a time (10 ms at 48 kHz)
 	TEST_OUT_BUFFER_MS = 100 // what the test device holds before it plays
 };
@@ -65,7 +78,7 @@ std::atomic<int> em_line{0};          // 1 rts, 2 dtr
 std::atomic<bool> em_keyed{false};
 
 // ---- test device ---------------------------------------------------------
-struct TestSpec { bool on = false; std::string out, in; int stall_ms = 0; };
+struct TestSpec { bool on = false; std::string out, in; int stall_ms = 0; bool endhang = false; };
 const TestSpec &test_spec()
 {
 	static TestSpec t = [] {
@@ -84,6 +97,7 @@ const TestSpec &test_spec()
 				if (k == "out") s.out = val;
 				else if (k == "in") s.in = val;
 				else if (k == "stall") s.stall_ms = atoi(val.c_str());
+				else if (k == "endhang") s.endhang = atoi(val.c_str()) != 0;
 			}
 			if (c == std::string::npos) break;
 			p = c + 1;
@@ -160,6 +174,8 @@ struct SoundCard::Dev {
 	bool tout_running = false;
 	clk::time_point tout_t0;
 	unsigned long long tout_written = 0;
+	long long tout_frozen = -1;   // endhang: frames played when it stopped playing; -1 playing
+	long out_cap = 0;             // the most frames the output was ever ready to take: its buffer, empty
 	// serial PTT
 #ifdef _WIN32
 	HANDLE serial = INVALID_HANDLE_VALUE;
@@ -183,26 +199,41 @@ struct SoundCard::Dev {
 		if (test_out) { tout_running = true; tout_t0 = clk::now(); tout_written = 0; return true; }
 		PaError e = Pa_StartStream(out);
 		if (e != paNoError) { err = pa_text(e); return false; }
+		const signed long n = Pa_GetStreamWriteAvailable(out);
+		out_cap = n > 0 ? (long)n : 0;
 		return true;
 	}
-	void out_stop(bool play_out)
+	// The end of a transmission: the last audio has been written and is to
+	// be played. (The test device with endhang stops playing here.)
+	void out_play_out_begin()
 	{
-		if (test_out) {
-			if (play_out && tout_running) {
-				const long long held = (long long)tout_written - test_played();
-				if (held > 0) std::this_thread::sleep_for(std::chrono::milliseconds(held * 1000 / (long long)out_rate + 1));
-			}
-			tout_running = false;
-			return;
-		}
-		if (Pa_IsStreamActive(out) == 1) {
-			if (play_out) Pa_StopStream(out);
-			else Pa_AbortStream(out);
-		}
+		if (test_out && test_spec().endhang && tout_running) tout_frozen = test_played();
+	}
+	// Frames written and not yet played; 0 also when that cannot be known.
+	long long out_held()
+	{
+		if (test_out) return tout_running ? (long long)tout_written - test_played() : 0;
+		const long w = out_writable();
+		return w < 0 || w >= out_cap ? 0 : out_cap - w;
+	}
+	// What the card holds beyond its buffer (the system's own), in seconds.
+	double out_latency_s()
+	{
+		if (test_out) return 0;
+		const PaStreamInfo *i = Pa_GetStreamInfo(out);
+		const double l = i ? i->outputLatency : 0;
+		return l > 0 && l < 0.5 ? l : l >= 0.5 ? 0.5 : 0;
+	}
+	// Stops the output at once; what it still holds is not played.
+	void out_halt()
+	{
+		if (test_out) { tout_running = false; tout_frozen = -1; return; }
+		if (Pa_IsStreamStopped(out) == 0) Pa_AbortStream(out);
 	}
 	long long test_played() const
 	{
 		const TestSpec &ts = test_spec();
+		if (tout_frozen >= 0) return tout_frozen;
 		double ms = std::chrono::duration<double, std::milli>(clk::now() - tout_t0).count();
 		if (ts.stall_ms > 0 && ms > ts.stall_ms) ms = ts.stall_ms;
 		long long p = (long long)(ms * out_rate / 1000.0);
@@ -217,6 +248,7 @@ struct SoundCard::Dev {
 			return (long)(cap - held > 0 ? cap - held : 0);
 		}
 		signed long n = Pa_GetStreamWriteAvailable(out);
+		if (n > out_cap) out_cap = (long)n;
 		return n < 0 ? -1 : (long)n;
 	}
 	bool out_write(const float *mono, long n, std::string &err)
@@ -269,13 +301,14 @@ struct SoundCard::Dev {
 		std::string path = port.rfind("\\\\.\\", 0) == 0 ? port : "\\\\.\\" + port;
 		serial = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
 		if (serial == INVALID_HANDLE_VALUE) { err = "cannot open " + port; return false; }
-		EscapeCommFunction(serial, line == 1 ? CLRRTS : CLRDTR);
+		EscapeCommFunction(serial, CLRRTS);   // both lines down: an interface may key on either
+		EscapeCommFunction(serial, CLRDTR);
 		em_serial = (long long)(intptr_t)serial;
 #else
 		serial = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
 		if (serial < 0) { err = "cannot open " + port + ": " + strerror(errno); return false; }
-		int bits = line == 1 ? TIOCM_RTS : TIOCM_DTR;
-		if (ioctl(serial, TIOCMBIC, &bits) != 0) {   // opening a port may raise DTR: down at once
+		int bits = TIOCM_RTS | TIOCM_DTR;
+		if (ioctl(serial, TIOCMBIC, &bits) != 0) {   // opening a port may raise RTS and DTR: both down at once (an interface may key on either)
 			err = port + " is not a serial port with RTS and DTR lines";
 			::close(serial); serial = -1;
 			return false;
@@ -529,6 +562,11 @@ struct SoundCard::Ctl {
 
 	unsigned gen = 0;                 // this radio session (TxControl::radio_ready); 0: not ready
 	bool keyed = false;               // PTT is on (or VOX: the output runs) for keyed_id
+	// rigctld PTT: an unkey rigctld did not confirm. The radio may still be
+	// keyed: "T 0" first on every connection until rigctld confirms it, and
+	// no radio session (nothing keyed) meanwhile.
+	bool unkey_pending = false;
+	clk::time_point unkey_retry;
 	bool playing = false;             // the output has been started
 	unsigned keyed_id = 0;
 	clk::time_point keyed_at, play_at, progress;
@@ -559,6 +597,16 @@ struct SoundCard::Ctl {
 	{
 		if (rig == SOCK_NONE) return;
 		fprintf(stderr, "simpledigi-engine: rigctld at %s:%d: %s\n", c.cfg.rig_host.c_str(), c.cfg.rig_port, why.c_str());
+		if (c.cfg.ptt == "rigctld") {
+			// The radio may be keyed: one more "T 0" on the link before it goes
+			// (rigctld may yet act on it), and the radio session ends here, so
+			// that no start is accepted until a new link has confirmed PTT off.
+			if (keyed || unkey_pending || em_keyed) {
+				static const char off[] = "T 0\n";
+				net::send_all(rig, off, sizeof off - 1, 100);
+			}
+			if (gen != 0) { gen = 0; t.radio_lost(); }
+		}
 		rig_close();
 		warning = "rigctld: " + why;
 		rig_next_try = clk::now() + std::chrono::milliseconds(RIG_RETRY_MS);
@@ -610,6 +658,7 @@ struct SoundCard::Ctl {
 	{
 		if (!needs_rig()) return;
 		if (rig == SOCK_NONE) {
+			if (keyed) return;   // a connect can hold this thread up for a second: never while keyed
 			if (now < rig_next_try) return;
 			std::string err;
 			rig = net::connect_tcp(c.cfg.rig_host, c.cfg.rig_port, 1000, err);
@@ -625,6 +674,12 @@ struct SoundCard::Ctl {
 			fprintf(stderr, "simpledigi-engine: rigctld at %s:%d connected\n", c.cfg.rig_host.c_str(), c.cfg.rig_port);
 		}
 		if (keyed) return;   // nothing but PTT while keyed
+		// PTT off not confirmed: before anything else, until rigctld confirms it.
+		if (unkey_pending) {
+			if (now < unkey_retry) return;
+			confirm_unkey();
+			if (unkey_pending) { unkey_retry = now + std::chrono::milliseconds(RIG_RETRY_MS); return; }
+		}
 		// Rig commands from other threads, only while nothing is starting or running.
 		if (t.state == TxControl::RX) {
 			std::deque<Request> todo;
@@ -679,6 +734,26 @@ struct SoundCard::Ctl {
 		h->post([h, ri] { h->set_rig(ri); });
 	}
 
+	// "T 0" on the link there is now, for an unkey rigctld did not confirm.
+	void confirm_unkey()
+	{
+		std::vector<std::string> lines;
+		if (!rig_ask("T 0\n", lines, 1, PTT_REPLY_MS)) return;   // the link went again
+		if (rprt(lines) != 0) {
+			warning = "rigctld refused PTT off (" + (lines.empty() ? std::string() : lines[0]) + "): the radio may still be transmitting";
+			fprintf(stderr, "simpledigi-engine: %s\n", warning.c_str());
+			push_rig();
+			return;
+		}
+		fprintf(stderr, "simpledigi-engine: rigctld confirmed PTT off\n");
+		unkey_pending = false;
+		em_keyed = false;
+		warning.clear();
+		if (gen == 0) gen = t.radio_ready();   // before "off" is told: a client that starts at once finds the radio there
+		t.set_ptt(TxControl::PTT_OFF);
+		push_rig();
+	}
+
 	// ---- PTT ----------------------------------------------------------------
 	bool ptt(bool on, std::string &err)
 	{
@@ -710,9 +785,13 @@ struct SoundCard::Ctl {
 			fprintf(stderr, "simpledigi-engine: PTT on: %s\n", err.c_str());
 			t.abort_with("radio");
 			std::string e2;
-			ptt(false, e2);
-			em_keyed = false;
-			t.set_ptt(rig == SOCK_NONE && c.cfg.ptt == "rigctld" ? TxControl::PTT_LOST : TxControl::PTT_OFF);
+			if (ptt(false, e2)) {
+				em_keyed = false;
+				t.set_ptt(TxControl::PTT_OFF);
+			} else {   // not known whether the radio keyed: as for an unkey that was not confirmed
+				unkey_pending = c.cfg.ptt == "rigctld";
+				t.set_ptt(TxControl::PTT_LOST);
+			}
 			return;
 		}
 		keyed = true;
@@ -724,22 +803,50 @@ struct SoundCard::Ctl {
 		if (needs_rig()) push_rig();
 	}
 
-	void unkey(bool play_out)
+	// The end of a transmission: the card plays what it holds, watched from
+	// here, for as long as it should take and a little more, never more than
+	// PLAY_OUT_MAX_MS. An abort or the lock ends the wait at once.
+	void play_out()
+	{
+		d.out_play_out_begin();
+		const double lat = d.out_latency_s();
+		const double need_ms = 1000.0 * ((double)d.out_held() / d.out_rate + lat) + PLAY_OUT_SLACK_MS;
+		const auto start = clk::now();
+		const auto until = start + std::chrono::milliseconds((long long)(need_ms < PLAY_OUT_MAX_MS ? need_ms : PLAY_OUT_MAX_MS));
+		bool empty = false;
+		clk::time_point empty_at;
+		while (!t.abort && !t.locked) {
+			const auto now = clk::now();
+			if (!empty && d.out_held() <= 0) { empty = true; empty_at = now; }
+			if (empty && now - empty_at >= std::chrono::duration<double>(lat)) return;   // the system's own buffer too
+			if (now >= until) {
+				fprintf(stderr, "simpledigi-engine: the sound card did not play out the end of the transmission in %d ms: PTT released\n",
+					(int)std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count());
+				return;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+	}
+
+	void unkey(bool want_play_out)
 	{
 		if (!keyed) return;
-		if (playing) d.out_stop(play_out && !t.abort);
-		playing = false;
-		pending.clear();
+		if (playing && want_play_out && !t.abort && !t.locked) play_out();
 		t.set_ptt(TxControl::PTT_UNKEY_SENT);
 		std::string err;
-		bool ok = ptt(false, err);
+		const bool ok = ptt(false, err);
+		// The output is stopped after PTT off, so that PTT off never waits for
+		// the sound system. (With VOX this is what unkeys.)
+		if (playing) d.out_halt();
+		playing = false;
+		pending.clear();
 		if (!ok) {
+			// Not known whether the radio heard it. rigctld: "T 0" again on the
+			// next link (rig_service). The emergency unkey stays armed for a
+			// crash or a stop meanwhile; the radio's own time-out is the last guard.
 			fprintf(stderr, "simpledigi-engine: PTT off: %s\n", err.c_str());
-			// rigctld gone: the emergency path tries once more on the socket
-			// if it is still there; the radio's own time-out is the last guard.
-			soundcard_emergency_unkey();
-		}
-		em_keyed = false;
+			unkey_pending = c.cfg.ptt == "rigctld";
+		} else em_keyed = false;
 		keyed = false;
 		t.set_ptt(ok ? TxControl::PTT_OFF : TxControl::PTT_LOST);
 		if (needs_rig()) push_rig();
@@ -776,8 +883,9 @@ struct SoundCard::Ctl {
 	{
 		const auto now = clk::now();
 		const unsigned id = t.tx_id;
-		// The radio session: the output is open; for rigctld PTT, rigctld answers.
-		const bool ready = c.cfg.ptt != "rigctld" || rig != SOCK_NONE;
+		// The radio session: the output is open; for rigctld PTT, rigctld answers
+		// and has confirmed the last unkey.
+		const bool ready = c.cfg.ptt != "rigctld" || (rig != SOCK_NONE && !unkey_pending);
 		if (ready && gen == 0) gen = t.radio_ready();
 		else if (!ready && gen != 0) { gen = 0; t.radio_lost(); }
 		const bool want = may_transmit();
@@ -866,6 +974,14 @@ void SoundCard::ctl_run()
 		std::this_thread::sleep_for(std::chrono::milliseconds(s.keyed ? 2 : 10));
 	}
 	s.unkey(false);
+	if (s.unkey_pending) {   // one more try on the way out, a connect included
+		if (s.rig == SOCK_NONE) {
+			std::string err;
+			s.rig = net::connect_tcp(cfg.rig_host, cfg.rig_port, 1000, err);
+			if (s.rig != SOCK_NONE) em_rig = (long long)s.rig;
+		}
+		if (s.rig != SOCK_NONE) s.confirm_unkey();
+	}
 	if (s.gen != 0) host.tx.radio_lost();
 	if (s.needs_rig()) { s.rig_close(); s.push_rig(); }
 	else { Host *h = &host; h->post([h] { h->set_rig(Host::RigInfo()); }); }

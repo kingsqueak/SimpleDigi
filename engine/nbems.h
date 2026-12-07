@@ -5,13 +5,19 @@
 // It lives on the network thread, in the server's select() loop, beside the
 // WebSocket clients. It is off by default (engine.nbems) and listens on
 // 127.0.0.1 only: XML-RPC has no authentication, and the ARQ socket can key
-// the transmitter.
+// the transmitter. A web page in a browser on this computer can also send
+// requests to 127.0.0.1, so a request with an Origin header (every browser
+// sends one with a POST) or a content type other than XML is refused, and
+// a connection to the ARQ port that opens with an HTTP request is closed.
+// Switching it off closes the programs' connections as well as the ports.
 //
 // Transmitting: it asks as a client would, through TxControl, for the client
 // that holds transmit (tx.unlock). While transmit is locked, nothing these
 // programs send is transmitted, and what they asked for is dropped, not kept
 // for later; the "nbems" event says so. Every rule of a transmission (time
-// limit, watchdogs, the holder going away) holds as for any other.
+// limit, watchdogs, the holder going away) holds as for any other. Text that
+// waits with nothing transmitting is dropped after BACKLOG_STALE_S, so that
+// it cannot go out with some later transmission; tx.stop drops it too.
 //
 // What it is told by the server: decoder 0's received bytes (rx_bytes), its
 // mode and squelch, the replies to work it handed to the modem thread
@@ -53,6 +59,9 @@ public:
 	// with the same values changes nothing.
 	void configure(bool on, int arq_port, int xmlrpc_port);
 	void close();
+	// The operator's tx.stop: text these programs gave that is still waiting
+	// is dropped, so that it does not start the next transmission at once.
+	void stopped();
 
 	// The server's select() loop: what to watch, what happened, and once a
 	// turn whatever has to happen by itself (keep-alives, the transmit queue).
@@ -74,11 +83,13 @@ public:
 
 private:
 	enum { ARQ_MODE_ID = -999, FIRST_RPC_ID = -1000, MAX_CLIENTS = 8 };
+	enum { BACKLOG_STALE_S = 10 };   // text waiting this long with nothing transmitting is dropped
 	struct Arq {
 		sock_t s = SOCK_NONE;
 		std::string out;        // bytes waiting for the program
 		std::string hold;       // a "<cmd>" whose "</cmd>" has not arrived yet
 		std::chrono::steady_clock::time_point sent;
+		bool fresh = true;      // nothing has arrived on it yet
 		bool dead = false;
 	};
 	struct Rpc {
@@ -87,6 +98,7 @@ private:
 		std::string in, out;
 		bool waiting = false;   // a request is with the modem thread
 		bool keep_alive = true;
+		bool refused = false;   // a request from a web page: answered 403, what follows is ignored, then it closes
 		bool dead = false;
 		std::chrono::steady_clock::time_point heard;
 		std::chrono::steady_clock::time_point asked;   // when the request now with the modem thread went there
@@ -130,6 +142,7 @@ private:
 	void wrap_done();
 
 	void note(const std::string &text, bool problem = true);   // problem: something did not happen that was asked for
+	void note_web();            // a web page's request was refused (said once)
 	void publish_if_changed();
 
 	Host &host;
@@ -149,6 +162,8 @@ private:
 	// The text these programs gave to send, not yet in the transmit queue
 	// (TxControl's holds 16000 bytes; a flamp file can be more).
 	std::string backlog;
+	bool backlog_idle = false;  // it waits with nothing starting or running ...
+	std::chrono::steady_clock::time_point backlog_idle_at;   // ... since then
 	bool auto_start = false;    // from the ARQ socket: a transmission starts whenever text waits
 	bool eot = false;           // the transmission ends when the text has been sent (^r, ARQ, text.add_tx_queu)
 	int last_state = 0;         // TxControl state at the last tick
@@ -163,6 +178,7 @@ private:
 	std::chrono::steady_clock::time_point flmsg_seen;   // flmsg's last call; online for 5 s after it
 	bool flmsg_online() const;
 
+	bool web_noted = false;     // the note about a request from a web page has been given
 	std::string note_text;
 	double note_ms = 0;
 	bool note_problem = false;

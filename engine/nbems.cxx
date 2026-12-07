@@ -39,6 +39,18 @@ enum {
 	ANSWER_S = 120               // the modem thread's answer to one request (main.get_char_rates in a slow mode is long)
 };
 
+// The start of an HTTP request (a web page's, sent to the ARQ port). flarq
+// and the others open with text or "<cmd>", never with one of these.
+bool looks_like_http(const std::string &d)
+{
+	static const char *const METHODS[] = { "GET ", "POST ", "PUT ", "HEAD ", "OPTIONS ", "DELETE ", "PATCH ", "CONNECT ", "TRACE " };
+	for (const char *m : METHODS) {
+		const size_t n = strlen(m);
+		if (d.size() >= n ? d.compare(0, n, m) == 0 : d.size() >= 3 && std::string(m).compare(0, d.size(), d) == 0) return true;
+	}
+	return false;
+}
+
 double wall_ms()
 {
 	return (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -251,6 +263,15 @@ void Nbems::configure(bool want, int arq, int rpc)
 {
 	if (want == on && arq == arq_port && rpc == rpc_port) return;
 	close_listeners();
+	if (on && !want) {
+		// Off: the programs already connected are cut off as well, or they
+		// could go on asking for transmissions after the ports have closed.
+		for (Arq &a : arqs) net::close(a.s);
+		for (Rpc &r : rpcs) net::close(r.s);
+		arqs.clear();
+		rpcs.clear();
+		drop_tx(0);
+	}
 	on = want;
 	arq_port = arq;
 	rpc_port = rpc;
@@ -358,6 +379,18 @@ void Nbems::tick()
 	}
 	last_state = st;
 	feed_tx();
+	// Text with nothing starting or running for it (text.add_tx and no
+	// main.tx after it): given BACKLOG_STALE_S, then dropped, so that it
+	// cannot go out with whatever transmission comes next, perhaps the
+	// operator's own hours later.
+	if (!backlog.empty() && t.state == TxControl::RX) {
+		if (!backlog_idle) { backlog_idle = true; backlog_idle_at = now; }
+		else if (now - backlog_idle_at > std::chrono::seconds(BACKLOG_STALE_S)) {
+			drop_tx(0);
+			note("A message program (flmsg, flamp or flarq) gave text to send but did not start a transmission for it within " +
+			     std::to_string((int)BACKLOG_STALE_S) + " seconds: the text was dropped, so that it cannot go out with a later transmission.");
+		}
+	} else backlog_idle = false;
 
 	for (Arq &a : arqs)
 		if (!a.dead && a.out.empty() && now - a.sent > std::chrono::seconds(KEEPALIVE_S)) { a.out.assign(1, '\0'); }
@@ -416,6 +449,15 @@ void Nbems::read_arq(Arq &a)
 		break;
 	}
 	if (data.empty()) return;
+	if (a.fresh) {
+		a.fresh = false;
+		if (looks_like_http(data)) {   // a web page's request: what follows the header would be transmitted
+			fprintf(stderr, "simpledigi-engine: NBEMS: closed a connection to the ARQ port that began with an HTTP request (a web page?)\n");
+			note_web();
+			a.dead = true;
+			return;
+		}
+	}
 	std::string s = a.hold + data;
 	a.hold.clear();
 	// fldigi's parse_arqtext: the commands come out, the rest is text to send.
@@ -563,6 +605,7 @@ void Nbems::modem_settings_changed() { timing_gen++; }
 void Nbems::add_tx(const std::string &text, bool from_arq, bool queue_mode)
 {
 	TxControl &t = host.tx;
+	if (!on) return;
 	std::string s = text;
 	bool end = from_arq || queue_mode;
 	if (!from_arq) {
@@ -590,6 +633,7 @@ void Nbems::add_tx(const std::string &text, bool from_arq, bool queue_mode)
 bool Nbems::start_tx(bool tune)
 {
 	TxControl &t = host.tx;
+	if (!on) return false;
 	if (t.locked) {
 		drop_tx(0);
 		note("A message program (flmsg, flamp or flarq) asked to transmit, but transmit is locked. Unlock transmit in SimpleDigi first.");
@@ -615,6 +659,12 @@ void Nbems::stop_tx(bool abort)
 		if (abort) t.abort_with("aborted");
 		else t.request_stop(false);
 	}
+	drop_tx(0);
+}
+
+void Nbems::stopped()
+{
+	if (!backlog.empty()) note("The transmission was stopped: the rest of the text a message program gave to send was dropped.", false);
 	drop_tx(0);
 }
 
@@ -687,6 +737,7 @@ void Nbems::read_rpc(Rpc &r)
 		break;
 	}
 	r.heard = Clock::now();
+	if (r.refused) { r.in.clear(); return; }   // closed once the 403 has gone
 	while (!r.dead && !r.waiting && next_request(r)) {}
 }
 
@@ -699,7 +750,8 @@ bool Nbems::next_request(Rpc &r)
 	}
 	const std::string header = r.in.substr(0, he);
 	long len = -1;
-	std::string conn;
+	std::string conn, origin, ctype;
+	bool has_origin = false;
 	size_t at = 0;
 	while (at < header.size()) {
 		size_t e = header.find("\r\n", at);
@@ -712,8 +764,24 @@ bool Nbems::next_request(Rpc &r)
 			while (!val.empty() && (val[0] == ' ' || val[0] == '\t')) val.erase(0, 1);
 			if (name == "content-length") len = strtol(val.c_str(), 0, 10);
 			else if (name == "connection") conn = lower(val);
+			else if (name == "origin") { has_origin = true; origin = val; }
+			else if (name == "content-type") ctype = lower(val);
 		}
 		at = e + 2;
+	}
+	// A web page in a browser on this computer may send requests here.
+	// Browsers send Origin with every POST; the content types a page can
+	// send without the browser asking first are not XML. flmsg, flamp and
+	// fldigi's other clients send text/xml and no Origin.
+	if (has_origin || (!ctype.empty() && ctype.find("xml") == std::string::npos)) {
+		fprintf(stderr, "simpledigi-engine: NBEMS: refused an XML-RPC request from %s (a web page?); programs must send Content-Type: text/xml\n",
+			has_origin ? ("Origin " + origin.substr(0, 100)).c_str() : ("content type " + ctype.substr(0, 100)).c_str());
+		note_web();
+		r.refused = true;
+		r.in.clear();
+		r.keep_alive = false;
+		r.out += "HTTP/1.1 403 Forbidden\r\nServer: SimpleDigi\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+		return false;
 	}
 	if (len < 0 || len > MAX_BODY) { r.dead = true; return false; }
 	if (r.in.size() < he + 4 + (size_t)len) return false;
@@ -917,6 +985,14 @@ void Nbems::call(Rpc &r, const std::string &m, const std::vector<Param> &p)
 }
 
 // ---- the "nbems" event -----------------------------------------------------------------
+
+void Nbems::note_web()
+{
+	if (web_noted) return;   // once: a page may keep trying
+	web_noted = true;
+	note("Something that looks like a web page tried to use the NBEMS ports (flmsg, flamp, flarq) and was refused. "
+	     "If it was your own script, send XML-RPC with Content-Type: text/xml and no Origin header.");
+}
 
 void Nbems::note(const std::string &text, bool problem)
 {

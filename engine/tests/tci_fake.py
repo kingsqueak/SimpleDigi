@@ -22,7 +22,14 @@ For the engine's transmit tests (engine/tests/e2e.py) it also:
   - can stop reading its socket altogether (reading = False), to act as a
     radio whose program has hung: the client's sends then fill the socket
     (quickly, with a small rcvbuf) and nothing the client says is heard. It
-    notices that the client reset the connection when its own next send fails.
+    notices that the client reset the connection when its own next send fails;
+  - can read slowly (read_rate, bytes a second), as a radio on a slow link:
+    with a small rcvbuf the client's transmit audio then queues on its side;
+  - can send a burst of WebSocket pings (flood_pings), each of which the
+    client must answer, to fill the client's queue towards the radio;
+  - can go on transmitting when the client that keyed it is gone
+    (keep_keyed_when_gone = True), as a radio that does not drop transmit for
+    a lost client; it then says "trx:0,true" to the next one in its greeting.
 
 IQ (the engine's wideband input, docs/INTERFACE.md section 3b): after
 iq_start it streams the receiver's IQ at 48 kHz around its DDC centre
@@ -209,6 +216,8 @@ class FakeTci:
         self.send_failed = None         # the connection on which a send failed (the client reset it)
         self.key_cmds = 0               # how many "trx true" commands arrived, obeyed or not
         self.stuck_on = False           # True: act as a radio that takes the unkey command and goes on transmitting, saying nothing
+        self.read_rate = None           # bytes a second it reads at; None: as fast as they come
+        self.keep_keyed_when_gone = False   # True: the client that keyed it going away does not unkey it
         self.filter_max = None          # a radio whose receive filter is no wider than this (Hz)
         # IQ
         self.iq_on = False
@@ -290,8 +299,9 @@ class FakeTci:
                 with self.lock:
                     self.conn = None
                     self.audio_on = False
-                    was_on, self.tx_on = self.tx_on, False
+                    was_on = self.tx_on and not self.keep_keyed_when_gone
                     if was_on:   # a TCI server stops transmitting when the client that keyed it is gone
+                        self.tx_on = False
                         self.ptt_log.append((time.monotonic(), False, "client gone"))
                 if was_on:
                     self.log("trx off (client gone)")
@@ -318,7 +328,7 @@ class FakeTci:
         with self.lock:
             self.conn = conn
         self.log("client connected")
-        self._send_text(GREETING)
+        self._send_text(GREETING.replace("trx:0,false;", "trx:0,%s;" % ("true" if self.tx_on else "false")))
         self.connected.set()
         buf = bytearray(rest)
         while not self.quit:
@@ -342,10 +352,13 @@ class FakeTci:
     def _next_frame(self, conn, buf):
         def need(n):
             while len(buf) < n:
-                chunk = conn.recv(65536)
+                rate = self.read_rate
+                chunk = conn.recv(min(65536, max(256, rate // 50)) if rate else 65536)
                 if not chunk:
                     return False
                 buf.extend(chunk)
+                if rate:
+                    time.sleep(len(chunk) / rate)
             return True
         if not need(2):
             return None
@@ -398,6 +411,11 @@ class FakeTci:
 
     def _send_text(self, s):
         self._send(1, s.encode())
+
+    def flood_pings(self, n, size=125):
+        """n WebSocket pings at once; the client owes a pong for each."""
+        for i in range(n):
+            self._send(9, (b"%08d" % i) + b"p" * (size - 8))
 
     # --- TCI ------------------------------------------------------------
 

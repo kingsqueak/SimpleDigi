@@ -2368,6 +2368,94 @@ def test_safety():
         fake.stop()
 
 
+def part(n):
+    """E2E_PARTS=1,3 runs only those numbered parts of a test that has them."""
+    want = os.environ.get("E2E_PARTS")
+    return not want or str(n) in want.split(",")
+
+
+def test_safety_queue():
+    """The code review of 2026-12-07, stage 1, TCI: the queue of frames to
+    the radio around a key and an unkey (K2.1 = S2#2, K2.4), and a radio that
+    still transmits after the link to it was lost (S2#9)."""
+    sd = load_client_module()
+    long_text = "the quick brown fox jumps over the lazy dog " * 8
+    fake = start_fake(rcvbuf=8192)
+    eng = Engine("safety-queue", keep_log=True)
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("mode.set", mode="BPSK31")
+        c.must("tx.unlock")
+
+        if part(1):
+            # ---- 1. K2.1: the key command waits in the queue behind frames the
+            # radio has not read yet, and the transmission is aborted before it
+            # has gone. The unkey goes to the front of the queue; the key command
+            # must not follow it to the radio.
+            fake.reading = False
+            fake.flood_pings(2000)                 # 2000 pongs owed: far more than the socket holds
+            time.sleep(0.5)
+            k, n = fake.key_cmds, len(c.events)
+            c.must("tx.send", text=long_text)
+            c.must("tx.start")
+            wait_for(c, is_tx(ptt="key_sent"), 5, "the key command to be queued", n)
+            c.must("tx.abort")
+            fake.reading = True                    # the radio reads again: everything queued reaches it
+            wait_tx_end(c, 5, "the abort", n)
+            time.sleep(1.5)
+            if "did not take the unkey command" in eng.stderr_text():
+                wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", n)
+            check(fake.key_cmds == k and not fake.tx_on,
+                  "a key command still queued behind 2000 pongs when the transmission was aborted is taken out of the queue: the radio never got it (key commands %d, transmitting %s)" % (fake.key_cmds - k, fake.tx_on))
+            wait_for(c, is_tx(ptt="off"), 10, "PTT off", n)
+
+        if part(2):
+            # ---- 2. K2.4: a radio on a slow link reads the transmit audio more
+            # slowly than it asks for it, so audio waits in the engine's queue.
+            # A transmission that ends by itself sends all of it before the unkey.
+            fake.read_rate = 250000                # bytes a second; the audio is about 385000
+            time.sleep(0.5)
+            with fake.lock:
+                fake.tx_frames = 0
+            mark, n = len(eng.stderr_text()), len(c.events)
+            c.must("tx.send", text="SD2E the end of this text must reach the radio")
+            c.must("tx.start")
+            ev = wait_tx_end(c, 60, "the transmission over a slow link to end", n)
+            wait_ptt_off_after(c, ev, 10)
+            time.sleep(0.5)
+            fake.read_rate = None
+            m = re.search(r"transmit audio: \d+ requests of \d+ frames at \d+ Hz, (\d+) answered, (\d+) left unanswered", eng.stderr_text()[mark:])
+            check(m is not None and int(m.group(2)) > 0,
+                  "the slow link filled the engine's queue (requests left unanswered: %s)" % (m.group(2) if m else "no log line"))
+            answered = int(m.group(1))
+            check(ev.get("reason") == "done" and fake.tx_frames == answered,
+                  "a transmission that ends by itself over a slow link: every block of audio the engine answered reached the radio before the unkey (%d of %d)" % (fake.tx_frames, answered))
+
+        if part(3):
+            # ---- 3. S2#9: the link breaks while keyed and the radio goes on
+            # transmitting; when the engine is back it hears "trx true" and has
+            # PTT lost: it unkeys the radio.
+            n = len(c.events)
+            c.must("tx.send", text=long_text)
+            c.must("tx.start")
+            wait_for(c, is_tx(ptt="on"), 10, "the radio's confirmation of the key", n)
+            fake.keep_keyed_when_gone = True
+            fake.conn.shutdown(socket.SHUT_RDWR)
+            wait_for(c, is_tx(ptt="lost"), 5, "PTT lost when the link broke", n)
+            check(fake.tx_on, "the fake radio goes on transmitting without its client")
+            wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", n)
+            wait_ptt(fake, False, 5, "the radio, which says trx true after the reconnect, to be unkeyed")
+            wait_for(c, is_tx(ptt="off"), 5, "PTT off once the radio confirms", n)
+            fake.keep_keyed_when_gone = False
+            check(not fake.tx_on and "still transmits" in eng.stderr_text(),
+                  "a radio that still transmits after the link was lost is unkeyed when the engine is back (PTT lost, then off)")
+    finally:
+        fake.keep_keyed_when_gone = False
+        eng.stop()
+        fake.stop()
+
+
 def test_tx():
     sd = load_client_module()
     fake = start_fake()
@@ -4182,7 +4270,9 @@ def test_iq():
 class FakeRigctld:
     """hamlib's rigctld as far as the engine uses it (f, m, F, M, T, t), on
     127.0.0.1. Keeps every command with its time; kill() drops the link and
-    stops listening, as rigctld does when it dies."""
+    stops listening, as rigctld does when it dies. Commands in mute are
+    neither carried out nor answered, as a rigctld that hangs on them.
+    accepted counts the connections; conn_cmds keeps (connection, command)."""
 
     def __init__(self):
         self.lsock = socket.socket()
@@ -4195,6 +4285,9 @@ class FakeRigctld:
         self.conns = []
         self.dead = False
         self.lock = threading.Lock()
+        self.mute = set()
+        self.accepted = 0
+        self.conn_cmds = []
         threading.Thread(target=self.accept, daemon=True).start()
 
     def accept(self):
@@ -4204,9 +4297,10 @@ class FakeRigctld:
             except OSError:
                 return
             self.conns.append(s)
-            threading.Thread(target=self.serve, args=(s,), daemon=True).start()
+            self.accepted += 1
+            threading.Thread(target=self.serve, args=(s, self.accepted), daemon=True).start()
 
-    def serve(self, s):
+    def serve(self, s, number=0):
         buf = b""
         while not self.dead:
             try:
@@ -4221,6 +4315,9 @@ class FakeRigctld:
                 cmd = line.decode().strip()
                 with self.lock:
                     self.cmds.append((time.monotonic(), cmd))
+                    self.conn_cmds.append((number, cmd))
+                    if cmd in self.mute:
+                        continue
                     w = cmd.split()
                     if cmd == "f":
                         out = "%d\n" % self.freq
@@ -4529,6 +4626,88 @@ def test_soundcard():
         rig.kill()
 
 
+def test_soundcard_ptt():
+    """The code review of 2026-12-07, stage 1, sound cards: rigctld that does
+    not answer the unkey (S2#1), and a sound system that never finishes
+    playing out the end of a transmission (K2.3). The engine's test device
+    and a fake rigctld; no real card is opened, nothing real is keyed."""
+    sd = load_client_module()
+    long_text = "the quick brown fox jumps over the lazy dog " * 6
+
+    def rig_engine(name, spec, rig):
+        eng = Engine(name, env={"SIMPLEDIGI_TEST_SOUNDCARD": spec}, keep_log=True)
+        c = make_client(sd, eng.url)
+        for k, v in (("engine.pttMethod", "rigctld"), ("engine.rigctldPort", rig.port)):
+            c.must("settings.set", key=k, value=v)
+        n = len(c.events)
+        c.must("audio.open", source="soundcard", input="test", output="test")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 5, "rigctld connected", n)
+        c.must("mode.set", mode="BPSK31")
+        c.must("tx.unlock")
+        return eng, c
+
+    if part(1):
+        # ---- 1. S2#1: rigctld takes "T 0" and does not answer it (hamlib stuck
+        # on the radio's port). The engine gives up on the link, but the radio
+        # may still be keyed: on the next connection the first thing it says is
+        # T 0, and it keys nothing until rigctld confirms it.
+        rig = FakeRigctld()
+        eng = None
+        try:
+            eng, c = rig_engine("soundcard-ptt", "", rig)
+            n = len(c.events)
+            c.must("tx.send", text=long_text)
+            c.must("tx.start")
+            wait_for(c, is_tx(ptt="on"), 10, "PTT on", n)
+            check(rig.ptt, "keyed through rigctld")
+            rig.mute = {"T 0"}
+            first = rig.accepted
+            c.must("tx.lock")
+            wait_for(c, is_tx(ptt="lost"), 5, "PTT lost: rigctld did not answer T 0", n)
+            time.sleep(0.3)
+            check(rig.ptt, "the fake radio is still keyed: rigctld neither did nor answered T 0")
+            rig.mute = set()                       # rigctld works again
+            wait_until(lambda: not rig.ptt, 10, "T 0 on a new connection to rigctld", c)
+            later = [cmd for conn, cmd in rig.conn_cmds if conn > first]
+            check(later and later[0] == "T 0",
+                  "after rigctld lost the unkey, the engine's first command on the next connection is T 0: %r" % later[:3])
+            wait_for(c, is_tx(ptt="off"), 5, "PTT off once rigctld confirms it", n)
+            c.must("tx.unlock")
+            n = len(c.events)
+            c.must("tx.send", text="SD2E again")
+            c.must("tx.start")
+            ev = wait_tx_end(c, 60, "a transmission after the recovery", n)
+            wait_ptt_off_after(c, ev)
+            check(ev.get("reason") == "done" and not rig.ptt, "once PTT off is confirmed, transmitting works again (reason %s, rigctld PTT %s)" % (ev.get("reason"), rig.ptt))
+        finally:
+            if eng:
+                eng.stop()
+            rig.kill()
+
+    if part(2):
+        # ---- 2. K2.3: the sound system never finishes playing out the end of a
+        # transmission (a stop that never returns). PTT off must not wait for it.
+        rig = FakeRigctld()
+        eng = None
+        try:
+            eng, c = rig_engine("soundcard-endhang", "endhang=1", rig)
+            n = len(c.events)
+            c.must("tx.send", text="SD2E end hang")
+            c.must("tx.start")
+            ev = wait_tx_end(c, 60, "the transmission to end", n)
+            t0 = time.monotonic()
+            wait_until(lambda: not rig.ptt, 5, "T 0 though the sound card never finished playing", c)
+            dt = time.monotonic() - t0
+            wait_ptt_off_after(c, ev, 5)
+            check(ev.get("reason") == "done" and dt < 2.0 and "did not play out" in eng.stderr_text(),
+                  "a sound card that never plays out the end: PTT released %.2f s after the end, and the log says why" % dt)
+            check(c.must("state.get")["state"]["tx"]["state"] == "rx", "the engine still answers")
+        finally:
+            if eng:
+                eng.stop()
+            rig.kill()
+
+
 def sd_fake_mod():
     spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
     mod = importlib.util.module_from_spec(spec)
@@ -4550,6 +4729,7 @@ class ArqClient:
         self.got = bytearray()
         self.lock = threading.Lock()
         self.alive = True
+        self.closed = False     # the engine closed the connection
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -4560,8 +4740,10 @@ class ArqClient:
             except socket.timeout:
                 continue
             except OSError:
+                self.closed = True
                 break
             if not b:
+                self.closed = True
                 break
             with self.lock:
                 self.got += b
@@ -4769,6 +4951,129 @@ def test_nbems():
         eb.stop()
         ta.stop()
         tb.stop()
+
+
+def test_nbems_guard():
+    """The code review of 2026-12-07, stage 1, NBEMS: requests from a web
+    page (S2#3), tx.stop with ARQ text waiting (S2#5), text that waits for a
+    transmission nobody starts (S2#10), an NBEMS transmission after the
+    client that holds transmit was quiet (S1#4), and NBEMS switched off with
+    programs connected (S2#4)."""
+    import xmlrpc.client, http.client
+    sd = load_client_module()
+    fake = start_fake()
+    ports = (free_port(), free_port())   # (ARQ, XML-RPC)
+    eng = Engine("nbems-guard", keep_log=True, settings={"engine": {
+        "nbems": True, "nbemsArqPort": ports[0], "nbemsXmlrpcPort": ports[1], "mode": "BPSK125",
+        "carrierHz": 1500, "squelch": False, "afc": False}})
+    arqs = []
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("tx.unlock")
+        x = xmlrpc.client.ServerProxy("http://127.0.0.1:%d/RPC2" % ports[1])
+        check(x.fldigi.version() == "4.2.13", "flmsg's way in (text/xml, no Origin) is answered")
+
+        if part(1):
+            # ---- 1. S2#3: a web page in a browser on this computer may send
+            # requests to 127.0.0.1. With transmit unlocked they must not key it.
+            def call(method, arg=None):
+                p = "" if arg is None else "<params><param><value><string>%s</string></value></param></params>" % arg
+                return ('<?xml version="1.0"?><methodCall><methodName>%s</methodName>%s</methodCall>' % (method, p)).encode()
+
+            def post(body, headers):
+                h = http.client.HTTPConnection("127.0.0.1", ports[1], timeout=5)
+                try:
+                    h.request("POST", "/RPC2", body=body, headers=headers)
+                    r = h.getresponse()
+                    r.read()
+                    return r.status
+                except OSError:
+                    return None
+                finally:
+                    h.close()
+            k = keys(fake)
+            page = {"Origin": "https://example.com", "Content-Type": "text/plain"}
+            st = [post(call("text.add_tx", "from a web page"), page), post(call("main.tx"), page),
+                  post(call("text.add_tx", "from a form"), {"Content-Type": "application/x-www-form-urlencoded"}),
+                  post(call("main.tx"), {"Origin": "http://localhost:8080", "Content-Type": "text/xml"})]
+            s = socket.create_connection(("127.0.0.1", ports[0]), timeout=5)
+            s.sendall(b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://example.com\r\nContent-Type: text/plain\r\n"
+                      b"Content-Length: 19\r\n\r\nKEY THE RADIO NOW\r\n")
+            s.settimeout(3)
+            try:
+                arq_closed = s.recv(100) == b""
+            except socket.timeout:
+                arq_closed = False
+            except OSError:
+                arq_closed = True
+            s.close()
+            c.pump(2.0)
+            check(keys(fake) == k and c.tx.get("state") == "rx", "requests a web page can make key nothing (the radio was keyed %d times)" % (keys(fake) - k))
+            check(st == [403, 403, 403, 403], "XML-RPC requests with an Origin header or a content type that is not XML are refused (403): %r" % st)
+            check(arq_closed, "an HTTP request on the ARQ port: the connection is closed")
+            check(x.fldigi.version() == "4.2.13", "flmsg's requests are still answered")
+
+        if part(2):
+            # ---- 2. S2#5: tx.stop while ARQ text waits for room in the queue:
+            # the transmission ends and the radio is not keyed again for the rest.
+            q = ArqClient(ports[0])
+            arqs.append(q)
+            k, n = keys(fake), len(c.events)
+            q.send(("arq text " * 2300).encode() + b"\r")   # 20700 bytes: the transmit queue is kept at 4000 to 8000, the rest waits
+            wait_for(c, is_tx(ptt="on"), 10, "the ARQ transmission to key", n)
+            c.pump(1.0)
+            c.must("tx.stop")
+            wait_tx_end(c, 30, "tx.stop to end the ARQ transmission", n)
+            c.pump(2.5)
+            check(keys(fake) == k + 1 and not fake.tx_on and c.tx.get("state") == "rx",
+                  "tx.stop ends an ARQ transmission and the ARQ text still waiting does not key the radio again (keyed %d times)" % (keys(fake) - k))
+
+        if part(3):
+            # ---- 3. S2#10: text given with text.add_tx and no main.tx after it
+            # is not kept for whatever transmission comes next.
+            n = len(c.events)
+            x.text.add_tx("stale words from flmsg")
+            wait_for(c, lambda j: j.get("event") == "nbems" and "dropped" in j.get("note", "") and "did not start" in j.get("note", ""),
+                     20, "the note that the waiting text was dropped", n)
+            n = len(c.events)
+            c.must("tx.send", text="fresh")
+            c.must("tx.start")
+            wait_tx_end(c, 30, "the operator's own transmission", n)
+            check("stale" not in echo_since(c, n) and "fresh" in echo_since(c, n),
+                  "text from flmsg that no transmission was started for is dropped, not sent with the operator's next transmission: %r" % echo_since(c, n))
+
+        if part(4):
+            # ---- 4. S1#4: the client that holds transmit says nothing for 12 s
+            # (no command, not even reading). Then flarq sends: the transmission
+            # starts, the engine pings the holder, and the holder answers.
+            q = ArqClient(ports[0])
+            arqs.append(q)
+            time.sleep(12)
+            n = len(c.events)
+            q.send(b"after a quiet spell\r")
+            ev = wait_tx_end(c, 30, "the ARQ transmission after a quiet spell", n)
+            check(ev.get("reason") == "done" and c.tx.get("locked") is False,
+                  "an NBEMS transmission after the holder was quiet 12 s is not taken for the holder being gone: reason %s" % ev.get("reason"))
+
+        if part(5):
+            # ---- 5. S2#4: NBEMS off closes the programs' connections too.
+            q, q2 = ArqClient(ports[0]), ArqClient(ports[0])
+            arqs += [q, q2]
+            check(x.fldigi.version() == "4.2.13", "an XML-RPC connection is open")
+            c.must("settings.set", key="engine.nbems", value=False)
+            wait_until(lambda: q2.closed and q.closed, 3, "the ARQ programs' connections to be closed", c)
+            try:
+                x.fldigi.version()
+                rpc_open = True
+            except Exception:
+                rpc_open = False
+            check(not rpc_open, "engine.nbems off: connected ARQ and XML-RPC programs are cut off as well as the ports closed")
+    finally:
+        for q in arqs:
+            q.close()
+        eng.stop()
+        fake.stop()
 
 
 def parse_pskreporter(d):
@@ -5270,11 +5575,12 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": lambda: (test_spots(), test_spots_browser()), "extras": test_extras, "jtty": test_jtty}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": lambda: (test_spots(), test_spots_browser()), "extras": test_extras, "jtty": test_jtty,
+     "safety_queue": test_safety_queue, "soundcard_ptt": test_soundcard_ptt, "nbems_guard": test_nbems_guard}[A.test]()
     log("PASS")
 
 

@@ -1914,7 +1914,7 @@ Sessions (briefs in `ENGINE-SESSIONS.md`). S5a and S5b give section 3's
       values, expansions compared with fldigi's rules), `MacroEngineTests`
       (the real engine on the fake TCI server: echo exact, RsID, timer and
       Cancel, idle and ID), e2e `ids_run`. On the air (2026-12-04, dummy
-      load; `MacroEngineTests.OnAir`, run only with `SIMPLEDIGI_ONAIR=1`):
+      load; `MacroEngineTests.OnAir`, run only with a go-ahead file named by `SIMPLEDIGI_ONAIR`):
       an engine on the Anan (TCI 50001, I/Q, 14.068 500 MHz, -30 dB) sent 12
       macros, 10 of them from the user's own `~/.tcidigi/macros/macros.mdf`
       (RsID CQ, ANS, Test, SlwCQ, the contest replies with `<CNTR>`, CW-CQ,

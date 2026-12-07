@@ -40,7 +40,7 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
     public async Task InitializeAsync()
     {
         var exe = EnginePaths.FindEngine();
-        if (exe == null) { log.WriteLine("simpledigi-engine not built: skipped"); return; }
+        Assert.True(exe != null, "SIMPLEDIGI_ENGINE names no engine");
         _dir = Directory.CreateTempSubdirectory("sdui-test").FullName;
         var config = Path.Combine(_dir, "engine.json");
         _engine = new EngineProcess(exe, Path.Combine(_dir, "engine.log"));
@@ -59,10 +59,9 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         try { Directory.Delete(_dir, true); } catch (IOException) { }
     }
 
-    [Fact]
+    [EngineFact]
     public async Task MonitorMayNotChangeAnything()
     {
-        if (_engine == null) return;
         var events = new BlockingCollection<JsonObject>();
         await using var c = new EngineConnection();
         c.EventReceived += events.Add;
@@ -75,20 +74,18 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         Assert.True((await c.SendAsync("mode.list")).Ok);
     }
 
-    [Fact]
+    [EngineFact]
     public async Task WrongTokenIsRefused()
     {
-        if (_engine == null) return;
         await using var c = new EngineConnection();
         await Assert.ThrowsAnyAsync<Exception>(() => c.ConnectAsync(_uri!, new string('0', 64), CancellationToken.None));
     }
 
     /// <summary>What the settings window does: the pages from the engine, a
     /// change, the event another window would get, and the value read back.</summary>
-    [Fact]
+    [EngineFact]
     public async Task SettingsPagesComeFromTheEngine()
     {
-        if (_engine == null) return;
         var events = new BlockingCollection<JsonObject>();
         await using var c = new EngineConnection();
         c.EventReceived += events.Add;
@@ -120,10 +117,9 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
 
     /// <summary>What the UI does at start: hello, state, modes, streams, a
     /// recording as the source, then decoded text and spectrum rows arrive.</summary>
-    [Fact]
+    [EngineFact]
     public async Task DecodesARecording()
     {
-        if (_engine == null) return;
         var root = RepoRoot();
         Assert.NotNull(root);
         var events = new BlockingCollection<JsonObject>();
@@ -184,10 +180,9 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
     /// <summary>An engine can run more decoders than the one this UI shows
     /// (decoder.create, PROTOCOL.md "Decoders"). Their events carry
     /// their number, the snapshot lists them, and decoder 0 is always there.</summary>
-    [Fact]
+    [EngineFact]
     public async Task ASecondDecoderIsToldApart()
     {
-        if (_engine == null) return;
         var events = new BlockingCollection<JsonObject>();
         await using var c = new EngineConnection();
         c.EventReceived += events.Add;
@@ -224,10 +219,9 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
     /// TCI server (engine/tests/tci_fake.py, which needs python3): the window's
     /// centre and its rows, a carrier where the fake put it, tuning by RF
     /// frequency, moving the centre and iq.swap. Receive only.</summary>
-    [Fact]
+    [EngineFact]
     public async Task WidebandIqWindow()
     {
-        if (_engine == null) return;
         var root = RepoRoot();
         Assert.NotNull(root);
         int port = FreePort();
@@ -239,7 +233,7 @@ public sealed class EngineTests(ITestOutputHelper log) : IAsyncLifetime
         };
         System.Diagnostics.Process? fake;
         try { fake = System.Diagnostics.Process.Start(psi); }
-        catch (System.ComponentModel.Win32Exception) { log.WriteLine("python3 not found: skipped"); return; }
+        catch (System.ComponentModel.Win32Exception) { Assert.Fail("python3 not found"); return; }
         Assert.NotNull(fake);
         try
         {

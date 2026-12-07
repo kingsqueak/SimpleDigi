@@ -376,9 +376,11 @@ bool SoundCard::devices(Json &out, std::string &err)
 	out = Json::array();
 	std::lock_guard<std::recursive_mutex> pl(portaudio_lock());
 	PaError e = Pa_Initialize();   // counted: harmless while a card is open
-	if (e != paNoError) { err = pa_text(e); return false; }
+	// A computer with no sound system (a build machine) still has the test device.
+	if (e != paNoError && !test_spec().on) { err = pa_text(e); return false; }
+	const bool pa = e == paNoError;
 	const PaDeviceIndex di_in = Pa_GetDefaultInputDevice(), di_out = Pa_GetDefaultOutputDevice();
-	for (PaDeviceIndex i = 0; i < Pa_GetDeviceCount(); i++) {
+	for (PaDeviceIndex i = 0; pa && i < Pa_GetDeviceCount(); i++) {
 		const PaDeviceInfo *di = Pa_GetDeviceInfo(i);
 		if (!di) continue;
 		const PaHostApiInfo *ai = Pa_GetHostApiInfo(di->hostApi);
@@ -391,7 +393,7 @@ bool SoundCard::devices(Json &out, std::string &err)
 		d["api"] = std::string(ai ? ai->name : "");
 		out.push(d);
 	}
-	Pa_Terminate();
+	if (pa) Pa_Terminate();
 	if (test_spec().on) {
 		Json d = Json::object();
 		d["name"] = "test"; d["input"] = true; d["output"] = true;

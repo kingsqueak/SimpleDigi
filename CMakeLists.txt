@@ -177,7 +177,10 @@ add_library(simpledigi_modems OBJECT
 
 # The JTTY waveform follows WSJT-X's float arithmetic step by step: no fused
 # multiply-adds, so it is the same sample for sample on every machine.
-set_source_files_properties(modems/jtty/jtty_tx.cxx PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+# The codec and FEC too: tests/jtty_test builds them this way, so what it checks
+# is what the engine ships.
+set_source_files_properties(modems/jtty/jtty_tx.cxx modems/jtty/jtty_codec.cxx modems/jtty/jtty_fec.cxx
+  PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 # Order matters: compat/include (tcidigi_version.h) comes first.
 target_include_directories(simpledigi_modems PUBLIC

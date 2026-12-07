@@ -83,7 +83,11 @@ License: GPL-3+
 COPYRIGHT
 
 # Anything a bundled native library can't find on this system.
-find "$APP" -name '*.so*' -exec ldd {} \; 2>/dev/null | grep 'not found' | sort -u || true
+# liblttng-ust is only for .NET's optional tracing library.
+missing=$(find "$APP" -type f \( -name '*.so*' -o -name SimpleDigi -o -name simpledigi-engine \) |
+  while read -r f; do LD_LIBRARY_PATH=$(dirname "$f") ldd "$f" 2>/dev/null | sed "s|^|$f: |"; done |
+  grep 'not found' | grep -v 'liblttng-ust' | sort -u || true)
+[ -z "$missing" ] || { echo "$missing" >&2; echo "make-linux: libraries are missing" >&2; exit 1; }
 
 SIZE=$(du -sk "$STAGE" | cut -f1)
 cat > "$STAGE/DEBIAN/control" << CONTROL

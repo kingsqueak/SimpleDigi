@@ -202,7 +202,9 @@ target_include_directories(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_mod
 target_compile_definitions(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_COMPILE_DEFINITIONS>)
 target_compile_options(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_COMPILE_OPTIONS>)
 if(SIMPLEDIGI_PACKAGE AND MINGW)
-  target_link_options(modern_alone PRIVATE -static)
+  # Modems are large objects (half a megabyte and more) and several are locals
+  # here: more than MinGW's 2 MB stack.
+  target_link_options(modern_alone PRIVATE -static -Wl,--stack,33554432)
 endif()
 add_test(NAME modern_alone COMMAND modern_alone)
 # host/ (the settings store, the spectrum, the transmit output) is held to

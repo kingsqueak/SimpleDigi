@@ -67,6 +67,7 @@ import wave
 
 RATE = 48000
 BLOCK = 2048
+CATCH_UP = 0.5      # seconds of lateness the pump makes up
 IQ_STREAM, RX_AUDIO, TX_AUDIO, TX_CHRONO = 0, 1, 2, 3
 IF_LIMIT = 24000   # the VFO stays within this of the DDC centre; beyond it the centre follows
 FLOAT32 = 3
@@ -230,6 +231,7 @@ class FakeTci:
         self.ignore_vfo = False         # True: a radio that does not take VFO changes (and does not answer them)
         self.key_vfo = []               # (time.monotonic(), vfo Hz) at every key
         self._rng = __import__("random").Random(1)
+        self._noise = (None, None)      # (rms, a long run of noise at it)
 
     # --- public ---------------------------------------------------------
 
@@ -554,12 +556,15 @@ class FakeTci:
     def _iq_block(self):
         """BLOCK complex samples: the signals at their offsets from the DDC centre, and noise."""
         import math
-        out = array.array("f", bytes(8 * BLOCK))
-        g = self._rng.gauss
-        nz = self.iq_noise
-        for k in range(BLOCK):
-            out[2 * k] = g(0.0, nz)
-            out[2 * k + 1] = g(0.0, nz)
+        # Noise made once and taken from a random place: making it afresh for
+        # every block is more than a slow machine can do in real time.
+        nz, pool = self._noise
+        if nz != self.iq_noise:
+            nz, g = self.iq_noise, self._rng.gauss
+            pool = array.array("f", (g(0.0, nz) for _ in range(2 * BLOCK * 64)))
+            self._noise = (nz, pool)
+        at = 2 * self._rng.randrange(BLOCK * 63)
+        out = pool[at:at + 2 * BLOCK]
         with self.lock:
             sigs = list(self.signals)
             dds = self.dds
@@ -620,8 +625,9 @@ class FakeTci:
             delay = due - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            else:
-                due = time.monotonic()
+            elif delay < -CATCH_UP:
+                due = time.monotonic()      # a long stall: no flood of audio after it
+            # else late: the next blocks go at once until the schedule is met
 
 
 def main():

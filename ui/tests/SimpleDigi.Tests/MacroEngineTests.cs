@@ -14,8 +14,8 @@ namespace SimpleDigi.Tests;
 /// Macros run by <see cref="MacroRunner"/> against the real engine: what the
 /// engine sends (its echo of the transmitted text) is the text TCIdigi sends for
 /// the same macro. With the fake TCI server (engine/tests/tci_fake.py) always;
-/// on the air only with SIMPLEDIGI_ONAIR=1, which needs two radios on a dummy
-/// load (see <see cref="OnAir"/>). Skipped when the engine or python3 is missing.
+/// on the air only with a go-ahead file, which needs two radios on a dummy
+/// load (see <see cref="OnAir"/>). Skipped when the engine is not built.
 /// </summary>
 public sealed class MacroEngineTests(ITestOutputHelper log)
 {
@@ -151,22 +151,22 @@ public sealed class MacroEngineTests(ITestOutputHelper log)
     private const string Cq = "<TXRSID:on><TX>\n\nCQ de <MYCALL>\n\n<RX><@TXRSID:off>\n<TIMER:2>";
     private const string IdleCq = "<TX>\n<IDLE:2><ID>CQ de <MYCALL> k<RX>";
 
-    [Fact]
+    [EngineFact]
     public async Task MacrosOverTheFakeRadio()
     {
         var exe = EnginePaths.FindEngine();
         var root = RepoRoot();
-        if (exe == null || root == null) { log.WriteLine("simpledigi-engine not built: skipped"); return; }
+        Assert.True(exe != null && root != null, "no engine, or not run inside the repository");
         int port = FreePort();
         var psi = new System.Diagnostics.ProcessStartInfo("python3")
         {
-            ArgumentList = { Path.Combine(root, "engine", "tests", "tci_fake.py"), "--port", port.ToString() },
+            ArgumentList = { Path.Combine(root!, "engine", "tests", "tci_fake.py"), "--port", port.ToString() },
             RedirectStandardOutput = true, RedirectStandardError = true,
         };
         System.Diagnostics.Process? fake;
         try { fake = System.Diagnostics.Process.Start(psi); }
-        catch (System.ComponentModel.Win32Exception) { log.WriteLine("python3 not found: skipped"); return; }
-        await using var e = await Engine.Start(exe);
+        catch (System.ComponentModel.Win32Exception) { Assert.Fail("python3 not found"); return; }
+        await using var e = await Engine.Start(exe!);
         try
         {
             Assert.Contains("listening", await fake!.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)));
@@ -246,14 +246,17 @@ public sealed class MacroEngineTests(ITestOutputHelper log)
     /// On the air, into a dummy load: the Anan (SimpleHPSDR, TCI 127.0.0.1:50001)
     /// as an I/Q source sends the macros at 14.068 500 MHz; the SunSDR2 DX
     /// (ExpertSDR3, TCI 127.0.0.1:40001, dial 14.067 MHz DIGU) decodes them. Only
-    /// with SIMPLEDIGI_ONAIR=1, and only with the operator's go-ahead that the
-    /// radios are on the dummy load. SIMPLEDIGI_ONAIR_MDF: a macro file whose
+    /// with the operator's go-ahead that the radios are on the dummy load: a file
+    /// made just before the run, named by SIMPLEDIGI_ONAIR (see
+    /// <see cref="OnAirFactAttribute"/>). SIMPLEDIGI_ONAIR_MDF: a macro file whose
     /// macros are sent as well (TX ones only), SIMPLEDIGI_ONAIR_CALL the call in them.
     /// </summary>
-    [Fact]
+    [OnAirFact]
     public async Task OnAir()
     {
-        if (Environment.GetEnvironmentVariable("SIMPLEDIGI_ONAIR") != "1") { log.WriteLine("SIMPLEDIGI_ONAIR is not 1: skipped"); return; }
+        var go = OnAirFactAttribute.GoFile;
+        Assert.NotNull(go);
+        File.Delete(go!);   // one run for each go-ahead
         var exe = EnginePaths.FindEngine();
         Assert.NotNull(exe);
         const double centre = 14_068_000, rf = 14_068_500, dial = 14_067_000;
@@ -274,39 +277,49 @@ public sealed class MacroEngineTests(ITestOutputHelper log)
         await a.Must("mode.set", new JsonObject { ["mode"] = "BPSK31" });
         await a.Must("rx.set", new JsonObject { ["rfHz"] = rf, ["afc"] = false });
         await a.Must("settings.set", new JsonObject { ["key"] = "modem.myCall", ["value"] = call });
-        await a.Must("tx.unlock");
-        await a.Must("tx.set", new JsonObject { ["levelDb"] = -30 });
-        var h = new Host(a) { Context = new MacroContext { Call = "W1AW", MyCall = call, MyName = "Op", MyQth = "Anytown", MyLocator = "FN42AA", Counter = 1 } };
-
-        var macros = new List<(string label, string text)> { ("ANS", Ans), ("CQ idle", IdleCq) };
-        if (Environment.GetEnvironmentVariable("SIMPLEDIGI_ONAIR_MDF") is { Length: > 0 } mdf)
-            foreach (var m in Mdf.Parse(File.ReadAllText(mdf)).Where(m => !m.IsEmpty && m.Text.Contains("<TX>", StringComparison.OrdinalIgnoreCase)
-                                                                              && m.Text.Contains("<RX>", StringComparison.OrdinalIgnoreCase)))
-                macros.Add((Mdf.ButtonLabel(m.Label), System.Text.RegularExpressions.Regex.Replace(m.Text, "<TIMER:[^>]*>", "<COMMENT:once>",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)));   // one run each: <TIMER:> becomes a comment, which takes the same newline
-        long? last = null;
         int failures = 0;
-        foreach (var (label, text) in macros)
+        var h = default(Host);
+        try
         {
-            var want = h.Expand(text, false).Text;
-            int na = a.All.Count, nb = b.All.Count;
-            await h.Runner.Press(label, text);
-            var end = TxEnd(a, last, 180);
-            last = (long)end["txId"]!.GetValue<double>();
-            await Task.Delay(2500);   // the receiver's last characters
-            var sent = Echo(a, na).Replace("\r", "");
-            var heard = string.Concat(b.All.Skip(nb).Where(j => j["event"]?.GetValue<string>() == "rx.text" && j["channel"]?.GetValue<string>() == "rx")
-                                                  .Select(j => j["text"]!.GetValue<string>()));
-            static string Words(string s) => string.Join(' ', s.Split([' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
-            bool same = sent == want, decoded = Words(heard).Contains(Words(want), StringComparison.Ordinal);
-            if (!same || !decoded) failures++;
-            log.WriteLine($"{label}: reason {end["reason"]}, rf {end["rfHz"]}; sent as TCIdigi would: {same}; decoded on the Sun: {decoded}");
-            log.WriteLine($"  want  {System.Text.Json.JsonSerializer.Serialize(want)}");
-            log.WriteLine($"  sent  {System.Text.Json.JsonSerializer.Serialize(sent)}");
-            log.WriteLine($"  heard {System.Text.Json.JsonSerializer.Serialize(heard)}");
+            await a.Must("tx.unlock");
+            await a.Must("tx.set", new JsonObject { ["levelDb"] = -30 });
+            h = new Host(a) { Context = new MacroContext { Call = "W1AW", MyCall = call, MyName = "Op", MyQth = "Anytown", MyLocator = "FN42AA", Counter = 1 } };
+
+            var macros = new List<(string label, string text)> { ("ANS", Ans), ("CQ idle", IdleCq) };
+            if (Environment.GetEnvironmentVariable("SIMPLEDIGI_ONAIR_MDF") is { Length: > 0 } mdf)
+                foreach (var m in Mdf.Parse(File.ReadAllText(mdf)).Where(m => !m.IsEmpty && m.Text.Contains("<TX>", StringComparison.OrdinalIgnoreCase)
+                                                                                  && m.Text.Contains("<RX>", StringComparison.OrdinalIgnoreCase)))
+                    macros.Add((Mdf.ButtonLabel(m.Label), System.Text.RegularExpressions.Regex.Replace(m.Text, "<TIMER:[^>]*>", "<COMMENT:once>",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase)));   // one run each: <TIMER:> becomes a comment, which takes the same newline
+
+            long? last = null;
+            foreach (var (label, text) in macros)
+            {
+                var want = h.Expand(text, false).Text;
+                int na = a.All.Count, nb = b.All.Count;
+                await h.Runner.Press(label, text);
+                var end = TxEnd(a, last, 180);
+                last = (long)end["txId"]!.GetValue<double>();
+                await Task.Delay(2500);   // the receiver's last characters
+                var sent = Echo(a, na).Replace("\r", "");
+                var heard = string.Concat(b.All.Skip(nb).Where(j => j["event"]?.GetValue<string>() == "rx.text" && j["channel"]?.GetValue<string>() == "rx")
+                                                      .Select(j => j["text"]!.GetValue<string>()));
+                static string Words(string s) => string.Join(' ', s.Split([' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
+                bool same = sent == want, decoded = Words(heard).Contains(Words(want), StringComparison.Ordinal);
+                if (!same || !decoded) failures++;
+                log.WriteLine($"{label}: reason {end["reason"]}, rf {end["rfHz"]}; sent as TCIdigi would: {same}; decoded on the Sun: {decoded}");
+                log.WriteLine($"  want  {System.Text.Json.JsonSerializer.Serialize(want)}");
+                log.WriteLine($"  sent  {System.Text.Json.JsonSerializer.Serialize(sent)}");
+                log.WriteLine($"  heard {System.Text.Json.JsonSerializer.Serialize(heard)}");
+            }
         }
-        await a.Must("tx.lock");
-        log.WriteLine(string.Join("\n", h.Notes));
+        finally
+        {
+            // Also after a failed assert: nothing stays keyed.
+            await a.Conn.SendAsync("tx.abort");
+            await a.Conn.SendAsync("tx.lock");
+        }
+        log.WriteLine(string.Join("\n", h!.Notes));
         Assert.Equal(0, failures);
     }
 }

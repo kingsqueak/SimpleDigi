@@ -54,6 +54,8 @@ case "$(uname -s)" in
   Linux)
     ldd "$out/$exe"
     bad=$(ldd "$out/$exe" | grep -e 'not found' -e libstdc++ -e libgcc -e libsndfile -e libsamplerate || true)
+    # Without ALSA, PortAudio is built with no way to a sound card.
+    ldd "$out/$exe" | grep -q libasound || { echo "the engine was built without ALSA" >&2; exit 1; }
     echo "newest glibc symbol needed: $(objdump -T "$out/$exe" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)" ;;
   *)
     # MSYS2's own DLLs are all named lib*.dll.

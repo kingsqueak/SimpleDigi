@@ -553,11 +553,11 @@ public class MacroTests(ITestOutputHelper log)
 
     /// <summary>The user's own macro file from TCIdigi, when this computer has one:
     /// every macro is read, and every tag in it runs. Its texts go to the test log.</summary>
-    [Fact]
+    [TciDigiFileFact]
     public void UsersTciDigiFile()
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".tcidigi", "macros", "macros.mdf");
-        if (!System.IO.File.Exists(path)) { log.WriteLine("no ~/.tcidigi/macros/macros.mdf: skipped"); return; }
+        Assert.True(System.IO.File.Exists(path));
         var ms = Mdf.Parse(System.IO.File.ReadAllText(path)).Where(m => !m.IsEmpty).ToList();
         Assert.NotEmpty(ms);
         foreach (var m in ms)

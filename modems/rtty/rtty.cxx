@@ -140,6 +140,10 @@ void rtty::init()
 	// the operator's reverse, on the sideband received (fldigi: the
 	// waterfall's Reverse() and USB()), and stopflag = false
 	ModemBase::init();
+	// SimpleDigi: the host keeps a modem when the operator changes to another
+	// mode and calls init() when it comes back; the baud, shift and bits may
+	// have been changed meanwhile (settings_changed() has the new values).
+	restart();
 
 	// fldigi chose where to start here (StartAtSweetSpot, the carrier saved
 	// in progStatus, else the waterfall's): a host always sets the carrier

@@ -697,9 +697,9 @@ since been replaced.
 |---|---|---|---|
 | `tx.unlock` | | | Allows transmitting and makes this client the holder. `not_holder` if another client holds it. Event `tx`. |
 | `tx.lock` | | | Forbids transmitting. A transmission in progress is aborted. Any client may send it. Event `tx`. |
-| `tx.send` | `text` | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
+| `tx.send` | `text` | `queued` | Appends to the transmit text queue. May be sent before `tx.start` or during a transmission. Text queued for a start that is refused or cancelled is dropped with it (see "A transmission, step by step"): send it again for the next start. `busy` while a transmission of text is ending (`state` `stopping`): its modem has had the end of the text, so this would be left over for the next one; nothing is added, send it with the next start. During a tune text is taken: it waits for the transmission after it. `out_of_range` if the queue would then hold more than 16,000 bytes; nothing is added in that case. |
 | `tx.start` | `stopWhenEmpty`, `rfHz`, `modeId`, `cwId` | `txId` | Sends the queue in the current mode at the current carrier. With `stopWhenEmpty` the transmission ends by itself when the queue is empty; without it the modem idles until `tx.stop`. With an IQ source it goes out on the decoder's frequency on the air, or on `rfHz`: see "Wideband IQ input". `modeId` and `cwId` (S5b, fldigi's `<ID>` and `<CWID>` macro tags) are for this transmission only: `modeId` writes the mode's name on the waterfall before it, as `modem.sendid` does for every transmission (and, as it, not in CW, BPSK31 or RTTY); `cwId` sends " DE " and `modem.myCall` in Morse after it, as `modem.CWid` does, in any mode (nothing without a call). |
-| `tx.stop` | `afterQueue` | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. A start that has not begun yet is cancelled. |
+| `tx.stop` | `afterQueue` | | Ends the transmission cleanly: the modem finishes the character or frame it is in and sends its ending, then the radio is unkeyed. Text still queued is dropped, unless `afterQueue` is true: then it is sent first. A start that has not begun yet is cancelled, and its queue dropped, `afterQueue` or not: a client that wants the text sent waits for the reply to `tx.start` before it sends `tx.stop`. |
 | `tx.abort` | | | Unkeys now and empties the queue. Any client may send it, in any state; it is never refused. |
 | `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
 | `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`; with a sound card `engine.soundTxLevelDb`). Event `tx`. |
@@ -757,7 +757,17 @@ keys.** Whatever happens between step 1 and step 2 ends it: `tx.stop`,
 `tx.abort`, `tx.lock`, the holder going away, the audio source being closed
 or changed, the connection to the radio being lost (also if a new one is
 up again before step 2), or five seconds passing. The `tx` event that
-returns to `rx` gives the `reason`. A transmission belongs to the radio
+returns to `rx` gives the `reason`.
+
+**The text queue and the picture waiting go with a start that does not
+happen.** When a start is cancelled, or the holder's `tx.start` or
+`tx.tune` is refused with `no_radio`, the queue is emptied and the picture
+dropped (the `tx` event shows `queued` 0), so they are never sent unasked at
+the head of a later transmission. A client puts the text back in front of
+the operator and sends it again with the next start. Not for `busy`: the
+queue then belongs to the transmission that is starting or running, and
+what was added goes out with it. (`tx_locked` needs no rule: closing the
+lock empties the queue.) A transmission belongs to the radio
 connection it was asked for on, and the engine's TCI client keys only for
 that one.
 

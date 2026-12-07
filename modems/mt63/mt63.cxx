@@ -67,8 +67,12 @@ int mt63::tx_process()
 			double phi1 = 0.0;
 			double phi2 = 0.0;
 			double buff[512];
-			int numsmpls = samplerate * cfg.mt63_tone_duration / 512;
-			for (int i = 0; i < numsmpls; i++) {
+			// SimpleDigi: at most MAX_TONE_S (the setting had no upper limit:
+			// a large value overflowed numsmpls), and a stop or an abort ends
+			// the tone at the next block, not when it has run its course.
+			const int secs = cfg.mt63_tone_duration < 1 ? 1 : cfg.mt63_tone_duration > MAX_TONE_S ? MAX_TONE_S : cfg.mt63_tone_duration;
+			int numsmpls = samplerate * secs / 512;
+			for (int i = 0; i < numsmpls && !stopflag; i++) {
 				for (int j = 0; j < 512; j++) {
 					buff[j] = TONE_AMP * (cfg.mt63_twotones ? 0.5 : 1.0) * cos(phi1) +
 							  TONE_AMP * (cfg.mt63_twotones ? 0.5 : 0.0) * cos(phi2);
@@ -100,7 +104,12 @@ int mt63::tx_process()
 
 	if (stopflag) {
 		stopflag = false;
-		while (--flush) {
+		// SimpleDigi: the whole interleaver is flushed. fldigi's
+		// while (--flush) sent one symbol too few, and the end of the text
+		// could be lost; and a stop that came without ETX (flush still 0)
+		// would have counted down from -1.
+		flush = Tx->DataInterleave;
+		while (flush-- > 0) {
 			Tx->SendChar(0);
 			double buff[Tx->Comb.Output.Len];
 			for (int i = 0; i < Tx->Comb.Output.Len; i++)
@@ -251,7 +260,12 @@ void mt63::rx_flush()
 	Rx->Process(emptyBuff);
 	dlen = Rx->Output.Len;
 
-	while (Rx->SYNC_LockStatus()) {
+	// SimpleDigi: bounded. Silence ends the lock well within the longest
+	// interleave (MT63-500 long: 12.8 s); a lock that does not end (noise
+	// left in a filter, a NaN) would otherwise hold the modem thread here
+	// after every transmission.
+	int blocks = (int)(MAX_FLUSH_S * samplerate / len);
+	while (Rx->SYNC_LockStatus() && blocks-- > 0) {
 		for (int i = 0; i < dlen; i++) {
 			c = Rx->Output.Data[i];
 			if (!cfg.mt63_8bit) {

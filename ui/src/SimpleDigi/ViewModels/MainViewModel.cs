@@ -74,7 +74,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- connection ----
     [ObservableProperty] private string _connectionText = "Starting…";
-    [ObservableProperty] private bool _connected;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private bool _connected;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsControl), nameof(RoleText))] private string _role = "";
     [ObservableProperty] private string _engineVersion = "";
     [ObservableProperty] private string _notice = "";
@@ -127,10 +127,11 @@ public sealed partial class MainViewModel : ObservableObject
                 Ui(() =>
                 {
                     if (_conn == conn) _conn = null;
+                    if (_eventsFrom == conn) _eventsFrom = null;   // nothing more from it is applied
                     Connected = false;
                     ConnectionText = "Engine connection lost: " + why;
                     LogEvent(ConnectionText, error: true);
-                    TxIsSending = false;
+                    ConnectionLostTx();
                 });
                 await conn.DisposeAsync();
             }
@@ -185,8 +186,13 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task<EngineConnection> Open(Uri uri, string? token, TaskCompletionSource<string> closed, CancellationToken ct)
     {
         var c = new EngineConnection();
-        c.EventReceived += e => Ui(() => { if (_conn == c || _conn == null) OnEvent(c, e); });
-        c.FrameReceived += f => Ui(() => OnFrame(f));
+        // Only the newest connection's events and frames count: one from a
+        // connection that has been lost or replaced, still in the queue, would
+        // put back state that is no longer so. Set before it connects, so the
+        // snapshot that comes first is taken (it comes before _conn is set).
+        Ui(() => _eventsFrom = c);
+        c.EventReceived += e => Ui(() => { if (_eventsFrom == c) OnEvent(c, e); });
+        c.FrameReceived += f => Ui(() => { if (_eventsFrom == c) OnFrame(f); });
         c.Closed += why => closed.TrySetResult(why);
         try
         {

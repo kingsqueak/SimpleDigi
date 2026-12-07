@@ -73,7 +73,10 @@ const int		view_rtty::numbauds = (int)(sizeof(BAUD) / sizeof(*BAUD));
 
 void view_rtty::rx_init()
 {
-	for (int ch = 0; ch < cfg.VIEWERchannels; ch++) {
+	// Every channel, not only the VIEWERchannels there were at the start: the
+	// setting can be raised later, and those channels must not start with
+	// whatever was in memory.
+	for (int ch = 0; ch < MAX_CHANNELS; ch++) {
 		channel[ch].state = IDLE;
 		channel[ch].rxstate = RTTY_RX_STATE_IDLE;
 		channel[ch].rxmode = LETTERS;

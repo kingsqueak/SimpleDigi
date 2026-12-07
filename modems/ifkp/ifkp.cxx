@@ -201,6 +201,13 @@ void  ifkp::tx_init()
 	tone = prevtone = 0;
 	txphase = 0;
 	send_bot = true;
+	// SimpleDigi: a picture or avatar staged for an earlier transmission that
+	// was aborted before it went out is not sent with this one. The host
+	// hands this transmission's picture over after tx_init().
+	TX_IMAGE = false;
+	TX_AVATAR = false;
+	txpic_staged = false;
+	img_str.clear();
 	// SimpleDigi: the video ID is the host's (host/txout.h); fldigi's copy of
 	// the station's call here was never read.
 }
@@ -821,6 +828,15 @@ int ifkp::tx_process()
 	// end of the text (ETX): a host that ends the transmission when the text
 	// runs out then never did.
 //	if (c == GET_TX_CHAR_ETX || enable_image) {
+	// SimpleDigi: fldigi cleared stopflag here, before the picture, so a
+	// tx.stop that came first was lost and the whole picture went out. Told
+	// to stop, a picture not begun is dropped and the transmission ends.
+	if (stopflag && (TX_IMAGE || TX_AVATAR)) {
+		TX_IMAGE = false;
+		TX_AVATAR = false;
+		txpic_staged = false;
+		img_str.clear();
+	}
 	if (TX_IMAGE || TX_AVATAR) {
 		if (img_str.length()) {
 			for (size_t n = 0; n < img_str.length(); n++)
@@ -829,12 +845,10 @@ int ifkp::tx_process()
 		img_str.clear();
 
 		if (TX_IMAGE) {
-			stopflag = false;
 			send_image();
 			txpic_staged = false;	// fldigi: hid the send window
 		}
-		if (TX_AVATAR) {
-			stopflag = false;
+		if (TX_AVATAR && !stopflag) {
 			send_avatar();
 		}
 

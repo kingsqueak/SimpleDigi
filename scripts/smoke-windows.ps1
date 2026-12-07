@@ -18,7 +18,11 @@ $app = Start-Process -FilePath "$Dir\SimpleDigi.exe" -WorkingDirectory $Dir -Pas
     -ArgumentList '--smoke', '--config', "`"$work\engine.json`"", '--port', '52877' `
     -RedirectStandardOutput "$work\out.log" -RedirectStandardError "$work\err.log"
 if (-not $app.WaitForExit(90000)) {
-    Stop-Process -Id $app.Id -Force
+    # Closed as the operator would first (the program asks its engine to
+    # quit, and the engine unkeys); by force only what is left after that.
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(10000)) { Stop-Process -Id $app.Id -Force }
+    Get-Process simpledigi-engine -ErrorAction SilentlyContinue | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
     Get-Process simpledigi-engine -ErrorAction SilentlyContinue | Stop-Process -Force
     Get-Content "$work\engine.log" -ErrorAction SilentlyContinue
     throw 'SimpleDigi did not finish its smoke test in 90 seconds'

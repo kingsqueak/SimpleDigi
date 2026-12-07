@@ -332,10 +332,18 @@ public sealed partial class MainViewModel
         public async Task<MacroReply> CommandAsync(string cmd, JsonObject? fields = null)
         {
             var c = vm._conn ?? throw new InvalidOperationException("not connected to the engine");
-            Reply r = await c.SendAsync(cmd, fields);
+            // Transmit commands go in the window's chain, after the window's own
+            // (MainViewModel.Tx.cs): a macro's text never overtakes typed text,
+            // nor its tx.stop a tx.start.
+            Reply r = cmd is "tx.send" or "tx.start" or "tx.stop" or "tx.tune"
+                ? await vm.TxInOrder(c, cmd, fields)
+                : await c.SendAsync(cmd, fields);
             // A macro's text is shown as sent like the box's own.
             if (cmd == "tx.send" && r.Ok && fields?["text"]?.GetValue<string>() is { } sent) Ui(() => vm.NoteQueued(sent));
-            else if (cmd == "tx.start" && !r.Ok) Ui(vm.ClearSent);
+            // Refused or cancelled (not busy: the text joined the transmission
+            // under way): the engine dropped the queue, so the text is the
+            // operator's again, in the box, as after a refused TX.
+            else if (cmd == "tx.start" && !r.Ok && r.Error != "busy") Ui(vm.Uncommit);
             return new MacroReply(r.Ok, r.Error, r.Message, r.Json);
         }
 

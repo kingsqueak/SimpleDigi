@@ -95,7 +95,7 @@ On the **MT63** page of [Settings](settings.md).
 | **Fix the signal centre at 1500 Hz** | Off | Holds MT63 centred on 1500 Hz. For nets that require it. Ignored when the setting above is on. |
 | **Send start tones** | On | A steady tone at your bottom edge before the text, so others can tune and their squelch can open |
 | **Send the upper start tone as well** | On | Marks your top edge too |
-| **Start tone length** | 4 seconds | Shorten to 2 on a busy net to save time. Lengthen through a repeater that is slow to open. |
+| **Start tone length** | 4 seconds | Shorten to 2 on a busy net to save time. Lengthen through a repeater that is slow to open. 30 seconds at most. |
 | **Long receive averaging** | Off | Turn on for weak or fading stations. Locking on takes longer and text is a little later. |
 | **Send and receive accented characters** | On | Sends an accented letter as two characters. Both stations should set it the same. |
 

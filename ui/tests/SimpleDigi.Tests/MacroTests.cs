@@ -308,6 +308,8 @@ public class MacroTests(ITestOutputHelper log)
         public readonly List<string> Notes = [];
         public MacroRunner? Runner;
         public Func<string, JsonObject?, MacroReply?>? Refuse;
+        /// <summary>The reply to a start comes, its tx event not yet: TxId and TxState stay as they were.</summary>
+        public bool Lag;
         private long _next = 10;
 
         public Task<MacroReply> CommandAsync(string cmd, JsonObject? fields = null)
@@ -317,11 +319,12 @@ public class MacroTests(ITestOutputHelper log)
             var r = new JsonObject { ["ok"] = true };
             if (cmd is "tx.start" or "tx.tune" && (cmd != "tx.tune" || fields?["on"]?.GetValue<bool>() == true))
             {
-                TxId = ++_next;
-                TxState = cmd == "tx.tune" ? "tune" : "tx";
-                r["txId"] = TxId;
+                var id = ++_next;
+                if (!Lag) { TxId = id; TxState = cmd == "tx.tune" ? "tune" : "tx"; }
+                r["txId"] = id;
             }
-            if (cmd == "tx.tune" && fields?["on"]?.GetValue<bool>() == false) End("stopped");
+            if (cmd == "tx.tune" && fields?["on"]?.GetValue<bool>() == false) { if (Lag) TxId = _next; End("stopped"); }
+            if (cmd == "tx.stop" && TxState == "tx") End("stopped");
             return Task.FromResult(new MacroReply(true, null, null, r));
         }
 
@@ -452,6 +455,61 @@ public class MacroTests(ITestOutputHelper log)
         h.End("aborted");
         await run;
         Assert.Single(h.Sent);
+    }
+
+    [Fact]
+    public async Task RunnerIdleEndsItsTransmissionWhenItCannotGoOn()
+    {
+        // Cancelled during the idle (another macro, Stop, Send): the transmission
+        // it started is told to end; it does not idle keyed until the time limit.
+        var (h, r) = Runner();
+        var run = r.Press("CQ", "<TX><IDLE:30>cq<RX>");
+        await Until(() => h.Sent.Count >= 1);
+        r.Cancel();
+        await run;
+        Assert.Equal(["tx.start {\"stopWhenEmpty\":false}", "tx.stop {\"afterQueue\":true}"], h.Sent);
+
+        // Its text refused: the same.
+        (h, r) = Runner();
+        h.Refuse = (cmd, _) => cmd == "tx.send" ? new MacroReply(false, "out_of_range", "full", new JsonObject()) : null;
+        await r.Press("CQ", "<TX><IDLE:0.2>cq<RX>");
+        Assert.Equal(["tx.start {\"stopWhenEmpty\":false}", "tx.send {\"text\":\"cq\"}", "tx.stop {\"afterQueue\":true}"], h.Sent);
+    }
+
+    [Fact]
+    public async Task RunnerTuneIsAlwaysSwitchedOff()
+    {
+        // Cancelled before the tune's tx event came: it is switched off all the same.
+        var (h, r) = Runner();
+        h.Lag = true;
+        var run = r.Press("T", "<TUNE:30>");
+        await Until(() => h.Sent.Count >= 1);
+        r.Cancel();
+        await run;
+        Assert.Equal(["tx.tune {\"on\":true}", "tx.tune {\"on\":false}"], h.Sent);
+
+        // A number no TimeSpan holds (fldigi reads digits only): tuned for the engine's longest, not an exception.
+        (h, r) = Runner();
+        run = r.Press("T", "<TUNE:99999999999999>");
+        await Until(() => r.Pending.Contains("tune"));
+        Assert.Contains("120", r.Pending);
+        r.Cancel();
+        await run;
+        Assert.Equal(["tx.tune {\"on\":true}", "tx.tune {\"on\":false}"], h.Sent);
+    }
+
+    [Fact]
+    public async Task RunnerAfterAnAbortLogsNothing()
+    {
+        var (h, r) = Runner();
+        await r.Press("TU", "<TX>tu<RX><LNW><CLRLOG>");
+        h.End("aborted");
+        await Until(() => h.Notes.Count(n => n.Contains("left out")) >= 2);
+        Assert.Equal(0, h.Logged);
+
+        await r.Press("TU", "<TX>tu<RX><LNW>");
+        h.End("done");
+        await Until(() => h.Logged == 1);
     }
 
     [Fact]

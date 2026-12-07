@@ -55,6 +55,11 @@ void  mfsk::tx_init()
 {
 	txstate = TX_STATE_PREAMBLE;
 	bitstate = 0;
+	// SimpleDigi: a picture staged for an earlier transmission that was
+	// aborted before it went out is not sent with this one. The host hands
+	// this transmission's picture over after tx_init().
+	startpic = false;
+	abortxmt = false;
 
 	double factor = 1.5;
 	double bw2 = factor*(numtones + 1) * samplerate / symlen / 2.0;
@@ -1081,6 +1086,12 @@ int mfsk::tx_process()
 			// picture began, and with it the end of the text (ETX): a host
 			// that ends the transmission when the text runs out then never did.
 			xmtbyte = startpic ? simpledigi::TxText::NODATA : get_tx_char();
+			// fldigi's macros put byte 0x05 in the text to start the picture
+			// waiting. Here only send_picture() starts one: a 0x05 in the
+			// operator's text is dropped, and never sends an old picture.
+			if (xmtbyte == 0x05 && !cfg.XMLRPC_CPS_TEST) break;
+			// Told to stop: a picture not begun is not sent.
+			if (stopflag) startpic = false;
 
 			if(cfg.XMLRPC_CPS_TEST) {
 				if(startpic) startpic = false;
@@ -1091,7 +1102,7 @@ int mfsk::tx_process()
 			}
 
 
-			if (xmtbyte == 0x05 || startpic == true) {
+			if (startpic) {
 				put_status("Tx pic: start");
 				int len = (int)strlen(picheader);
 				for (int i = 0; i < len; i++)

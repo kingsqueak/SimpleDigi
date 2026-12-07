@@ -2038,6 +2038,20 @@ def frame(obj):
     return bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
 
 
+def send_after_end(c, text, timeout=10):
+    """tx.send as soon as the engine takes it: while a transmission is ending
+    it answers busy (stage 2 of the 2026-12-07 review). True once taken."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        r = c.command("tx.send", text=text)
+        if r.get("ok"):
+            return True
+        if r.get("error") != "busy":
+            fail("tx.send after a stop: %r" % r)
+        time.sleep(0.01)
+    return False
+
+
 def keys(fake):
     return sum(1 for e in fake.ptt_log if e[1])
 
@@ -2191,10 +2205,19 @@ def test_safety():
             first = c.must("tx.start")["txId"]
             wait_ptt(fake, True, 5, "PTT on")
             c.must("tx.stop")
-            c.must("tx.send", text="two")
             second = None
+            sent = False
             t0 = time.monotonic()
             while second is None and time.monotonic() - t0 < 10:
+                # Text for the next one is refused (busy) while this one ends
+                # (stage 2 of the 2026-12-07 review): sent the moment it may be.
+                if not sent:
+                    r = c.command("tx.send", text="two")
+                    if r.get("ok"):
+                        sent = True
+                    elif r.get("error") != "busy":
+                        fail("tx.send right after a stop: %r" % r)
+                    continue
                 r = c.command("tx.start")
                 if r.get("ok"):
                     second = r["txId"]
@@ -2221,7 +2244,7 @@ def test_safety():
         wait_for(c, lambda j: is_tx()(j) and j.get("ptt") == "on" and j.get("txId") == first, 10, "the radio's confirmation of the key", n)
         fake.stuck_on = True
         c.must("tx.stop")
-        c.must("tx.send", text="two")
+        send_after_end(c, "two")
         second = None
         t0 = time.monotonic()
         while second is None and time.monotonic() - t0 < 10:
@@ -2363,6 +2386,105 @@ def test_safety():
         cmds = fake.commands[mark:]
         check(fake.key_vfo[keys0][1] == centre + 1000 - 1500 and cmds.index("vfo") < cmds.index("trx") and not ptt_between(cmds, ("vfo", "dds", "modulation")),
               "the radio was keyed at the VFO it confirmed (%d), the VFO command before the key, no rig command while keyed" % fake.key_vfo[keys0][1])
+    finally:
+        eng.stop()
+        fake.stop()
+
+
+def test_tx_stage2():
+    """The code review of 2026-12-07, stage 2: what is queued for a start
+    that does not happen is dropped with it (S5#1, S6#13, G5.1); text sent
+    while a transmission is ending is refused, not kept for the next one; and
+    a picture handed to THOR or FSQ for a transmission that was aborted is not
+    sent with the next one (S4b#1, S4b#2)."""
+    sd = load_client_module()
+    long_text = "the quick brown fox jumps over the lazy dog " * 8
+
+    if part(1):
+        # ---- 1. A start that is cancelled, or refused for want of a radio,
+        # takes its text with it.
+        fake = start_fake()
+        hold = os.path.join(A.work, "e2e-stage2-hold")
+        if os.path.exists(hold):
+            os.remove(hold)
+        eng = Engine("stage2-slow", env={"SIMPLEDIGI_TEST_FAULT": "slow_start:6000:" + hold})
+        try:
+            c = make_client(sd, eng.url)
+            open_radio(c, fake)
+            c.must("tx.unlock")
+            c.must("tx.send", text="abc")
+            n = len(c.events)
+            c.ws.send_json({"cmd": "tx.start", "id": 9201, "stopWhenEmpty": True})
+            wait_for(c, is_tx("starting"), 2, "state starting", n)
+            c.must("tx.stop")
+            ev = wait_for(c, is_tx("rx"), 2, "the tx event that cancels the start", n)
+            check(ev["reason"] == "stopped" and ev["queued"] == 0,
+                  "a start cancelled before it began drops the text queued for it (reason %s, queued %s)" % (ev["reason"], ev["queued"]))
+            wait_for(c, lambda j: j.get("id") == 9201 and "reply" in j, 12, "the reply to the cancelled start", n)
+            n = len(c.events)
+            c.must("audio.close")
+            wait_for(c, lambda j: j.get("event") == "rig" and not j.get("connected"), 5, "the radio to be closed", n)
+            c.must("tx.send", text="abc")
+            n = len(c.events)
+            e = err_of(c, "tx.start")
+            wait_for(c, is_tx("rx", queued=0), 2, "a tx event with nothing queued", n)
+            check(e == "no_radio" and c.tx["queued"] == 0, "tx.start refused for want of a radio drops the text queued for it (%s)" % e)
+            check(keys(fake) == 0, "in all of that the radio was not keyed")
+        finally:
+            eng.stop()
+            fake.stop()
+
+    fake = start_fake()
+    eng = Engine("stage2")
+    try:
+        c = make_client(sd, eng.url)
+        open_radio(c, fake)
+        c.must("tx.unlock")
+
+        if part(2):
+            # ---- 2. Text sent while a transmission is ending is refused (busy)
+            # and not kept: it would go out unasked at the head of the next one.
+            c.must("mode.set", mode="BPSK31")
+            n = len(c.events)
+            c.must("tx.send", text=long_text)
+            c.must("tx.start")
+            wait_for(c, is_tx("tx"), 5, "the transmission to begin", n)
+            c.must("tx.stop")
+            e = err_of(c, "tx.send", text="late")
+            ev = wait_tx_end(c, 30, "the stopped transmission", n)
+            check(e == "busy" and ev["queued"] == 0, "tx.send while the transmission is ending: busy, and nothing is left queued (%s, queued %s)" % (e, ev["queued"]))
+            r = c.must("tx.send", text="next")
+            check(r["queued"] == 4, "text sent once it has ended waits for the next start (queued %s)" % r["queued"])
+            c.must("tx.abort")
+            wait_for(c, is_tx("rx", ptt="off", queued=0), 10, "the queue emptied")
+
+        if part(3):
+            # ---- 3. THOR and FSQ: a picture handed to the modem for a
+            # transmission aborted before the picture went out is not sent with
+            # the next one (the modem kept it, armed, until S2).
+            def timed(text):
+                n = len(c.events)
+                c.must("tx.send", text=text)
+                t0 = time.monotonic()
+                c.must("tx.start")
+                wait_tx_end(c, 120, "a transmission of %r" % text, n)
+                wait_for(c, is_tx("rx", ptt="off"), 10, "PTT off", n)
+                return time.monotonic() - t0
+
+            for mode, w, h in (("THOR16", 59, 74), ("FSQ", 160, 120)):
+                c.must("mode.set", mode=mode)
+                c.must("tx.picture", **picture_fields(w, h, test_card(w, h)))
+                n = len(c.events)
+                c.must("tx.send", text=long_text)
+                c.must("tx.start")
+                wait_for(c, is_tx(ptt="key_sent"), 10, "the radio to be keyed", n)
+                c.must("tx.abort")
+                ev = wait_tx_end(c, 10, "the abort", n)
+                wait_for(c, is_tx("rx", ptt="off"), 10, "PTT off", n)
+                check(ev["reason"] == "aborted" and ev["picture"] is None, "%s: the transmission with a picture aborted at its start" % mode)
+                after = timed("hi")
+                alone = timed("hi")
+                check(after < alone + 3, "%s: the next transmission sends its text only, no picture from the aborted one (%.1f s; the same text alone %.1f s)" % (mode, after, alone))
     finally:
         eng.stop()
         fake.stop()
@@ -5575,12 +5697,12 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard", "tx_stage2"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
      "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": lambda: (test_spots(), test_spots_browser()), "extras": test_extras, "jtty": test_jtty,
-     "safety_queue": test_safety_queue, "soundcard_ptt": test_soundcard_ptt, "nbems_guard": test_nbems_guard}[A.test]()
+     "safety_queue": test_safety_queue, "soundcard_ptt": test_soundcard_ptt, "nbems_guard": test_nbems_guard, "tx_stage2": test_tx_stage2}[A.test]()
     log("PASS")
 
 

@@ -173,7 +173,9 @@ While one of these is waiting, a line under the macro buttons says what
 and when, such as "CQ again in 23 s", with a **Cancel** button. **ABORT**,
 **RX**, **TX**, **Lock** and any other macro cancel it too. A repeat is
 not made after a transmission that ended badly (aborted, or stopped by the
-time limit), or while transmit is locked.
+time limit), or while transmit is locked. Nor are the contact logged or its
+fields cleared (`<LNW>`, `<CLRLOG>`): the other station may not have had the
+whole of it.
 
 > Check the rules of your licence before leaving a repeating CQ running:
 > many require an operator at the station.

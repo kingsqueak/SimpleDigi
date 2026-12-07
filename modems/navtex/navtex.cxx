@@ -1481,7 +1481,10 @@ public:
 
 		for( size_t i = 0 ; i < offset ; ++i ) {
 			res.push_back( code_char32 );
-			res.push_back( str[ sz - offset + i ] );
+			// SimpleDigi: a text shorter than offset (no or one character)
+			// has nothing there: sz - offset + i was a size_t underflow, a
+			// read far outside the string. As at the start, alpha fills in.
+			res.push_back( sz + i >= offset ? str[ sz + i - offset ] : code_alpha );
 		}
 		return res;
 	}

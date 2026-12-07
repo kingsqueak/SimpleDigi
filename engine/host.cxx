@@ -187,6 +187,7 @@ struct Dec : simpledigi::EventSink {
 		if (modem_src) src_delete(modem_src);
 	}
 	void add(Event &&e) { e.decoder = number; o.add(std::move(e)); }
+	bool reused = false;                // modem came from `made`, not new
 
 	// Another mode: the running modem is shut down and mi's takes its place,
 	// as fldigi's trx loop changes modem. begin() starts it.
@@ -195,6 +196,7 @@ struct Dec : simpledigi::EventSink {
 		if (modem) modem->shutdown();
 		close_image(img_rows, img_height);   // a picture the old modem was in the middle of ends here
 		simpledigi::Modem *&slot = made[(int)mi->mode];
+		reused = slot != 0;
 		if (!slot) slot = mi->make(mi->mode, ctx);
 		modem = slot;
 		cur = mi;
@@ -202,6 +204,10 @@ struct Dec : simpledigi::EventSink {
 	void begin()
 	{
 		modem->settings_changed();   // one that waited in `made` has not heard of changes since
+		// ... and set itself up with the old values (RTTY's baud and shift,
+		// IFKP's baud, FSQ's call): restart() reads them again, as the
+		// constructor of a new one did.
+		if (reused) modem->restart();
 		modem->init();
 		modem->set_freq(carrier);
 		modem->rx_init();            // fldigi's receive loop calls it each time it starts receiving
@@ -2329,6 +2335,11 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 			dc->modem->set_freq(dc->carrier);
 		}
 		for (auto &w : d->scans) w->modem->settings_changed();
+		// The browser's scanners across an IQ window set themselves up when
+		// they are made: RTTY's take their baud, shift and bits then (S4a#1).
+		// A change to one of those makes them anew, as another mode does.
+		// Any other key leaves them be: made anew they clear the browser.
+		if (d->scan_key.mi && d->scan_key.mi->mode == MODE_RTTY && key.compare(0, 11, "modem.rtty_") == 0) d->drop_scans();
 	}
 	return true;
 }

@@ -1644,8 +1644,11 @@ private:
 					send_json(c, reply_fail(cmd, id, "bad_request", "text must be a string of at least one character, without NUL")); return;
 				}
 				size_t queued = 0;
-				if (!t.add_text(j["text"].str(), queued)) {
-					send_json(c, reply_fail(cmd, id, "out_of_range", "the transmit queue holds 16000 bytes at most; nothing was added")); return;
+				bool ending = false;
+				if (!t.add_text(j["text"].str(), queued, ending)) {
+					if (ending) send_json(c, reply_fail(cmd, id, "busy", "the transmission is ending: send the text again with the next tx.start"));
+					else send_json(c, reply_fail(cmd, id, "out_of_range", "the transmit queue holds 16000 bytes at most; nothing was added"));
+					return;
 				}
 				Json r = reply_ok(cmd, id);
 				r["queued"] = (double)queued;

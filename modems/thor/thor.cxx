@@ -70,6 +70,11 @@ void thor::tx_init()
 	bitstate = 0;
 	counter = 0;
 	txphase = 0;
+	// SimpleDigi: a picture or avatar staged for an earlier transmission that
+	// was aborted before it went out is not sent with this one. The host
+	// hands this transmission's picture over after tx_init().
+	imageheader.clear();
+	avatarheader.clear();
 	// fldigi sent the video ID here: it is the host's (host/txout.h)
 	strSecXmtText = cfg.THORsecText;
 	if (strSecXmtText.length() == 0)

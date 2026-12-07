@@ -206,7 +206,7 @@ SD_ROW(BOOL, mt63_rx_integration, false, "Long receive averaging", "Averages the
 SD_ROW(BOOL, mt63_twotones, true, "Send the upper start tone as well", "With start tones on, also sends a tone at the top edge of your signal, so other stations see both edges and can tune exactly. The two tones share the power.")
 SD_ROW(BOOL, mt63_usetones, true, "Send start tones", "Sends a steady tone at the bottom edge of your signal for a few seconds before the data, so other stations can find you and tune in before your text starts.")
 SD_ROW(INT, mt63_tone_duration, 4, "Start tone length", "How long the start tones last. Shorter saves air time on a busy net; longer gives listeners more time to tune in.")
-SD_LIMITS(mt63_tone_duration, 1, SD_ANY, 2, 5, "s")
+SD_LIMITS(mt63_tone_duration, 1, 30, 2, 5, "s")
 SD_ROW(BOOL, mt63_at500, false, "Fix the lowest tone at 500 Hz", "Holds the signal so its lowest tone is at 500 Hz, for receive and send; clicking elsewhere does not move it. Use it for nets that run MT63 at a fixed spot. Takes priority over centring at 1500 Hz.")
 SD_ROW(BOOL, mt63_centered, false, "Fix the signal centre at 1500 Hz", "Holds the signal centred on 1500 Hz, for receive and send; clicking elsewhere does not move it. Some emergency and government nets require this. Ignored when the lowest tone is fixed at 500 Hz.")
 SD_ROW(INT, fsq_movavg, 4, "Tone smoothing (blocks)", "Smooths the received tones to ride through noise. Higher helps on weak, noisy signals at slow speeds; lower suits fast 6 baud signals, where too much smoothing blurs one tone into the next.")

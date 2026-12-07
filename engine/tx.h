@@ -172,8 +172,13 @@ public:
 		std::lock_guard<std::mutex> l(m);
 		if (locked) { why_not = "tx_locked"; return false; }
 		if (holder != client) { why_not = "not_holder"; return false; }
+		// busy: the text queued belongs to the transmission starting or
+		// running, and stays. Any other refusal of the holder's start, and
+		// every cancelled start, empties the queue (cancel_start_locked):
+		// what was queued for a transmission that did not happen is never
+		// sent at the head of a later one. (tx_locked: the lock emptied it.)
 		if (state != RX) { why_not = "busy"; return false; }
-		if (!radio_up) { why_not = "no_radio"; return false; }
+		if (!radio_up) { why_not = "no_radio"; text.clear(); picture = Picture(); publish(); return false; }
 		id = ++next_id;
 		tx_id = id;
 		want = kind;
@@ -306,6 +311,7 @@ public:
 	{
 		std::lock_guard<std::mutex> l(m);
 		if (state == RX) return;
+		const bool was_tx = state == TX;
 		if (reason.empty()) reason = why;
 		last_reason = reason;
 		state = RX;
@@ -315,6 +321,10 @@ public:
 		stop = STOP_NONE;
 		ring.clear();
 		if (abort) { text.clear(); picture = Picture(); }
+		// Text that came in the moment the modem was given the end (between
+		// its last next_char() and set_ending()) is not kept for the next
+		// transmission either. A tune's queue is the next transmission's.
+		else if (was_tx) text.clear();
 		publish();
 		room.notify_all();
 		filled.notify_all();
@@ -365,11 +375,17 @@ public:
 	}
 
 	// ---- text queue ------------------------------------------------------
-	// False, and nothing added, when the queue would go over MAX_TEXT.
-	bool add_text(const std::string &t, size_t &queued)
+	// False, and nothing added, when the queue would go over MAX_TEXT
+	// (ending false), or when a transmission of text is ending (ending
+	// true): its modem has had the end of the text or is told to stop, so
+	// the text would be left over for the next one, unasked. During a tune
+	// text waits for the transmission after it.
+	bool add_text(const std::string &t, size_t &queued, bool &ending_now)
 	{
 		std::lock_guard<std::mutex> l(m);
 		queued = text.size();
+		ending_now = state == TX && (abort || stop == STOP_NOW || ending);
+		if (ending_now) return false;
 		if (t.size() > (size_t)MAX_TEXT || text.size() + t.size() > (size_t)MAX_TEXT) return false;
 		text.insert(text.end(), t.begin(), t.end());
 		queued = text.size();
@@ -500,12 +516,17 @@ private:
 		room.notify_all();
 		filled.notify_all();
 	}
-	// A start that has not begun is over before it began: back to RX, with the reason.
+	// A start that has not begun is over before it began: back to RX, with
+	// the reason. The text and the picture queued for it go with it, so that
+	// a later start does not send them unasked (docs/PROTOCOL.md, "A
+	// transmission, step by step").
 	void cancel_start_locked(const char *why)
 	{
 		reason = why;
 		last_reason = reason;
 		state = RX;
+		text.clear();
+		picture = Picture();
 	}
 	Json json_locked()
 	{

@@ -31,6 +31,30 @@
 static std::atomic<bool> stop_flag{false};
 static void on_signal(int) { stop_flag = true; }
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// Windows has no SIGTERM, and SIGINT covers only Ctrl+C. Ctrl+Break, the
+// console window closing, a logoff and a shutdown come here, on a thread of
+// their own. All stop the engine cleanly (the radio unkeyed, the settings
+// saved). For the last three Windows ends the process when this returns (5
+// seconds at most), so this waits for main() a little (main() returning ends
+// the process, this thread with it) and, if it is not done by then, unkeys
+// the radio itself. taskkill /F gives a process no chance at all: the
+// installer and the smoke test close the program's window first.
+static BOOL WINAPI on_console(DWORD ev)
+{
+	stop_flag = true;
+	if (ev == CTRL_C_EVENT || ev == CTRL_BREAK_EVENT) return TRUE;
+	for (int i = 0; i < 40; i++) Sleep(100);
+	tci_emergency_unkey();
+	soundcard_emergency_unkey();
+	return TRUE;
+}
+#endif
+
 // The engine is crashing. If it has keyed the radio, unkey it (one send() of
 // a frame made in advance, and a shutdown() of the socket: both are allowed
 // in a signal handler), then let the crash go on as it would have.
@@ -109,6 +133,9 @@ int main(int argc, char **argv)
 	atexit(soundcard_emergency_unkey);
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
+#ifdef _WIN32
+	SetConsoleCtrlHandler(on_console, TRUE);
+#endif
 	signal(SIGSEGV, on_crash);
 	signal(SIGABRT, on_crash);   // also what an uncaught C++ exception ends in
 	signal(SIGFPE, on_crash);

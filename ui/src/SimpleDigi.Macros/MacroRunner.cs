@@ -93,10 +93,27 @@ public sealed class MacroRunner(IMacroHost host)
     {
         CancellationTokenSource old;
         lock (_gate) { old = _cts; _cts = new CancellationTokenSource(); }
+        // Not disposed: a tune or an idle that this ends still has its stop to
+        // send, and waits on the token's state to do so. (It holds no timer.)
         old.Cancel();
-        old.Dispose();
         Pending = "";
     }
+
+    /// <summary>The connection to the engine is gone. Whatever waited stops, and
+    /// so do the actions waiting for a transmission's end: an engine started
+    /// anew numbers its transmissions from 1 again, and they would run after
+    /// another one.</summary>
+    public void ConnectionLost()
+    {
+        Cancel();
+        lock (_gate) _after.Clear();
+    }
+
+    // Longest waits a macro may ask for. The engine ends a tune after at most
+    // 120 s and a transmission after at most 1,800 s whatever is asked; a
+    // number past these only made TimeSpan throw.
+    public const double MaxTuneSeconds = 120, MaxIdleSeconds = 1800, MaxWaitSeconds = 86400;
+    private static TimeSpan Seconds(double s, double max) => TimeSpan.FromSeconds(double.IsNaN(s) ? 0 : Math.Clamp(s, 0, max));
 
     private CancellationToken Token { get { lock (_gate) return _cts.Token; } }
 
@@ -154,6 +171,13 @@ public sealed class MacroRunner(IMacroHost host)
             }
         }
 
+        // A transmission that is ending takes no more text (the engine refuses
+        // it): the macro waits for its end, then sends its text as a new one.
+        if (host.TxState == "stopping" && !await Until(() => host.TxState != "stopping", TimeSpan.FromSeconds(15), ct))
+        {
+            if (!ct.IsCancellationRequested) host.Notify($"{label}: not sent: the transmission did not end", error: true);
+            return;
+        }
         bool on = host.TxState != "rx";
         if ((on || p.StartTx || p.ToggleTxRx) && host.CanTransmit)
         {
@@ -204,20 +228,13 @@ public sealed class MacroRunner(IMacroHost host)
         }
         if (p.WaitSeconds > 0)
         {
-            await Countdown(DateTime.UtcNow.AddSeconds(p.WaitSeconds), t => $"{label} transmits in {t}", ct);
+            await Countdown(DateTime.UtcNow + Seconds(p.WaitSeconds, MaxWaitSeconds), t => $"{label} transmits in {t}", ct);
             if (ct.IsCancellationRequested || !host.CanTransmit || host.TxState != "rx") return null;
         }
         if (p.TuneSeconds > 0)
         {
-            var r = await Command(label, "tx.tune", new JsonObject { ["on"] = true });
-            if (r == null) return null;
-            long? tuneId = TxIdOf(r);
-            Pending = $"{label}: tune carrier for {p.TuneSeconds:0.#} s";
-            try { await Task.Delay(TimeSpan.FromSeconds(p.TuneSeconds), ct); } catch (TaskCanceledException) { }
-            Pending = "";
-            if (host.TxState == "tune" && (tuneId == null || host.TxId == tuneId))
-                await Command(label, "tx.tune", new JsonObject { ["on"] = false });
-            if (ct.IsCancellationRequested) return null;
+            var (tuned, tuneId) = await TuneFor(label, p.TuneSeconds, ct);
+            if (!tuned || ct.IsCancellationRequested) return null;
             // fldigi goes on to transmit only when there is text (or <TX>).
             if (!p.StartTx && !p.ToggleTxRx && p.Text.Length == 0) return tuneId;
             if (!await Until(() => host.TxState == "rx", TimeSpan.FromSeconds(5), ct)) return null;
@@ -234,19 +251,74 @@ public sealed class MacroRunner(IMacroHost host)
             var r = await Command(label, "tx.start", start);
             if (r == null) return null;
             long? id = TxIdOf(r);
-            Pending = $"{label}: idle for {p.IdleSeconds:0.#} s";
-            try { await Task.Delay(TimeSpan.FromSeconds(p.IdleSeconds), ct); } catch (TaskCanceledException) { }
-            Pending = "";
-            // Only into the same transmission: never left in the queue for the next one.
-            if (ct.IsCancellationRequested || host.TxId != id || host.TxState is not ("tx" or "starting")) return id;
-            if (p.Text.Length > 0 && !await Send(label, p.Text)) return id;
-            if (p.ReturnToRx) await Command(label, "tx.stop", new JsonObject { ["afterQueue"] = true });
-            return id;
+            // The transmission idles until told otherwise: every way out of
+            // here that does not hand it its text ends it (a cancel, the text
+            // refused), or the radio would idle keyed until the time limit.
+            bool handedOn = false;
+            try
+            {
+                Pending = $"{label}: idle for {p.IdleSeconds:0.#} s";
+                try { await Task.Delay(Seconds(p.IdleSeconds, MaxIdleSeconds), ct); } catch (TaskCanceledException) { }
+                Pending = "";
+                // Only into the same transmission: never left in the queue for the next one.
+                if (ct.IsCancellationRequested || !Running(id)) return id;
+                if (p.Text.Length > 0 && !await Send(label, p.Text)) return id;
+                handedOn = true;
+                if (p.ReturnToRx) await Command(label, "tx.stop", new JsonObject { ["afterQueue"] = true });
+                return id;
+            }
+            finally
+            {
+                if (!handedOn && Running(id))
+                {
+                    await Command(label, "tx.stop", new JsonObject { ["afterQueue"] = true });
+                    await Until(() => !Running(id), TimeSpan.FromSeconds(5), CancellationToken.None);
+                }
+            }
         }
         if (p.Text.Length > 0 && !await Send(label, p.Text)) return null;
         start["stopWhenEmpty"] = p.ReturnToRx && !p.ToggleTxRx;
         var s = await Command(label, "tx.start", start);
         return s == null ? null : TxIdOf(s);
+    }
+
+    /// <summary>The transmission with this number is starting or running, as
+    /// far as the window knows. One newer than the last tx event is taken as
+    /// running: the reply to its start can come before its event.</summary>
+    private bool Running(long? id)
+    {
+        if (id == null) return false;
+        var seen = host.TxId;
+        if (seen == null || seen < id) return true;
+        return seen == id && host.TxState is "tx" or "starting" or "tune";
+    }
+
+    /// <summary>A tune carrier for so many seconds; it is switched off however
+    /// this ends (the time up, a cancel, an exception), and this returns once
+    /// the engine reports it over (5 s at most). False when it did not start.</summary>
+    private async Task<(bool ok, long? id)> TuneFor(string label, double seconds, CancellationToken ct)
+    {
+        var r = await Command(label, "tx.tune", new JsonObject { ["on"] = true });
+        if (r == null) return (false, null);
+        long? id = TxIdOf(r);
+        try
+        {
+            Pending = $"{label}: tune carrier for {Math.Min(seconds, MaxTuneSeconds):0.#} s";
+            try { await Task.Delay(Seconds(seconds, MaxTuneSeconds), ct); } catch (TaskCanceledException) { }
+        }
+        finally
+        {
+            Pending = "";
+            // Not "is it tuning now?": the tune event may not have come yet.
+            // tx.tune off ends a tune and nothing else (a transmission of text
+            // is refused with busy), so it is sent unless this one is over.
+            if (Running(id) || id == null)
+            {
+                await Command(label, "tx.tune", new JsonObject { ["on"] = false });
+                await Until(() => !Running(id), TimeSpan.FromSeconds(5), CancellationToken.None);
+            }
+        }
+        return (true, id);
     }
 
     private static long? TxIdOf(MacroReply r) =>
@@ -277,6 +349,14 @@ public sealed class MacroRunner(IMacroHost host)
         {
             // After a cancel or an abort, only what puts things back: nothing that keys or waits.
             if ((cancelled || !normal) && act.Kind is MacroActionKind.Tune or MacroActionKind.Wait) continue;
+            // A transmission that did not end normally (aborted, locked, the
+            // time limit, the radio lost) did not finish the contact: it is
+            // not logged, nor cleared, nor sent to eQSL.
+            if (!normal && act.Kind is MacroActionKind.Log or MacroActionKind.ClearQso or MacroActionKind.Eqsl)
+            {
+                host.Notify($"{a.Label}: {act.Kind switch { MacroActionKind.Log => "<LOG>", MacroActionKind.Eqsl => "<EQSL>", _ => "<CLRLOG>" }} left out: the transmission ended with \"{reason}\"", error: true);
+                continue;
+            }
             await Do(act, a.Label, a.Token);
         }
         if (a.TimerSeconds <= 0 || a.Token.IsCancellationRequested) return;
@@ -285,7 +365,7 @@ public sealed class MacroRunner(IMacroHost host)
             host.Notify($"{a.Label}: not repeated: the transmission ended with \"{reason}\"", error: true);
             return;
         }
-        await Countdown(DateTime.UtcNow.AddSeconds(a.TimerSeconds), t => $"{a.Label} again in {t}", a.Token);
+        await Countdown(DateTime.UtcNow + Seconds(a.TimerSeconds, MaxWaitSeconds), t => $"{a.Label} again in {t}", a.Token);
         if (a.Token.IsCancellationRequested) return;
         if (!host.CanTransmit || host.TxState != "rx") { host.Notify($"{a.Label}: not repeated: transmit is locked or busy", error: true); return; }
         await Run(a.Label, a.Text, skipSked: false, a.Token);
@@ -370,18 +450,12 @@ public sealed class MacroRunner(IMacroHost host)
                 return double.IsNaN(a.Value) ? await host.LogContact(a.Arg) : await host.LogContact(a.Arg, (int)a.Value);
             case MacroActionKind.Eqsl: return await host.SendEqsl(a.Arg);
             case MacroActionKind.Wait:
-                await Countdown(DateTime.UtcNow.AddSeconds(a.Value), t => $"{label} waits {t}", ct);
+                await Countdown(DateTime.UtcNow + Seconds(a.Value, MaxWaitSeconds), t => $"{label} waits {t}", ct);
                 return !ct.IsCancellationRequested;
             case MacroActionKind.Tune:
             {
                 if (!host.CanTransmit || host.TxState != "rx") return false;
-                var r = await Command(label, "tx.tune", new JsonObject { ["on"] = true });
-                if (r == null) return false;
-                Pending = $"{label}: tune carrier for {a.Value:0.#} s";
-                try { await Task.Delay(TimeSpan.FromSeconds(a.Value), ct); } catch (TaskCanceledException) { }
-                Pending = "";
-                if (host.TxState == "tune") await Command(label, "tx.tune", new JsonObject { ["on"] = false });
-                return true;
+                return (await TuneFor(label, a.Value, ct)).ok;
             }
             default: return true;
         }

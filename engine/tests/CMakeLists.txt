@@ -68,7 +68,8 @@ set_tests_properties(engine_tx engine_tx_watchdog engine_tx_safety PROPERTIES TI
 add_test(NAME engine_tx_safety_queue COMMAND ${e2e} safety_queue)
 add_test(NAME engine_soundcard_ptt COMMAND ${e2e} soundcard_ptt)
 add_test(NAME engine_nbems_guard COMMAND ${e2e} nbems_guard)
-set_tests_properties(engine_tx_safety_queue engine_soundcard_ptt engine_nbems_guard PROPERTIES TIMEOUT 300)
+add_test(NAME engine_tx_stage2 COMMAND ${e2e} tx_stage2)
+set_tests_properties(engine_tx_safety_queue engine_soundcard_ptt engine_nbems_guard engine_tx_stage2 PROPERTIES TIMEOUT 300)
 # Wideband IQ over TCI (S3c): the window, its spectrum, the centre, iq.swap,
 # decoding by RF frequency, and transmitting on the frequency received on.
 add_test(NAME engine_iq COMMAND ${e2e} iq)

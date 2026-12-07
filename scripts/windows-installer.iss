@@ -68,6 +68,11 @@ Name: "{autodesktop}\SimpleDigi"; Filename: "{app}\SimpleDigi.exe"; WorkingDir: 
 Filename: "{app}\SimpleDigi.exe"; Description: "{cm:LaunchProgram,SimpleDigi}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; Stop SimpleDigi and the engine it started (/T: its own process tree), so
-; a radio is never left with an engine and no window.
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM SimpleDigi.exe"; Flags: runhidden; RunOnceId: "StopApp"
+; Stop SimpleDigi and the engine it started, so a radio is never left with
+; an engine and no window. First its window is closed, as the operator would:
+; the program locks transmit and asks the engine to quit, and the engine
+; unkeys the radio before it goes. Only what is still running after that is
+; ended by force (taskkill /F gives the engine no chance to unkey; an engine
+; with no program connected cannot stay keyed longer than the 10 seconds it
+; waits for its holder). The engine on its own is stopped too.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p = Get-Process SimpleDigi -ErrorAction SilentlyContinue; $p | ForEach-Object -MemberName CloseMainWindow | Out-Null; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue; Get-Process SimpleDigi -ErrorAction SilentlyContinue | Stop-Process -Force; Get-Process simpledigi-engine -ErrorAction SilentlyContinue | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue; Get-Process simpledigi-engine -ErrorAction SilentlyContinue | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "StopApp"

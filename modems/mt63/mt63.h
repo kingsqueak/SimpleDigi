@@ -37,6 +37,8 @@ class mt63 : public simpledigi::ModemBase {
 private:
 	int     Interleave;
 	int     flush;
+	static constexpr int MAX_TONE_S = 30;        // SimpleDigi: longest start tone
+	static constexpr double MAX_FLUSH_S = 30.0;  // SimpleDigi: longest receive flush after a transmission
 	int     escape;
     bool    long_integral;
 

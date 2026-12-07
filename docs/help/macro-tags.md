@@ -82,9 +82,9 @@ Each takes a format of your own after a colon, written as for C's
 | `<TX>` | Keys the radio and sends the text |
 | `<RX>` | Returns to receive when the text has been sent |
 | `<TX/RX>` | Transmits when receiving; returns to receive when transmitting |
-| `<IDLE:5>` | When the macro starts a transmission: sends the mode's idle signal for 5 seconds, then the text. Gives the other station's decoder time to lock on. |
+| `<IDLE:5>` | When the macro starts a transmission: sends the mode's idle signal for 5 seconds, then the text. Gives the other station's decoder time to lock on. If the idle is cancelled, or the text cannot be sent, the transmission is ended. |
 | `<WAIT:5>` | When the macro starts a transmission: waits 5 seconds before keying |
-| `<TUNE:5>` | Sends a tune carrier for 5 seconds first. On its own, it only tunes. |
+| `<TUNE:5>` | Sends a tune carrier for 5 seconds first. On its own, it only tunes. The carrier is always switched off at the end, also when the macro is cancelled. 120 seconds at most. |
 | `<TIMER:60>` | Runs the macro again 60 seconds after its transmission ends |
 | `<SKED:1430>` | Runs the macro at 14:30 UTC: today, or tomorrow if that time has passed. Also `<SKED:143015>` with seconds, and `<SKED:1430:20261225>` with a date. |
 | `<ID>` | Writes the mode's name on other stations' waterfalls before this transmission |
@@ -134,9 +134,9 @@ with a **Cancel** button. See [Macros](macros.md).
 |---|---|
 | `<LOG>` | Logs the contact when the macro runs |
 | `<LOG:text>` | The same, adding the text to the contact's notes |
-| `<LNW>`, `<LNW:text>` | Logs the contact once this transmission has been sent |
+| `<LNW>`, `<LNW:text>` | Logs the contact once this transmission has been sent. Not when it was aborted or cut short. |
 | `<EQSL>` | Sends the contact to eQSL too. `<EQSL:text>` with that card message. See [Online logs](online.md). |
-| `<CLRLOG>` | Clears the contact fields once this transmission has been sent |
+| `<CLRLOG>` | Clears the contact fields once this transmission has been sent. Not when it was aborted or cut short. |
 | `<CLRQSO>` | Clears the contact fields now |
 | `<CLRRX>` | Clears the received text |
 | `<CLRTX>` | Clears the text box |

@@ -46,6 +46,7 @@ public sealed partial class MainViewModel
         get
         {
             if (PttLost) return "RADIO STATE UNKNOWN: the connection to the radio was lost while keyed. Check the radio.";
+            if (!Connected) return "Not connected to the engine. It unkeys the radio and locks transmit by itself when this window's connection ends.";
             if (TxLocked) return TxReason.Length > 0 ? $"Locked · last transmission ended: {TxReason}" : "Locked";
             var who = IsHolder ? "this window holds transmit" : $"client {TxHolder} holds transmit";
             var state = TxState switch
@@ -105,10 +106,33 @@ public sealed partial class MainViewModel
         NoteTxForMacros(e);
     }
 
+    /// <summary>The connection whose events are applied; null between connections.</summary>
+    private EngineConnection? _eventsFrom;
+
+    /// <summary>The connection to the engine has gone. What the engine was doing
+    /// is not known from here, and it does not matter for long: when the holder's
+    /// connection ends the engine aborts, empties the queue and locks
+    /// (PROTOCOL.md, client_gone). So the window shows it so: locked, receiving;
+    /// the line above says not connected. A macro's timer or wait stops.</summary>
+    private void ConnectionLostTx()
+    {
+        TxIsSending = false;
+        bool wasHolder = IsHolder;
+        TxLocked = true;
+        TxHolder = null;
+        TxState = "rx";
+        Ptt = "off";
+        TxQueued = 0;
+        if (wasHolder || _committed > 0) DropSentKeepRest();
+        _sentOnAir = false;
+        _runner?.ConnectionLost();
+    }
+
     [RelayCommand]
     private void ToggleLock()
     {
         OperatorTookOver();
+        WithdrawWaiting();
         if (IsHolder) Send("tx.lock");
         else if (TxLocked) Send("tx.unlock");
     }
@@ -183,6 +207,28 @@ public sealed partial class MainViewModel
     private void ReleaseStale() { if (_committed > 0 && !Engaged) Uncommit(); }
     /// <summary>Nothing of the box is with the transmitter (it refused): the text stays, to be sent again.</summary>
     private void Uncommit() { _committed = 0; _sent.Clear(); TxSentChars = 0; }
+    /// <summary>A <c>tx.send</c> of this text was refused: it is the operator's
+    /// again, when it is still the last text handed over and none of it has gone
+    /// out (the usual case: the transmission ended or is ending). Otherwise it
+    /// stays as it is, and leaves the box with the rest when the transmission ends.</summary>
+    private void TakeBack(string text)
+    {
+        int n = text.Length;
+        if (n == 0 || n > _committed || n > _sent.Waiting.Length) return;
+        if (!_sent.Waiting.EndsWith(text, StringComparison.Ordinal)) return;
+        _committed -= n;
+        _sent.Unqueue(n);
+        TxSentChars = _sent.Done;
+    }
+    /// <summary>The connection to the engine is gone, and with it what was
+    /// queued (the engine empties the queue when its holder goes): what went out
+    /// leaves the box, the rest is the operator's again.</summary>
+    private void DropSentKeepRest()
+    {
+        int done = Math.Min(_sent.Done, Math.Min(_committed, TxInput.Length));
+        Uncommit();
+        if (done > 0) SetBox(TxInput[done..]);
+    }
 
     // ---- typing while transmitting --------------------------------------------
     // As in fldigi: what is in the box goes out when transmit starts (TX,
@@ -213,7 +259,7 @@ public sealed partial class MainViewModel
                     _committed -= n;
                     _sent.Unqueue(n);
                     TxSentChars = _sent.Done;
-                    InOrder("tx.send", new JsonObject { ["text"] = new string('\b', n) });
+                    InOrder("tx.send", new JsonObject { ["text"] = new string('\b', n) }, takeBack: false);
                 }
                 else
                 {
@@ -248,21 +294,66 @@ public sealed partial class MainViewModel
         InOrder("tx.send", new JsonObject { ["text"] = send });
     }
 
-    // Transmit commands one after another: text must not overtake text.
+    // ---- one chain for every transmit command -------------------------------
+    // tx.send, tx.start and tx.stop from this window and from its macros go out
+    // one after another, each when the one before has its reply: text never
+    // overtakes text, and a tx.stop never reaches the engine ahead of the
+    // tx.start it is meant to end (the engine answers tx.start when the
+    // transmission has begun). A start and the text it sends are one step, so
+    // nothing comes between them. Only tx.abort and Stop go at once.
+    private readonly object _txGate = new();
     private Task _txOrder = Task.CompletedTask;
-    private void InOrder(string cmd, JsonObject fields)
+
+    // Abort, Stop and Lock go at once, ahead of the chain. A start or text
+    // still waiting in it when one of them is pressed must not go out after
+    // it and key the radio: each press of those counts up, and a step asked
+    // for before that is dropped.
+    private int _txEpoch;
+    private int TxEpoch => Volatile.Read(ref _txEpoch);
+    private void WithdrawWaiting() => Interlocked.Increment(ref _txEpoch);
+
+    /// <summary>A transmit command from a macro, in the chain; dropped (not
+    /// sent, a refusal) when Abort, Stop or Lock was pressed after it was asked for.</summary>
+    private Task<Reply> TxInOrder(EngineConnection c, string cmd, JsonObject? fields)
+    {
+        int epoch = TxEpoch;
+        bool keys = cmd is "tx.send" or "tx.start" || (cmd == "tx.tune" && fields?["on"]?.GetValue<bool>() == true);
+        return InTxOrder(async () => keys && TxEpoch != epoch ? Withdrawn() : await c.SendAsync(cmd, fields));
+    }
+    private static Reply Withdrawn() =>
+        new() { Json = new JsonObject { ["ok"] = false, ["error"] = "withdrawn", ["message"] = "not sent: Abort, Stop or Lock was pressed first" } };
+
+    /// <summary>Runs step after every transmit step asked for before it.</summary>
+    private Task<T> InTxOrder<T>(Func<Task<T>> step)
+    {
+        lock (_txGate)
+        {
+            var t = _txOrder.ContinueWith(_ => step(), TaskScheduler.Default).Unwrap();
+            _txOrder = t.ContinueWith(_ => { }, TaskScheduler.Default);   // a failed step does not stop the chain
+            return t;
+        }
+    }
+
+    /// <summary>One transmit command in the chain. A refused tx.send gives its
+    /// text back to the operator (<see cref="TakeBack"/>).</summary>
+    private void InOrder(string cmd, JsonObject fields, bool takeBack = true)
     {
         var c = _conn;
-        if (c == null) return;
-        _txOrder = _txOrder.ContinueWith(async _ =>
+        if (c == null) { Notify("Not connected to the engine", error: true); return; }
+        _ = InTxOrder(async () =>
         {
             try
             {
                 var r = await c.SendAsync(cmd, fields);
-                if (!r.Ok) Ui(() => Notify($"{cmd}: {r.Message ?? r.Error}", error: true));
+                if (!r.Ok) Ui(() =>
+                {
+                    if (cmd == "tx.send" && takeBack && fields["text"]?.GetValue<string>() is { } t) TakeBack(t);
+                    Notify($"{cmd}: {r.Message ?? r.Error}", error: true);
+                });
             }
             catch (ReplyLostException e) { Ui(() => Notify("Transmit: " + e.Message, error: true)); }
-        }, TaskScheduler.Default).Unwrap();
+            return true;
+        });
     }
 
     /// <summary>TX, Ctrl+T: start transmitting what is in the box and stay on
@@ -300,25 +391,48 @@ public sealed partial class MainViewModel
             return false;
         }
         var c = _conn;
-        if (c == null) return false;
+        if (c == null) { Notify("Not connected to the engine", error: true); return false; }
         bool start = TxState == "rx";
-        if (start) _startAsked = DateTime.UtcNow;
+        if (start) { _startAsked = DateTime.UtcNow; TxIsSending = true; }
         CommitTail(text.Length);
-        _ = Task.Run(async () =>
+        int epoch = TxEpoch;
+        _ = InTxOrder(async () =>
         {
             try
             {
+                if (TxEpoch != epoch)
+                {
+                    Ui(() => { TakeBack(text); if (start) TxIsSending = false; });
+                    return false;
+                }
                 if (text.Length > 0)
                 {
                     var r = await c.SendAsync("tx.send", new JsonObject { ["text"] = text });
-                    if (!r.Ok) { Ui(() => { if (start) Uncommit(); Notify($"Not sent: {r.Message ?? r.Error}", error: true); }); return; }
+                    if (!r.Ok)
+                    {
+                        Ui(() => { TakeBack(text); if (start) TxIsSending = false; Notify($"Not sent: {r.Message ?? r.Error}", error: true); });
+                        return false;
+                    }
                 }
-                if (!start) return;
-                Ui(() => TxIsSending = true);
+                if (!start) return true;
+                if (TxEpoch != epoch)
+                {
+                    // Abort or Stop came between the text and the start: no start,
+                    // and the text does not wait in the engine for the next one.
+                    c.Post("tx.abort");
+                    Ui(() => { TxIsSending = false; Uncommit(); });
+                    return false;
+                }
                 var s = await c.SendAsync("tx.start", new JsonObject { ["stopWhenEmpty"] = stopWhenEmpty });
-                if (!s.Ok) Ui(() => { TxIsSending = false; Uncommit(); Notify($"Transmit refused: {s.Message ?? s.Error}", error: true); });
+                // busy: a transmission was already starting or running (a second
+                // press before its tx event came, a macro's): the text has joined
+                // it. Any other refusal or a cancel: the engine dropped the queue,
+                // so nothing of the box is with it any more (docs/PROTOCOL.md).
+                if (!s.Ok && s.Error != "busy")
+                    Ui(() => { TxIsSending = false; Uncommit(); Notify($"Transmit refused: {s.Message ?? s.Error}", error: true); });
+                return s.Ok;
             }
-            catch (ReplyLostException e) { Ui(() => Notify("Transmit: " + e.Message, error: true)); }
+            catch (ReplyLostException e) { Ui(() => Notify("Transmit: " + e.Message, error: true)); return false; }
         });
         return true;
     }
@@ -327,16 +441,23 @@ public sealed partial class MainViewModel
     [RelayCommand] private void StopAfterQueue() => ReturnToRx();
 
     /// <summary>Stop now, cleanly: the modem sends its ending, queued text is dropped.</summary>
-    [RelayCommand] private void StopNow() { OperatorTookOver(); Send("tx.stop", new JsonObject { ["afterQueue"] = false }); }
+    [RelayCommand] private void StopNow() { OperatorTookOver(); WithdrawWaiting(); Send("tx.stop", new JsonObject { ["afterQueue"] = false }); }
 
     /// <summary>Unkey at once and empty the queue. Never refused, by any role.</summary>
     [RelayCommand]
     private void Abort()
     {
         OperatorTookOver();
+        WithdrawWaiting();
         var c = _conn;
-        if (c == null) return;
-        c.Post("tx.abort");
+        if (c == null)
+        {
+            // Nothing to send it to. The engine ends a transmission by itself
+            // when this window's connection ends, and locks transmit.
+            Notify("Not connected to the engine: it unkeys the radio and locks transmit by itself when this window's connection ends", error: true);
+            return;
+        }
+        c.Post("tx.abort", onError: r => Ui(() => Notify($"tx.abort: {r.Message ?? r.Error}", error: true)));
     }
 
     [RelayCommand]

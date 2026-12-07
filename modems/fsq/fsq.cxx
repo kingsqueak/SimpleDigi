@@ -334,6 +334,11 @@ void  fsq::tx_init()
 	tone = prevtone = 0;
 	txphase = 0;
 	send_bot = true;
+	// SimpleDigi: a picture staged for an earlier transmission that ended
+	// before its text did (an abort in the preamble) is not sent with this
+	// one. The host hands this transmission's picture over after tx_init().
+	fsq_tx_image = false;
+	txpic_staged = false;
 	mycall = cfg.myCall;
 	if (cfg.fsq_lowercase)
 		for (size_t n = 0; n < mycall.length(); n++) mycall[n] = tolower(mycall[n]);

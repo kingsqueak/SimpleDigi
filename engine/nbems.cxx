@@ -696,7 +696,8 @@ void Nbems::feed_tx()
 	while (!backlog.empty() && t.queued_text() < (size_t)FEED_TARGET) {
 		const size_t k = std::min<size_t>(backlog.size(), FEED_TARGET);
 		size_t q = 0;
-		if (!t.add_text(backlog.substr(0, k), q)) break;
+		bool ending = false;
+		if (!t.add_text(backlog.substr(0, k), q, ending)) break;
 		backlog.erase(0, k);
 	}
 	if (eot && backlog.empty()) t.stop_when_empty = true;

@@ -157,6 +157,8 @@ Nothing is transmitted. See [Recording and playing audio](recording.md).
 | "Transmit is locked: press Unlock TX first" | Press **Unlock TX** |
 | **Unlock TX** cannot be pressed | This window is monitor-only (a yellow line says so), or it is not connected to the engine |
 | "Transmit refused" in the status line | The reason follows it. With a recording as the audio source, for one, there is no radio to transmit on. |
+| "Not sent: the transmission is ending" | The text came as the last transmission was finishing. It stays in the box, ready: press **TX** again once it has ended. |
+| Text went back to normal (not greyed) in the box | The transmission did not start (refused, or stopped before it began), so nothing was sent. Press **TX** to send it again. |
 | **Held elsewhere** | Another SimpleDigi window on the same engine has unlocked transmit; lock it there |
 | The radio does not key with a sound card | Check **PTT** under the audio source button. See [Using a sound card](sound-card.md). |
 | "The carrier … is outside the radio's filter" | Move the decoder towards the middle of the waterfall |

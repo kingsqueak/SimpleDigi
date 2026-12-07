@@ -1746,6 +1746,155 @@ static bool host_spectrum(const std::vector<double> &mix)
 	return ok;
 }
 
+// ---- transmit state that must not outlive a transmission (code review
+// 2026-12-07, stage 2). Each modem object here is made on the heap: they are
+// large (modem_base.h), and stacks on some systems are small.
+
+// One modem object, as the host keeps it, sending more than one transmission.
+template <class M>
+struct Keeper {
+	NoSpectrum spectrum;
+	simpledigi::RxControls rxc;
+	Sink sink;
+	Text src;
+	Audio audio;
+	simpledigi::ModemContext c;
+	std::unique_ptr<M> m;
+	Keeper(trx_mode mode, double hz, const Settings *settings = 0)
+	{
+		c.settings = settings; c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &audio;
+		m.reset(new M(mode, c));
+		m->init();
+		m->set_freq(hz);
+	}
+	// A new transmission of text: tx_init(), as Host::tx_step does first.
+	void begin(const std::string &text) { src.s = text; src.at = 0; src.ended = false; audio.out.clear(); m->tx_init(); }
+	size_t run() { for (long k = 0; k < 20000000 && m->tx_process() >= 0; k++) ; return audio.out.size(); }
+	// The transmission is aborted: the host calls tx_process() no more, and
+	// receives again (Host::tx_finish).
+	void abort() { m->set_stopflag(false); m->rx_init(); }
+};
+
+// A picture is handed over, the transmission is aborted after `steps` calls
+// of tx_process() (in its preamble, or its text), and the next transmission,
+// of text only, by the same modem, must be no longer than the same text sent
+// by a new one: the picture of the aborted one is not sent with it.
+template <class M>
+bool no_stale_picture(const char *name, trx_mode mode, int w, int h, int steps)
+{
+	std::vector<unsigned char> card = test_card(w, h);
+	Keeper<M> k(mode, 1000);
+	k.begin("first text, aborted");
+	if (!k.m->send_picture(card.data(), w, h, false)) { fprintf(stderr, "%s did not take a %dx%d picture\n", name, w, h); return false; }
+	for (int i = 0; i < steps; i++) k.m->tx_process();
+	k.abort();
+	k.begin("hi");
+	const size_t got = k.run();
+	Keeper<M> fresh(mode, 1000);
+	fresh.begin("hi");
+	const size_t want = fresh.run();
+	const size_t slack = (size_t)k.m->get_samplerate();   // a second
+	printf("%s: text after an aborted picture %zu samples, text alone %zu\n", name, got, want);
+	if (want == 0 || got > want + slack) { fprintf(stderr, "%s sent the aborted transmission's picture with the next one\n", name); return false; }
+	return true;
+}
+
+bool tx_state()
+{
+	bool ok = true;
+	ok &= no_stale_picture<mfsk>("MFSK16", MODE_MFSK16, 59, 74, 1);
+	ok &= no_stale_picture<thor>("THOR16", MODE_THOR16, 59, 74, 1);
+	ok &= no_stale_picture<fsq>("FSQ", MODE_FSQ, 160, 120, 1);
+	ok &= no_stale_picture<ifkp>("IFKP", MODE_IFKP, 160, 120, 0);
+
+	// IFKP: a stop that comes before the picture has begun ends the
+	// transmission; fldigi cleared the stop and sent the whole picture.
+	{
+		std::vector<unsigned char> card = test_card(160, 120);
+		Keeper<ifkp> k(MODE_IFKP, 1000);
+		k.begin("text");
+		k.m->send_picture(card.data(), 160, 120, false);
+		k.m->set_stopflag(true);
+		const size_t got = k.run();
+		printf("IFKP: stopped before its picture: %zu samples (%.1f s)\n", got, (double)got / k.m->get_samplerate());
+		if (got > (size_t)k.m->get_samplerate() * 3) { fprintf(stderr, "IFKP sent its picture after a stop\n"); ok = false; }
+	}
+
+	// MFSK: byte 0x05 in the text does not start a picture (fldigi's macro
+	// trigger); it is dropped.
+	{
+		Keeper<mfsk> a(MODE_MFSK16, 1000), b(MODE_MFSK16, 1000);
+		a.begin("ab\x05" "cd");
+		b.begin("abcd");
+		const size_t with = a.run(), without = b.run();
+		printf("MFSK16: text with byte 0x05 %zu samples, without %zu\n", with, without);
+		if (with != without) { fprintf(stderr, "MFSK16: byte 0x05 in the text changed the transmission\n"); ok = false; }
+	}
+
+	// MT63: the start tone is at most 30 s, however long the setting asks,
+	// and a stop during it ends it.
+	{
+		Settings longtone;
+		longtone.ints = { { "mt63_tone_duration", 100 } };
+		Keeper<mt63> k(MODE_MT63_500S, 1000, &longtone);
+		k.begin("x");
+		const size_t got = k.run();
+		printf("MT63: start tone of 100 s asked for: %.1f s sent\n", (double)got / 8000);
+		if (got > (size_t)8000 * 45) { fprintf(stderr, "MT63: the start tone was not limited\n"); ok = false; }
+
+		struct Stopping : Audio {
+			simpledigi::Modem *m = 0;
+			size_t at = 0;
+			void write(const double *s, int n) override { Audio::write(s, n); if (m && out.size() >= at) m->set_stopflag(true); }
+		};
+		NoSpectrum spectrum;
+		simpledigi::RxControls rxc;
+		Sink sink;
+		Text src;
+		src.s = "x";
+		Stopping st;
+		st.at = 8000;   // a stop one second into the tone
+		simpledigi::ModemContext c;
+		c.settings = &longtone; c.rx = &rxc; c.spectrum = &spectrum; c.events = &sink; c.tx_text = &src; c.tx_audio = &st;
+		std::unique_ptr<mt63> m(new mt63(MODE_MT63_500S, c));
+		st.m = m.get();
+		m->init(); m->set_freq(1000); m->tx_init();
+		for (long i = 0; i < 2000000 && m->tx_process() >= 0; i++) ;
+		printf("MT63: stopped one second into a 100 s tone: %.1f s sent\n", (double)st.out.size() / 8000);
+		if (st.out.size() > (size_t)8000 * 20) { fprintf(stderr, "MT63: a stop did not end the start tone\n"); ok = false; }
+	}
+
+	// RTTY: a modem the host kept while another mode ran, and whose baud was
+	// changed meanwhile, sends at the new baud when it is started again
+	// (settings_changed(), then init(), as Host's Dec::begin()).
+	{
+		Settings set;
+		set.ints = { { "rtty_baud", 0 } };   // 45 baud
+		Keeper<rtty> k(MODE_RTTY, 1000, &set);
+		k.begin("RYRYRYRYRYRYRYRY");
+		const size_t at45 = k.run();
+		set.ints[0].second = 4;               // 75 baud
+		k.m->settings_changed();
+		k.m->init();
+		k.m->set_freq(1000);
+		k.begin("RYRYRYRYRYRYRYRY");
+		const size_t again = k.run();
+		Keeper<rtty> fresh(MODE_RTTY, 1000, &set);
+		fresh.begin("RYRYRYRYRYRYRYRY");
+		const size_t at75 = fresh.run();
+		printf("RTTY: 45 baud %zu samples; kept modem after the change to 75 baud %zu; new one at 75 baud %zu\n", at45, again, at75);
+		if (again != at75) { fprintf(stderr, "RTTY: a kept modem sent at its old baud\n"); ok = false; }
+	}
+
+	// SITOR-B: no text, or one character (the FEC's tail read before the text).
+	{
+		std::vector<double> none = transmit<navtex>(MODE_SITORB, 1000, ""), one = transmit<navtex>(MODE_SITORB, 1000, "A");
+		printf("SITOR-B: no text %zu samples, one character %zu\n", none.size(), one.size());
+		if (one.empty()) { fprintf(stderr, "SITOR-B sent nothing for one character\n"); ok = false; }
+	}
+	return ok;
+}
+
 int main()
 {
 	const std::string text1 = "first signal: alpha bravo charlie delta echo 11111";
@@ -1811,6 +1960,7 @@ int main()
 	if (!two_wefax()) ok = false;
 	if (!two_listeners()) ok = false;
 	if (!reversed_rsid()) ok = false;
-	puts(ok ? "PASS: the host's spectrum, two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal, and two RSIDs and two SigIDs, each beside its own decoder" : "FAIL");
+	if (!tx_state()) ok = false;
+	puts(ok ? "PASS: the host's spectrum, two PSK, two RTTY, two SCAMP, two Throb, two DominoEX, two MT63, two NAVTEX, two Olivia, two Contestia, two MFSK, two THOR, two CW, two Hell, two FSQ, two IFKP and two WEFAX modems in one process, each decoding its own signal, and two RSIDs and two SigIDs, each beside its own decoder; and no transmit state outlives a transmission" : "FAIL");
 	return ok ? 0 : 1;
 }

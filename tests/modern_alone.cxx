@@ -1063,6 +1063,16 @@ bool two_fsq()
 		fprintf(stderr, "the FSQ transmitter did not send what it sends alone\n");
 		ok = false;
 	}
+	// text and picture go out at 1500 Hz wherever the receive carrier is
+	{
+		Audio a, b;
+		std::vector<double> at1500 = transmit_picture<fsq>(MODE_FSQ, 1500, src3.s, card, 160, 120, false, 0, &txa, a);
+		std::vector<double> at1000 = transmit_picture<fsq>(MODE_FSQ, 1000, src3.s, card, 160, 120, false, 0, &txa, b);
+		if (at1500.empty() || at1500 != at1000) {
+			fprintf(stderr, "FSQ sends something else when tuned away from 1500 Hz\n");
+			ok = false;
+		}
+	}
 	std::vector<double> mix;
 	size_t second = 0;   // where decoder 2 starts: the second frame, on a block
 	for (Audio *a : { &audio1, &audio2, &audio3 }) {

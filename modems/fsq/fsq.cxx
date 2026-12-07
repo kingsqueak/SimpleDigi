@@ -390,9 +390,10 @@ void fsq::set_freq(double f)
 	basetone = ceil(1.0*(frequency - bandwidth / 2) * FSQ_SYMLEN / samplerate);
 	// fldigi's modem::get_txfreq gave 1500 for FSQ, whatever the carrier
 	tx_basetone = ceil(((cap & CAP_TX ? 1500 : 0) - bandwidth / 2) * FSQ_SYMLEN / samplerate );
-	int incr = basetone % spacing;
-	basetone -= incr;
-	tx_basetone -= incr;
+	basetone -= basetone % spacing;
+	// SimpleDigi: its own rounding (fldigi took the receive carrier's, which
+	// moved the text a few Hz as that carrier moved)
+	tx_basetone -= tx_basetone % spacing;
 }
 
 void fsq::show_mode()
@@ -1413,7 +1414,10 @@ void fsq::send_image()
 	// SimpleDigi: fldigi cleared its send window and stopped its transmit
 	// timer (deadman) here; both are the host's.
 
-	freq = frequency - 200;
+	// SimpleDigi: pictures go out at 1500 Hz, as the text does (fldigi sent
+	// them at the receive carrier)
+	const float picbase = 1500 - 200;
+	freq = picbase;
 	#define PHASE_CORR  200
 	phaseincr = radians * freq;
 	for (int n = 0; n < PHASE_CORR; n++) {
@@ -1432,7 +1436,7 @@ void fsq::send_image()
 				tx_pixel =	0.3 * fsqpic_TxGetPixel(tx_pixelnbr, 0) +   // red
 							0.6 * fsqpic_TxGetPixel(tx_pixelnbr, 1) +   // green
 							0.1 * fsqpic_TxGetPixel(tx_pixelnbr, 2);    // blue
-				freq = frequency - 200 + tx_pixel * 1.5;
+				freq = picbase + tx_pixel * 1.5;
 				phaseincr = radians * freq;
 				for (int n = 0; n < 10; n++) {
 					outbuf[n] = cos(txphase);
@@ -1450,7 +1454,7 @@ void fsq::send_image()
 					if (stopflag) return;
 					tx_pixelnbr = col + row * W;
 					tx_pixel = fsqpic_TxGetPixel(tx_pixelnbr, color);
-					freq = frequency - 200 + tx_pixel * 1.5;
+					freq = picbase + tx_pixel * 1.5;
 					phaseincr = radians * freq;
 					for (int n = 0; n < 10; n++) {
 						outbuf[n] = cos(txphase);

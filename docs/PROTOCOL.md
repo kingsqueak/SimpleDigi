@@ -30,11 +30,37 @@ Borrowed from what is already in use here:
 - **Binary frames** are spectrum, scope and picture data, server to client only.
   A client never sends a binary frame; the engine closes the connection
   (status 1003) if one arrives.
-- Several clients may be connected at once (32 at most). All see the same
-  events. Commands from any of them act on the one engine.
+- Several clients may be connected at once (32 at most; see "Limits"). All
+  see the same events. Commands from any of them act on the one engine.
 - The engine answers WebSocket pings. It sends pings only to the client
   that holds transmit, and only while transmitting (see "The lock"); a
   client must answer them, as every WebSocket library does by itself.
+
+### Limits
+
+- **A message** from a client that presented the token (in the header, or
+  with `auth`) may be up to 16 MiB: a picture for `tx.picture` is the
+  largest thing a client sends. A monitor's may be up to 1 MiB. A message
+  over the limit closes the connection with status **1009** (message too
+  big), as soon as its first frame header says how long it is.
+- **Places**: 32 connections that have finished the handshake. A client
+  without the token may take 30 of them; the last two are kept for clients
+  with the token in the header, so monitors cannot keep the operator's
+  program out. Past that, the handshake is answered with HTTP 503.
+- **The handshake** must be done within 5 seconds of connecting; a socket
+  that has not finished it is closed then. At most 6 sockets may be in
+  the middle of their handshake at once: a seventh closes the oldest.
+- **Commands waiting**: 256 commands of one connection may wait for the
+  engine's modem thread (most commands do; `ping`, `auth`, `state.get`,
+  `rx.history`, `stream.set`, `tx.abort`, `tx.lock`, `tx.stop` and the
+  others answered at once do not count). Past that a command gets `busy`
+  until replies have come. `tx.abort`, `tx.lock`, `tx.stop`, `ping` and
+  `auth` are never refused for this.
+- **JSON**: an object may have 256 keys, and one message 100,000 values in
+  all (`bad_json` past either).
+- When the engine closes a connection it sends its CLOSE frame and ends
+  its side of the stream, then reads and drops what the client still sends
+  until the client closes too (2 seconds at most).
 
 ## Versions
 
@@ -203,7 +229,7 @@ may arrive before or after the reply.
 Error words: `bad_json`, `bad_request` (a field is missing, of the wrong
 type, or not a field of this command), `unknown_command`, `unknown_mode`,
 `unknown_setting`, `out_of_range`, `not_implemented`, `not_authorized`,
-`tx_locked`, `not_holder`, `busy` (not while transmitting), `no_radio`
+`tx_locked`, `not_holder`, `busy` (not while transmitting, or too many commands waiting: "Limits"), `no_radio`
 (needs a connected radio), `no_picture` (`tx.start` in a mode that sends
 only pictures, with none waiting), `failed` (the engine tried and could
 not; see `message`). A client treats an error word it does not know as `failed`.
@@ -215,7 +241,8 @@ not; see `message`). A client treats an error word it does not know as `failed`.
    included), a `\u` escape that is half a surrogate pair, an escape JSON
    does not have and a raw control character are all `bad_json`. A number
    too large for a 64-bit float is `bad_json`. A key given twice: the last
-   one counts.
+   one counts. An object with more than 256 keys, or a message with more
+   than 100,000 values in all, is `bad_json` ("Limits").
 2. `id` as above, else `bad_request`.
 3. `cmd` is a string, else `bad_request`.
 4. `decoder`, if given, is a whole number (`bad_request`) and names a
@@ -299,10 +326,10 @@ A command that is refused changes nothing.
 | | `data` | string | yes | base64 (standard alphabet, padded, no spaces or line breaks) of `width` x `height` pixels, rows top to bottom: 3 bytes a pixel (R, G, B) for `rgb8`, 1 for `gray8` |
 | | `grey` | boolean | | send it in grey; default true for `gray8`, false for `rgb8` |
 | `spot.report` | `call` | string | yes | looks like a callsign |
-| | `rfHz` | number | yes | 10,000 or more |
+| | `rfHz` | number | yes | 10,000 to 25,000,000,000 (`out_of_range` past it; under 10,000: `not_reported`) |
 | | `mode` | string | yes | a name from `mode.list`, or an ADIF mode name |
 | | `locator`, `source` | string | | 4, 6 or 8 character locator; `log` (default) or `manual` |
-| | `timeMs`, `snrDb` | number | | |
+| | `timeMs`, `snrDb` | number | | `timeMs` 0 to the year 2100; `snrDb` -100 to 100 |
 
 `ping`, `state.get`, `engine.quit`, `rx.clear`, `mode.list`, `audio.close`,
 `settings.save`, `tx.unlock`, `tx.lock`, `tx.abort`, `decoder.destroy` and
@@ -416,8 +443,8 @@ some other client has made one.
 |---|---|---|
 | `audio.open` | `source`: `"tci"` with `host`, `port`, `receiver` (default 0) and `kind` (`audio`, the default, or `iq`); or `"soundcard"` with `input` and `output` (device names; not given: `engine.soundInput` and `engine.soundOutput`); or `"wav"` with `path`, `pace`, `loop` | Closes any open source and opens this one. Event `audio`. A sound card: see "Sound card". A TCI source that drops is retried every 3 seconds, and is remembered with its `kind`: the engine reconnects to it the next time it starts. A recording is not remembered. `kind` `iq`: see "Wideband IQ input". |
 | `audio.close` | | Event `audio` with state `closed`. |
-| `audio.devices` | | Reply has `devices`: a list of `{"name","input","output","defaultInput","defaultOutput","api"}`, the sound devices PortAudio sees (`api`: Core Audio, ALSA, WASAPI and so on; a device may appear once for each). Any client. |
-| `audio.record` | `on`; with `on` true, `path` and `overwrite` | Records the receive audio decoder 0 hears (8 kHz, after the gain; with an IQ source, its channel of the window) into a 16-bit WAV file at `path` on the engine's machine, until `audio.record` with `on` false, the engine stops, or 24 hours. The time spent transmitting is left out (nothing is received then). `path` must be a whole path ending in `.wav`; a file that is there already answers `busy` unless `overwrite` is true. `busy` while recording already; `on` false with nothing recording is `bad_request`. Event `audio.record`. Capability `audio.record` (S5h). A recording plays back as a source (`audio.open` `wav`). |
+| `audio.devices` | | Reply has `devices`: a list of `{"name","input","output","defaultInput","defaultOutput","api"}`, the sound devices PortAudio sees (`api`: Core Audio, ALSA, WASAPI and so on; a device may appear once for each). Needs the token. |
+| `audio.record` | `on`; with `on` true, `path` and `overwrite` | Records the receive audio decoder 0 hears (8 kHz, after the gain; with an IQ source, its channel of the window) into a 16-bit WAV file at `path` on the engine's machine, until `audio.record` with `on` false, the engine stops, or 24 hours. The time spent transmitting is left out (nothing is received then). `path` must be a whole path ending in `.wav`; a file that is there already (also one the engine may not read) answers `busy` unless `overwrite` is true; without `overwrite` the file is made new, never written over. `busy` while recording already; `on` false with nothing recording is `bad_request`. Event `audio.record`. Capability `audio.record` (S5h). A recording plays back as a source (`audio.open` `wav`). |
 | `audio.set` | `gainDb`, `iqSwap` (either or both) | `gainDb`: gain applied to receive audio before the modem: the attenuator for a TCI server that sends audio at full scale with no level control of its own. Kept in the settings file. Event `audio`; the `audio.level` events show its effect (`postPeakDbfs`, `postRmsDbfs`). `iqSwap`: see "Wideband IQ input". |
 
 ### Sound card
@@ -835,8 +862,9 @@ is waiting (null when nothing is).
   more than the default limit of 300; raise the setting (at most 1,800)
   before sending one that long.
 - The JSON message carries the pixels in base64, so it is large: a
-  640x480 colour picture is about 1.2 MB. A message may be up to 16 MiB,
-  which is why a picture has 4,000,000 pixels at most.
+  640x480 colour picture is about 1.2 MB. A message from a client with the
+  token may be up to 16 MiB ("Limits"), which is why a picture has
+  4,000,000 pixels at most.
 
 ```
 -> {"cmd":"tx.picture","id":7,"width":160,"height":120,"format":"rgb8","data":"/9j4..."}
@@ -986,7 +1014,10 @@ turns it on and reads the `nbems` event.
   `[WRAP:end]`) goes to flmsg if it is running (it has called within 5
   seconds), else it is saved as fldigi saves it, in
   `~/.nbems/WRAP/recv/extract-YYYYMMDD-HHMMSS.wrap` (Windows:
-  `%USERPROFILE%\NBEMS.files\WRAP\recv`).
+  `%USERPROFILE%\NBEMS.files\WRAP\recv`); a second message in the same
+  second gets `-2` before `.wrap`, and so on, and none is written over.
+  Messages waiting for flmsg are kept up to 16 MB; past that the ones not
+  collected are dropped, with a notice.
 - Not done: KISS, the PSKmail timed tune, and starting flmsg for a
   received message (fldigi's "open flmsg" option).
 

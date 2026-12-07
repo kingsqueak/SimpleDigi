@@ -21,6 +21,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -90,15 +91,22 @@ private:
 	std::string send_error;
 	Json st_json;
 
-	// the sending thread
+	// The sending thread and what it shares. Held by the thread too: a
+	// thread stuck in a name lookup at close() is let go (detached), and what
+	// it touches stays valid until it ends.
+	struct Shared {
+		std::mutex m;
+		std::condition_variable cv;
+		std::deque<std::pair<std::string, std::string>> outbox;   // (server, datagram)
+		bool quitting = false;
+		bool done = false;          // the thread has ended
+		std::string worker_error;   // the last send's error, "" after a good one
+		bool worker_news = false;
+		bool verbose = false;
+	};
+	std::shared_ptr<Shared> sh = std::make_shared<Shared>();
 	std::thread worker;
-	mutable std::mutex m;
-	std::condition_variable cv;
-	std::deque<std::pair<std::string, std::string>> outbox;   // (server, datagram)
-	bool quitting = false;
-	std::string worker_error;   // the last send's error, "" after a good one
-	bool worker_news = false;
-	void run();
+	static void run(std::shared_ptr<Shared> sh);
 
 	void send_now(time_t now);
 	void update();

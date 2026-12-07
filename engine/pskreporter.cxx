@@ -175,7 +175,8 @@ PskReporter::PskReporter(std::function<void(const Json &)> pub, bool v) : publis
 	std::random_device rd;
 	enc.domain = ((uint32_t)rd() << 16) ^ (uint32_t)rd();
 	if (const char *t = getenv("SIMPLEDIGI_TEST_PSKR_INTERVAL")) interval = std::max(1, atoi(t));   // test only
-	worker = std::thread([this] { run(); });
+	sh->verbose = verbose;
+	worker = std::thread(run, sh);
 	// no update() here: the owner may not be ready for its first event until it calls configure()
 }
 
@@ -200,7 +201,11 @@ void PskReporter::configure(bool want, const Station &st, const std::string &srv
 		enc.with_templates = 3;   // a new receiver, or a new server: tell it the formats again
 		if (!was) next_send = time(0) + interval;
 	}
-	if (!on) { queue.clear(); last.clear(); }
+	if (!on) {
+		queue.clear(); last.clear();
+		std::lock_guard<std::mutex> l(sh->m);
+		sh->outbox.clear();   // off means nothing more goes out, also what was about to
+	}
 	update();
 }
 
@@ -210,7 +215,9 @@ bool PskReporter::add(const Report &in, std::string &why)
 	Report r = in;
 	for (char &c : r.call) c = (char)toupper((unsigned char)c);
 	if (!valid_call(r.call)) { why = "not a callsign"; return false; }
-	if (r.call == station.call) { why = "your own call"; return false; }
+	std::string own = station.call;
+	for (char &c : own) c = (char)toupper((unsigned char)c);
+	if (r.call == own) { why = "your own call"; return false; }
 	if (r.rf_hz < 10000) { why = "the radio's frequency is not known"; return false; }
 	if (r.mode.empty()) { why = "no mode"; return false; }
 	if (!r.locator.empty() && !valid_locator(r.locator)) r.locator.clear();
@@ -237,10 +244,10 @@ bool PskReporter::add(const Report &in, std::string &why)
 void PskReporter::tick()
 {
 	{
-		std::lock_guard<std::mutex> l(m);
-		if (worker_news) {
-			worker_news = false;
-			send_error = worker_error;
+		std::lock_guard<std::mutex> l(sh->m);
+		if (sh->worker_news) {
+			sh->worker_news = false;
+			send_error = sh->worker_error;
 			update();
 		}
 	}
@@ -264,10 +271,10 @@ void PskReporter::send_now(time_t now)
 		std::string d = enc.next(station, queue, now);
 		n += before - queue.size();
 		if (queue.size() == before) { queue.pop_front(); continue; }   // a report too big for a datagram: cannot be sent
-		std::lock_guard<std::mutex> l(m);
-		outbox.emplace_back(server, std::move(d));
+		std::lock_guard<std::mutex> l(sh->m);
+		sh->outbox.emplace_back(server, std::move(d));
 	}
-	cv.notify_one();
+	sh->cv.notify_one();
 	sent += n;
 	last_send_ms = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 	if (verbose) fprintf(stderr, "PSK Reporter: sending %zu report(s) to %s\n", n, server.c_str());
@@ -278,13 +285,23 @@ void PskReporter::close()
 {
 	if (!worker.joinable()) return;
 	if (on && problem.empty() && !queue.empty()) send_now(time(0));
+	bool done;
 	{
-		std::unique_lock<std::mutex> l(m);
-		cv.wait_for(l, std::chrono::seconds(2), [this] { return outbox.empty(); });
-		quitting = true;
+		std::unique_lock<std::mutex> l(sh->m);
+		Shared *x = sh.get();
+		x->cv.wait_for(l, std::chrono::seconds(2), [x] { return x->outbox.empty(); });
+		x->outbox.clear();   // not sent in 2 s: not sent
+		x->quitting = true;
+		x->cv.notify_all();
+		// It ends at once, unless a name lookup holds it (no answer from DNS):
+		// the engine does not wait for that to stop.
+		done = x->cv.wait_for(l, std::chrono::seconds(1), [x] { return x->done; });
 	}
-	cv.notify_one();
-	worker.join();
+	if (done) worker.join();
+	else {
+		fprintf(stderr, "simpledigi-engine: PSK Reporter: the sending thread is still looking up the server: not waited for\n");
+		worker.detach();
+	}
 }
 
 void PskReporter::update()
@@ -305,18 +322,21 @@ void PskReporter::update()
 
 // ---- the sending thread ----------------------------------------------------------------
 
-void PskReporter::run()
+void PskReporter::run(std::shared_ptr<Shared> sh)
 {
+	std::condition_variable &cv = sh->cv;
+	auto &outbox = sh->outbox;
+	const bool verbose = sh->verbose;
 	sock_t sock = SOCK_NONE;
 	int family = 0;
 	std::string resolved_for;
 	sockaddr_storage to{};
 	socklen_t to_len = 0;
 	auto resolved_at = std::chrono::steady_clock::time_point();
-	std::unique_lock<std::mutex> l(m);
+	std::unique_lock<std::mutex> l(sh->m);
 	for (;;) {
-		cv.wait(l, [this] { return quitting || !outbox.empty(); });
-		if (outbox.empty()) break;
+		cv.wait(l, [&sh] { return sh->quitting || !sh->outbox.empty(); });
+		if (sh->quitting || outbox.empty()) break;
 		auto job = outbox.front();
 		l.unlock();
 		std::string err;
@@ -346,17 +366,26 @@ void PskReporter::run()
 				freeaddrinfo(res);
 			}
 		}
-		if (err.empty() && sock == SOCK_NONE) err = "cannot make a UDP socket: " + net::last_error();
+		if (err.empty() && sock == SOCK_NONE) {
+			err = "cannot make a UDP socket: " + net::last_error();
+			resolved_for.clear();   // tried again with the next datagram, not an hour later
+		}
 		if (err.empty()) {
 			auto n = sendto(sock, job.second.data(), (int)job.second.size(), 0, (const sockaddr *)&to, to_len);
-			if (n != (decltype(n))job.second.size()) err = "sending failed: " + net::last_error();
+			if (n != (decltype(n))job.second.size()) {
+				err = "sending failed: " + net::last_error();
+				resolved_for.clear();   // the server may have moved: looked up again next time
+			}
 		}
 		if (!err.empty() && verbose) fprintf(stderr, "PSK Reporter: %s\n", err.c_str());
 		l.lock();
-		outbox.pop_front();
-		worker_error = err;
-		worker_news = true;
+		if (!outbox.empty()) outbox.pop_front();   // close() or configure() may have emptied it meanwhile
+		sh->worker_error = err;
+		sh->worker_news = true;
 		cv.notify_all();   // close() waits for the outbox to empty
 	}
+	sh->done = true;
+	cv.notify_all();
+	l.unlock();
 	if (sock != SOCK_NONE) net::close(sock);
 }

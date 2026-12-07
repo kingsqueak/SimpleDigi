@@ -203,7 +203,16 @@ public:
 		bytes = 0;
 	}
 private:
-	static size_t cost(const Event &e) { return sizeof(Event) + e.s.size() + e.bytes.size() + e.f.size() * sizeof(float); }
+	// What an event holds, in bytes, near enough: a reply's JSON counts (a
+	// settings.list is tens of kilobytes), so the byte limit holds for replies too.
+	static size_t json_cost(const Json &j)
+	{
+		size_t n = sizeof(Json) + j.str().size();
+		for (const Json &v : j.elems()) n += json_cost(v);
+		for (const auto &kv : j.items()) n += kv.first.size() + json_cost(kv.second);
+		return n;
+	}
+	static size_t cost(const Event &e) { return sizeof(Event) + e.s.size() + e.bytes.size() + e.f.size() * sizeof(float) + json_cost(e.json); }
 
 	void add(Event &&e)
 	{

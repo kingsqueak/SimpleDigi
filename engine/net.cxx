@@ -212,6 +212,16 @@ void wait_io(sock_t s, bool want_write, int timeout_ms, bool &readable, bool &wr
 	writable = n > 0 && want_write && FD_ISSET(s, &wr);
 }
 
+void shutdown_send(sock_t s)
+{
+	if (s == SOCK_NONE) return;
+#ifdef _WIN32
+	::shutdown(s, SD_SEND);
+#else
+	::shutdown(s, SHUT_WR);
+#endif
+}
+
 void reset(sock_t s)
 {
 	if (s == SOCK_NONE) return;

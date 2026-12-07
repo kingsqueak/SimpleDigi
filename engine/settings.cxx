@@ -263,12 +263,43 @@ EngineSettings engine;
 
 simpledigi::SettingsStore &modem() { return store_(); }
 
+std::string env(const char *name)
+{
+#ifdef _WIN32
+	std::wstring w;
+	for (const char *p = name; *p; p++) w += (wchar_t)(unsigned char)*p;
+	const wchar_t *v = _wgetenv(w.c_str());
+	return v ? utf8_of(v) : std::string();
+#else
+	const char *v = getenv(name);
+	return v ? v : "";
+#endif
+}
+
+std::string utf8_of(const wchar_t *w)
+{
+	std::string out;
+#ifdef _WIN32
+	for (; *w; w++) {
+		unsigned cp = (unsigned)*w;
+		if (cp >= 0xD800 && cp < 0xDC00 && w[1] >= 0xDC00 && w[1] < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + ((unsigned)w[1] - 0xDC00); w++; }
+		if (cp < 0x80) out += (char)cp;
+		else if (cp < 0x800) { out += (char)(0xC0 | (cp >> 6)); out += (char)(0x80 | (cp & 0x3F)); }
+		else if (cp < 0x10000) { out += (char)(0xE0 | (cp >> 12)); out += (char)(0x80 | ((cp >> 6) & 0x3F)); out += (char)(0x80 | (cp & 0x3F)); }
+		else { out += (char)(0xF0 | (cp >> 18)); out += (char)(0x80 | ((cp >> 12) & 0x3F)); out += (char)(0x80 | ((cp >> 6) & 0x3F)); out += (char)(0x80 | (cp & 0x3F)); }
+	}
+#else
+	(void)w;
+#endif
+	return out;
+}
+
 std::string default_path()
 {
 	std::string dir;
 #if defined(_WIN32)
-	const char *app = getenv("APPDATA");
-	dir = std::string(app ? app : ".") + "\\SimpleDigi";
+	const std::string app = env("APPDATA");
+	dir = (app.empty() ? std::string(".") : app) + "\\SimpleDigi";
 	return dir + "\\engine.json";
 #elif defined(__APPLE__)
 	const char *home = getenv("HOME");
@@ -283,8 +314,13 @@ std::string default_path()
 
 bool load(const std::string &path, std::string &err)
 {
-	std::ifstream in(path, std::ios::binary);
-	if (!in) return true;   // first run
+	std::error_code ec;
+	std::filesystem::path fp;
+	try { fp = std::filesystem::u8path(path); }
+	catch (const std::exception &) { err = path + ": not a valid path"; return false; }
+	if (!std::filesystem::exists(fp, ec)) return true;   // first run
+	std::ifstream in(fp, std::ios::binary);
+	if (!in) { err = "cannot read " + path; return false; }
 	std::stringstream ss;
 	ss << in.rdbuf();
 	Json j;
@@ -300,7 +336,16 @@ bool load(const std::string &path, std::string &err)
 	return true;
 }
 
+static bool save_to(const std::string &path, std::string &err);
+
+// Never throws: a path the file system will not take is an error to report, not the end of the engine.
 bool save(const std::string &path, std::string &err)
+{
+	try { return save_to(path, err); }
+	catch (const std::exception &e) { err = "cannot write " + path + ": " + e.what(); return false; }
+}
+
+static bool save_to(const std::string &path, std::string &err)
 {
 	Json j = Json::object();
 	j["version"] = 1;

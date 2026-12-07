@@ -21,8 +21,13 @@ public:
 	// they must not be (a client reading a server).
 	explicit Parser(bool from_client, size_t max_message = 16u << 20) : limit(max_message), client(from_client), frag_op(-1) {}
 	// 1 = a message was removed from buf into payload; 0 = need more bytes;
-	// -1 = protocol error or message too large (close the connection)
+	// -1 = protocol error, -2 = message larger than the limit (close the
+	// connection: 1002, 1009). A message too large is seen from its first
+	// frame header, before its body has arrived.
 	int next(std::string &buf, int &opcode, std::string &payload);
+	void set_limit(size_t max_message) { limit = max_message; }
+	size_t max_message() const { return limit; }
+	enum { MAX_HEADER = 14 };   // the longest frame header: 2 + 8 bytes of length + 4 of mask
 private:
 	size_t limit;
 	bool client;

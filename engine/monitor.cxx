@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -42,6 +43,12 @@ const char *test_file()
 
 } // namespace
 
+std::recursive_mutex &portaudio_lock()
+{
+	static std::recursive_mutex m;
+	return m;
+}
+
 struct Monitor::Out {
 	bool pa = false;
 	PaStream *s = 0;
@@ -49,7 +56,9 @@ struct Monitor::Out {
 	SNDFILE *test = 0;     // the test device
 	~Out()
 	{
-		if (s) { Pa_AbortStream(s); Pa_CloseStream(s); }
+		if (s) Pa_AbortStream(s);   // its own stream: no lock (a device that hangs here holds up no one else)
+		std::lock_guard<std::recursive_mutex> pl(portaudio_lock());
+		if (s) Pa_CloseStream(s);
 		if (pa) Pa_Terminate();
 		if (test) sf_close(test);
 	}
@@ -82,6 +91,7 @@ bool Monitor::configure(bool on, const std::string &device, double level_db, std
 		out_rate = 48000;
 		dev_name = "test";
 	} else {
+		std::lock_guard<std::recursive_mutex> pl(portaudio_lock());
 		PaError e = Pa_Initialize();
 		if (e != paNoError) return fail(std::string("the sound system did not start: ") + Pa_GetErrorText(e));
 		o->pa = true;
@@ -177,6 +187,10 @@ void Monitor::run()
 		// A card: 10 ms at a time, as it has room.
 		const long need = (long)(STEP * ratio) + 2;
 		signed long room = Pa_GetStreamWriteAvailable(out->s);
+		if (room < 0) {   // an error (the device went away): it will not come back by waiting
+			fprintf(stderr, "simpledigi-engine: monitor: the sound output failed (%s): stopped\n", Pa_GetErrorText((PaError)room));
+			break;
+		}
 		if (room < need) {
 			std::unique_lock<std::mutex> l(m);
 			cv.wait_for(l, std::chrono::milliseconds(5), [this] { return quit; });

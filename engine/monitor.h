@@ -23,6 +23,12 @@
 #include <vector>
 #include "json.h"
 
+// PortAudio's set-up is not safe from two threads at once: its initialise,
+// terminate, device list, and opening and closing a stream are done under
+// this lock, by the monitor (modem thread) and the sound card source
+// (network thread) alike. Recursive: a failed open closes under it.
+std::recursive_mutex &portaudio_lock();
+
 class Monitor {
 public:
 	enum { IN_RATE = 8000, MAX_HELD_MS = 600 };

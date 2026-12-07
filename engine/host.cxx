@@ -10,6 +10,14 @@
 #include <memory>
 #include <sndfile.h>
 #include <samplerate.h>
+#include <cerrno>
+#include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "globals.h"
 #include "listener.h"
@@ -1416,6 +1424,20 @@ unsigned Host::audio_begin()
 	return ++source_now;
 }
 
+// Samples as a source gave them may hold NaN or infinities (float audio
+// from a radio or a file): one of them would stay in every filter after it
+// for good. They become silence; a sample far beyond full scale is held at
+// SANE_MAX, which no source sends and no filter's sums overflow from.
+static void sane(std::vector<float> &v)
+{
+	const float SANE_MAX = 1000.f;
+	for (float &x : v) {
+		if (!std::isfinite(x)) x = 0.f;
+		else if (x > SANE_MAX) x = SANE_MAX;
+		else if (x < -SANE_MAX) x = -SANE_MAX;
+	}
+}
+
 void Host::push_audio(unsigned source, const float *mono, size_t n, int rate, bool wait_for_room, double t0_ms)
 {
 	if (n == 0 || rate < 1000) return;
@@ -1432,6 +1454,7 @@ void Host::push_audio(unsigned source, const float *mono, size_t n, int rate, bo
 	}
 	if (quit || source != source_now) return;
 	chunks.push_back(Chunk{ source, rate, false, t0_ms, std::vector<float>(mono, mono + n) });
+	sane(chunks.back().s);
 	queued += n;
 	l.unlock();
 	cv.notify_all();
@@ -1449,6 +1472,7 @@ void Host::push_iq(unsigned source, const float *iqs, size_t n, double t0_ms)
 	}
 	if (quit || source != source_now) return;
 	Chunk c{ source, iq::RATE, false, t0_ms, std::vector<float>(iqs, iqs + 2 * n) };
+	sane(c.s);
 	c.iq = true;
 	chunks.push_back(std::move(c));
 	queued += n;
@@ -1666,7 +1690,9 @@ void Host::run()
 			}
 		}
 		if (have) room.notify_all();
-		for (auto &fn : todo) fn();
+		// Each task's replies go to the event queue as it ends: a burst of
+		// commands does not pile up its replies here, out of the queue's limits.
+		for (auto &fn : todo) { fn(); push_batch(); }
 		if (d->pending && !d->tx_active) tx_poll();
 		push_batch();   // replies go out before a transmit step, which may wait for the radio
 		if (d->tx_active) tx_step();
@@ -1693,8 +1719,7 @@ void Host::service_tasks()
 		if (tasks.empty()) return;
 		todo.swap(tasks);
 	}
-	for (auto &fn : todo) fn();
-	push_batch();
+	for (auto &fn : todo) { fn(); push_batch(); }
 }
 
 // The level meter: the source's own samples, and the same after the gain
@@ -2677,6 +2702,14 @@ void Host::tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<voi
 		return;
 	}
 	test_slow_start(tx_id);
+	// A start still waiting for its VFO was cancelled, or this one could not
+	// have been accepted: it is answered now, not left without a reply.
+	if (d->pending) {
+		d->pending = false;
+		std::function<void(bool, const Err &)> old = std::move(d->pend_done);
+		d->pend_done = nullptr;
+		if (old) old(false, Err{ "failed", "cancelled before it began" });
+	}
 	if (!tune && !tx_picture_ok(tx_id, e)) { done(false, e); return; }
 	if (!tx_place(tx_id, rf_hz, e)) { done(false, e); return; }
 	d->pending = true;
@@ -2866,19 +2899,50 @@ bool Host::tx_samples(const std::string &text, unsigned long long &samples, int 
 
 // ---- receive and transmit extras (S5h) -------------------------------------------
 
-// A WAV file the engine is asked to write: a whole path, ending in .wav, in a
-// folder that exists, and not a file that is there already unless overwrite.
-static bool wav_path_ok(const std::string &p, bool overwrite, Err &err)
+// A WAV file the engine is asked to write: a whole path, ending in .wav.
+// Whether a file is there already is for create_wav() to find out.
+static bool wav_path_ok(const std::string &p, Err &err)
 {
 	const bool whole = (!p.empty() && (p[0] == '/' || p[0] == '\\')) || (p.size() > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'));
 	if (!whole) { err = { "bad_request", "path must be a whole path (from the root of the disk)" }; return false; }
 	std::string ext = p.size() >= 4 ? p.substr(p.size() - 4) : "";
 	for (char &c : ext) c = (char)tolower((unsigned char)c);
 	if (ext != ".wav") { err = { "bad_request", "path must end in .wav" }; return false; }
-	if (!overwrite) {
-		if (FILE *f = fopen(p.c_str(), "rb")) { fclose(f); err = { "busy", "there is a file of that name already (overwrite: true replaces it)" }; return false; }
-	}
 	return true;
+}
+
+// Opens a WAV file to write, in a folder that exists. Without overwrite the
+// file is made new, in one step with the test that none is there: a file
+// that is there but cannot be read is there all the same, and is never cut
+// short (and no file can appear between a test and the opening).
+static SNDFILE *create_wav(const std::string &p, bool overwrite, SF_INFO &si, Err &err)
+{
+	auto refused = [&](int e) {
+		if (e == EEXIST) err = { "busy", "there is a file of that name already (overwrite: true replaces it)" };
+		else err = { "failed", "cannot write " + p + ": " + strerror(e) };
+		return (SNDFILE *)0;
+	};
+#ifdef _WIN32
+	// libsndfile takes no descriptor from another C library on Windows:
+	// the file is made here, empty, then opened by name.
+	if (!overwrite) {
+		int fd = _open(p.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+		if (fd < 0) return refused(errno);
+		_close(fd);
+	}
+	SNDFILE *f = sf_open(p.c_str(), SFM_WRITE, &si);
+	if (!f) err = { "failed", "cannot write " + p + ": " + sf_strerror(0) };
+	return f;
+#else
+	int fd = open(p.c_str(), O_WRONLY | O_CREAT | (overwrite ? O_TRUNC : O_EXCL), 0644);
+	if (fd < 0) return refused(errno);
+	SNDFILE *f = sf_open_fd(fd, SFM_WRITE, &si, SF_TRUE);   // the file closes the descriptor
+	if (!f) {
+		err = { "failed", "cannot write " + p + ": " + sf_strerror(0) };   // libsndfile has closed the descriptor
+		if (!overwrite) unlink(p.c_str());   // the empty file made just now
+	}
+	return f;
+#endif
 }
 
 Json Host::record_json()
@@ -2899,12 +2963,12 @@ bool Host::record(bool on, const std::string &file, bool overwrite, Err &err)
 		return true;
 	}
 	if (d->rec) { err = { "busy", "already recording to " + d->rec_path + " (stop it first)" }; return false; }
-	if (!wav_path_ok(file, overwrite, err)) return false;
+	if (!wav_path_ok(file, err)) return false;
 	SF_INFO si;
 	memset(&si, 0, sizeof si);
 	si.samplerate = BASE_RATE; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
-	d->rec = sf_open(file.c_str(), SFM_WRITE, &si);
-	if (!d->rec) { err = { "failed", "cannot write " + file + ": " + sf_strerror(0) }; return false; }
+	d->rec = create_wav(file, overwrite, si, err);
+	if (!d->rec) return false;
 	sf_command(d->rec, SFC_SET_CLIPPING, 0, SF_TRUE);   // a loud block clips rather than wraps round
 	d->rec_path = file;
 	d->rec_frames = 0;
@@ -2958,7 +3022,7 @@ bool Host::tx_wav(const std::string &text, const std::string &file, int rate, bo
 	if (receives_only(d->mm())) { err = { "not_implemented", std::string(mi->name) + " receives only" }; return false; }
 	if (md == MODE_WEFAX_576 || md == MODE_WEFAX_288) { err = { "not_implemented", std::string(mi->name) + " sends pictures only" }; return false; }
 	if (rate != 0 && (rate < 8000 || rate > 192000)) { err = { "out_of_range", "sampleRate must be from 8000 to 192000" }; return false; }
-	if (!wav_path_ok(file, overwrite, err)) return false;
+	if (!wav_path_ok(file, err)) return false;
 
 	struct Src : simpledigi::TxText {
 		const std::string &s;
@@ -3025,8 +3089,8 @@ bool Host::tx_wav(const std::string &text, const std::string &file, int rate, bo
 	SF_INFO si;
 	memset(&si, 0, sizeof si);
 	si.samplerate = frate; si.channels = 1; si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
-	f = sf_open(file.c_str(), SFM_WRITE, &si);
-	if (!f) { if (rs) src_delete(rs); err = { "failed", "cannot write " + file + ": " + sf_strerror(0) }; return false; }
+	f = create_wav(file, overwrite, si, err);
+	if (!f) { if (rs) src_delete(rs); return false; }
 
 	// As tx_start and tx_step do: the level and soft start, the IDs before,
 	// tx_init and the opening RSID, the modem to its end, CW ID and the closing RSID.

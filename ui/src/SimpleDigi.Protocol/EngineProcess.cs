@@ -102,6 +102,10 @@ public sealed class EngineProcess : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = false,
+            // The engine writes UTF-8 (the token file's path may hold any letter);
+            // Windows would otherwise read it in the console's code page.
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(Executable)!,
         };

@@ -188,7 +188,7 @@ unsigned long long parse_hz(const std::string &s)
 {
 	char *end = 0;
 	double v = strtod(s.c_str(), &end);
-	if (end == s.c_str() || v < 1.0 || v > 25e9) return 0;
+	if (end == s.c_str() || !(v >= 1.0 && v <= 25e9)) return 0;   // NaN fails both: not converted
 	return (unsigned long long)(v + 0.5);
 }
 
@@ -269,7 +269,7 @@ struct TciClient::Session {
 	std::vector<float> tx_buf;
 	unsigned gen = 0;          // number of this radio session (TxControl::radio_ready), 0 until it is ready
 	// What waits to be written to the radio. Only flush() writes.
-	struct Frame { std::string bytes; bool audio; bool unkey; bool key = false; };
+	struct Frame { std::string bytes; bool audio; bool unkey; bool key = false; bool pong = false; };
 	std::deque<Frame> out;
 	size_t out_off = 0;        // bytes of out.front() the kernel has taken
 	std::chrono::steady_clock::time_point progress = std::chrono::steady_clock::now();   // when the queue was last empty or moved
@@ -285,6 +285,17 @@ struct TciClient::Session {
 	{
 		if (out.empty()) progress = std::chrono::steady_clock::now();
 		out.push_back(Frame{ std::move(bytes), audio, false });
+	}
+
+	// A pong answers the latest ping (RFC 6455 5.5.3): one not yet begun is
+	// replaced, so a server that pings faster than it reads cannot make the
+	// queue grow without end.
+	void enqueue_pong(std::string &&bytes)
+	{
+		for (size_t i = out_off > 0 ? 1 : 0; i < out.size(); i++)
+			if (out[i].pong) { out[i].bytes = std::move(bytes); return; }
+		enqueue(std::move(bytes));
+		out.back().pong = true;
 	}
 
 	// Writes what the socket takes, without waiting. Sets broken on an error.
@@ -750,7 +761,7 @@ struct TciClient::Session {
 		iq_in.resize(2 * n);
 		memcpy(iq_in.data(), data.data() + 64, 2 * n * sizeof(float));
 		if (c.swap) for (size_t i = 0; i < n; i++) std::swap(iq_in[2 * i], iq_in[2 * i + 1]);
-		for (float &v : iq_in) if (!(v == v)) v = 0.f;   // no NaN into the filters
+		for (float &v : iq_in) if (!std::isfinite(v)) v = 0.f;   // no NaN or infinity into the filters
 		iq_out.clear();
 		dec.process(iq_in.data(), n, iq_out);
 		if (!audio_running) {
@@ -1003,7 +1014,7 @@ struct TciClient::Session {
 					v = x / 8388608.f;
 				}
 				else if (fmt == 2) { int32_t x; memcpy(&x, p, 4); v = x / 2147483648.f; }
-				else memcpy(&v, p, 4);
+				else { memcpy(&v, p, 4); if (!std::isfinite(v)) v = 0.f; }   // no NaN or infinity into the sum
 				p += bps;
 				acc += v;
 			}
@@ -1154,7 +1165,7 @@ void TciClient::run()
 					else if (op == ws::OP_PING) {
 						std::string pong;
 						ws::encode(pong, ws::OP_PONG, payload.data(), payload.size(), true);
-						ss.enqueue(std::move(pong));
+						ss.enqueue_pong(std::move(pong));
 					} else if (op == ws::OP_CLOSE) { alive = false; break; }
 				}
 				if (r < 0) alive = false;

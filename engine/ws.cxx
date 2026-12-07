@@ -160,7 +160,8 @@ int Parser::next(std::string &buf, int &opcode, std::string &payload)
 		if (op0 >= 8 && (plen > 125 || !(b[0] & 0x80))) return -1;     // control frames are short and whole
 		if (masked != client) return -1;                              // clients mask, servers do not
 		if (masked) hlen += 4;
-		if (plen > limit) return -1;
+		if (plen > limit) return -2;
+		if (op0 == OP_CONT && frag_op >= 0 && frag.size() + plen > limit) return -2;   // known before the body arrives
 		if (buf.size() < hlen + plen) return 0;
 		int op = b[0] & 0x0F;
 		bool fin = (b[0] & 0x80) != 0;
@@ -179,7 +180,7 @@ int Parser::next(std::string &buf, int &opcode, std::string &payload)
 		}
 		if (op == OP_CONT) {
 			if (frag_op < 0) return -1;
-			if (frag.size() + data.size() > limit) return -1;
+			if (frag.size() + data.size() > limit) return -2;
 			frag += data;
 			if (!fin) continue;
 			opcode = frag_op;

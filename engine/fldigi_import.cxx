@@ -153,13 +153,13 @@ std::vector<std::string> default_paths()
 {
 	std::vector<std::string> out;
 #if defined(_WIN32)
-	const char *home = getenv("USERPROFILE");
-	if (home) out.push_back(std::string(home) + "\\fldigi.files\\fldigi_def.xml");
+	const std::string home = settings::env("USERPROFILE");   // UTF-8, as u8path() below reads it
+	if (!home.empty()) out.push_back(home + "\\fldigi.files\\fldigi_def.xml");
 #else
-	const char *home = getenv("HOME");
-	if (home) {
-		out.push_back(std::string(home) + "/.tcidigi/fldigi_def.xml");
-		out.push_back(std::string(home) + "/.fldigi/fldigi_def.xml");
+	const std::string home = settings::env("HOME");
+	if (!home.empty()) {
+		out.push_back(home + "/.tcidigi/fldigi_def.xml");
+		out.push_back(home + "/.fldigi/fldigi_def.xml");
 	}
 #endif
 	return out;
@@ -180,10 +180,17 @@ bool plan(const std::string &path, Plan &out, std::string &err)
 	out.path = path;
 	std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
 	if (!in) { err = "cannot read " + path; return false; }
-	std::stringstream ss;
-	ss << in.rdbuf();
+	// fldigi_def.xml is some tens of kilobytes; a file far larger is not one,
+	// and is not read whole into memory to find that out.
+	const std::streamoff MAX_FILE = 16 << 20;
+	in.seekg(0, std::ios::end);
+	const std::streamoff size = in.tellg();
+	if (size < 0 || size > MAX_FILE) { err = path + ": not a file of 16 MB at most: not an fldigi settings file"; return false; }
+	in.seekg(0, std::ios::beg);
+	std::string text((size_t)size, '\0');
+	if (size > 0 && !in.read(&text[0], size)) { err = "cannot read " + path; return false; }
 	std::map<std::string, std::string> el;
-	if (!elements(ss.str(), el, err)) { err = path + ": " + err; return false; }
+	if (!elements(text, el, err)) { err = path + ": " + err; return false; }
 
 	for (const Row &r : rows()) {
 		bool left = false;

@@ -36,6 +36,7 @@ static void on_signal(int) { stop_flag = true; }
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>   // CommandLineToArgvW
 // Windows has no SIGTERM, and SIGINT covers only Ctrl+C. Ctrl+Break, the
 // console window closing, a logoff and a shutdown come here, on a thread of
 // their own. All stop the engine cleanly (the radio unkeyed, the settings
@@ -91,8 +92,24 @@ static int import_fldigi(const std::string &config, std::string from, bool dry_r
 	return 0;
 }
 
-int main(int argc, char **argv)
+int main(int argc, char **argv_given)
 {
+	// The arguments as UTF-8, as every path inside the engine is (settings.h).
+	// Windows gives char arguments in the ANSI code page, which cannot hold
+	// every user's name: they are read again from the UTF-16 command line.
+	std::vector<std::string> args(argv_given, argv_given + argc);
+#ifdef _WIN32
+	{
+		int n = 0;
+		if (LPWSTR *w = CommandLineToArgvW(GetCommandLineW(), &n)) {
+			if (n == argc) for (int i = 0; i < n; i++) args[i] = settings::utf8_of(w[i]);
+			LocalFree(w);
+		}
+	}
+#endif
+	std::vector<const char *> argv_utf8;
+	for (const std::string &a : args) argv_utf8.push_back(a.c_str());
+	const char *const *argv = argv_utf8.data();
 	std::string config = settings::default_path(), bind, token_file;
 	std::vector<std::string> origins;
 	int port = -1;

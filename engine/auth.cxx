@@ -53,14 +53,16 @@ std::string token_path(const std::string &settings_path)
 bool write_token_file(const std::string &path, const std::string &token, std::string &err)
 {
 	const std::string body = token + "\n";
+	std::filesystem::path fp;   // the path is UTF-8 (settings.h, env)
+	try { fp = std::filesystem::u8path(path); }
+	catch (const std::exception &) { err = "cannot write " + path + ": not a valid path"; return false; }
 	{
 		std::error_code ec;   // first run: the settings folder may not be there yet
-		std::filesystem::path p(path);
-		if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+		if (fp.has_parent_path()) std::filesystem::create_directories(fp.parent_path(), ec);
 	}
 #ifdef _WIN32
 	// The file inherits the access list of the user's own profile folder.
-	FILE *f = fopen(path.c_str(), "wb");
+	FILE *f = _wfopen(fp.wstring().c_str(), L"wb");
 	if (!f) { err = "cannot write " + path; return false; }
 	bool ok = fwrite(body.data(), 1, body.size(), f) == body.size();
 	ok = fclose(f) == 0 && ok;

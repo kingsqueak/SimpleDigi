@@ -43,12 +43,16 @@ struct Client {
 	size_t waiting[3] = { 0, 0, 0 };
 	bool open = false;      // WebSocket handshake done
 	bool dead = false;
-	bool closing = false;   // drop once the output is sent, or after CLOSE_WAIT_MS
+	bool closing = false;   // drop once the output is sent and the other end has closed, or after CLOSE_WAIT_MS
+	bool shut = false;      // closing: all sent, our side of the stream ended (shutdown_send)
 	std::chrono::steady_clock::time_point close_by;
 	bool pending() const { return cur_at < cur.size() || !q[0].empty() || !q[1].empty() || !q[2].empty(); }
 	bool control = false;   // presented the token: may send every command. Otherwise a monitor.
 	int auth_fails = 0;
-	ws::Parser parser{true, 1u << 20};
+	ws::Parser parser{true, 1u << 20};   // a monitor's limit; the token raises it (MAX_MESSAGE)
+	// Commands of this client handed to the modem thread and not yet run there (MAX_TASKS).
+	std::shared_ptr<std::atomic<int> > tasks = std::make_shared<std::atomic<int> >(0);
+	std::chrono::steady_clock::time_point accepted = std::chrono::steady_clock::now();
 	bool spectrum = false, scope = false, images = false;
 	int lo = 0, hi = 4000, every = 1;
 	long rows = 0;
@@ -80,7 +84,7 @@ const CommandInfo COMMANDS[] = {
 	{ "engine.quit", true }, { "rx.clear", true }, { "mode.set", true }, { "rx.set", true },
 	{ "rx.search", true },
 	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
-	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true }, { "audio.devices", false },
+	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true }, { "audio.devices", true },
 	{ "settings.set", true }, { "settings.save", true }, { "settings.import", true }, { "rig.set", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
@@ -173,7 +177,21 @@ bool check_fields(const std::string &cmd, const Json &j, bool top, std::string &
 	return true;
 }
 
-const size_t MAX_CLIENTS = 32;
+// Places (docs/PROTOCOL.md, "Limits"). MAX_CLIENTS connections that have
+// finished the handshake, of which a monitor may take all but RESERVED: a
+// client with the token always finds a place. Besides them, MAX_PENDING
+// sockets that have not finished the handshake yet, for HANDSHAKE_S at most;
+// a new one pushes out the oldest, so idle sockets cannot keep anyone out.
+// (Windows' select() takes 64 sockets: these, NBEMS's and the listeners fit.)
+const size_t MAX_CLIENTS = 32, RESERVED = 2, MAX_PENDING = 6;
+const int HANDSHAKE_S = 5;
+// The longest message a client may send: a client with the token 16 MiB (a
+// picture of 4,000,000 pixels in base64), a monitor 1 MiB. Past it: CLOSE 1009.
+const size_t MAX_MESSAGE = 16u << 20;   // (a monitor's 1 MiB is where Client::parser is made)
+// The keys of one JSON object, and the values in one command, at most.
+const size_t MAX_KEYS = 256, MAX_VALUES = 100000;
+// Commands of one client waiting for the modem thread; past this, busy.
+const int MAX_TASKS = 256;
 // What may wait for one client, per class, checked before every frame is
 // added. Control or picture rows over the limit: the client is told it is
 // too slow (close code 4001) and dropped; it reconnects and gets a new
@@ -281,6 +299,7 @@ public:
 			}
 			drain_events();
 			host.tx.expire_start();
+			watch_handshakes();
 			watch_holder();
 			nbems.tick();
 			pskr.tick();
@@ -370,7 +389,14 @@ private:
 		for (;;) {
 			sock_t s = accept(lsock, 0, 0);
 			if (s == SOCK_NONE) return;
-			if (clients.size() >= MAX_CLIENTS) { net::close(s); continue; }   // select() has a limit; so do we
+			// select() has a limit; so do we. A socket that has not finished
+			// its handshake makes room for a new one: the oldest goes.
+			size_t pending = 0;
+			for (const Client &c : clients) if (!c.open && !c.dead) pending++;
+			if (pending >= MAX_PENDING)
+				for (auto it = clients.begin(); it != clients.end(); ++it)
+					if (!it->open && !it->dead) { net::close(it->s); clients.erase(it); break; }
+			if (clients.size() >= MAX_CLIENTS + MAX_PENDING) { net::close(s); continue; }
 			net::set_nonblocking(s, true);
 			net::set_nodelay(s);
 			// A fixed send buffer: what waits for a client waits here, where
@@ -390,9 +416,27 @@ private:
 			if (r == -2) break;
 			if (r <= 0) { c.dead = true; return; }
 			c.heard = std::chrono::steady_clock::now();
+			if (c.closing) { c.in.clear(); continue; }   // leaving: what it still sends is not read
 			c.in.append(buf, (size_t)r);
-			if (c.in.size() > (2u << 20)) { c.dead = true; return; }
+			// Whole messages are taken out as they arrive: what is left is
+			// one message on its way, never more than its limit and a header.
+			take_input(c);
+			if (c.dead) return;
+			if (!c.closing && c.open && c.in.size() > c.parser.max_message() + ws::Parser::MAX_HEADER) too_big(c);
 		}
+	}
+
+	// A message over the client's limit (MAX_MESSAGE): CLOSE 1009.
+	void too_big(Client &c)
+	{
+		fprintf(stderr, "simpledigi-engine: client %d sent a message over %zu bytes: closed with 1009\n", c.id, c.parser.max_message());
+		c.in.clear();
+		close_with(c, "\x03\xf1", "message too big");
+	}
+
+	// The handshake, then the messages that have arrived whole.
+	void take_input(Client &c)
+	{
 		if (!c.open) {
 			size_t end = c.in.find("\r\n\r\n");
 			if (end == std::string::npos) {
@@ -439,6 +483,16 @@ private:
 				if (scheme != "bearer " || !auth::same(bearer.substr(7), opt.token)) { refuse("401 Unauthorized", "Wrong token."); return; }
 				c.control = true;
 			}
+			// The last places are kept for a client with the token.
+			size_t open = 0, monitors = 0;
+			for (const Client &o : clients)
+				if (o.open && !o.dead) { open++; if (!o.control) monitors++; }
+			if (open >= MAX_CLIENTS || (!c.control && monitors >= MAX_CLIENTS - RESERVED)) {
+				refuse("503 Service Unavailable", c.control ? "simpledigi-engine has 32 clients connected already." :
+					"simpledigi-engine has as many clients without the token as it takes (the last places are kept for clients with the token).");
+				return;
+			}
+			if (c.control) c.parser.set_limit(MAX_MESSAGE);
 			raw(c, resp);
 			c.open = true;
 			greet(c);
@@ -446,7 +500,8 @@ private:
 		int op;
 		std::string payload;
 		int r;
-		while (!c.closing && (r = c.parser.next(c.in, op, payload)) != 0) {
+		while (!c.closing && !c.dead && (r = c.parser.next(c.in, op, payload)) != 0) {
+			if (r == -2) { too_big(c); return; }
 			if (r < 0) { c.dead = true; return; }
 			if (op == ws::OP_TEXT) on_command(c, payload);
 			else if (op == ws::OP_PING) { std::string f; ws::encode(f, ws::OP_PONG, payload.data(), payload.size(), false); enqueue(c, 0, std::move(f)); }
@@ -533,7 +588,23 @@ private:
 			if (r < 0) { c.dead = true; break; }
 			c.cur_at += (size_t)r;
 		}
-		if (c.closing && (!c.pending() || std::chrono::steady_clock::now() > c.close_by)) c.dead = true;
+		// Closing: once everything is sent, the stream is ended from this side
+		// and what the client still sends is read and dropped until it closes
+		// too. Closing at once would make its system reset the connection
+		// while it is still sending (a message too big), and the CLOSE frame
+		// sent to say why could be lost with it.
+		if (c.closing && !c.dead) {
+			if (std::chrono::steady_clock::now() > c.close_by) c.dead = true;
+			else if (!c.pending() && !c.shut) { net::shutdown_send(c.s); c.shut = true; }
+		}
+	}
+
+	// A socket that has not finished the handshake in HANDSHAKE_S is closed.
+	void watch_handshakes()
+	{
+		const auto now = std::chrono::steady_clock::now();
+		for (Client &c : clients)
+			if (!c.open && !c.closing && !c.dead && now - c.accepted > std::chrono::seconds(HANDSHAKE_S)) c.dead = true;
 	}
 
 	// The PTT watchdog's rule for a holder that is still connected as far as
@@ -1112,6 +1183,17 @@ private:
 		return r;
 	}
 
+	// A task for the modem thread. While a client's command is being
+	// handled (posting set), it counts against that client until it has run.
+	std::shared_ptr<std::atomic<int> > posting;
+	void post(std::function<void()> fn)
+	{
+		if (!posting) { host.post(std::move(fn)); return; }
+		std::shared_ptr<std::atomic<int> > k = posting;
+		++*k;
+		host.post([k, fn] { fn(); --*k; });
+	}
+
 	void close_sources()
 	{
 		host.tx.source_changed();   // a transmission, or a start on its way, does not outlive its radio connection
@@ -1134,13 +1216,13 @@ private:
 			close_sources();
 			const bool iq = kind == "iq";
 			host.audio_kind(iq);
-			host.post([h = &host, iq] { h->set_source_kind(iq); });
+			post([h = &host, iq] { h->set_source_kind(iq); });
 			tci.set_filter_wanted(-1);
 			tci.open(h, (int)port, (int)rx, iq);
 			// The filter to ask the radio for, read where the settings live.
-			host.post([t = &tci] { t->set_filter_wanted(settings::engine.tciFilterHz); });
+			post([t = &tci] { t->set_filter_wanted(settings::engine.tciFilterHz); });
 			int p = (int)port, r = (int)rx;
-			host.post([hst = &host, h, p, r, kind] {
+			post([hst = &host, h, p, r, kind] {
 				settings::engine.audioSource = "tci";
 				settings::engine.tciHost = h;
 				settings::engine.tciPort = p;
@@ -1153,9 +1235,11 @@ private:
 		if (source == "soundcard") {
 			if (host.tx.state != TxControl::RX) { code = "busy"; message = "not while transmitting"; return false; }
 			// The sound card settings, read where the settings live.
-			std::promise<SoundCard::Config> p;
-			std::future<SoundCard::Config> fut = p.get_future();
-			host.post([&p] {
+			// Shared with the task: after the time-out below this function has
+			// returned, and the task, when it runs, must still have its promise.
+			auto p = std::make_shared<std::promise<SoundCard::Config> >();
+			std::future<SoundCard::Config> fut = p->get_future();
+			post([p] {
 				const EngineSettings &e = settings::engine;
 				SoundCard::Config sc;
 				sc.input = e.soundInput; sc.output = e.soundOutput;
@@ -1163,7 +1247,7 @@ private:
 				sc.rigctld = e.rigControl == "rigctld";
 				sc.rig_host = e.rigctldHost; sc.rig_port = e.rigctldPort;
 				sc.rx_ppm = e.rxPpm; sc.tx_ppm = e.txPpm;
-				p.set_value(sc);
+				p->set_value(sc);
 			});
 			if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) { code = "busy"; message = "the engine is busy: try again"; return false; }
 			SoundCard::Config sc = fut.get();
@@ -1172,13 +1256,13 @@ private:
 			if (sc.input.size() > 256 || sc.output.size() > 256) { code = "bad_request"; message = "a device name is 256 bytes at most"; return false; }
 			close_sources();
 			host.audio_kind(false);
-			host.post([h = &host] { h->set_source_kind(false, true); });
+			post([h = &host] { h->set_source_kind(false, true); });
 			if (!sound.open(sc, code, message)) {
 				host.audio_status("soundcard", "error", message, 0);
 				return false;
 			}
 			const std::string in = sc.input, out = sc.output;
-			host.post([hst = &host, in, out] {
+			post([hst = &host, in, out] {
 				settings::engine.audioSource = "soundcard";
 				settings::engine.soundInput = in;
 				settings::engine.soundOutput = out;
@@ -1194,7 +1278,7 @@ private:
 			}
 			if (host.tx.state != TxControl::RX) { code = "busy"; message = "not while transmitting"; return false; }
 			close_sources();
-			host.post([h = &host] { h->set_source_kind(false); });
+			post([h = &host] { h->set_source_kind(false); });
 			if (!host.open_wav(path, pace == "fast", j["loop"].boolean(false), message)) {
 				code = "failed";
 				host.audio_status("wav", "error", message, 0);
@@ -1235,7 +1319,7 @@ private:
 		std::string perr;
 		// const: reading a field that is not there must not add it (and move the others)
 		const Json &j = parsed;
-		if (!Json::parse(text, parsed, perr) || !j.is_obj()) {
+		if (!Json::parse(text, parsed, perr, MAX_KEYS, MAX_VALUES) || !j.is_obj()) {
 			send_json(c, reply_fail("", Json(), "bad_json", perr.empty() ? "a command is a JSON object" : perr));
 			return;
 		}
@@ -1272,6 +1356,17 @@ private:
 		}
 
 		if (!known) { send_json(c, reply_fail(cmd, id, "unknown_command", "no command named " + cmd)); return; }
+		// What the modem thread has still to do for this client is limited;
+		// stopping a transmission (and ping, auth) never waits on that.
+		if (c.tasks->load() >= MAX_TASKS && cmd != "tx.abort" && cmd != "tx.lock" && cmd != "tx.stop" && cmd != "ping" && cmd != "auth") {
+			send_json(c, reply_fail(cmd, id, "busy", "too many commands from this connection are waiting: wait for their replies"));
+			return;
+		}
+		struct Posting {   // post() counts what this command hands to the modem thread against the client
+			Server &s;
+			Posting(Server &sv, const std::shared_ptr<std::atomic<int> > &k) : s(sv) { s.posting = k; }
+			~Posting() { s.posting.reset(); }
+		} posting_for(*this, c.tasks);
 		if (known->reserved) {
 			// The audio buffer, scheduled transmissions: in the protocol, not built yet.
 			send_json(c, reply_fail(cmd, id, "not_implemented", "defined in the protocol, not in this engine yet"));
@@ -1288,11 +1383,12 @@ private:
 
 		if (cmd == "ping") {
 			if (TEST_STALL_MS && id.is_str() && id.str() == "stall") std::this_thread::sleep_for(std::chrono::milliseconds(TEST_STALL_MS));
-			if (TEST_MESSAGES && id.is_str() && id.str() == "test-messages") host.post([h] { h->test_messages(); });
+			if (TEST_MESSAGES && id.is_str() && id.str() == "test-messages") post([h] { h->test_messages(); });
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "auth") {
 			if (j["token"].is_str() && auth::same(j["token"].str(), opt.token)) {
 				c.control = true;
+				c.parser.set_limit(MAX_MESSAGE);
 				Json r = reply_ok(cmd, id);
 				r["role"] = "control";
 				send_json(c, r);
@@ -1377,7 +1473,6 @@ private:
 			}
 			const Json &sp = j["spectrum"], &sc = j["scope"];
 			if (sp.is_obj()) {
-				if (sp["enabled"].is_bool()) c.spectrum = sp["enabled"].boolean();
 				double dlo = sp["loHz"].num(c.lo), dhi = sp["hiHz"].num(c.hi), dev = sp["every"].num(c.every);
 				int lo = 0, hi = 0, every = 0;
 				bool ok = dlo >= 0 && dhi <= 4000 && dlo < dhi && dev >= 1 && dev <= 1000;
@@ -1387,6 +1482,7 @@ private:
 					return;
 				}
 				c.lo = lo; c.hi = hi; c.every = every;
+				if (sp["enabled"].is_bool()) c.spectrum = sp["enabled"].boolean();
 			}
 			const Json &wb = j["wideband"];
 			if (wb.is_obj()) {
@@ -1429,9 +1525,9 @@ private:
 		} else if (cmd == "audio.close") {
 			close_sources();
 			host.audio_kind(false);
-			host.post([h] { h->set_source_kind(false); });
+			post([h] { h->set_source_kind(false); });
 			host.audio_status("none", "closed", "", 0);
-			host.post([h] { settings::engine.audioSource = "none"; h->engine_setting_changed("audioSource"); });
+			post([h] { settings::engine.audioSource = "none"; h->engine_setting_changed("audioSource"); });
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "audio.set") {
 			const Json &g = j["gainDb"], &sw = j["iqSwap"];
@@ -1450,12 +1546,12 @@ private:
 			}
 			if (g.is_null()) { send_json(c, reply_ok(cmd, id)); return; }
 			double db = g.num();
-			host.post([h, cid, cmd, id, db] {
+			post([h, cid, cmd, id, db] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_gain(db, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "mode.list") {
-			host.post([h, cid, cmd, id] {
+			post([h, cid, cmd, id] {
 				Json r = reply_ok(cmd, id);
 				r["modes"] = h->mode_list();
 				h->emit(Event::reply(cid, r));
@@ -1463,21 +1559,21 @@ private:
 		} else if (cmd == "mode.set") {
 			if (!j["mode"].is_str()) { send_json(c, reply_fail(cmd, id, "bad_request", "mode must be a name")); return; }
 			std::string mode = j["mode"].str();
-			host.post([h, cid, cmd, id, mode, dn] {
+			post([h, cid, cmd, id, mode, dn] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_mode(dn, mode, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "rx.set") {
 			Json f = Json::object();   // a field given as null is a field not given
 			for (const auto &kv : j.items()) if (!kv.second.is_null() && kv.first != "decoder") f[kv.first] = kv.second;
-			host.post([h, cid, cmd, id, f, dn] {
+			post([h, cid, cmd, id, f, dn] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_rx(dn, f, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "rx.search") {
 			const std::string dir = j["direction"].str("");
 			if (dir != "up" && dir != "down") { send_json(c, reply_fail(cmd, id, "bad_request", "direction is up or down")); return; }
-			host.post([h, cid, cmd, id, dir, dn] {
+			post([h, cid, cmd, id, dir, dn] {
 				Err e;
 				bool moved = false;
 				if (!h->search(dn, dir == "up", moved, e)) { h->emit(Event::reply(cid, reply_fail(cmd, id, e.code, e.message))); return; }
@@ -1491,7 +1587,7 @@ private:
 			const std::string mode = j["mode"].str();
 			Json f = Json::object();
 			for (const char *k : { "carrierHz", "rfHz", "fromTimeMs", "toTimeMs" }) if (!j[k].is_null()) f[k] = j[k];
-			host.post([h, cid, cmd, id, mode, f] {
+			post([h, cid, cmd, id, mode, f] {
 				Err e;
 				int number = 0;
 				Json r = h->decoder_create(mode, f, number, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message);
@@ -1500,19 +1596,19 @@ private:
 			});
 		} else if (cmd == "decoder.destroy") {
 			if (j["decoder"].is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "decoder.destroy needs decoder")); return; }
-			host.post([h, cid, cmd, id, dn] {
+			post([h, cid, cmd, id, dn] {
 				Err e;
 				h->emit(Event::reply(cid, h->decoder_destroy(dn, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "decoder.list") {
-			host.post([h, cid, cmd, id] {
+			post([h, cid, cmd, id] {
 				Json r = reply_ok(cmd, id);
 				r["decoders"] = h->decoder_list();
 				h->emit(Event::reply(cid, r));
 			});
 		} else if (cmd == "settings.list") {
 			std::string prefix = j["prefix"].str("");
-			host.post([h, cid, cmd, id, prefix] {
+			post([h, cid, cmd, id, prefix] {
 				Json r = reply_ok(cmd, id);
 				r["settings"] = settings::list(prefix);
 				r["pages"] = settings::pages();
@@ -1520,7 +1616,7 @@ private:
 			});
 		} else if (cmd == "settings.get") {
 			std::string key = j["key"].str("");
-			host.post([h, cid, cmd, id, key] {
+			post([h, cid, cmd, id, key] {
 				Json v;
 				if (!settings::get(key, v)) { h->emit(Event::reply(cid, reply_fail(cmd, id, "unknown_setting", "no setting named " + key))); return; }
 				Json r = reply_ok(cmd, id);
@@ -1531,7 +1627,7 @@ private:
 		} else if (cmd == "settings.set") {
 			std::string key = j["key"].str("");
 			Json value = j["value"];
-			host.post([h, s = &sound, cid, cmd, id, key, value] {
+			post([h, s = &sound, cid, cmd, id, key, value] {
 				Err e;
 				h->emit(Event::reply(cid, h->set_setting(key, value, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 				s->set_ppm(settings::engine.rxPpm, settings::engine.txPpm);   // the clock corrections apply at once
@@ -1551,7 +1647,7 @@ private:
 				if (ok) for (const Json &k : j["keys"].elems()) { ok = ok && k.is_str(); if (ok) keys.push_back(k.str()); }
 				if (!ok || keys.empty()) { send_json(c, reply_fail(cmd, id, "bad_request", "keys is a list of setting keys (\"modem.myCall\", ...)")); return; }
 			}
-			host.post([h, s = &sound, cid, cmd, id, path, apply, keys] {
+			post([h, s = &sound, cid, cmd, id, path, apply, keys] {
 				Err e;
 				Json out;
 				if (!h->import_fldigi(path, apply, keys, out, e)) { h->emit(Event::reply(cid, reply_fail(cmd, id, e.code, e.message))); return; }
@@ -1561,7 +1657,7 @@ private:
 				h->emit(Event::reply(cid, r));
 			});
 		} else if (cmd == "settings.save") {
-			host.post([h, cid, cmd, id] {
+			post([h, cid, cmd, id] {
 				std::string err;
 				h->emit(Event::reply(cid, h->save_settings(err) ? reply_ok(cmd, id) : reply_fail(cmd, id, "failed", err)));
 			});
@@ -1570,16 +1666,18 @@ private:
 			const std::string path = j["path"].str("");
 			const bool over = j["overwrite"].boolean(false);
 			if (on && path.empty()) { send_json(c, reply_fail(cmd, id, "bad_request", "audio.record on needs path")); return; }
-			host.post([h, cid, cmd, id, on, path, over] {
+			post([h, cid, cmd, id, on, path, over] {
 				Err e;
 				h->emit(Event::reply(cid, h->record(on, path, over, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 			});
 		} else if (cmd == "tx.wav") {
 			const std::string text = j["text"].str(""), path = j["path"].str("");
 			if (text.size() > TxControl::MAX_TEXT) { send_json(c, reply_fail(cmd, id, "out_of_range", "text is longer than " + std::to_string((int)TxControl::MAX_TEXT) + " bytes")); return; }
-			const int rate = j["sampleRate"].is_num() ? (int)j["sampleRate"].num() : 0;
+			const double sr = j["sampleRate"].num(0);
+			if (sr != 0 && !(sr >= 8000 && sr <= 192000)) { send_json(c, reply_fail(cmd, id, "out_of_range", "sampleRate must be from 8000 to 192000")); return; }
+			const int rate = (int)sr;
 			const bool over = j["overwrite"].boolean(false), mid = j["modeId"].boolean(false), cid_ = j["cwId"].boolean(false);
-			host.post([h, cid, cmd, id, text, path, rate, over, mid, cid_] {
+			post([h, cid, cmd, id, text, path, rate, over, mid, cid_] {
 				Err e;
 				Json r = reply_ok(cmd, id);
 				h->emit(Event::reply(cid, h->tx_wav(text, path, rate, over, mid, cid_, r, e) ? r : reply_fail(cmd, id, e.code, e.message)));
@@ -1587,13 +1685,23 @@ private:
 		} else if (cmd == "spot.report") {
 			PskReporter::Report r;
 			r.call = j["call"].str("");
-			r.rf_hz = j["rfHz"].num() > 0 ? (unsigned long long)(j["rfHz"].num() + 0.5) : 0;
+			const double rf = j["rfHz"].num();
+			if (!(rf >= 0 && rf <= 25e9)) { send_json(c, reply_fail(cmd, id, "out_of_range", "rfHz must be from 0 to 25000000000")); return; }
+			r.rf_hz = (unsigned long long)(rf + 0.5);
 			std::string mode = j["mode"].str("");
 			r.mode = Host::adif_name(mode);
 			if (r.mode.empty()) r.mode = mode;   // an ADIF name already, as a log has it
 			r.locator = j["locator"].str("");
-			if (j["timeMs"].is_num()) r.time = (time_t)(j["timeMs"].num() / 1000);
-			if (j["snrDb"].is_num()) r.snr = (int)lround(j["snrDb"].num());
+			if (j["timeMs"].is_num()) {
+				const double t = j["timeMs"].num();
+				if (!(t >= 0 && t <= 4102444800000.0)) { send_json(c, reply_fail(cmd, id, "out_of_range", "timeMs must be from 0 to the year 2100")); return; }
+				r.time = (time_t)(t / 1000);
+			}
+			if (j["snrDb"].is_num()) {
+				const double snr = j["snrDb"].num();
+				if (!(snr >= -100 && snr <= 100)) { send_json(c, reply_fail(cmd, id, "out_of_range", "snrDb must be from -100 to 100")); return; }
+				r.snr = (int)lround(snr);
+			}
 			const std::string src = j["source"].str("log");
 			if (src != "log" && src != "manual") { send_json(c, reply_fail(cmd, id, "bad_request", "source is log or manual")); return; }
 			r.source = src == "log" ? PskReporter::LOG : PskReporter::MANUAL;
@@ -1680,7 +1788,7 @@ private:
 				pic->width = (int)w;
 				pic->height = (int)hgt;
 				pic->grey = j["grey"].boolean(fmt == "gray8");
-				host.post([h, cid, cmd, id, pic] {
+				post([h, cid, cmd, id, pic] {
 					Err e;
 					bool ok = h->tx_picture(std::move(*pic), e);
 					h->emit(Event::reply(cid, ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
@@ -1692,7 +1800,7 @@ private:
 			} else if (cmd == "tx.set") {
 				if (!j["levelDb"].is_num()) { send_json(c, reply_fail(cmd, id, "bad_request", "levelDb must be a number")); return; }
 				double db = j["levelDb"].num();
-				host.post([h, cid, cmd, id, db] {
+				post([h, cid, cmd, id, db] {
 					Err e;
 					h->emit(Event::reply(cid, h->set_tx_level(db, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 				});
@@ -1727,7 +1835,7 @@ private:
 					send_json(c, reply_fail(cmd, id, why, text));
 					return;
 				}
-				host.post([h, cid, cmd, id, txid, tune, rf] {
+				post([h, cid, cmd, id, txid, tune, rf] {
 					// Carried out now, or (an IQ source) once the radio has
 					// confirmed the VFO the transmission goes out with.
 					h->tx_request(txid, tune, rf, [h, cid, cmd, id, txid](bool ok, const Err &e) {

@@ -33,6 +33,7 @@
 #include "host.h"
 #include "events.h"
 #include "tx.h"
+#include "monitor.h"   // portaudio_lock()
 
 #include <cctype>
 #include <chrono>
@@ -186,8 +187,11 @@ struct SoundCard::Dev {
 
 	~Dev()
 	{
-		if (in) { Pa_AbortStream(in); Pa_CloseStream(in); }
-		if (out) { Pa_AbortStream(out); Pa_CloseStream(out); }
+		if (in) Pa_AbortStream(in);     // its own streams: no lock (a device that hangs here holds up no one else)
+		if (out) Pa_AbortStream(out);
+		std::lock_guard<std::recursive_mutex> pl(portaudio_lock());
+		if (in) Pa_CloseStream(in);
+		if (out) Pa_CloseStream(out);
 		if (pa) Pa_Terminate();
 		if (trec) sf_close(trec);
 		close_serial();
@@ -370,6 +374,7 @@ double pick_rate(const PaStreamParameters *in, const PaStreamParameters *out, do
 bool SoundCard::devices(Json &out, std::string &err)
 {
 	out = Json::array();
+	std::lock_guard<std::recursive_mutex> pl(portaudio_lock());
 	PaError e = Pa_Initialize();   // counted: harmless while a card is open
 	if (e != paNoError) { err = pa_text(e); return false; }
 	const PaDeviceIndex di_in = Pa_GetDefaultInputDevice(), di_out = Pa_GetDefaultOutputDevice();
@@ -409,6 +414,7 @@ bool SoundCard::open(const Config &c, std::string &code, std::string &message)
 	const TestSpec &ts = test_spec();
 	d->test_in = ts.on && c.input == "test";
 	d->test_out = ts.on && c.output == "test";
+	std::unique_lock<std::recursive_mutex> pl(portaudio_lock());
 	if (!d->test_in || !d->test_out) {
 		PaError e = Pa_Initialize();
 		if (e != paNoError) return fail("failed", "the sound system did not start: " + pa_text(e));
@@ -478,6 +484,7 @@ bool SoundCard::open(const Config &c, std::string &code, std::string &message)
 		PaError e = Pa_StartStream(d->in);
 		if (e != paNoError) return fail("failed", "cannot start the sound input \"" + d->in_name + "\": " + pa_text(e));
 	}
+	pl.unlock();
 	dev = d;
 	quit = false;
 	{ std::lock_guard<std::mutex> l(req_m); requests.clear(); }

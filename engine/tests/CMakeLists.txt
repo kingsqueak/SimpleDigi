@@ -98,3 +98,8 @@ foreach(k 1 2 3 4)
   add_test(NAME engine_tx_modes_${k} COMMAND ${e2e} --shard ${k}/4 txmodes)
   set_tests_properties(engine_tx_modes_${k} PROPERTIES TIMEOUT 900)
 endforeach()
+# The code review of 2026-12-07, stage 3 (engine robustness): message sizes,
+# JSON with many keys, places for clients, numbers and NaN from clients and
+# the radio, files that cannot be read.
+add_test(NAME engine_robustness COMMAND ${e2e} robustness)
+set_tests_properties(engine_robustness PROPERTIES TIMEOUT 300)

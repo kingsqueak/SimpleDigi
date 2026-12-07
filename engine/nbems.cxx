@@ -32,6 +32,7 @@ enum {
 	FEED_TARGET = 4000,          // the transmit queue is kept this full while text waits
 	RX_DATA_MAX = 65536,         // received text kept for rx.get_data
 	WRAP_MAX = 4 << 20,          // one wrapped flmsg message
+	FLMSG_DATA_MAX = 16 << 20,   // received messages waiting for flmsg
 	WRAP_TIMEOUT_S = 60,         // a message whose end does not come is given up
 	KEEPALIVE_S = 5,             // fldigi's CLIENT_TIMEOUT: a NUL to an ARQ program that heard nothing
 	FLMSG_ONLINE_S = 5,          // flmsg counts as running this long after its last call
@@ -563,6 +564,12 @@ void Nbems::extract(unsigned char c)
 void Nbems::wrap_done()
 {
 	if (flmsg_online()) {
+		// Messages flmsg has not fetched: kept up to FLMSG_DATA_MAX, then the
+		// oldest go (flmsg takes them as a whole, at its next look).
+		if (flmsg_data.size() + wrap.size() > FLMSG_DATA_MAX) {
+			flmsg_data.clear();
+			note("Received flmsg messages that flmsg did not collect were dropped to make room.");
+		}
 		flmsg_data += wrap;
 		note("Received an flmsg message and handed it to flmsg.", false);
 		return;
@@ -584,7 +591,12 @@ void Nbems::wrap_done()
 	const std::string dir = nbems_dir() + "WRAP" + (char)std::filesystem::path::preferred_separator + "recv";
 	std::error_code ec;
 	std::filesystem::create_directories(dir, ec);
-	const std::string path = dir + (char)std::filesystem::path::preferred_separator + "extract-" + stamp + ".wrap";
+	// Two messages in one second: the second gets -2, and so on. Never one written over another.
+	std::string path;
+	for (int n = 1; n < 1000; n++) {
+		path = dir + (char)std::filesystem::path::preferred_separator + "extract-" + stamp + (n > 1 ? "-" + std::to_string(n) : std::string()) + ".wrap";
+		if (!std::filesystem::exists(path, ec)) break;
+	}
 	std::ofstream f(path, std::ios::binary);
 	if (f) f << wrap;
 	if (f && f.good()) note("Received an flmsg message; flmsg was not running, so it was saved to " + path + ".", false);
@@ -866,6 +878,7 @@ void Nbems::fault(Rpc &r, int code, const std::string &msg)
 	const std::string body = "<?xml version=\"1.0\"?>\r\n<methodResponse><fault>\r\n\t<value><struct><member><name>faultCode</name>" + x_int(code) +
 		"</member><member><name>faultString</name>" + x_str(msg) + "</member></struct></value>\r\n</fault></methodResponse>\r\n";
 	r.out += "HTTP/1.1 200 OK\r\nServer: SimpleDigi\r\nContent-Type: text/xml\r\nContent-length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+	if (r.out.size() > MAX_OUT) r.dead = true;   // not reading: it would only fall further behind
 }
 
 // The answer needs the modem thread (the settings, the modem): handed over
@@ -876,7 +889,12 @@ void Nbems::post_answer(Rpc &r, std::function<Json()> work)
 	r.asked = Clock::now();
 	Host *h = &host;
 	const int id = r.id;
-	host.post([h, id, work] { h->emit(Event::reply(id, work())); });
+	const unsigned ask = ++r.ask;
+	host.post([h, id, ask, work] {
+		Json j = work();
+		j["_ask"] = (double)ask;
+		h->emit(Event::reply(id, j));
+	});
 }
 
 void Nbems::reply(int id, const Json &j)
@@ -884,6 +902,9 @@ void Nbems::reply(int id, const Json &j)
 	if (id == ARQ_MODE_ID) { to_arq("\x02"); return; }
 	Rpc *r = rpc_by_id(id);
 	if (!r) return;   // it went meanwhile
+	// The answer to a request given up on (ANSWER_S) comes late: the program
+	// had its fault for that one, and this is not the answer to the next.
+	if (!r->waiting || (unsigned)j["_ask"].num() != r->ask) return;
 	r->waiting = false;
 	if (j.has("fault")) fault(*r, -1, j["fault"].str());
 	else answer(*r, j["value"].str());

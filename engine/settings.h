@@ -89,6 +89,11 @@ extern EngineSettings engine;
 simpledigi::SettingsStore &modem();
 
 std::string default_path();
+// Paths inside the engine are UTF-8 on every system. On Windows these read
+// what the system gives in UTF-16 (the environment, the command line), so a
+// user name outside the ANSI code page does not break the settings path.
+std::string env(const char *name);                            // "" when not set
+std::string utf8_of(const wchar_t *w);                        // Windows only: UTF-16 to UTF-8
 // A missing file is not an error (first run). False + err on a file that cannot be read or parsed.
 bool load(const std::string &path, std::string &err);
 bool save(const std::string &path, std::string &err);

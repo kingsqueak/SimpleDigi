@@ -66,10 +66,14 @@ public:
 
 	std::string dump(int indent = -1) const { std::string out; write(out, indent, 0); return out; }
 
-	static bool parse(const std::string &text, Json &out, std::string &err)
+	// max_keys: the keys one object may have; max_values: the values in the
+	// whole text (0: no limit). For text from the network: a key is looked
+	// up among those before it, so many keys would cost time by their square.
+	static bool parse(const std::string &text, Json &out, std::string &err, size_t max_keys = 0, size_t max_values = 0)
 	{
 		const char *p = text.c_str(), *end = p + text.size();
-		if (!value(p, end, out, err, 0)) return false;
+		Limits lim{ max_keys, max_values, 0 };
+		if (!value(p, end, out, err, 0, lim)) return false;
 		ws(p, end);
 		if (p != end) { err = "text after the JSON value"; return false; }
 		return true;
@@ -246,9 +250,11 @@ private:
 		p++;
 		return true;
 	}
-	static bool value(const char *&p, const char *end, Json &out, std::string &err, int depth)
+	struct Limits { size_t keys, values, seen; };
+	static bool value(const char *&p, const char *end, Json &out, std::string &err, int depth, Limits &lim)
 	{
 		if (depth > 64) { err = "nested too deep"; return false; }
+		if (lim.values && ++lim.seen > lim.values) { err = "more than " + std::to_string(lim.values) + " values"; return false; }
 		ws(p, end);
 		if (p >= end) { err = "empty"; return false; }
 		if (*p == '{') {
@@ -263,9 +269,10 @@ private:
 				ws(p, end);
 				if (p >= end || *p != ':') { err = "expected ':'"; return false; }
 				p++;
+				if (lim.keys && out.o.size() >= lim.keys && !out.find(k)) { err = "an object with more than " + std::to_string(lim.keys) + " keys"; return false; }
 				Json v;
-				if (!value(p, end, v, err, depth + 1)) return false;
-				out[k] = v;
+				if (!value(p, end, v, err, depth + 1, lim)) return false;
+				out[k] = std::move(v);
 				ws(p, end);
 				if (p < end && *p == ',') { p++; continue; }
 				if (p < end && *p == '}') { p++; return true; }
@@ -278,8 +285,8 @@ private:
 			if (p < end && *p == ']') { p++; return true; }
 			for (;;) {
 				Json v;
-				if (!value(p, end, v, err, depth + 1)) return false;
-				out.a.push_back(v);
+				if (!value(p, end, v, err, depth + 1, lim)) return false;
+				out.a.push_back(std::move(v));
 				ws(p, end);
 				if (p < end && *p == ',') { p++; continue; }
 				if (p < end && *p == ']') { p++; return true; }

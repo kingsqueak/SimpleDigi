@@ -60,6 +60,8 @@ void wait_io(sock_t s, bool want_write, int timeout_ms, bool &readable, bool &wr
 // be sent is delivered, and the other end learns of it without having to
 // read what came before.
 void reset(sock_t s);
+// No more to send: the other end reads the end of the stream (what it sent meanwhile is still read).
+void shutdown_send(sock_t s);
 
 }
 #endif

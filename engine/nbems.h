@@ -102,6 +102,7 @@ private:
 		bool dead = false;
 		std::chrono::steady_clock::time_point heard;
 		std::chrono::steady_clock::time_point asked;   // when the request now with the modem thread went there
+		unsigned ask = 0;       // number of that request: an answer to an earlier one, given up on, is dropped
 	};
 	struct Param {
 		enum Type { STR, INT, BOOL, DBL, B64, NIL } t = NIL;

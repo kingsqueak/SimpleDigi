@@ -2496,6 +2496,305 @@ def part(n):
     return not want or str(n) in want.split(",")
 
 
+def ws_raw(url, token=None, origin=None):
+    """A WebSocket connection with nothing read yet but the handshake: (sock, buffered bytes)."""
+    host, port = re.match(r"ws://(.+):(\d+)", url).groups()
+    s = socket.create_connection((host, int(port)), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    extra = "Authorization: Bearer %s\r\n" % token if token else ""
+    s.sendall(("GET / HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+               "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: simpledigi-v2\r\n%s\r\n" % (host, port, key, extra)).encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        d = s.recv(65536)
+        if not d:
+            return None, buf
+        buf += d
+    head, rest = buf.split(b"\r\n\r\n", 1)
+    if b" 101" not in head.split(b"\r\n")[0]:
+        s.close()
+        return None, head
+    return s, rest
+
+
+def ws_frame(opcode, payload, length=None):
+    """One masked frame. length: the length to announce in the header (to
+    announce more than is sent); the payload is masked fast, by whole words."""
+    n = len(payload) if length is None else length
+    if n < 126:
+        hdr = bytes([0x80 | opcode, 0x80 | n])
+    elif n <= 0xFFFF:
+        hdr = bytes([0x80 | opcode, 0xFE]) + struct.pack(">H", n)
+    else:
+        hdr = bytes([0x80 | opcode, 0xFF]) + struct.pack(">Q", n)
+    mask = os.urandom(4)
+    k = len(payload)
+    m = (mask * ((k + 3) // 4))[:k]
+    body = (int.from_bytes(payload, "big") ^ int.from_bytes(m, "big")).to_bytes(k, "big") if k else b""
+    return hdr + mask + body
+
+
+def ws_until_close(s, buf, timeout):
+    """Read frames until the server's CLOSE or the end of the connection:
+    (close status or None, the text messages before it)."""
+    texts, end = [], time.monotonic() + timeout
+    while time.monotonic() < end:
+        while len(buf) >= 2:
+            n, pos = buf[1] & 0x7F, 2
+            if n == 126:
+                if len(buf) < 4:
+                    break
+                n, pos = struct.unpack(">H", buf[2:4])[0], 4
+            elif n == 127:
+                if len(buf) < 10:
+                    break
+                n, pos = struct.unpack(">Q", buf[2:10])[0], 10
+            if len(buf) < pos + n:
+                break
+            op, payload, buf = buf[0] & 0x0F, buf[pos:pos + n], buf[pos + n:]
+            if op == 8:
+                return (struct.unpack(">H", payload[:2])[0] if len(payload) >= 2 else None), texts
+            if op == 1:
+                texts.append(json.loads(payload))
+        s.settimeout(max(0.01, end - time.monotonic()))
+        try:
+            d = s.recv(1 << 20)
+        except socket.timeout:
+            continue
+        except OSError:
+            return None, texts
+        if not d:
+            return None, texts
+        buf += d
+    fail("the engine neither closed the connection nor sent CLOSE in %.0f s" % timeout)
+
+
+def test_robustness():
+    """The code review of 2026-12-07, stage 3: what a client, a radio or a
+    file can do to the engine. Messages up to 16 MiB for a client with the
+    token, 1 MiB for a monitor, and CLOSE 1009 past that (S1#3); an object
+    with very many keys (S1#5); sockets that never finish the handshake and
+    monitors that take every place (S1#7); audio.devices and a stream.set that
+    is refused (S1#11, S1#10); numbers too large for the integer they become
+    (S1#9); NaN from the radio (K2.7, S2#14); a file that cannot be read is
+    not taken for a missing one (K1.3)."""
+    sd = load_client_module()
+
+    if part(1):
+        # ---- 1. Large messages (S1#3)
+        eng = Engine("stage3-big")
+        try:
+            c = make_client(sd, eng.url)
+            c.must("mode.set", mode="MFSK16")
+            c.must("tx.unlock")
+            w, h = 640, 480
+            data = base64.b64encode(bytes((x * 3 + y) & 0xFF for y in range(h) for x in range(w * 3))).decode()
+            check(len(data) > (1 << 20), "a 640x480 colour picture is more than 1 MiB in base64 (%d bytes)" % len(data))
+            n = len(c.events)
+            c.ws.sock.sendall(ws_frame(1, json.dumps({"cmd": "tx.picture", "id": 3001, "width": w, "height": h, "format": "rgb8", "data": data}).encode()))
+            r = wait_for(c, lambda j: j.get("reply") == "tx.picture", 20, "the reply to a 640x480 colour picture", n)
+            check(r.get("ok") is True and r.get("id") == 3001, "tx.picture with a 640x480 colour picture from the holder is taken: %r" % {k: r.get(k) for k in ("ok", "error", "message")})
+            check(c.must("ping").get("ok"), "and the holder is still connected")
+
+            # A monitor: 1 MiB at most; past it, CLOSE 1009 (message too big)
+            s, buf = ws_raw(eng.url)
+            try:
+                s.sendall(ws_frame(1, b'{"cmd":"ping","pad":"' + b"x" * (1 << 20) + b'"}'))
+            except OSError as e:
+                log("sending the message: %s" % e)
+            code, _ = ws_until_close(s, buf, 10)
+            s.close()
+            check(code == 1009, "a monitor's message over 1 MiB: CLOSE 1009 (got %r)" % code)
+            # ... until it presents the token with auth
+            s, buf = ws_raw(eng.url)
+            s.sendall(ws_frame(1, json.dumps({"cmd": "auth", "id": 1, "token": eng.token}).encode()))
+            s.sendall(ws_frame(1, b'{"cmd":"ping","id":2,"pad":"' + b"x" * (3 << 20) + b'"}'))
+            s.sendall(ws_frame(1, b'{"cmd":"ping","id":3}'))
+            s.settimeout(10)
+            got = b""
+            while b'"id":3' not in got:
+                d = s.recv(65536)
+                if not d:
+                    break
+                got += d
+            s.close()
+            check(b'"id":3' in got and b'"no field named pad' in got, "after auth, a 3 MiB message is read (and answered)")
+            # A client with the token: 16 MiB at most. The header alone is enough to refuse.
+            s, buf = ws_raw(eng.url, token=eng.token)
+            s.sendall(ws_frame(1, b"{", length=(16 << 20) + 1))
+            code, _ = ws_until_close(s, buf, 10)
+            s.close()
+            check(code == 1009, "a message over 16 MiB from a client with the token: CLOSE 1009 (got %r)" % code)
+            check(c.must("ping").get("ok"), "the other clients stay connected")
+        finally:
+            eng.stop()
+
+    if part(2):
+        # ---- 2. An object with very many keys is refused at once (S1#5)
+        eng = Engine("stage3-keys")
+        try:
+            mon = make_client(sd, eng.url, monitor=True)
+            keys = ",".join('"k%06d":0' % i for i in range(80000))
+            f = ws_frame(1, ('{"cmd":"ping","id":7,' + keys + '}').encode())
+            t0 = time.monotonic()
+            mon.ws.sock.sendall(f)
+            r = wait_for(mon, lambda j: j.get("reply") is not None and j.get("id", 7) == 7, 30, "the reply to an object with 80000 keys")
+            took = time.monotonic() - t0
+            check(r.get("error") == "bad_json" and took < 2, "an object with 80000 keys -> bad_json in %.2f s (%r)" % (took, r.get("message")))
+            check(mon.must("ping").get("ok"), "and the engine goes on")
+        finally:
+            eng.stop()
+
+    if part(3):
+        # ---- 3. Places: sockets that never finish the handshake; monitors in every place (S1#7)
+        eng = Engine("stage3-places", keep_log=True)
+        idle = []
+        try:
+            host, port = re.match(r"ws://(.+):(\d+)", eng.url).groups()
+            for _ in range(40):
+                idle.append(socket.create_connection((host, int(port)), timeout=5))
+            time.sleep(0.3)
+            try:
+                c = make_client(sd, eng.url)
+                ok = c.must("ping").get("ok")
+                c.ws.close()
+            except Exception as e:
+                ok = False
+                log("connecting with 40 idle sockets open: %s" % e)
+            check(ok, "40 sockets that say nothing do not keep a client with the token out")
+            t0 = time.monotonic()
+            gone = 0
+            for s in idle:
+                s.settimeout(max(0.1, 15 - (time.monotonic() - t0)))
+                try:
+                    gone += s.recv(10) == b""
+                except OSError:
+                    gone += 1
+            check(gone == len(idle) and time.monotonic() - t0 < 15,
+                  "the engine closes sockets that have not finished the handshake within a few seconds (%d of %d in %.1f s)" % (gone, len(idle), time.monotonic() - t0))
+            for s in idle:
+                s.close()
+            idle = []
+            mons = []
+            for _ in range(40):
+                s, _ = ws_raw(eng.url)
+                if s:
+                    mons.append(s)
+            log("%d monitors connected of 40 tried" % len(mons))
+            try:
+                c = make_client(sd, eng.url)
+                ok = c.must("ping").get("ok")
+                c2 = make_client(sd, eng.url)
+                ok = ok and c2.must("ping").get("ok")
+                c.ws.close(); c2.ws.close()
+            except Exception as e:
+                ok = False
+                log("connecting with the monitors in every place: %s" % e)
+            check(ok and len(mons) < 32, "monitors cannot take the last places: two clients with the token still connect (%d monitors)" % len(mons))
+            for s in mons:
+                s.close()
+        finally:
+            for s in idle:
+                s.close()
+            eng.stop()
+
+    if part(4):
+        # ---- 4. Commands: audio.devices needs the token (S1#11); a refused
+        # stream.set changes nothing (S1#10); numbers out of an integer's range (S1#9)
+        eng = Engine("stage3-cmds")
+        try:
+            mon = make_client(sd, eng.url, monitor=True)
+            c = make_client(sd, eng.url)
+            check(mon.command("audio.devices").get("error") == "not_authorized", "audio.devices from a monitor: not_authorized")
+            check(err_of(c, "stream.set", spectrum={"enabled": True, "loHz": 5000}) == "out_of_range"
+                  and c.must("stream.set")["spectrum"]["enabled"] is False, "a stream.set refused for its range does not switch the spectrum on")
+            check(err_of(c, "stream.set", wideband={"enabled": True, "loHz": 9000}) == "out_of_range"
+                  and c.must("stream.set")["wideband"]["enabled"] is False, "nor the wideband stream")
+            wav = os.path.join(A.work, "e2e-stage3-rate.wav")
+            for rate in (1e15, -1e15, 4294967296 + 8000):
+                e = err_of(c, "tx.wav", text="x", path=wav, sampleRate=rate)
+                check(e == "out_of_range", "tx.wav sampleRate %g: out_of_range (got %r)" % (rate, e))
+            check(c.must("ping").get("ok"), "the engine goes on")
+            # 5. Many commands at once from a monitor: each gets an answer, ok or busy
+            many = b"".join(frame({"cmd": "settings.get", "id": i, "key": "engine.mode"}) for i in range(3000))
+            n = len(mon.events)
+            mon.ws.sock.sendall(many)
+            end = time.monotonic() + 60
+            while time.monotonic() < end and sum(1 for j in mon.events[n:] if j.get("reply") == "settings.get") < 3000:
+                if not mon.pump(0.2):
+                    break
+            rs = [j for j in mon.events[n:] if j.get("reply") == "settings.get"]
+            busy = sum(1 for j in rs if j.get("error") == "busy")
+            check(len(rs) == 3000 and all(j.get("ok") or j.get("error") == "busy" for j in rs),
+                  "3000 settings.get at once from a monitor: every one answered (%d of them busy)" % busy)
+        finally:
+            eng.stop()
+
+    if part(5):
+        # ---- 5. NaN from the radio (K2.7, S2#14): not a frequency, and not
+        # audio that leaves the modem's filters broken
+        spec = importlib.util.spec_from_file_location("tci_fake", A.fake)
+        tf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tf)
+        rows = manifest()
+        mode = "BPSK31"
+        wav = os.path.join(A.corpus, rows[mode]["file"])
+        carrier = rows[mode]["carrier_hz"]
+        want = reference(mode, carrier, wav)
+        rate, s8 = tf.read_wav_mono(wav)
+        k = 48000 // rate
+        s48 = [s8[i // k] for i in range(len(s8) * k)]   # held: enough for BPSK31 at its carrier
+        fake = start_fake()
+        fake.rx = [float("nan")] * 24000 + [float("inf"), float("-inf")] * 1000 + s48
+        fake.loop = False
+        eng = Engine("stage3-nan")
+        try:
+            c = make_client(sd, eng.url)
+            c.must("mode.set", mode=mode)
+            c.must("rx.set", carrierHz=carrier, afc=False)
+            n = len(c.events)
+            open_radio(c, fake)
+            fake._send_text("vfo:0,0,nan;")
+            fake._send_text("vfo:0,0,inf;")
+            time.sleep(0.5)
+            rig = c.must("state.get")["state"]["rig"]
+            check(rig.get("frequencyHz") == 14070000, "vfo nan and inf from the radio are not taken as a frequency (%r)" % rig.get("frequencyHz"))
+            end = time.monotonic() + rows[mode]["seconds"] + 10
+            while time.monotonic() < end:
+                c.pump(0.2)
+            got = norm(rx_since(c, n))
+            ratio = difflib.SequenceMatcher(None, want, got, autojunk=False).ratio()
+            check(ratio >= 0.8, "after half a second of NaN and infinities the signal decodes (similarity %.2f): %r" % (ratio, got[:80]))
+        finally:
+            eng.stop()
+            fake.stop()
+
+    if part(6) and os.name != "nt" and os.geteuid() != 0:
+        # ---- 6. A file that is there but cannot be read is there (K1.3)
+        eng = Engine("stage3-files")
+        path = os.path.join(A.work, "e2e-stage3-writeonly.wav")
+        try:
+            c = make_client(sd, eng.url)
+            if os.path.exists(path):
+                os.chmod(path, 0o600)
+                os.remove(path)
+            with open(path, "wb") as f:
+                f.write(b"keep me" * 100)
+            os.chmod(path, 0o200)
+            e1 = err_of(c, "audio.record", on=True, path=path)
+            e2 = err_of(c, "tx.wav", text="x", path=path)
+            os.chmod(path, 0o600)
+            check(e1 == "busy" and e2 == "busy" and os.path.getsize(path) == 700,
+                  "audio.record and tx.wav without overwrite leave a file they cannot read alone: %r %r, %d bytes" % (e1, e2, os.path.getsize(path)))
+            fresh = os.path.join(A.work, "e2e-stage3-fresh.wav")
+            if os.path.exists(fresh):
+                os.remove(fresh)
+            c.must("tx.wav", text="e", path=fresh)
+            check(os.path.getsize(fresh) > 44, "a new file is still written")
+        finally:
+            eng.stop()
+
+
 def test_safety_queue():
     """The code review of 2026-12-07, stage 1, TCI: the queue of frames to
     the radio around a key and an unkey (K2.1 = S2#2, K2.4), and a radio that
@@ -2516,7 +2815,7 @@ def test_safety_queue():
             # has gone. The unkey goes to the front of the queue; the key command
             # must not follow it to the radio.
             fake.reading = False
-            fake.flood_pings(2000)                 # 2000 pongs owed: far more than the socket holds
+            fake.flood_pings(8000)                 # 1 MB of pings: the socket fills with pongs (the engine keeps one waiting at most, K2.6)
             time.sleep(0.5)
             k, n = fake.key_cmds, len(c.events)
             c.must("tx.send", text=long_text)
@@ -2529,7 +2828,7 @@ def test_safety_queue():
             if "did not take the unkey command" in eng.stderr_text():
                 wait_for(c, lambda j: j.get("event") == "rig" and j.get("connected"), 15, "the engine to reconnect", n)
             check(fake.key_cmds == k and not fake.tx_on,
-                  "a key command still queued behind 2000 pongs when the transmission was aborted is taken out of the queue: the radio never got it (key commands %d, transmitting %s)" % (fake.key_cmds - k, fake.tx_on))
+                  "a key command still queued behind pongs when the transmission was aborted is taken out of the queue: the radio never got it (key commands %d, transmitting %s)" % (fake.key_cmds - k, fake.tx_on))
             wait_for(c, is_tx(ptt="off"), 10, "PTT off", n)
 
         if part(2):
@@ -5697,12 +5996,12 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard", "tx_stage2"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard", "tx_stage2", "robustness"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
      "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": lambda: (test_spots(), test_spots_browser()), "extras": test_extras, "jtty": test_jtty,
-     "safety_queue": test_safety_queue, "soundcard_ptt": test_soundcard_ptt, "nbems_guard": test_nbems_guard, "tx_stage2": test_tx_stage2}[A.test]()
+     "safety_queue": test_safety_queue, "soundcard_ptt": test_soundcard_ptt, "nbems_guard": test_nbems_guard, "tx_stage2": test_tx_stage2, "robustness": test_robustness}[A.test]()
     log("PASS")
 
 

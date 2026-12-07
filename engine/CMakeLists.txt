@@ -16,6 +16,9 @@ add_executable(simpledigi-engine
   net.cxx
 )
 target_link_libraries(simpledigi-engine PRIVATE simpledigi_modems ${SIMPLEDIGI_PORTAUDIO_LIBS})
+if(WIN32)
+  target_link_libraries(simpledigi-engine PRIVATE shell32)   # CommandLineToArgvW
+endif()
 
 # The settings page of each modem setting (host/settings_table.inc), found
 # from which modem's source reads it (tools/settings_groups.py). Written again when a source changes.

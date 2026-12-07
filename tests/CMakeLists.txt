@@ -43,6 +43,15 @@ add_test(NAME cw_scan
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/cw_scan)
 set_tests_properties(cw_scan PROPERTIES TIMEOUT 300)
 
+# The sensitivity sweep (tests/sweep.py, tests/sweep/README.md): two quick modes
+# through the IQ path (the engine's decimator and channel, modem_decode -iq),
+# which must land within the spread of the audio baseline. Skipped without numpy.
+add_test(NAME sweep_tool
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sweep.py
+  --decoder $<TARGET_FILE:modem_decode> --modes BPSK63,MT63-1KS --trials 4 --iq 48000
+  --compare ${CMAKE_CURRENT_SOURCE_DIR}/sweep/awgn.json)
+set_tests_properties(sweep_tool PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # Every registered mode builds and reports the bandwidth its registry entry gives.
 add_test(NAME registry COMMAND modem_decode --check-registry)
 

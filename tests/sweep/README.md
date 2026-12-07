@@ -1,0 +1,146 @@
+# Sensitivity sweep and its baseline
+
+`tests/sweep.py` measures how weak a signal each mode decodes. It is the
+yardstick for decoding changes (code review 2026-12-07, stages 7 to 9): a
+change to a decoder is kept only if the sweep shows it gains and loses
+nothing elsewhere. The corpus test (`tests/check.py`) has four noise levels
+only, too coarse to show a gain under a few dB; the sweep goes in 1 dB steps
+with many trials.
+
+## What it does
+
+For each mode:
+
+1. `modem_decode tx` sends a fixed text of 110 characters at 1500 Hz.
+2. The transmission is put into white noise: 3 s of noise, the signal, 3 s
+   more. Each trial has its own noise from a fixed seed, so a rerun on the
+   same machine gives the same figures. The same trial's noise is used at
+   every S/N (only its level changes), which keeps the curves smooth.
+3. The mix is scaled to an RMS of −20 dBFS (as a receiver's AGC would hold
+   it) and written as a float WAV.
+4. `modem_decode rx` decodes it with the app's defaults (squelch on at
+   level 5, AFC on) and the mode's usual flush, and the text is scored as
+   `check.py` scores it (longest matching blocks; case ignored for modes
+   that have only capitals).
+
+First every 5 dB from +30 dB down with 4 trials, to find where the mode stops
+decoding; then every 1 dB across that edge with the full number of trials
+(16 for the baseline).
+
+**S/N** is the signal's power over the noise's power in 2500 Hz, the usual
+amateur figure (WSJT-X's). It is not Eb/N0: a narrow mode and a wide one at
+the same S/N have the same signal and noise in the receiver.
+
+## The figures
+
+| Column | Meaning |
+|---|---|
+| S/N 50 %, 90 % | the S/N at which, on average over the trials, half and nine tenths of the text's characters come out right (linear between the 1 dB points, read from the top down) |
+| ± | the spread of that figure: one standard deviation from 200 bootstrap resamples of the trials |
+| Clean | the share of the text decoded with no noise at all |
+| False/min | characters printed per minute from noise alone (no signal), squelch as above |
+| First char at 90 % | seconds from the start of the signal to the first three correct characters in a row, median over the trials, at the first 1 dB point at or above the 90 % figure |
+| No noise | the same with no noise |
+
+A `-` in S/N 90 % means the mode never reached 90 % even at +30 dB. `<N`
+means it was still above the mark at the lowest S/N tried.
+
+Hell has no text stream: it is scored by reading the raster back
+(`modem_decode -ocr`), so it has no first-character time, and its "false"
+figure is what the reader makes of noise (Hell prints the noise it hears;
+there is no squelch to close).
+
+## Running it
+
+```bash
+python3 tests/sweep.py --decoder build/modem_decode --trials 16 \
+    --out /tmp/new.json --table /tmp/new.md --compare tests/sweep/awgn.json
+```
+
+`--modes BPSK31,QPSK31` for some modes only. Every mode at 16 trials takes
+about 27 minutes on the Mac Studio (12 cores; about 50,000 decodes, JTTY's
+the slowest at 1 to 2.5 s each).
+It needs numpy.
+
+`--compare` prints each mode's figures against the earlier file and marks
+(`*`) and fails on a change larger than twice the combined spread and at
+least 0.5 dB. A change meant to gain should show `*` on the modes it was
+meant for, negative (lower S/N is better), and none elsewhere.
+
+### Channel options
+
+All off for the baseline; any can be combined.
+
+| Option | What |
+|---|---|
+| `--fading good\|moderate\|poor\|flutter` | two-path Watterson fading, CCIR/ITU-R F.1487 (0.5 ms 0.1 Hz, 1 ms 0.5 Hz, 2 ms 1 Hz, 0.5 ms 10 Hz) |
+| `--offset HZ` | the signal sent HZ away from where the decoder is set (tests AFC) |
+| `--drift HZ` | the signal drifting HZ per minute |
+| `--carrier HZ:DB` | a steady carrier HZ from the signal, DB relative to its power |
+| `--qrm HZ:DB` | another transmission of the same mode with other text, HZ away |
+| `--impulses N:DB` | N clicks a second (0.5 ms noise bursts), DB relative to the signal |
+| `--level DB` | the mix's RMS in dBFS: −40, −60, −80 for the low-level tests |
+| `--int16` | the mix rounded to 16 bits, as a sound card delivers it |
+| `--iq RATE` | see below |
+| `--args '...'` | more `modem_decode rx` options, e.g. `'-sql 30'` or `'-noafc'` |
+
+### The IQ path
+
+`--iq 48000` (any multiple of 16 kHz) makes a wideband complex stream instead
+of 8 kHz audio: the signal at RF offset dial + audio frequency, complex white
+noise across the whole stream at the same S/N in 2500 Hz. `modem_decode -iq`
+puts it through the engine's own `IqDecimator` and `IqChannel`
+(`engine/iq.cxx`) and hands the channel's audio to the modem in 512-sample
+blocks, as `Host::iq_block` and `Host::block` do. `--iq-dial` (default
+−2000 Hz) is the decoder channel's dial and `--iq-shift` (default 0) the
+window's centre, both from the stream's centre.
+
+Measured at baseline: the IQ path lands within 0.3 dB of the audio path for
+the six modes tried (BPSK31, QPSK31, OLIVIA-8/500, RTTY, CW, MT63-1KL), so the IQ chain in itself neither gains nor loses (as both
+IQ surveys expected).
+
+Recorded IQ can be decoded the same way, without the sweep:
+
+```bash
+build/modem_decode rx BPSK31 1500 rec.wav -iq -2000            # 2-channel WAV, I then Q
+build/modem_decode rx BPSK31 1500 rec.cf32 -iq -2000 -iqraw 192000   # raw complex float32
+```
+
+What this does not cover: the host's other paths around the main decoder
+(the wide RSID and SigID channels, the scanners, `FloorGain`) and a second
+decoder's channel. Replaying IQ through the whole engine (`audio.open` of a
+file as an IQ source) is not built yet; stage 9's changes to the host will
+need it.
+
+## The baseline
+
+| File | Channel |
+|---|---|
+| `awgn.json`, `awgn.md` | white noise only, audio path, −20 dBFS, 16 trials, seed 1 |
+
+Measured at commit `9275ec1` (`80ef8b3` and the code review's stages 1 to
+6) on macOS arm64. The JSON keeps each mode's whole curve (mean copy and false characters at each S/N) as well as the
+figures.
+
+### Reproducing it
+
+- Same seed, same machine: the figures and curves come out identical
+  (checked on six modes, 2026-12-07).
+- Another seed (`--seed 2`, 2026-12-07): 288 of the 307 figures within
+  0.5 dB of the baseline, median difference 0.08 dB, largest 2.8 dB.
+  `--compare` marks five modes as moved beyond the spread: MFSK31, MFSK32,
+  NAVTEX, PSK125C12 and 8PSK500 (their 90 % figures mostly; MFSK31 and
+  NAVTEX 50 % by 0.6 dB). Their curves are bumpy, and 16 trials understate
+  the spread there. For those modes, take a difference under 2 dB as noise,
+  or measure with `--trials 48`.
+
+### Measuring a change
+
+Measure with the same seed as the baseline (the default, 1). Every trial
+then has exactly the same noise as before, so a difference comes from the
+change and not from the luck of the noise. Read the stated spread as how far
+the figure itself is from the truth, which is what matters when comparing
+modes with each other.
+
+A rerun on another machine or compiler may differ slightly (floating point
+in the modems); compare with `--compare`, which allows for the spread.

@@ -26,6 +26,16 @@
 //            -set myCall=KC2RGW -set fsq_directed=1; may be repeated
 //   -ocr     Hell: print the received columns read back as text (tools/hell_ocr.cxx)
 //            instead of the (empty) text stream; -image F writes the raster as a picture
+//   -times   rx: when the received text grows, print "time S N" on stderr: S seconds of
+//            input fed so far (the lead included), N characters of text by then
+//   -iq DIAL rx: the recording is wideband IQ (2 channels, I then Q, a rate that is a whole
+//            multiple of 16 kHz from 48 kHz up), put through the engine's own decimator and
+//            channel (engine/iq.h) as an IQ radio's stream is. DIAL is the channel's dial,
+//            Hz from the stream's centre: a signal at RF offset x is heard at audio x - DIAL.
+//   -iqshift HZ  with -iq: the 9 kHz window's centre, Hz from the stream's centre (default 0)
+//   -iqraw RATE  with -iq: the file is raw complex float32 (I, Q interleaved, little-endian,
+//            no header; .cf32 as SDR programs write it) at RATE Hz
+//            (tests/sweep.py measures decoding against noise with these)
 #include <config.h>
 #include <cstdio>
 #include <cstring>
@@ -56,6 +66,7 @@
 #include "decode_sink.h"
 #include "hell_ocr.h"
 #include "pnm.h"
+#include "iq.h"
 
 using simpledigi::mode_entry;
 
@@ -264,7 +275,22 @@ static void rsid_feed(const double *buf, int n)
 }
 static double resample_ratio = 1.0;
 
+// -times: how much input the modem has had (8 kHz samples), and the text by then
+static bool show_times = false;
+static long fed_samples = 0;
+static size_t times_shown = 0;
+static void feed_inner(double *buf, int n);
 static void feed(double *buf, int n)
+{
+	feed_inner(buf, n);
+	fed_samples += n;
+	if (show_times && sink.rx_text.size() != times_shown) {
+		times_shown = sink.rx_text.size();
+		fprintf(stderr, "time %.3f %zu\n", fed_samples / 8000.0, times_shown);
+	}
+}
+
+static void feed_inner(double *buf, int n)
 {
 	if (!resampler) {
 		// same order as fldigi's receive loop: RSID, modem, then the spectrum
@@ -342,6 +368,9 @@ int main(int argc, char **argv)
 	double tail = row->flush_s;
 	double lead = 0;
 	double max_tx_s = 300;   // longest transmission written, seconds   // only the long interleavers need it
+	bool iq_in = false;
+	double iq_dial = 0, iq_shift = 0;
+	int iq_raw_rate = 0;
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-lead") && i + 1 < argc) lead = atof(argv[++i]);
@@ -359,6 +388,10 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-pretone") && i + 1 < argc) pretone_s = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-sigid")) use_sigid = true;
 		else if (!strcmp(argv[i], "-ocr")) use_ocr = true;
+		else if (!strcmp(argv[i], "-times")) show_times = true;
+		else if (!strcmp(argv[i], "-iq") && i + 1 < argc) { iq_in = true; iq_dial = atof(argv[++i]); }
+		else if (!strcmp(argv[i], "-iqshift") && i + 1 < argc) iq_shift = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-iqraw") && i + 1 < argc) iq_raw_rate = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-set") && i + 1 < argc) sets.push_back(argv[++i]);
 		else if (tx) tx_text.text = argv[i];
 	}
@@ -457,12 +490,46 @@ int main(int argc, char **argv)
 		}
 	} else {
 		SF_INFO si = {};
+		if (iq_in && iq_raw_rate > 0) {
+			si.samplerate = iq_raw_rate; si.channels = 2;
+			si.format = SF_FORMAT_RAW | SF_FORMAT_FLOAT | SF_ENDIAN_LITTLE;
+		}
 		SNDFILE *f = sf_open(path, SFM_READ, &si);
-		if (!f) { fprintf(stderr, "cannot read %s\n", path); return 1; }
-		if (si.samplerate != 8000 || si.channels != 1) { fprintf(stderr, "need 8 kHz mono, got %d Hz %d ch\n", si.samplerate, si.channels); return 1; }
+		if (!f) { fprintf(stderr, "cannot read %s: %s\n", path, sf_strerror(0)); return 1; }
 		sf_count_t n;
-		quiet(lead);   // the receiver ran on a quiet band before the recording starts
-		while ((n = sf_read_double(f, buf, 512)) > 0) feed(buf, n);
+		if (iq_in) {
+			// As the engine takes an IQ radio's stream (engine/tci.cxx on_iq, then
+			// Host::iq_block): the decimator to the 16 kHz window, the decoder's
+			// channel of it as 8 kHz audio, and that to the modem in 512-sample blocks.
+			iq::IqDecimator dec;
+			iq::IqChannel chan;
+			if (si.channels != 2 || !dec.set_rate(si.samplerate)) {
+				fprintf(stderr, "-iq: need 2 channels (I, Q) at a whole multiple of 16 kHz from 48 kHz, got %d Hz %d ch\n", si.samplerate, si.channels);
+				return 1;
+			}
+			if (fabs(iq_shift) > iq::IqDecimator::max_shift(si.samplerate)) { fprintf(stderr, "-iqshift: at most %.0f Hz at this rate\n", iq::IqDecimator::max_shift(si.samplerate)); return 1; }
+			dec.set_shift(iq_shift);
+			chan.set_offset(iq_dial - iq_shift);
+			quiet(lead);
+			const int frames = si.samplerate / 20;   // 50 ms, as the radio's blocks
+			std::vector<float> in((size_t)frames * 2), win, audio;
+			std::vector<double> acc;
+			while ((n = sf_readf_float(f, in.data(), frames)) > 0) {
+				for (float &v : in) if (!std::isfinite(v)) v = 0.f;
+				win.clear(); audio.clear();
+				dec.process(in.data(), (size_t)n, win);
+				chan.process(win.data(), win.size() / 2, audio);
+				acc.insert(acc.end(), audio.begin(), audio.end());
+				size_t at = 0;
+				for (; at + 512 <= acc.size(); at += 512) feed(&acc[at], 512);
+				acc.erase(acc.begin(), acc.begin() + (long)at);
+			}
+			if (!acc.empty()) feed(acc.data(), (int)acc.size());   // the last part block, as the host does
+		} else {
+			if (si.samplerate != 8000 || si.channels != 1) { fprintf(stderr, "need 8 kHz mono, got %d Hz %d ch\n", si.samplerate, si.channels); return 1; }
+			quiet(lead);   // the receiver ran on a quiet band before the recording starts
+			while ((n = sf_read_double(f, buf, 512)) > 0) feed(buf, n);
+		}
 		sf_close(f);
 		size_t clip_end = sink.rx_text.size();   // text printed before the trailing input
 		size_t clip_end_1s = clip_end;           // ... and 1 s into it (TCIdigi's baseline counts that)

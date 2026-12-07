@@ -235,9 +235,10 @@ if(WIN32)
   target_link_libraries(simpledigi_modems PUBLIC ws2_32 winmm)   # winmm: timeBeginPeriod, which fldigi's CW keying used (none now; not taken out untried on Windows)
 endif()
 
-add_executable(modem_decode tools/modem_decode.cxx tools/decode_sink.cxx tools/hell_ocr.cxx tools/pnm.cxx)
+# engine/iq.cxx: the engine's IQ decimator and channel, for -iq (plain DSP, no engine).
+add_executable(modem_decode tools/modem_decode.cxx tools/decode_sink.cxx tools/hell_ocr.cxx tools/pnm.cxx engine/iq.cxx)
 target_link_libraries(modem_decode PRIVATE simpledigi_modems)
-target_include_directories(modem_decode PRIVATE tools)
+target_include_directories(modem_decode PRIVATE tools engine)
 
 # JTTY over 12 kHz WAV files, printing what WSJT-X's rjtty prints (tests/jtty_check.py).
 add_executable(jtty_decode tools/jtty_decode.cxx)

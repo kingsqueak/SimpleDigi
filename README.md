@@ -98,8 +98,8 @@ each file's header says which applies.
 | `compat/fldigi/` | headers copied from fldigi that belong to no single modem: the mode table (`globals.h`), `ascii.h`, `gettext.h`, `util.h` |
 | `compat/config.h.in` | takes the place of the autotools `config.h` |
 | `compat/HOOKS.md` | the record of what each modem needed from fldigi before it was modernised; the shim that stood in for it went in S4f |
-| `tools/` | `modem_decode` (with `decode_sink.cxx`, where its modem, RSID and SigID report, and `hell_ocr.cxx`, which reads Hell's raster back as text for scoring), `sigid_scan`, and `tci_rx.py` (records receive audio over TCI; receive only) |
-| `tests/` | `check.py` and its baseline, `image_check.py`, `proto_check.py` (FSQ, IFKP, WEFAX by loopback), `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
+| `tools/` | `modem_decode` (with `decode_sink.cxx`, where its modem, RSID and SigID report, and `hell_ocr.cxx`, which reads Hell's raster back as text for scoring; `-iq` decodes wideband IQ through the engine's own IQ decimator and channel), `sigid_scan`, and `tci_rx.py` (records receive audio over TCI; receive only) |
+| `tests/` | `check.py` and its baseline, `sweep.py` (the sensitivity sweep) and its baseline in `sweep/`, `image_check.py`, `proto_check.py` (FSQ, IFKP, WEFAX by loopback), `rsid_check.py`, `sigid/` (SigID scoring), and a corpus subset |
 
 `compat/include` comes first on the include path. Never copy a real fldigi
 header into the tree if a stand-in of the same name is in `compat/include`:
@@ -164,6 +164,7 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | `corpus_subset` | `tests/corpus/`: PSK (four modes, four levels) and one or two modes of each other modem at `clean` and `awgn3` |
 | `corpus_full` | every mode in `check.py` at `clean`, `awgn10`, `awgn3`, `awgn0` from the full SigID corpus in `$SIGID_CORPUS`, default `~/src/sigid-corpus`; reported as skipped when that directory does not exist |
+| `sweep_tool` | the sensitivity sweep (`tests/sweep.py`) on two quick modes through the IQ path, within the spread of `tests/sweep/awgn.json`; skipped without numpy |
 | `registry` | every registered mode builds and reports its registered bandwidth, and every setting a modernised modem declares exists in the settings store with the same type and default (`modem_decode --check-registry`) |
 | `modern_alone` | the modernised modems link with their base class and the DSP library and nothing else (no shim, no global), and two of them run at once without disturbing each other |
 | `modern_guard` | no file of a modernised modem includes a forbidden header or names a global (`tests/modern_guard.py`) |
@@ -211,6 +212,15 @@ matches the output of the earlier proof of concept byte for byte. It is not
 yet a comparison with what TCIdigi decodes. At present all sixteen scores
 are the same with `-O0`, `-O3`, `-ffp-contract=off` and GCC 16 on the same
 Mac.
+
+## Sensitivity sweep
+
+`tests/sweep.py` measures the S/N (dB in 2500 Hz) at which each mode copies
+50 % and 90 % of a text, false text from noise alone and the time to the first
+characters, in 1 dB steps with many trials, optionally with fading, frequency
+offset, interference, clicks, low levels or through the IQ path. Its baseline
+for every mode is `tests/sweep/awgn.md`; any change to a decoder is measured
+against it. See `tests/sweep/README.md`.
 
 ## Comparison with TCIdigi
 

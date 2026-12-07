@@ -122,13 +122,16 @@
             <TextBlock Text="PSK Reporter" FontWeight="SemiBold" />
             <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
                        Text="Sends the calls you decode to pskreporter.info every 5 minutes, so stations can see on its map where they are heard. A call is reported once a band in 30 minutes, only when it is sent twice (de K2ABC K2ABC) and the radio's frequency is known. Logged contacts go too, with their locator. It needs your callsign and locator (Station details); the engine does the reporting, so it goes on with this window closed. The switch works at once." />
-            <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,6,Auto,6,Auto">
+            <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,6,Auto,6,Auto">
               <CheckBox Grid.ColumnSpan="2" IsChecked="{Binding PskReporterOn}" Content="Report the stations I hear to PSK Reporter"
                         ToolTip.Tip="Works at once, without Save. Needs your callsign and locator, and the radio's frequency." />
-              <TextBlock Grid.Row="2" Text="Your radio" Classes="label" />
-              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding StationRigText}" PlaceholderText="ANAN-7000, IC-7300 ..."
+              <CheckBox Grid.Row="1" Grid.ColumnSpan="2" Margin="20,0,0,0" IsChecked="{Binding PskReporterBrowserOn}" IsEnabled="{Binding PskReporterOn}"
+                        Content="Also the stations read in the signal browser"
+                        ToolTip.Tip="Reports the calls read in the signal browser too: every PSK, RTTY or CW station it lists, not only the one you are tuned to. Works at once, without Save. Untick it when the band is noisy and the browser's lines fill with nonsense. The same switch is above the signal browser." />
+              <TextBlock Grid.Row="3" Text="Your radio" Classes="label" />
+              <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding StationRigText}" PlaceholderText="ANAN-7000, IC-7300 ..."
                        ToolTip.Tip="Shown with your reports. Your antenna comes from Station details. Kept when you press Save." />
-              <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Text="{Binding PskReporterText}" FontSize="12" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Text="{Binding PskReporterText}" FontSize="12" TextWrapping="Wrap" />
             </Grid>
           </StackPanel>
         </Border>

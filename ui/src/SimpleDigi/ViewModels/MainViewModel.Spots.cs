@@ -118,6 +118,8 @@ public partial class MainViewModel
 
     // ---- PSK Reporter (the engine's) ----
     [ObservableProperty] private bool _pskReporterOn;
+    /// <summary>The calls read in the signal browser are reported too (engine.pskReporterBrowser).</summary>
+    [ObservableProperty] private bool _pskReporterBrowserOn;
     [ObservableProperty] private string _pskReporterText = "";
     [ObservableProperty] private string _stationRigText = "";
     private bool _pskReady;
@@ -128,11 +130,18 @@ public partial class MainViewModel
         Send("settings.set", new JsonObject { ["key"] = "engine.pskReporter", ["value"] = value });
     }
 
+    partial void OnPskReporterBrowserOnChanged(bool value)
+    {
+        if (_applying) return;
+        Send("settings.set", new JsonObject { ["key"] = "engine.pskReporterBrowser", ["value"] = value });
+    }
+
     private void OnPskReporter(JsonObject e)
     {
         bool on = e["enabled"]?.GetValue<bool>() ?? false;
         _pskReady = e["ready"]?.GetValue<bool>() ?? false;
         PskReporterOn = on;   // _applying is set by OnEvent
+        PskReporterBrowserOn = e["browser"]?.GetValue<bool>() ?? false;
         var problem = e["problem"]?.GetValue<string>() ?? "";
         var error = e["error"]?.GetValue<string>() ?? "";
         var sent = e["sent"]?.GetValue<double>() ?? 0;

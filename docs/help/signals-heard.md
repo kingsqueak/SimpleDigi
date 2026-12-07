@@ -159,6 +159,25 @@ station you are tuned to. PSK, RTTY and CW each keep their own value (PSK
 starts at 3, RTTY at 0, CW at 12). JTTY has no squelch: it lists what it
 decodes.
 
+### Reporting to PSK Reporter
+
+Tick **Report these to PSK Reporter**, above the list, and the calls read
+in the browser go to [PSK Reporter](online.md#psk-reporter) too: every
+station it lists, not only the one you are tuned to. With **Wideband IQ**
+on that is every station of the chosen mode across 9 kHz.
+
+- A call is reported when the station sends it **twice** after DE, CQ or
+  QRZ, as in `CQ CQ de K2ABC K2ABC`: the same rule as for the station you
+  are tuned to. It is reported on the line's own frequency.
+- The browser's copy is rougher than the main decoder's. When the band is
+  noisy and the lines fill with nonsense, **untick it**, so that no wrong
+  call reaches the map. Raising the **Squelch** helps too.
+- It can be ticked only while reporting is on: **Online…**, **Report the
+  stations I hear to PSK Reporter**. It starts unticked, and works at
+  once. The Online window has the same switch.
+- In CW a line whose words run together (`CQDEK2ABC`) reports nothing:
+  the call must stand as a word of its own.
+
 On the **All modes** page of [Settings](settings.md):
 
 | Setting | What it does |

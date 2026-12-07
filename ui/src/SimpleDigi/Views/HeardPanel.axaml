@@ -43,6 +43,9 @@
               ToolTip.Tip="The signal browser's squelch: how strong a signal must be before it gets a line here. Slide left to list weaker stations; slide right if lines of nonsense from noise appear. It is separate from SQL beside the waterfall, which is for the station you are tuned to. PSK, RTTY and CW each keep their own; JTTY has none." />
       <TextBlock Grid.Column="2" Text="{Binding BrowserSquelchText}" Classes="muted" FontSize="11" Width="30" TextAlignment="Right" VerticalAlignment="Center" />
     </Grid>
+    <CheckBox IsChecked="{Binding PskReporterBrowserOn}" IsEnabled="{Binding PskReporterOn}" Content="Report these to PSK Reporter"
+              FontSize="11" MinHeight="22" ToolTip.ShowOnDisabled="True"
+              ToolTip.Tip="Reports the calls read in this list to PSK Reporter, not only the station you are tuned to. A call counts when it is sent twice after DE, CQ or QRZ. Untick it when the band is noisy and the lines fill with nonsense, so no wrong calls are reported. It can be ticked only while reporting is on: Online…, Report the stations I hear to PSK Reporter." />
   </StackPanel>
   <ListBox Grid.Row="1" Classes="rows" ItemsSource="{Binding Channels}" Background="{StaticResource PanelBg}"
            SelectionChanged="OnChannelSelected">

@@ -71,6 +71,7 @@ struct EngineSettings {
 	std::string rig;
 	// Report the stations heard to PSK Reporter (engine/pskreporter.h). Off unless turned on.
 	bool        pskReporter = false;
+	bool        pskReporterBrowser = false;
 	std::string pskReporterServer = "report.pskreporter.info:4739";
 	// The audio monitor (engine/monitor.h): the receive audio on a sound card
 	// output, by name (empty: the system's default). Off unless turned on.

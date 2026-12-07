@@ -129,6 +129,10 @@ What is reported:
   and a wrong call on the map helps no one. These are the calls underlined
   in the received text.
 - Each contact you log is reported too, with its locator.
+- With **Also the stations read in the signal browser** ticked, the calls
+  read in the [signal browser](signals-heard.md#reporting-to-psk-reporter)
+  are reported as well, by the same rule: every PSK, RTTY or CW station
+  on the waterfall, not only the one you are tuned to. It starts off.
 - A call is reported once on each band in 30 minutes.
 - Nothing is reported unless the radio's frequency is known, so a sound
   card with no radio control reports nothing.
@@ -146,4 +150,5 @@ not show the map or who heard you: for that, use the web site.
 | "eQSL needs the date, time, band and mode" | The contact was logged without a frequency. See [The log](log.md). |
 | "QRZ logbook already had it" | Not a fault: it was there already, and is marked as sent |
 | The other logging program gets nothing | Check that it listens for WSJT-X on the same port, and that no other program is using that port |
+| Calls nobody sent show under your call on PSK Reporter | Noise in the signal browser was read as a call. Untick **Also the stations read in the signal browser**, or raise the browser's **Squelch**. |
 | Nothing I hear shows on PSK Reporter | Look at the line under the switch. Stations must send their call twice; and the map takes a few minutes. |

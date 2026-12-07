@@ -3,6 +3,7 @@
 #include "../net.h"
 #include "../pskreporter.h"
 #include "../spotter.h"
+#include "../browser_spots.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -59,6 +60,41 @@ int main()
 		// UTF-8 counts characters, not bytes
 		auto v = spots("\xc3\xa9\xc3\xa9 de K1ABC ");
 		CHECK(v.size() == 1 && v[0].start == 6 && v[0].end == 11, "offsets in characters: %llu", v.empty() ? 0ULL : v[0].start);
+	}
+	// ---- the signal browser's rows (engine/browser_spots.h)
+	{
+		BrowserSpots b;
+		std::vector<std::string> calls;
+		// two rows, their text arriving in pieces, mixed
+		b.feed(0, 3, "cq cq de K1A", calls);
+		b.feed(0, 1004, "W1AW de N1XYZ pse k ", calls);
+		b.feed(0, 3, "BC K1ABC", calls);
+		CHECK(calls.empty(), "a row's call is not confirmed before the repeat has ended: %zu", calls.size());
+		b.feed(0, 3, " k ", calls);
+		CHECK(calls.size() == 1 && calls[0] == "K1ABC", "a row confirms a call sent twice, across pieces");
+		calls.clear();
+		b.feed(0, 1004, "N1XYZ ", calls);
+		CHECK(calls.size() == 1 && calls[0] == "N1XYZ", "the other row confirms its own call: %zu", calls.size());
+		calls.clear();
+		// one row's DE does not introduce a call in another row
+		b.feed(0, 5, "de ", calls);
+		b.feed(0, 6, "K2ABC K2ABC ", calls);
+		CHECK(calls.empty(), "rows are read apart");
+		// a channel that went quiet starts anew
+		b.feed(1, 7, "de K3ABC ", calls);
+		b.clear(1, 7);
+		b.feed(1, 7, "K3ABC ", calls);
+		CHECK(calls.empty(), "nothing spans a channel's clear");
+		b.feed(1, 8, "de K4ABC ", calls);
+		b.clear(1);
+		b.feed(1, 8, "K4ABC ", calls);
+		CHECK(calls.empty(), "nothing spans a decoder's change of mode");
+		CHECK(b.size() == 5, "rows kept: %zu", b.size());
+		b.reset();
+		CHECK(b.size() == 0, "reset forgets every row");
+		// noise: no keyword, no call
+		b.feed(0, 9, "tie e K1ABC K1ABC ee t5n 599 599 ", calls);
+		CHECK(calls.empty(), "a call twice without DE, CQ or QRZ is not reported");
 	}
 	for (const char *c : { "K1ABC", "KC2RGW", "9A1AA", "3DA0RU", "4X4XX", "W1AW/P", "PA/K2ABC", "2E0ABC", "A71AB" })
 		CHECK(Spotter::looks_like_call(c), "%s is a call", c);

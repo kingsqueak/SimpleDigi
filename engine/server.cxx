@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "auth.h"
 #include "nbems.h"
+#include "browser_spots.h"
 #include "pskreporter.h"
 
 #include <cctype>
@@ -250,7 +251,7 @@ public:
 		nbems.configure(nb_on, nb_arq, nb_rpc);
 		{
 			const EngineSettings &e = host.startup();
-			ps_on = e.pskReporter; ps_server = e.pskReporterServer;
+			ps_on = e.pskReporter; ps_server = e.pskReporterServer; ps_browser = e.pskReporterBrowser;
 			ps_station.call = host.startup_call(); ps_station.locator = e.locator;
 			ps_station.antenna = e.antenna; ps_station.rig = e.rig;
 			pskr_configure();
@@ -322,6 +323,9 @@ private:
 	// PSK Reporter (engine.pskReporter): fed by the spotter's messages and spot.report.
 	PskReporter pskr;
 	bool ps_on = false;
+	// engine.pskReporterBrowser: the calls in the signal browser's rows are reported too.
+	bool ps_browser = false;
+	BrowserSpots browser_spots;
 	std::string ps_server;
 	PskReporter::Station ps_station;
 	bool nb_on = false;
@@ -803,11 +807,13 @@ private:
 				if (e.rf > 0) j["rfHz"] = e.rf;
 				j["text"] = e.s;
 				broadcast(j);
+				if (ps_browser && ps_on) pskr_browser(e, dc);
 				break;
 			case Event::CHANNEL_CLEAR:
 				from_decoder("rx.channelClear");
 				j["channel"] = e.a;
 				broadcast(j);
+				browser_spots.clear(e.decoder, e.a);
 				break;
 			case Event::IMAGE_START:
 				from_decoder("image.start");
@@ -849,7 +855,8 @@ private:
 				const bool of_decoder = e.s == "mode" || e.s == "rx" || e.s == "decoder.created" || e.s == "decoder.destroyed";
 				if (of_decoder) j["decoder"] = e.decoder;
 				for (const auto &kv : e.json.items()) j[kv.first] = kv.second;
-				if (e.s == "mode") { dc.mode = e.json; if (e.decoder == 0) nbems.mode(e.json["mode"].str()); }
+				if (e.s == "mode") { dc.mode = e.json; browser_spots.clear(e.decoder); if (e.decoder == 0) nbems.mode(e.json["mode"].str()); }
+				else if (e.s == "decoder.destroyed") browser_spots.clear(e.decoder);
 				else if (e.s == "rx") dc.rx = e.json;
 				else if (e.s == "audio" || e.s == "rig" || e.s == "tx" || e.s == "audio.timeline" || e.s == "audio.record" || e.s == "audio.monitor") cache[e.s] = e.json;
 				if (of_decoder || e.s == "audio" || e.s == "rig" || e.s == "tx") j["rev"] = (double)++rev;   // the snapshot is another one from here on
@@ -938,15 +945,22 @@ private:
 	}
 	void pskr_publish(const Json &state)
 	{
-		cache["pskreporter"] = state;
 		Json j = Json::object();
-		j["event"] = "pskreporter";
 		for (const auto &kv : state.items()) j[kv.first] = kv.second;
+		j["browser"] = ps_browser;
+		cache["pskreporter"] = j;
+		j["event"] = "pskreporter";
 		broadcast(j);
 	}
 	void pskr_setting(const std::string &key, const Json &v)
 	{
-		if (key == "engine.pskReporter") ps_on = v.boolean(ps_on);
+		if (key == "engine.pskReporterBrowser") {
+			ps_browser = v.boolean(ps_browser);
+			browser_spots.reset();
+			pskr_publish(pskr.state());
+			return;
+		}
+		if (key == "engine.pskReporter") { ps_on = v.boolean(ps_on); browser_spots.reset(); }
 		else if (key == "engine.pskReporterServer") ps_server = v.str(ps_server);
 		else if (key == "engine.locator") ps_station.locator = v.str("");
 		else if (key == "engine.antenna") ps_station.antenna = v.str("");
@@ -970,6 +984,25 @@ private:
 		r.source = PskReporter::AUTOMATIC;
 		std::string why;
 		pskr.add(r, why);
+	}
+	// A row of the signal browser (rx.channelText): a call it confirms is
+	// reported on the row's own frequency, in its decoder's mode, with no
+	// signal-to-noise ratio (the scanners measure none).
+	void pskr_browser(const Event &e, const Dec &dc)
+	{
+		std::vector<std::string> calls;
+		browser_spots.feed(e.decoder, e.a, e.s, calls);
+		if (calls.empty() || e.rf <= 0) return;
+		const std::string mode = Host::adif_name(dc.mode["mode"].str(""));
+		for (const std::string &call : calls) {
+			PskReporter::Report r;
+			r.call = call;
+			r.rf_hz = (unsigned long long)(e.rf + 0.5);
+			r.mode = mode;
+			r.source = PskReporter::AUTOMATIC;
+			std::string why;
+			pskr.add(r, why);
+		}
 	}
 
 	void send_spectrum(const Event &e)

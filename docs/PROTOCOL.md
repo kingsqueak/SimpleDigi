@@ -1011,7 +1011,7 @@ Every `rx.*` and `image.*` event also carries:
 | `tx` | `locked`, `holder` (a `clientId`, or null), `state` (`rx`, `starting`, `tx`, `tune`, `stopping`), `ptt` (`off`, `key_sent`, `on`, `unkey_sent`, `lost`), `decoder`, `txId` (null before the first), `queued` (bytes of text waiting), `picture` (the picture waiting for the modem: `width`, `height`, `grey`; null when none), `levelDb`, `reason` (why the last transmission ended; absent before the first), `rfHz` (the frequency on the air the transmission starting, running or last goes out on, when known), `vfoHz` (IQ source: the VFO it was placed with), `rev` | The lock, the holder, the transmit state or the radio's PTT changed. Not sent for every change of `queued`. See "A transmission, step by step". |
 | `audio.record` | `recording`, `path`, `sampleRate` (8000), `seconds`; `reason` when it stopped (`stopped`, `limit`, `error`, `engine_exit`) | A recording (`audio.record`) started or stopped. |
 | `audio.monitor` | `on` (the setting `engine.monitor`), `playing`, `output` (the device playing, or the one set), `levelDb`, `error` (why it is not playing when it should) | The audio monitor was turned on or off, or its output or level changed. See "The audio monitor". |
-| `pskreporter` | `enabled`, `ready`, `problem`, `server`, `queued`, `sent`, `lastSendMs`, `error` | Reporting to PSK Reporter changed. See "Spotted callsigns". |
+| `pskreporter` | `enabled`, `ready`, `problem`, `server`, `queued`, `sent`, `lastSendMs`, `error`, `browser` | Reporting to PSK Reporter changed. See "Spotted callsigns". |
 | `nbems` | `enabled`, `listening`, `arqPort`, `xmlrpcPort`, `error`, `arqClients`, `xmlrpcClients`, `flmsgOnline`, `note`, `noteTimeMs`, `noteIsProblem` | The NBEMS listener for flmsg, flamp and flarq changed, or has something to say. See "flmsg, flamp and flarq (NBEMS)". |
 | `settings` | `key`, `value` | A setting changed: by a `settings.set`, by a command that keeps an `engine.` setting up to date, or by the engine itself (RSID; see "Settings"). |
 | `image.start` | `imageId`, `width`, `height`, `format` (`rgb8`, `gray8`), `kind` (`picture`, `hell`, `fax`) | A modem began receiving a picture. See "Pictures". |
@@ -1288,7 +1288,8 @@ the `rx.text` that completed it:
   measure, not the 2500 Hz SNR of `snrDb`.
 - `text` is the call. Spots are kept with the other messages
   (`rx.history` `kind` `messages`). Text from fldigi's in-modem scanner
-  (`rx.channelText`) is not looked at.
+  (`rx.channelText`) makes no spot messages; with
+  `engine.pskReporterBrowser` on, its calls go to PSK Reporter (below).
 
 **PSK Reporter** (capability `pskreporter`; `engine/pskreporter.h`). With
 the setting `engine.pskReporter` on, the engine sends the confirmed spots
@@ -1314,6 +1315,15 @@ with no client connected.
   waiting is sent when the engine stops. The record formats go in the
   first three datagrams and every 30 minutes.
 
+With `engine.pskReporterBrowser` on as well (off by default; works at
+once), the rows of the signal browser (`rx.channelText`, of any decoder
+and of the scanners across an IQ window) are read by the same rule, each
+row on its own (`engine/browser_spots.h`): a call a row confirms is
+reported on the row's `rfHz`, in its decoder's mode, without `snr`. No
+`rx.message` is made for it. A row starts anew at its `rx.channelClear`
+and when its decoder's mode changes. A client lets the operator turn it
+off when noise fills the rows.
+
 `spot.report` (control) gives the engine a station to report: `call`,
 `rfHz`, `mode` (a mode name of `mode.list`, or an ADIF name) required;
 `locator`, `timeMs`, `snrDb`, `source` (`log`, the default, or `manual`)
@@ -1325,7 +1335,8 @@ The `pskreporter` event, and `pskReporter` in the snapshot: `enabled`,
 `ready` (on, with what it needs), `problem` (why not ready), `server`,
 `queued` (waiting for the next send), `sent` (stations sent since the
 engine started), `lastSendMs`, `error` (the last send's error, empty when
-it went). Sent when any of these change.
+it went), `browser` (`engine.pskReporterBrowser`). Sent when any of these
+change.
 
 ### Pictures
 
@@ -1899,6 +1910,9 @@ version 2 client relied on changed)
   `spot.report`, the `pskreporter` event and snapshot field, the settings
   `engine.pskReporter`, `engine.pskReporterServer`, `engine.locator`,
   `engine.antenna` and `engine.rig`. See "Spotted callsigns".
+- The signal browser's calls to PSK Reporter (2026-12-07): the setting
+  `engine.pskReporterBrowser` and `browser` in the `pskreporter` event and
+  snapshot field. See "Spotted callsigns".
 - Receive and transmit extras (S5h, 2026-12-04): capabilities
   `audio.record`, `audio.monitor` and `tx.wav`; the commands
   `audio.record` and `tx.wav`; the events `audio.record` and

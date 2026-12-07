@@ -4945,6 +4945,78 @@ def test_spots():
         collector.close()
 
 
+def test_spots_browser():
+    """The signal browser's calls go to PSK Reporter with engine.pskReporterBrowser on:
+    the decoder is tuned 1000 Hz away from the only signal, so the calls can come
+    from the browser's row alone."""
+    sd = load_client_module()
+    text = "CQ CQ de K1ABC K1ABC pse k\nKC2RGW de W1AW W1AW kn\nde 599 599 de N0CALL N0CALL\n"
+    rec = make_psk_recording(sd, text)
+    silence = array.array("f", bytes(4 * 48000))
+    fake = start_fake()
+    fake.rx = silence + rec + silence
+    collector = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    collector.bind(("127.0.0.1", 0))
+    collector.settimeout(0.2)
+    got = []
+    stop = {"on": False}
+    def collect():
+        while not stop["on"]:
+            try:
+                d, _ = collector.recvfrom(2000)
+                got.append(d)
+            except socket.timeout:
+                pass
+            except OSError:
+                return
+    threading.Thread(target=collect, daemon=True).start()
+    settings = {"engine": {"mode": "BPSK31", "carrierHz": 2000, "afc": False, "squelch": True,
+                           "pskReporter": True, "pskReporterBrowser": True,
+                           "pskReporterServer": "127.0.0.1:%d" % collector.getsockname()[1],
+                           "locator": "FN42hn"},
+                "modem": {"myCall": "N0CALL"}}
+    eng = Engine("spots-browser", settings=settings, env={"SIMPLEDIGI_TEST_PSKR_INTERVAL": "3"})
+    try:
+        c = make_client(sd, eng.url)
+        st = c.must("state.get")["state"]["pskReporter"]
+        check(st.get("ready") is True and st.get("browser") is True, "PSK Reporter ready, with the browser's calls: %r" % st)
+        n = len(c.events)
+        open_radio(c, fake)
+        senders = []
+        end = time.time() + 90
+        while time.time() < end and len(senders) < 2:
+            c.pump(0.5)
+            senders = []
+            for d in got:
+                senders += parse_pskreporter(d)["senders"]
+            TEMPLATES_SEEN.clear()
+        rows = {}
+        for j in c.events[n:]:
+            if j.get("event") == "rx.channelText":
+                rows[j["channel"]] = rows.get(j["channel"], "") + j.get("text", "")
+        log("browser rows: %r" % rows)
+        log("reported: %r" % senders)
+        check(any("K1ABC K1ABC" in t for t in rows.values()), "the signal browser read the signal the decoder is not tuned to")
+        spots = [j for j in c.events[n:] if j.get("event") == "rx.message" and j.get("protocol") == "spot"]
+        check(not spots, "the decoder, tuned elsewhere, spotted nothing itself: %d" % len(spots))
+        by = {s["senderCallsign"]: s for s in senders}
+        check(set(by) == {"K1ABC", "W1AW"}, "reported from the browser: the two confirmed calls, not our own: %r" % sorted(by))
+        k = by.get("K1ABC", {})
+        check(k.get("mode") == "PSK31" and abs(k.get("frequency", 0) - 14071000) < 30 and k.get("informationSource") == 1,
+              "K1ABC: mode PSK31, the row's RF frequency, automatic: %r" % k)
+        check("sNR" not in k, "a browser row has no signal-to-noise ratio")
+        # the switch works at once and is told to every client
+        n = len(c.events)
+        c.must("settings.set", key="engine.pskReporterBrowser", value=False)
+        wait_for(c, lambda j: j.get("event") == "pskreporter" and j.get("browser") is False, 10, "the pskreporter event with browser off", n)
+        check(c.must("state.get")["state"]["pskReporter"].get("browser") is False, "the snapshot says the browser's calls are off")
+    finally:
+        stop["on"] = True
+        eng.stop()
+        fake.stop()
+        collector.close()
+
+
 def test_extras():
     """S5h (docs/ENGINE-PLAN.md section 5): tx.wav writes a transmission to a
     WAV file instead of the radio (nothing keyed, no radio needed, the lock
@@ -5202,7 +5274,7 @@ def main():
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
      "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
-     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": test_spots, "extras": test_extras, "jtty": test_jtty}[A.test]()
+     "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": lambda: (test_spots(), test_spots_browser()), "extras": test_extras, "jtty": test_jtty}[A.test]()
     log("PASS")
 
 

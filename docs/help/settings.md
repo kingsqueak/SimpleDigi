@@ -72,6 +72,7 @@ effect when you press Enter or click elsewhere.
 | **Lowest audio frequency for a signal** and **Highest audio frequency for a signal** | All modes | Set them to your radio's filter, such as 200 and 2800 Hz, so you never tune or transmit where the radio cuts the audio off |
 | **Listen for RSID** | RSID | To be told the mode of stations that announce it |
 | **Report stations to PSK Reporter** | Engine | To let stations see where they are heard. Needs your callsign and locator. |
+| **Report the signal browser's stations too** | Engine | To report every station the signal browser reads. Turn it off when the band is noisy. |
 | **Longest transmission** | Engine | Raise it from 5 minutes for long picture or fax sends |
 | **Show received text in lower case** | All modes | RTTY in lower case is easier to read |
 | **Idle text** | DominoEX, Thor | What the other station sees while you are not typing |

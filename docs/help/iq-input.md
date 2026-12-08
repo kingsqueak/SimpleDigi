@@ -30,9 +30,10 @@ radio program for a setting that turns on its IQ output over TCI.
 
 IQ is the receiver's samples as they are, before the radio program's AGC and
 gain, so those two no longer matter. The level meter reads far lower than with
-audio: around -100 dBFS on a quiet band is usual. Nothing needs turning up.
-The decoders, the waterfall and the signal browser all work at that level,
-and the receive gain can stay at 0.
+audio: around -100 dBFS on a quiet band is usual. Nothing needs turning up:
+SimpleDigi raises the quiet IQ channel to the level the decoders need
+before they hear it, so the receive gain can stay at 0. The meter and the waterfall still
+show the level as it comes from the radio.
 
 ## What changes in the window
 

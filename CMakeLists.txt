@@ -107,6 +107,7 @@ add_library(simpledigi_modems OBJECT
   host/idfont.cxx
   host/settings_store.cxx
   host/audio_spectrum.cxx
+  host/level_lift.cxx
   modems/contestia/contestia.cxx
   modems/contestia/register.cxx
   modems/cw/cw.cxx

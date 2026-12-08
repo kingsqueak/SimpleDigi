@@ -18,6 +18,7 @@
 //   -sigid    rx: run SigID (signal identification) on the audio too and print
 //             each signal it marks ("sigid: MODE at F Hz, C%")
 //   -v  show status and log lines    -nosql  squelch off    -noafc  AFC off
+//   -nolift  rx with -iq: no level lift (host/level_lift.h): the quiet channel goes to the modem as it is
 //   -maxtx S    stop with status 3 if a transmission runs past S seconds (default 300)
 //   -maxtext N  stop with status 3 past N characters of received text (default 4 MB)
 //   -lead S  feed S seconds of quiet input before the recording (default 0)
@@ -67,6 +68,7 @@
 #include "hell_ocr.h"
 #include "pnm.h"
 #include "iq.h"
+#include "level_lift.h"
 
 using simpledigi::mode_entry;
 
@@ -279,9 +281,15 @@ static double resample_ratio = 1.0;
 static bool show_times = false;
 static long fed_samples = 0;
 static size_t times_shown = 0;
+// The engine's lift (host/level_lift.h): an IQ recording's channel raised
+// to the level the modems were made for, as Host::block does with an IQ
+// source; audio recordings go as they are. -nolift for without
+static simpledigi::LevelLift lift;
+static bool use_lift = true;
 static void feed_inner(double *buf, int n);
 static void feed(double *buf, int n)
 {
+	if (use_lift) lift.apply(buf, n);
 	feed_inner(buf, n);
 	fed_samples += n;
 	if (show_times && sink.rx_text.size() != times_shown) {
@@ -325,6 +333,7 @@ static void quiet(double seconds, const std::function<void(long)> &then = nullpt
 {
 	static uint32_t seed = 12345;
 	double buf[512];
+	lift.hold(true);   // this noise is not the recording's: the gain stays as the recording left it
 	for (long k = 0; k < (long)(seconds * 8000 / 512); k++) {
 		for (int i = 0; i < 512; i++) {
 			seed = seed * 1664525u + 1013904223u;
@@ -333,6 +342,7 @@ static void quiet(double seconds, const std::function<void(long)> &then = nullpt
 		feed(buf, 512);
 		if (then) then(k);
 	}
+	lift.hold(false);
 }
 
 int main(int argc, char **argv)
@@ -378,6 +388,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-maxtext") && i + 1 < argc) sink.max_text = (size_t)atof(argv[++i]);
 		else if (!strcmp(argv[i], "-v")) sink.verbose = true;
 		else if (!strcmp(argv[i], "-nosql")) rx_controls.squelch = false;
+		else if (!strcmp(argv[i], "-nolift")) use_lift = false;
 		else if (!strcmp(argv[i], "-sql") && i + 1 < argc) rx_controls.squelch_level = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-noafc")) rx_controls.afc = false;
 		else if (!strcmp(argv[i], "-image") && i + 1 < argc) image_path = argv[++i];
@@ -396,6 +407,7 @@ int main(int argc, char **argv)
 		else if (tx) tx_text.text = argv[i];
 	}
 
+	if (!iq_in) use_lift = false;                 // as the engine: only an IQ source's channel is lifted
 	for (const char *x : sets) set_setting(x);   // before the modem is made: it reads them then
 	tx_output.soft_start_ms = settings.get_int("SoftStart");
 

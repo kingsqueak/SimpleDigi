@@ -23,6 +23,7 @@
 #include "listener.h"
 #include "txout.h"
 #include "audio_spectrum.h"
+#include "level_lift.h"
 #include "registry.h"
 #include "rsid.h"
 #include "sigid.h"
@@ -116,6 +117,13 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 	// The spectrum of that audio: every decoder's Spectrum service, and the
 	// spectrum frames sent to clients (host/audio_spectrum.h).
 	simpledigi::AudioSpectrum spectrum;
+	// An IQ source's channel raised to the level the modems were made for,
+	// ahead of the decoders and the spectrum they read (host/level_lift.h);
+	// the recording, the monitor and the waterfall's scale stay as the source
+	// gave it. A sound card's audio is left as it is: there the lift's gain
+	// steps upset the CW scanner (tests/sweep/stage8.md).
+	simpledigi::LevelLift lift;
+	std::vector<double> raw;            // Host::block(): the block before the lift
 	// The signal browser is fed by scanners that cover a whole IQ window
 	// (Impl::WideScan): decoder 0's own scanner, which sees only its channel
 	// of the window, is not reported meanwhile.
@@ -1763,6 +1771,7 @@ void Host::process(Chunk &c)
 		d->lv_peak = d->lv_sumsq = 0;
 		d->lv_n = d->lv_clipped = d->lv_over = d->lv_post_clipped = 0;
 		d->clock_ms = c.t0;
+		d->lift.reset();
 		d->src_in = d->src_out = 0;
 		d->disc++;
 		d->disc_samples = 0;
@@ -1801,6 +1810,7 @@ void Host::process(Chunk &c)
 		if (tail > 600) tail = 600;
 		double q[BLOCK];
 		d->noise_seed = 12345;
+		d->lift.hold(true);   // this noise is not the source's: the lift stays as the recording left it
 		for (long k = 0; k < (long)(tail * BASE_RATE / BLOCK); k++) {
 			for (int i = 0; i < BLOCK; i++) {
 				d->noise_seed = d->noise_seed * 1664525u + 1013904223u;
@@ -1808,6 +1818,7 @@ void Host::process(Chunk &c)
 			}
 			block(q, BLOCK);
 		}
+		d->lift.hold(false);
 		report_tracking(true);
 		push_batch();
 		std::string detail;
@@ -1952,16 +1963,18 @@ void Host::block(double *buf, int n)
 	// others, each at its own carrier in the same audio. The spectrum
 	// service gets the block last: what a modem asks it is true of the
 	// blocks before the one it is decoding (docs/INTERFACE.md).
+	d->raw.assign(buf, buf + n);
+	if (d->iq) d->lift.apply(buf, n);
 	for (auto &kv : d->decs) {
 		if (kv.first == 0) kv.second->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
 		else kv.second->feed(buf, n, [](const double *, int) {});
 	}
 	d->spectrum.feed(buf, n);
 	if (d->rec) {
-		if (sf_write_double(d->rec, buf, n) != n) record_stop("error");
+		if (sf_write_double(d->rec, d->raw.data(), n) != n) record_stop("error");
 		else if ((d->rec_frames += n) >= (long long)BASE_RATE * RECORD_MAX_S) record_stop("limit");
 	}
-	d->monitor.feed(buf, n);
+	d->monitor.feed(d->raw.data(), n);
 	d->blocks++;
 	const double block_ms = d->clock_ms;
 	if (d->blocks % 156 == 0) d->timeline("periodic");   // every ten seconds of audio: where the clock is (it follows the source's)
@@ -1977,9 +1990,10 @@ void Host::block(double *buf, int n)
 		e.a = d->rig_hz > 0 ? (d->usb ? 1 : -1) : 0;
 		const int span = d->spectrum.span_hz();
 		e.bytes.resize((size_t)span);
+		const double lift_db = d->iq ? d->lift.gain_db() : 0.0;   // the waterfall reads the source's level, not the lifted one
 		for (int i = 0; i < span; i++) {
 			double p = d->spectrum.power(i);
-			int v = p > 0 ? (int)lround(255.0 + 2.0 * (10.0 * log10(p) + 7.535)) : 0;
+			int v = p > 0 ? (int)lround(255.0 + 2.0 * (10.0 * log10(p) + 7.535 - lift_db)) : 0;
 			e.bytes[(size_t)i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 		}
 		batch.push_back(std::move(e));

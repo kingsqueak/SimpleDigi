@@ -56,6 +56,10 @@
 // Change the following for DCD low pass filter adjustment
 #define SQLCOEFF 0.01
 #define SQLDECAY 50
+// The QPSK soft decisions' scale (code review 2026-12-07, stage 8): a
+// metric of one mean |d| reads this far from 128. 50 to 200 measured the
+// same (tests/sweep/stage8.md).
+#define QPSK_SOFT_SCALE 100.0
 
 //=====================================================================
 
@@ -1211,16 +1215,46 @@ void psk::rx_bit2(int bit)
 	}
 }
 
+// QPSK soft decisions (code review 2026-12-07, IQ#3). The differential phasor
+// d = conj(previous) * current is compared with each of the four points
+// (0, 90, 180, 270 degrees); a bit's metric is the best point that has it 1
+// less the best point that has it 0 (max-log likelihood), measured in units
+// of the running mean of |d| so it does not depend on the input level. The
+// point-to-bits mapping is rx_qpsk()'s: (4 - k) & 3 unless reversed, and the
+// top bit sent flipped.
+void psk::qpsk_softsymbols(cmplx d)
+{
+	double mag = abs(d);
+	dmag_avg = decayavg(dmag_avg, mag, 32);
+	double ref = dmag_avg > 1e-30 ? dmag_avg : 1.0;
+	double m[4] = { d.real(), d.imag(), -d.real(), -d.imag() };
+	double one[2] = { -1e300, -1e300 }, zero[2] = { -1e300, -1e300 };
+	for (int k = 0; k < 4; k++) {
+		int b = (_qpsk && !reverse) ? ((4 - k) & 3) : k;
+		for (int i = 0; i < 2; i++) {
+			// sym[1] is 255 for a top bit of 0
+			bool hi = i == 0 ? (b & 1) : !(b & 2);
+			if (hi) one[i] = std::max(one[i], m[k]);
+			else zero[i] = std::max(zero[i], m[k]);
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		double v = 128.0 + QPSK_SOFT_SCALE * (one[i] - zero[i]) / ref;
+		qpsk_soft[i] = (unsigned char)CLAMP(v, 0.0, 255.0);
+	}
+}
+
 void psk::rx_qpsk(int bits)
 {
 	unsigned char sym[2];
 	int c;
 
-	if (_qpsk && !reverse)
-		bits = (4 - bits) & 3;
-
-	sym[0] = (bits & 1) ? 255 : 0;
-	sym[1] = (bits & 2) ? 0 : 255;	// top bit is flipped
+	// Soft decisions from rx_symbol() (qpsk_softsymbols(), code review
+	// 2026-12-07, IQ#3): fldigi fed the Viterbi decoder hard 0/255 from bits
+	// here, which threw away how sure each bit is.
+	(void)bits;
+	sym[0] = qpsk_soft[0];
+	sym[1] = qpsk_soft[1];
 
 	//JD added de-interleaver
 	//	Rxinlv->symbols(sym);
@@ -1506,7 +1540,8 @@ void psk::rx_symbol(cmplx symbol, int car)
 	double softamp;
 	double sigamp = norm(symbol);
 
-	phase = arg ( conj(prevsymbol[car]) * symbol );
+	cmplx dsym = conj(prevsymbol[car]) * symbol;
+	phase = arg ( dsym );
 	prevsymbol[car] = symbol;
 
 	/// align the RX constellation to the TX constellation, for Non-FEC modes
@@ -1517,6 +1552,7 @@ void psk::rx_symbol(cmplx symbol, int car)
 	if (_qpsk) {
 		n = 4;
 		bits = ((int) (phase / M_PI_2 + 0.5)) & (n-1);
+		qpsk_softsymbols(dsym);
 	} else if (_xpsk) {
 		n = 4;
 		bits = ((int) (phase / M_PI_2)) & (n-1);
@@ -1547,6 +1583,11 @@ void psk::rx_symbol(cmplx symbol, int car)
 		if (alpha > 1.0) alpha = 2.0 - alpha;
 		softangle = 127.0 - 255.0 * alpha;
 		softbit = (unsigned char) ((softangle / ( 1.0 + softamp / 2.0)) + 128);
+		// Tried in code review 2026-12-07, stage 8 (IQ#4), and dropped: the
+		// differential phasor's projection on 0 degrees, in units of its
+		// running mean size, gained 0.1 to 0.4 dB but lost the last
+		// characters of a short PSK1000RC2 transmission whenever the level
+		// moved during it (tests/sweep/stage8.md).
 	}
 
 

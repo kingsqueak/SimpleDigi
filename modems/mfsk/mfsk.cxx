@@ -561,15 +561,12 @@ void mfsk::decodesymbol(unsigned char symbol)
 
 void mfsk::softdecode(cmplx *bins)
 {
-	double binmag, sum=0, avg=0, b[symbits];
+	double sum=0, avg=0;
 	unsigned char symbols[symbits];
 	int i, j, k, CWIsymbol;
 
 	// CWIcounter, a function static in fldigi, is a member (mfsk.h)
 	static const int CWI_MAXCOUNT=6; // this is the maximum number of repeated tones which is valid for the modem ( 0 excluded )
-
-	for (i = 0; i < symbits; i++)
-		b[i] = 0.0;
 
 	// Calculate the average signal, ignoring CWI tones
 	for (i = 0; i < numtones; i++) {
@@ -577,9 +574,6 @@ void mfsk::softdecode(cmplx *bins)
 			sum += abs(bins[i]);
 	}
 	avg = sum / numtones;
-
-	// avoid divide by zero later
-	if ( sum < 1e-10 ) sum = 1e-10;
 
 	// dynamic CWI avoidance: use harddecode() result (currsymbol) for CWI detection
 	if (reverse)
@@ -605,25 +599,29 @@ void mfsk::softdecode(cmplx *bins)
 	          if (CWIcounter[k] > CWI_MAXCOUNT) CWIcounter[k] = CWI_MAXCOUNT + 1;
 	}
 
-// Grey decode and form soft decision samples
+// Soft decisions (code review 2026-12-07, IQ#4): for each bit, the most
+// energy in a tone that has it 1 less the most in a tone that has it 0
+// (max-log), in units of the mean tone. fldigi summed the magnitudes of all
+// the tones with and against each bit, with the hard pick counted twice;
+// measured with tests/sweep.py the max-log gains 0.2 to 1.8 dB at every
+// rate, about 0.7 dB more in moderate fading, and on noise alone prints next
+// to nothing where fldigi's printed 100 to 1,400 characters a minute at
+// squelch 5 (tests/sweep/stage8.md). Its scale matters: at 9 and under the
+// bits round towards 128 and copy is lost; from 18 up noise prints again.
+	static const double SOFT_SCALE = 16;
+	double one[32], zero[32];
+	for (k = 0; k < symbits; k++) one[k] = zero[k] = 0;
+	const double ref = avg > 0 ? avg : 1e-30;
 	for (i = 0; i < numtones; i++) {
 		j = graydecode(i);
-
-		if (reverse)
-			k = (numtones - 1) - i;
-		else
-			k = i;
-
-		// Avoid CWI. This never affects tone #0
-		if ( CWIcounter[k] > CWI_MAXCOUNT ) {
-			binmag = avg; // soft-puncture to the average signal-level
-		} else if ( CWIsymbol == k )
-			binmag = 2.0f * abs(bins[k]); // give harddecode() a vote in softdecode's decision.
-		else
-			binmag = abs(bins[k]);
-
-		for (k = 0; k < symbits; k++)
-			b[k] += (j & (1 << (symbits - k - 1))) ? binmag : -binmag;
+		int t = reverse ? (numtones - 1) - i : i;
+		// Avoid CWI: a steady carrier's tone counts as the average. This never affects tone #0
+		double m = CWIcounter[t] > CWI_MAXCOUNT ? avg : abs(bins[t]);
+		double e = m * m / ref;
+		for (k = 0; k < symbits; k++) {
+			if (j & (1 << (symbits - k - 1))) one[k] = std::max(one[k], e);
+			else zero[k] = std::max(zero[k], e);
+		}
 	}
 #if SOFTPROFILE
 	LOG_INFO("harddecode() symbol = %d", CWIsymbol );
@@ -635,7 +633,7 @@ void mfsk::softdecode(cmplx *bins)
 		if (staticburst)
 			softbits = 128;  // puncturing
 		else
-			softbits = (unsigned char)clamp(128.0 + (b[i] / (sum) * 256.0), 0, 255);
+			softbits = (unsigned char)clamp(128.0 + SOFT_SCALE * (one[i] - zero[i]) / ref, 0, 255);
 
 		symbols[i] = softbits;
 #if SOFTPROFILE

@@ -65,6 +65,8 @@ private:
 	int				vafc_previous1 = -1;		// vestigial_afc(): the last two strongest bins
 	int				vafc_previous2 = -2;
 	double			averageamp = 0;				// rx_symbol()
+	double			dmag_avg = 0;				// qpsk_softsymbols(): running mean of |d|
+	unsigned char	qpsk_soft[2] = { 128, 128 };	// qpsk_softsymbols() for rx_qpsk()
 	int				quality_counter = 0;		// rx_symbol(): calls since the phase quality was updated
 	int				dcdOFFcounter = 0;			// rx_symbol()
 	double			lastphasequality_8psk = 0;	// rx_symbol(), one for each constellation
@@ -163,6 +165,7 @@ private:
 	void 			rx_bit(int bit);
 	void 			rx_bit2(int bit);
 	void			rx_qpsk(int bits);
+	void			qpsk_softsymbols(cmplx d);
 	void			rx_pskr(unsigned char symbol);
 	double 			scopedata[16];
 // IMD & s/n variables

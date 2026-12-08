@@ -177,11 +177,10 @@ protected:
 	double	s2nvals[500] = {0};
 	double	quavals[500] = {0};
 	int		s2nptr = 0;
-	int		lastc = 0, lastmag = 0, nowmag = 0, prev1rawdoppler = 0;   // softdecodesymbol()
-	double	lastdoppler = 0, nowdoppler = 0;
 	bool	lastCWI[MAXPATHS] = {false};                              // softdecode()
 	bool	nextCWI[MAXPATHS] = {false};
 	int		preamblecheck = 0, twocount = 0;                          // preambledetect()
+	bool	flushed = false;                                          // softdecodesymbol(): the preamble just flushed the decoder
 	bool	neg16seen = false;
 	bool	send_gray = false;                                        // the picture being sent
 	int		thor_tx_size = 0;          // its size: the send window's choice (0 to 5)

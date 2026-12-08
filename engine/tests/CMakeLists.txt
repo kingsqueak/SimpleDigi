@@ -14,6 +14,11 @@ target_link_libraries(wav8k PRIVATE PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
 add_executable(iq_test iq_test.cxx ../iq.cxx)
 add_test(NAME engine_iq_dsp COMMAND iq_test)
 
+# The receive level lift ahead of the decoders (host/level_lift.h; code review 2026-12-07, stage 8).
+add_executable(level_lift_test level_lift_test.cxx ../../host/level_lift.cxx)
+target_include_directories(level_lift_test PRIVATE ../../host ../../dsp)
+add_test(NAME engine_level_lift COMMAND level_lift_test)
+
 # The callsign spotter and PSK Reporter's datagrams (S5e; no engine, no network).
 add_executable(spot_test spot_test.cxx ../pskreporter.cxx ../net.cxx)
 if(WIN32)

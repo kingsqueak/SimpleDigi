@@ -599,127 +599,58 @@ void thor::decodesymbol()
 
 }
 
+// Soft bits from every tone the nibble could have been (code review
+// 2026-12-07, IQ#2). Given the previous tone, nibble v is the tone v + 2 or
+// v - 16 steps on (thor::sendsymbol); its evidence is the strongest bin
+// within one of where that tone falls. A bit's metric is the strongest
+// nibble with the bit 1 less the strongest with it 0 (max-log), in units of
+// the mean bin, so it does not depend on the level. fldigi gave all four
+// bits one confidence, from the hard pick and how far it sat off a tone;
+// measured with tests/sweep.py this gains 0.2 to 1 dB in white noise and 1
+// to 2 dB in moderate fading (tests/sweep/stage8.md).
 void thor::softdecodesymbol()
 {
-	unsigned char one, zero;
-	int c, nextmag=127, rawdoppler=0;
-	// lastc, lastmag, nowmag, prev1rawdoppler, lastdoppler and nowdoppler,
-	// function statics in fldigi, are members (thor.h)
-	unsigned char lastsymbols[4];
-	bool outofrange=false;
+	static const double SOFT_SCALE = 32;   // 16 to 64 measure the same
+	const int nb = paths * numbins;
+	const int step = paths * doublespaced;
+	const cmplx *vec = pipe[pipeptr].vector;
+	double avg = 0;
+	for (int i = 0; i < nb; i++) avg += abs(vec[i]);
+	avg /= nb;
+	if (!(avg > 0)) avg = 1;
 
-	double fdiff = currsymbol - prev1symbol;
-	if (reverse) fdiff = -fdiff;
-	fdiff /= paths;
-	fdiff /= doublespaced;
+	// the preamble, from the hard pick, as decodesymbol() does
+	int c = (int)floor((reverse ? prev1symbol - currsymbol : currsymbol - prev1symbol) / (double)step + .5);
+	if (cfg.THOR_PREAMBLE && preambledetect(c)) { softflushrx(); flushed = true; return; }
+	// As fldigi: a hard pick no symbol could make (the reference tone or
+	// this one is wrong), or softdecode()'s null symbol, says nothing
+	const bool outofrange = c < -16 || c == 0 || c == 1 || c > 17 || currsymbol == 0 || flushed;
+	flushed = false;
 
-	c = (int)floor(fdiff + .5); {
-		if (c < -16 || 0 == c || 1 == c || c > 17) outofrange = true; // Out of the range of the function thor::sendsymbol()
-		if (cfg.THOR_PREAMBLE) {
-			if ( preambledetect(c) ) {
-				softflushrx(); // Flush the soft rx pipeline with punctures (interleaver & viterbi decoder)
-				lastmag = 0;
-				return;
-			}
+	double ev[16];
+	for (int v = 0; v < 16; v++) {
+		ev[v] = 0;
+		const int ds[2] = { v + 2, v - 16 };
+		for (int d : ds) {
+			int bin = reverse ? prev1symbol - d * step : prev1symbol + d * step;
+			for (int b = bin - 1; b <= bin + 1; b++)
+				if (b >= 0 && b < nb) ev[v] = std::max(ev[v], abs(vec[b]));
 		}
-
-	if (cfg.thordebug)
-		LOG_INFO("Symbol: %3d; DELTAf: +%3d",currsymbol, c);
-
 	}
-	c -= 2;
-	if (c < 0) c += THORNUMTONES;
-
-
-	// Calculate soft-doppler / frequency-error of the symbol
-	// For a perfect & undistorted symbol, rawdoppler will == 0 (be a perfect multiple of paths*doublespaced)
-	rawdoppler = (currsymbol - prev1symbol) % (paths * doublespaced) ;
-	if (cfg.thordebug)
-		LOG_INFO("Raw Doppler: %3d", rawdoppler);
-	if ( 0 == rawdoppler)
-		nowdoppler = 1.0f; // Perfect symbol: assign probability = 100%
-	else {
-		// Detect modem "de-sync + immediate re-sync" events and reverse the incurred soft-penalty
-		// Probability of these events increases as baudrate increases
-		if ( -1 * prev1rawdoppler == rawdoppler) {
-			rawdoppler = 0;
-			lastdoppler = 1.0f;
+	unsigned char symbols[4];
+	const bool puncture = outofrange || staticburst || (rx().squelch && metric < rx().squelch_level);
+	for (int i = 0; i < 4; i++) {            // symbols[0] is the nibble's top bit
+		const int bit = 3 - i;
+		double one = 0, zero = 0;
+		for (int v = 0; v < 16; v++) {
+			if ((v >> bit) & 1) one = std::max(one, ev[v]);
+			else zero = std::max(zero, ev[v]);
 		}
-		// calculate the nowdoppler soft-value as a probability >= 50%
-		// centering the "50% confidence point" directly between two symbols.
-		if ( abs(rawdoppler) <= paths * doublespaced / 2  )
-			nowdoppler = 1.0 - ((1.0 / (paths * doublespaced)) * abs(rawdoppler)) ;
-		else
-			nowdoppler = 0.0 + ((1.0 / (paths * doublespaced)) * abs(rawdoppler)) ;
+		double x = 128.0 + SOFT_SCALE * (one - zero) / avg;
+		symbols[i] = puncture ? 128 : (unsigned char)(x < 0 ? 0 : x > 255 ? 255 : x);
 	}
-
-	prev1rawdoppler = rawdoppler; // save raw-value for comparison on next run
-	if (cfg.thordebug)
-		LOG_INFO("Doppler Confidence: %3.1f", nowdoppler);
-
-// Since the THOR modem is differential, when an outofrange error occurs
-// there are 2 possibilities:
-//   . either previous (reference) symbol or current with a 50%
-//     probability of each being the culprit.
-// Either way, the current symbol is lost, puncture it. There is also a
-// 50% probability the next symbol will have an error
-	if (outofrange){
-		lastmag /= 2;
-		nowmag = 0;
-		nextmag /= 2;
-	}
-
-	// O is puncture/null-symbol from softdecode
-	if (0 == currsymbol) {
-	  	nowmag = 0;
-		nextmag = 0;
-	}
-
-	// puncture while squelched
-	if (rx().squelch && metric < rx().squelch_level) nowmag = 0;
-
-	// One in 16 chance the correct reference tone chosen in staticburst
-	if (staticburst){
-		nowmag /= 16;
-		nextmag /= 16;
-	}
-
-	// Apply the soft-doppler probability to the previous symbol's soft-magnitude
-	lastmag *= lastdoppler;
-
-	if (lastmag <= 0) { // puncture
-		one = 128;
-		zero = 128;
-	}
-	else if (lastmag > 127) { // limit
-		one = 255;
-		zero = 0;
-	}
-	else { // Calculate soft bits
-		one = static_cast<unsigned char>( lastmag+128 ); // never > 255
-		zero = static_cast<unsigned char>( 127-lastmag ); // never < 0
-	}
-
-	if (cfg.thordebug) {
-		if (outofrange) LOG_INFO("%s","outofrange");
-		if (staticburst) LOG_INFO("%s","staticburst");
-		LOG_INFO("next mag %.3d | now mag %.3d | last mag %.3d \n",nextmag, nowmag, lastmag);
-	}
-
-	lastsymbols[3] = (lastc & 1) == 1 ? one : zero ; lastc /= 2;
-	lastsymbols[2] = (lastc & 1) == 1 ? one : zero ; lastc /= 2;
-	lastsymbols[1] = (lastc & 1) == 1 ? one : zero ; lastc /= 2;
-	lastsymbols[0] = (lastc & 1) == 1 ? one : zero ; lastc /= 2;
-
-	Rxinlv->symbols(lastsymbols);
-	for (int i = 0; i < 4; i++) decodePairs(lastsymbols[i]);
-
-// Since modem is differential, wait until next symbol (to detect errors)
-// then decode.
-	lastc = c;
-	lastmag = nowmag;
-	nowmag = nextmag;
-	lastdoppler = nowdoppler;
+	Rxinlv->symbols(symbols);
+	for (int i = 0; i < 4; i++) decodePairs(symbols[i]);
 }
 
 // The strongest bin of this symbol. fldigi skipped bins it took for a steady
@@ -1066,6 +997,8 @@ void thor::recvpic(double smpl)
 				if (row >= picH) {
 					state = TEXT;
 					thor_enableshift();
+					softflushrx();    // SimpleDigi: what the decoder held from before the picture is stale
+					flushed = true;
 				}
 			}
 		} else { // color transmission
@@ -1086,6 +1019,8 @@ void thor::recvpic(double smpl)
 			if (row >= picH) {
 				state = TEXT;
 				thor_enableshift();
+				softflushrx();    // as above
+				flushed = true;
 			}
 		}
 	}

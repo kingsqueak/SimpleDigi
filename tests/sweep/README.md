@@ -82,7 +82,11 @@ All off for the baseline; any can be combined.
 | `--level DB` | the mix's RMS in dBFS: −40, −60, −80 for the low-level tests |
 | `--int16` | the mix rounded to 16 bits, as a sound card delivers it |
 | `--iq RATE` | see below |
-| `--args '...'` | more `modem_decode rx` options, e.g. `'-sql 30'` or `'-noafc'` |
+| `--args '...'` | more `modem_decode rx` options, e.g. `'-sql 30'`, `'-noafc'` or `'-nolift'` (with `--iq`) |
+| `--tx-args '...'` | more `modem_decode tx` options, e.g. `'-set DOMINOEX_FEC=1'` (give the same `-set` in `--args`) |
+
+Write a value that starts with a dash as `--args=-nolift`; a value with a
+space in it (`--args '-nosql -nolift'`) works either way.
 
 ### The IQ path
 
@@ -112,15 +116,27 @@ decoder's channel. Replaying IQ through the whole engine (`audio.open` of a
 file as an IQ source) is not built yet; stage 9's changes to the host will
 need it.
 
+### The level lift
+
+With `--iq`, `modem_decode` raises the quiet channel to the level the modems
+were made for, as the engine does with an IQ source (`host/level_lift.h`,
+stage 8): noise under −23 dBFS is brought up to it, but its loudest moments
+never past −10 dBFS. Audio (no `--iq`) is never lifted, as a sound card's
+is not. `--iq 48000 --level -80` measures the lift, and adding
+`--args=-nolift` measures a modem's own behaviour at that level.
+
 ## The baseline
 
-| File | Channel |
+| File | What |
 |---|---|
-| `awgn.json`, `awgn.md` | white noise only, audio path, −20 dBFS, 16 trials, seed 1 |
+| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes |
+| `awgn-stage7.json`, `awgn-stage7.md` | the same before stage 8: commit `9275ec1` (`80ef8b3` and the code review's stages 1 to 6) |
+| `stage8.md` | stage 8's changes, each against the stage 7 figures: what was kept, what was dropped and why |
 
-Measured at commit `9275ec1` (`80ef8b3` and the code review's stages 1 to
-6) on macOS arm64. The JSON keeps each mode's whole curve (mean copy and false characters at each S/N) as well as the
-figures.
+Measured on macOS arm64. The JSON keeps each mode's whole curve (mean copy
+and false characters at each S/N) as well as the figures. Compare a new
+change with `awgn.json`; when a stage changes decoding, its sweep becomes
+the new `awgn.json` and the old one is kept beside it.
 
 ### Reproducing it
 

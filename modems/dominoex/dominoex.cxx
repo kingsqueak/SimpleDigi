@@ -841,8 +841,10 @@ void dominoex::decodeMuPskEX(int ch)
 		else symbols[3-i] = 1;//-255;
 		c = c / 2;
 	}
+	// An erasure is 128, the Viterbi decoder's "no idea" (dsp/viterbi.cxx); fldigi
+	// wrote 0 here, which reads as four confident zeros (code review 2026-12-07, IQ#2).
 	if (staticburst == true || outofrange == true)
-		symbols[3] = symbols[2] = symbols[1] = symbols[0] = 0;
+		symbols[3] = symbols[2] = symbols[1] = symbols[0] = 128;
 
 	MuPskRxinlv->symbols(symbols);
 

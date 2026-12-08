@@ -170,8 +170,8 @@ def good_size(n):
 class Signals:
     """The clean transmissions, made once per mode, carrier and text."""
 
-    def __init__(self, decoder, workdir):
-        self.decoder, self.workdir = decoder, workdir
+    def __init__(self, decoder, workdir, extra=()):
+        self.decoder, self.workdir, self.extra = decoder, workdir, list(extra)
         self.cache, self.lock = {}, threading.Lock()
         self.key_locks = {}
 
@@ -185,7 +185,7 @@ class Signals:
             fd, path = tempfile.mkstemp(suffix=".wav", dir=self.workdir)
             os.close(fd)
             try:
-                r = subprocess.run([self.decoder, "tx", mode, str(carrier), path, text, "-maxtx", "1800"],
+                r = subprocess.run([self.decoder, "tx", mode, str(carrier), path, text, "-maxtx", "1800"] + self.extra,
                                    capture_output=True, timeout=600)
                 if r.returncode != 0:
                     raise RuntimeError("%s tx: %s" % (mode, r.stderr.decode("latin-1").strip()[-300:]))
@@ -521,6 +521,7 @@ def main():
     ap.add_argument("--iq-dial", type=float, default=-2000.0, help="the channel's dial, Hz from the stream's centre")
     ap.add_argument("--iq-shift", type=float, default=0.0, help="the window's centre, Hz from the stream's centre")
     ap.add_argument("--args", default="", help="extra modem_decode rx options, e.g. '-sql 30'")
+    ap.add_argument("--tx-args", default="", help="extra modem_decode tx options, e.g. '-set DOMINOEX_FEC=1'")
     ap.add_argument("--workdir", help="for the temporary recordings (default: the system's)")
     ap.add_argument("--out", help="write the results as JSON")
     ap.add_argument("--table", help="write the results as a Markdown table")
@@ -547,7 +548,7 @@ def main():
            "machine": "%s %s" % (platform.system(), platform.machine()),
            "seed": a.seed, "trials": a.trials, "channel": channel, "text": TEXT, "modes": {}}
     start = datetime.datetime.now()
-    signals = Signals(a.decoder, a.workdir)
+    signals = Signals(a.decoder, a.workdir, a.tx_args.split())
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         runner = Runner(a, signals, pool)
         # a few modes at a time: each waits on its own trials in the shared pool

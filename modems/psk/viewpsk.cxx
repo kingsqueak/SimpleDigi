@@ -135,6 +135,8 @@ void viewpsk::init()
 		channel[i].nsym = 0;
 		channel[i].dmag_avg = 0.0;
 		channel[i].qsoft[0] = channel[i].qsoft[1] = 128;
+		channel[i].h1 = channel[i].h2 = 0;
+		channel[i].synd = 0.0;
 	}
 	for (int i = 0; i < nchannels; i++)
 		viewclearchannel(i);
@@ -413,9 +415,18 @@ void viewpsk::rx_qpsk(int ch, int bits)
 	sym[0] = channel[ch].qsoft[0];
 	sym[1] = channel[ch].qsoft[1];
 
+	// SimpleDigi: the parity check of the code (VQSYND), on every symbol;
+	// the Viterbi decoder runs on every symbol too, as PSK-R's does, and
+	// only the text waits for the DCD.
+	auto parity = [](unsigned v) { v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return (int)(v & 1); };
+	channel[ch].h1 = ((channel[ch].h1 << 1) | (sym[0] > 128)) & 0x1f;
+	channel[ch].h2 = ((channel[ch].h2 << 1) | (sym[1] > 128)) & 0x1f;
+	const int fail = parity(channel[ch].h1 & POLY2) ^ parity(channel[ch].h2 & POLY1);
+	channel[ch].synd = decayavg(channel[ch].synd, fail ? -1.0 : 1.0, sqldecay());
+
 	c = channel[ch].dec->decode(sym, NULL);
 
-	if (c != -1) {
+	if (c != -1 && channel[ch].dcd) {
 		rx_bit(ch, c & 0x80);
 		rx_bit(ch, c & 0x40);
 		rx_bit(ch, c & 0x20);
@@ -689,12 +700,22 @@ void viewpsk::findsignals()
 						fabs(channel[i+1].frequency - ftest) < bandwidth) goto nexti;
 					channel[i].frequency = ftest;
 					channel[i].freqerr = 0.0;
-					for (int k = 0; k < 16; k++) channel[i].env[k] = 0.0;
-					channel[i].envdepth = 0.0;
-					channel[i].nsym = 0;
 					channel[i].metric = 0.0;
-					if (!channel[i].acquire)
-						channel[i].acquire = 2 * 8000 / 512 + sqldecay();
+					// SimpleDigi: a new station starts its measures afresh.
+					// While the channel takes it, the search finds it again
+					// every block and only moves the frequency: it emptied
+					// them every block, so the envelope test never began and
+					// the quality of a weak station never built up. QPSK's
+					// parity check gets twice as long to show itself.
+					if (!channel[i].acquire) {
+						channel[i].acquire = 2 * 8000 / 512 + sqldecay() * (_qpsk ? 2 : 1);
+						for (int k = 0; k < 16; k++) channel[i].env[k] = 0.0;
+						channel[i].envdepth = 0.0;
+						channel[i].nsym = 0;
+						channel[i].quality = cmplx(0.0, 0.0);
+						channel[i].h1 = channel[i].h2 = 0;
+						channel[i].synd = 0.0;
+					}
 				}
 			}
 		}
@@ -800,7 +821,12 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		// modes read as PSK. A PSK station's envelope also dips at its
 		// phase changes, in step with its symbols; theirs does not. It
 		// must dip clearly to open the DCD (VENVON), less to hold it.
-		if (channel[ch].metric > (cfg.VIEWER_psksquelch + 6.0)/26.0 * SQLDECAY / sqldecay() * (channel[ch].dcd ? (_qpsk ? VQPSKHOLD : VDCDHOLD) : 1.0) &&
+		// QPSK also opens on its code's parity check (VQSYND), which reads
+		// stations some 2 dB weaker; the squelch moves it as it moves the
+		// quality's threshold.
+		const double sqf = (cfg.VIEWER_psksquelch + 6.0) / 3.0;
+		const bool code = _qpsk && channel[ch].synd > sqf * VQSYND / sqrt((double)sqldecay()) * (channel[ch].dcd ? VQSYNDHOLD : 1.0);
+		if ((code || channel[ch].metric > (cfg.VIEWER_psksquelch + 6.0)/26.0 * SQLDECAY / sqldecay() * (channel[ch].dcd ? (_qpsk ? VQPSKHOLD : VDCDHOLD) : 1.0)) &&
 			(channel[ch].nsym < VENVWARM || channel[ch].envdepth >= (channel[ch].dcd ? VENVMIN : VENVON) * envthreshold())) {
 			channel[ch].dcd = true;
 		} else {
@@ -820,8 +846,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 			channel[ch].textfreq = NULLFREQ;
 		}
 		hold(ch);
-		if (_qpsk) rx_qpsk(ch, channel[ch].bits);
-		else if (!_pskr) rx_bit(ch, !channel[ch].bits);
+		if (!_qpsk && !_pskr) rx_bit(ch, !channel[ch].bits);
 		channel[ch].acquire = 0;
 	}
 	// SimpleDigi: PSK-R's deinterleaver and Viterbi decoder run on every
@@ -829,6 +854,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 	// Fed only while the DCD was on, they lost their place at every dropout
 	// and read nonsense until they had filled again.
 	if (_pskr) rx_pskr(ch, softbit);
+	if (_qpsk) rx_qpsk(ch, channel[ch].bits);
 }
 
 // SimpleDigi: QPSK soft decisions, as the decoder's (psk::qpsk_softsymbols):

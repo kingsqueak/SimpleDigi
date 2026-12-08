@@ -73,6 +73,17 @@
 // 53-64% of its text holding at half, 69-83% at a quarter (the decoder
 // 83-89%), with no more rows of noise or of other modes.
 #define VQPSKHOLD 0.25
+// SimpleDigi: QPSK's DCD also opens on its code. Every symbol of a QPSK
+// station passes a parity check of its convolutional code (the syndrome:
+// stream one through the second polynomial plus stream two through the
+// first is zero); noise and other modes pass it half the time. Averaged as
+// +1/-1 over sqldecay() symbols it is 0 for them, with a spread of about
+// 1/sqrt(sqldecay()); a QPSK31 station 14 dB under the noise in 2.5 kHz
+// stands at 0.13, where the phase steps' quality is a fifth of its
+// threshold. Opening takes VQSYND/sqrt(sqldecay()) (0.12 in QPSK31) at the
+// squelch as it comes, holding half that.
+#define VQSYND 1.42
+#define VQSYNDHOLD 0.5
 #define VENVWARM 16			// symbols before it counts
 #define VQPSK_SOFT_SCALE 100.0	// as psk.cxx's QPSK_SOFT_SCALE
 //=====================================================================
@@ -94,6 +105,11 @@ struct CHANNEL {
 	int				nsym;			// symbols since the channel took its frequency
 	double			dmag_avg;		// SimpleDigi: QPSK soft decisions (qpsk_softsymbols)
 	unsigned char	qsoft[2];
+	// SimpleDigi: the QPSK code's parity check (rx_qpsk): the last five
+	// hard decisions of each of its two bit streams, and how much more often
+	// than not they have passed it.
+	unsigned		h1, h2;
+	double			synd;
 	double			averageamp;
 
 	C_FIR_filter	*fir1;

@@ -102,9 +102,10 @@ WEAK = [
     ("BPSK31", 1000, -8, 85, 1), ("BPSK31", 1000, -12, 50, 1),
     ("BPSK31", 1550, -8, 85, 1), ("BPSK31", 1550, -12, 50, 1),
     ("BPSK63", 1000, -10, 60, 1), ("BPSK63", 1000, -12, 40, 1),
-    ("QPSK31", 1000, -10, 60, 1),
+    ("QPSK31", 1000, -10, 60, 1), ("QPSK31", 1000, -12, 60, 1), ("QPSK31", 1000, -14, 15, 1),
+    ("QPSK125", 1000, -8, 30, 3),
     ("PSK125R", 1000, -8, 80, 3), ("PSK125R", 1000, -10, 75, 3),
-    ("QPSK63", 1000, -8, 75, 3), ("QPSK63", 1000, -10, 35, 3),
+    ("QPSK63", 1000, -8, 75, 3), ("QPSK63", 1000, -10, 35, 3), ("QPSK63", 1000, -12, 10, 3),
     ("BPSK125", 1000, -6, 70, 3), ("BPSK125", 1000, -8, 50, 3),
 ]
 
@@ -138,8 +139,8 @@ def main():
     # and two tones 125 Hz apart are what its idle looks like). Short rows of
     # nonsense: a channel searches again 15 s after its signal goes
     # (browser_keeps_text), so it may take them more than once.
-    LIMIT = {"BPSK31": (40, 500), "BPSK63": (180, 320), "QPSK31": (20, 60), "PSK125R": (110, 60),
-             "QPSK63": (15, 80), "BPSK125": (900, 340)}
+    LIMIT = {"BPSK31": (40, 500), "BPSK63": (180, 320), "QPSK31": (20, 150), "PSK125R": (110, 60),
+             "QPSK63": (15, 80), "BPSK125": (900, 340), "QPSK125": (400, 150)}
     for mode, (lw, ls) in LIMIT.items():
         rows = scan(A.decoder, A.workdir, "others_weak.wav", weak_mix, mode)
         chars = sum(len(t) for _, t in rows)

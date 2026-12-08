@@ -162,9 +162,11 @@ starts at -3, RTTY at 0, CW at 12). JTTY has no squelch: it lists what it
 decodes.
 
 PSK starts at the bottom of the slider, so the browser lists stations down
-near the noise: a BPSK31 station 12 dB under the noise (measured in 2500
-Hz) still gets a line with most of its text, and so does a BPSK63, QPSK31 or
-PSK125R station 10 dB under, a QPSK63 or BPSK125 station 8 dB under. Other modes'
+near the noise: a BPSK31 or QPSK31 station 12 dB under the noise (measured
+in 2500 Hz) still gets a line with most of its text, and so does a BPSK63,
+QPSK63 or PSK125R station 10 dB under, a BPSK125 or QPSK125 station 8 dB
+under. A QPSK31 station 14 dB under is still listed, with part of its text.
+Other modes'
 signals, RTTY, MFSK, Olivia and the rest, are told apart by their shape and
 are not listed as PSK; on a busy band a few short lines of nonsense can
 still appear, and raising the slider a little removes them.

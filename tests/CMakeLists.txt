@@ -51,6 +51,13 @@ add_test(NAME psk_scan
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/psk_scan)
 set_tests_properties(psk_scan PROPERTIES TIMEOUT 300)
 
+# The RTTY signal browser: a channel searches again 15 s after its signal goes,
+# so a station arriving where a blip or another station was is listed.
+add_test(NAME rtty_scan
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rtty_scan_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/rtty_scan)
+set_tests_properties(rtty_scan PROPERTIES TIMEOUT 300)
+
 # The sensitivity sweep (tests/sweep.py, tests/sweep/README.md): two quick modes
 # through the IQ path (the engine's decimator and channel, modem_decode -iq),
 # which must land within the spread of the audio baseline. Skipped without numpy.

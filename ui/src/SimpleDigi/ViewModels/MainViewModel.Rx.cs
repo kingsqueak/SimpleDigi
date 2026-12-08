@@ -441,7 +441,7 @@ public sealed partial class MainViewModel
     // PSK, RTTY and CW each have one (settings modem.VIEWER_psksquelch,
     // modem.VIEWER_rttysquelch and modem.VIEWER_cwsquelch); JTTY lists
     // whatever it decodes.
-    private double _pskBrowserSql = -3.0, _rttyBrowserSql, _cwBrowserSql = 12.0;
+    private double _pskBrowserSql = -3.0, _rttyBrowserSql = -12.0, _cwBrowserSql = 12.0;
     private string BrowserSquelchKey => ModeName == "RTTY" ? "modem.VIEWER_rttysquelch"
         : ModeName == "CW" ? "modem.VIEWER_cwsquelch"
         : SimpleDigi.Protocol.ModeFamilies.Of(ModeName) is "BPSK" or "QPSK" or "PSK-R" ? "modem.VIEWER_psksquelch" : "";
@@ -475,7 +475,7 @@ public sealed partial class MainViewModel
     private void NoteBrowserSetting(string key, JsonNode? v)
     {
         if (key == "modem.VIEWER_psksquelch") _pskBrowserSql = v?.GetValue<double>() ?? -3.0;
-        else if (key == "modem.VIEWER_rttysquelch") _rttyBrowserSql = v?.GetValue<double>() ?? 0;
+        else if (key == "modem.VIEWER_rttysquelch") _rttyBrowserSql = v?.GetValue<double>() ?? -12.0;
         else if (key == "modem.VIEWER_cwsquelch") _cwBrowserSql = v?.GetValue<double>() ?? 12.0;
         else return;
         if (_browserSqlDebounce is null or { IsCancellationRequested: true }) ShowBrowserSquelch();   // not while the slider is being dragged

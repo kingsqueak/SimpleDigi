@@ -29,6 +29,12 @@ public:
 	enum { MAX_VIEW = 128 };           // the modem's scanner channels
 	int view_freq[MAX_VIEW] = {};
 	std::string view_text[MAX_VIEW];
+	// -scanclear: a cleared row (a different station took the channel over,
+	// or its text timed out) is kept here as a row of its own, as the browser
+	// showed it, instead of the channel's next text running on after it.
+	bool keep_cleared_rows = false;
+	struct view_row { int freq; std::string text; };
+	std::vector<view_row> view_cleared;
 	// The last picture received: RGB, 3 bytes a pixel.
 	struct image_rx { int width = 0, height = 0, rows = 0, pictures = 0; bool ended = false; std::vector<unsigned char> rgb; };
 	image_rx image;
@@ -64,7 +70,7 @@ public:
 	void scope(int kind, const double *, int, bool) override { counts[kind == SCOPE_VIDEO ? VIDEO : SCOPE]++; }
 	void scope_xy(const std::complex<double> *, int) override { counts[ZDATA]++; }
 	void channel_char(int channel, int freq, char c) override;
-	void channel_clear(int) override { counts[VIEW_CLEAR]++; }
+	void channel_clear(int channel) override;
 	void log(int level, const char *func, const char *msg) override;
 	void image_start(int width, int height) override;
 	void image_row(int row, int width, const unsigned char *rgb) override;

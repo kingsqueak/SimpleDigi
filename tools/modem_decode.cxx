@@ -27,6 +27,9 @@
 //            -set myCall=KC2RGW -set fsq_directed=1; may be repeated
 //   -ocr     Hell: print the received columns read back as text (tools/hell_ocr.cxx)
 //            instead of the (empty) text stream; -image F writes the raster as a picture
+//   -scanclear rx: when the scanner clears a row (a different station took its channel over,
+//            or its text timed out), print that row on its own "scan" line, as the browser
+//            showed it, instead of running the channel's next text on after it
 //   -times   rx: when the received text grows, print "time S N" on stderr: S seconds of
 //            input fed so far (the lead included), N characters of text by then
 //   -iq DIAL rx: the recording is wideband IQ (2 channels, I then Q, a rate that is a whole
@@ -407,6 +410,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-sigid")) use_sigid = true;
 		else if (!strcmp(argv[i], "-ocr")) use_ocr = true;
 		else if (!strcmp(argv[i], "-times")) show_times = true;
+		else if (!strcmp(argv[i], "-scanclear")) sink.keep_cleared_rows = true;
 		else if (!strcmp(argv[i], "-iq") && i + 1 < argc) { iq_in = true; iq_dial = atof(argv[++i]); }
 		else if (!strcmp(argv[i], "-iqshift") && i + 1 < argc) iq_shift = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-iqraw") && i + 1 < argc) iq_raw_rate = atoi(argv[++i]);
@@ -598,7 +602,11 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sigid: %s at %.0f Hz, %d%%\n", m.label.c_str(), m.freq, m.conf);
 	fprintf(stderr, "final frequency %.1f Hz, metric %.0f\n", sink.last_freq, sink.last_metric);
 	sink.print_counts(stderr);
-	// what the modem's multi-signal scanner (the "PSK browser") heard
+	// what the modem's multi-signal scanner (the "PSK browser") heard: the rows
+	// it cleared on the way (-scanclear), then those it still shows
+	for (const DecodeSink::view_row &r : sink.view_cleared)
+		if (r.text.size() >= 8)
+			fprintf(stderr, "scan %4d Hz: %s\n", r.freq, r.text.c_str());
 	for (int i = 0; i < DecodeSink::MAX_VIEW; i++)
 		if (sink.view_text[i].size() >= 8)
 			fprintf(stderr, "scan %4d Hz: %s\n", sink.view_freq[i], sink.view_text[i].c_str());

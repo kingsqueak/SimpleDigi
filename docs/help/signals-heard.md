@@ -137,9 +137,9 @@ real Morse have been read, and starts with the first of them. See
 
 Read down it for a CQ, a call you want, or a net, and **click the line** to
 tune the main decoder to it. A line goes away when its signal has been
-quiet for 5 minutes. In PSK the browser starts looking for new stations in
-that spot after 15 seconds of quiet, and if a different station turns up
-there, it takes over the line.
+quiet for 5 minutes. In PSK and RTTY the browser starts looking for new
+stations in that spot after 15 seconds of quiet, and if a different station
+turns up there, it takes over the line.
 
 With **Wideband IQ** on, the browser covers the whole 9 kHz window, not only
 the 3 kHz around where you are tuned, and each line shows the signal's
@@ -158,7 +158,7 @@ the new setting lets through.
 
 It is separate from **SQL** beside the waterfall, which is for the one
 station you are tuned to. PSK, RTTY and CW each keep their own value (PSK
-starts at -3, RTTY at 0, CW at 12). JTTY has no squelch: it lists what it
+starts at -3, RTTY at -12, CW at 12). JTTY has no squelch: it lists what it
 decodes.
 
 PSK starts at the bottom of the slider, so the browser lists stations down
@@ -170,6 +170,16 @@ Other modes'
 signals, RTTY, MFSK, Olivia and the rest, are told apart by their shape and
 are not listed as PSK; on a busy band a few short lines of nonsense can
 still appear, and raising the slider a little removes them.
+
+RTTY starts at the bottom of the slider too. A 45-baud station 9 dB under
+the noise (in 2500 Hz) gets a line with about three quarters of its text,
+one 12 dB under about a third: nearly as much as the decoder reads when
+tuned to it. Several stations side by side are listed each on its own line.
+A line starts about two seconds after its station does. Signals of other
+modes, and FSK at another speed (75-baud RTTY, NAVTEX), are told apart by
+how RTTY switches between its two tones, and are not listed. A weak station
+right beside a much stronger one can be missed. In RTTY the slider makes no
+difference below about -3; raise it to list only the stronger stations.
 
 ### Reporting to PSK Reporter
 

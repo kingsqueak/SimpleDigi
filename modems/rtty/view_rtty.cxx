@@ -96,6 +96,12 @@ void view_rtty::rx_init()
 		channel[ch].space_env = 0;
 
 		channel[ch].inp_ptr = 0;
+		channel[ch].metric_at = -1;
+		channel[ch].tone_short = 0;
+		channel[ch].tones = channel[ch].hold = channel[ch].gate = false;
+		channel[ch].held_once = false;
+		channel[ch].opened_at = NULLFREQ;
+		key_reset(ch);
 
 		for (int i = 0; i < VIEW_MAXPIPE; i++)
 			channel[ch].mark_history[i] =
@@ -337,6 +343,19 @@ bool view_rtty::is_mark(int ch)
 	return channel[ch].bit_buf[symbollen / 2];
 }
 
+// SimpleDigi: how steady the bit about to be read is over the middle half
+// of it (steady()), added to the frame's.
+void view_rtty::look(int ch)
+{
+	RTTY_CHANNEL &c = channel[ch];
+	const bool mid = c.bit_buf[symbollen / 2];
+	int same = 0, n = 0;
+	for (int i = symbollen / 4; i < 3 * symbollen / 4; i++, n++)
+		same += c.bit_buf[i] == mid;
+	c.frame_eye += (double)same / n;
+	c.frame_bits++;
+}
+
 bool view_rtty::rx(int ch, bool bit)
 {
 	bool flag = false;
@@ -357,6 +376,9 @@ bool view_rtty::rx(int ch, bool bit)
 		break;
 	case RTTY_RX_STATE_START:
 		if (--channel[ch].counter == 0) {
+			channel[ch].frame_eye = 0;
+			channel[ch].frame_bits = 0;
+			look(ch);
 			if (!is_mark(ch)) {
 				channel[ch].rxstate = RTTY_RX_STATE_DATA;
 				channel[ch].counter = symbollen;
@@ -369,6 +391,7 @@ bool view_rtty::rx(int ch, bool bit)
 		break;
 	case RTTY_RX_STATE_DATA:
 		if (--channel[ch].counter == 0) {
+			look(ch);
 			channel[ch].rxdata |= is_mark(ch) << channel[ch].bitcntr++;
 			channel[ch].counter = symbollen;
 		}
@@ -377,8 +400,11 @@ bool view_rtty::rx(int ch, bool bit)
 		break;
 	case RTTY_RX_STATE_STOP:
 		if (--channel[ch].counter == 0) {
+			look(ch);
+			channel[ch].eye = channel[ch].eye * 0.8 + channel[ch].frame_eye / channel[ch].frame_bits;
+			channel[ch].eyes = channel[ch].eyes * 0.8 + 1;
 			if (is_mark(ch)) {
-				if (channel[ch].metric > rtty_squelch) {
+				if (spectrum && spectrum->measures_noise() ? channel[ch].gate : channel[ch].metric > rtty_squelch) {
 					c = decode_char(ch);
 // print this RTTY_CHANNEL
 					if ( c != 0 ) {
@@ -404,7 +430,216 @@ bool view_rtty::rx(int ch, bool bit)
 	return flag;
 }
 
+// SimpleDigi: the S/N of a station centred at f, from the host's measure of
+// the noise (Spectrum::band_snr): each tone in a band one baud wide, and the
+// gap between them, over the last span_s seconds. False: the host has no
+// figure for the noise yet.
+bool view_rtty::tones(double f, double span_s, Tones &t) const
+{
+	double s1, s2;
+	if (!spectrum->band_snr(f - shift / 2, rtty_baud, span_s, t.lo, s1) ||
+		!spectrum->band_snr(f + shift / 2, rtty_baud, span_s, t.hi, s2))
+		return false;
+	t.sigma = std::max(s1, s2);
+	// The gap less a baud at each side, where an RTTY signal's tones have
+	// little of their power: a wide signal of another mode (MFSK, Olivia,
+	// THOR, DominoEX) has as much there as anywhere.
+	const double gap = shift - 2 * rtty_baud;
+	t.mid = 0;
+	t.sigma_mid = 0;
+	if (gap >= rtty_baud && !spectrum->band_snr(f, gap, span_s, t.mid, t.sigma_mid))
+		t.sigma_mid = 0;
+	return true;
+}
+
+// The power at the weaker tone of a station centred at f, in the fine
+// spectrum: the weaker, so that a strong neighbour's tone in one of them
+// does not draw a channel off a weak station.
+double view_rtty::fine(double f) const
+{
+	return std::min(spectrum->power_density(f - shift / 2, rtty_baud),
+		spectrum->power_density(f + shift / 2, rtty_baud));
+}
+
+// Where, within a baud of f, the fine spectrum has most power at both tones
+// (band_snr's bins are 15.6 Hz apart, and a station near the edge of a
+// channel's slot was taken from the next slot a baud off).
+double view_rtty::centre(double f) const
+{
+	double best = f, bestp = -1;
+	for (double g = f - rtty_baud; g <= f + rtty_baud; g += 1) {
+		if (g - shift / 2 - rtty_baud < 1) continue;
+		double p = fine(g);
+		if (p > bestp) { bestp = p; best = g; }
+	}
+	return best;
+}
+
+// Is there a station at f that a channel other than ch has?
+bool view_rtty::taken(int ch, double f) const
+{
+	for (int k = 0; k < cfg.VIEWERchannels; k++)
+		if (k != ch && channel[k].state != IDLE && fabs(channel[k].frequency - f) < 2 * rtty_baud)
+			return true;
+	return false;
+}
+
+// The squelch: the least S/N of either tone (in a band a baud wide) for a
+// station to be listed.
+double view_rtty::squelch() const
+{
+	return pow(10, cfg.VIEWER_rttysquelch / 10.0);
+}
+
+// Is there a station at f, and has it been there a while? One that has only
+// just come waits until it fills more of the search's span: its first
+// moments (the mark tone alone, often) put the channel a baud off, where
+// nothing decodes and so nothing pulls it in.
+bool view_rtty::opens_at(double f) const
+{
+	Tones t, u;
+	if (!tones(f, VRTTY_SEARCH_S, t) || !opens(t)) return false;
+	return tones(f, VRTTY_TAIL_S, u) && u.lo + u.hi <= VRTTY_ARRIVING * (t.lo + t.hi);
+}
+
+// Does a station open a channel? Both tones over the squelch, and so far
+// over the noise that noise alone hardly ever reads as much (VRTTY_ZOPEN
+// standard deviations, each: noise in the whole band, five minutes of it,
+// never did); little between them.
+bool view_rtty::opens(const Tones &t) const
+{
+	const double weak = std::min(t.lo, t.hi);
+	if (weak < squelch() || weak < VRTTY_ZOPEN * t.sigma) return false;
+	if (t.sigma_mid > 0 && t.mid > VRTTY_MID * weak + VRTTY_ZMID * t.sigma_mid) return false;
+	return true;
+}
+
+void view_rtty::key_reset(int ch)
+{
+	RTTY_CHANNEL &c = channel[ch];
+	c.km = c.ks = c.kmm = c.kss = c.kms = 0;
+	c.kn = c.kcnt = 0;
+	c.eye = c.eyes = c.frame_eye = 0;
+	c.frame_bits = 0;
+}
+
+void view_rtty::key_add(int ch, double m, double s)
+{
+	RTTY_CHANNEL &c = channel[ch];
+	if (++c.kcnt < symbollen / 2) return;
+	c.kcnt = 0;
+	const int most = (int)(VRTTY_HOLD_S * rtty_baud * 2);
+	if (c.kn < most) c.kn++;
+	c.km = decayavg(c.km, m, c.kn);
+	c.ks = decayavg(c.ks, s, c.kn);
+	c.kmm = decayavg(c.kmm, m * m, c.kn);
+	c.kss = decayavg(c.kss, s * s, c.kn);
+	c.kms = decayavg(c.kms, m * s, c.kn);
+}
+
+// How the mark and space filters' powers go together: -1 for an RTTY
+// station well over the noise (one tone or the other), 0 for noise and for
+// two steady signals (a carrier beside a PSK station), a little under 0 for
+// one of many tones (MFSK, Olivia). 0 until there are VRTTY_KEYMIN seconds.
+double view_rtty::keying(int ch) const
+{
+	const RTTY_CHANNEL &c = channel[ch];
+	if (c.kn < VRTTY_KEYMIN * rtty_baud * 2) return 0;
+	const double vm = c.kmm - c.km * c.km, vs = c.kss - c.ks * c.ks;
+	if (!(vm > 0 && vs > 0)) return 0;
+	return (c.kms - c.km * c.ks) / sqrt(vm * vs);
+}
+
+// Is the channel's signal keyed as RTTY is, one tone or the other? tone:
+// the tones' S/N in a band a baud wide (band_snr). For an RTTY station
+// whose tone, when on, is x times the noise out of its filter, the noise
+// takes the correlation from -1 to -(x / (x + 2))^2; x is about 2.1 times
+// that S/N (a tone is on half the time, and the filter takes 1.4 baud of
+// noise). Measured: -0.30 at 12 dB under the noise in 2500 Hz, -0.49 at
+// 9 dB under. Another mode's tones are one of many: MFSK16 or DominoEX
+// gives about -0.3 however strong, Olivia less; two steady signals (a
+// carrier beside a PSK station) 0.
+bool view_rtty::keyed(int ch, double tone) const
+{
+	const double x = 2.1 * std::max(tone, 0.0);
+	const double r = x / (x + 2);
+	return keying(ch) < std::min(VRTTY_KEYFLOOR, -VRTTY_KEYED * r * r);
+}
+
+// Is the channel's signal keyed at the speed it is decoded at? When it is,
+// the bit is steady over the middle of each: all of it for a station well
+// over the noise, 97.5 % at 9 dB under the noise in 2500 Hz, 93 % at 12 dB
+// under. FSK of another speed has its own bit edges there: 75 baud RTTY,
+// NAVTEX and SITOR-B (100 baud) 83 to 89 % however strong, 50 baud 94 %.
+bool view_rtty::steady(int ch, double tone) const
+{
+	const RTTY_CHANNEL &c = channel[ch];
+	if (c.eyes < VRTTY_EYEMIN) return false;
+	// x as the spectrum has it, or as the keying shows it if less: other
+	// signals beside a station (a strong neighbour's splatter) add power
+	// at its tones, not to how it alternates between them.
+	double x = 2.1 * std::max(tone, 0.0);
+	const double k = keying(ch);
+	if (k < 0) {
+		const double r = std::min(sqrt(-k), 0.99);
+		x = std::min(x, 2 * r / (1 - r));
+	}
+	const double least = x > 0 ? std::min(VRTTY_EYECAP, std::max(VRTTY_EYEFLOOR, 1 - VRTTY_EYE / x)) : 1;
+	return c.eye / c.eyes >= least;
+}
+
 void view_rtty::Metric(int ch)
+{
+	if (!spectrum || !spectrum->measures_noise()) { fldigi_metric(ch); return; }
+	RTTY_CHANNEL &c = channel[ch];
+	const long m = spectrum->measurements();
+	if (m != c.metric_at) {
+		c.metric_at = m;
+		Tones t, u;
+		if (tones(c.frequency, VRTTY_HOLD_S, t) && tones(c.frequency, VRTTY_TAIL_S, u)) {
+			const double weak = std::min(t.lo, t.hi);
+			c.tone_short = (u.lo + u.hi) / 2;
+			// held at half the squelch, and less sure of the signal than
+			// to open: a station near the noise dips below the opening
+			// figure now and then
+			c.tones = weak >= squelch() / 2 && weak >= VRTTY_ZHOLD * t.sigma;
+			c.hold = c.tones &&
+				!(t.sigma_mid > 0 && t.mid > VRTTY_MIDHOLD * weak + VRTTY_ZMID * t.sigma_mid);
+			// and its last moments: when a station stops, the long figure
+			// stays up for seconds, and the decoder reads noise
+			c.gate = c.hold && c.tone_short >= VRTTY_TAIL * weak && c.tone_short >= u.sigma / M_SQRT2 &&
+				keyed(ch, (t.lo + t.hi) / 2) && steady(ch, (t.lo + t.hi) / 2);
+			// Both tones there but not, it seems, where the channel is:
+			// back to where the fine spectrum has them (centre), within a
+			// baud of where it opened. (Unbounded, a channel opened on the
+			// skirt of a strong station walked up it onto the station,
+			// which another channel had.)
+			if (c.tones && !c.hold) {
+				const double f = centre(c.frequency);
+				if (fabs(f - c.opened_at) <= rtty_baud && !taken(ch, f))
+					c.frequency = f;
+			}
+		} else
+			c.tones = c.hold = c.gate = false;
+	}
+
+	if (c.hold) c.held_once = true;
+	if (c.state == RCVNG && !c.hold) {
+		// A channel that opened on something it never held searches again
+		// soon, not after the 15 s a station that went gets.
+		c.timeout = c.held_once ? decode_hold() :
+			(int)(VRTTY_SEARCH_S * samplerate / VRTTY_BLOCKSIZE);
+		c.state = WAITING;
+	}
+	// The same station back within the hold carries on decoding.
+	if (c.state == WAITING && c.hold) {
+		c.timeout = 0;
+		c.state = RCVNG;
+	}
+	count_down(ch);
+}
+
+void view_rtty::fldigi_metric(int ch)
 {
 	double delta = rtty_baud/2.0;
 	// a host with no spectrum: no power anywhere (fldigi's waterfall gave 0
@@ -430,7 +665,12 @@ void view_rtty::Metric(int ch)
 		channel[ch].timeout = 0;
 		channel[ch].state = RCVNG;
 	}
+	count_down(ch);
+}
 
+// The hold of a channel whose signal has gone, counted down.
+void view_rtty::count_down(int ch)
+{
 	if (channel[ch].timeout) {
 		channel[ch].timeout--;
 		if (!channel[ch].timeout) {
@@ -476,9 +716,7 @@ void view_rtty::clear_text(int ch)
 
 void view_rtty::find_signals()
 {
-	double spwrhi = 0.0, spwrlo = 0.0, npwr = 0.0;
 	if (!spectrum) return;		// nothing to find signals in
-	double rtty_squelch = pow(10, cfg.VIEWER_rttysquelch / 10.0);
 	for (int i = 0; i < cfg.VIEWERchannels; i++) {
 		if (channel[i].state == RCVNG)
 			channel[i].textage = text_hold();
@@ -488,6 +726,60 @@ void view_rtty::find_signals()
 				clear_text(i);
 		}
 	}
+	if (!spectrum->measures_noise()) { fldigi_find_signals(); return; }
+
+	// SimpleDigi: a station is where both tones stand over the noise as
+	// the host measures it, averaged over VRTTY_SEARCH_S (opens). fldigi
+	// held the power in a few hertz at each tone, in one look at the
+	// spectrum, against the power between them times 3000 / baud: a lone
+	// station had to be 9 to 12 dB over the noise in 2500 Hz to be listed,
+	// while the decoder reads it 6 dB under.
+	{
+		Tones t;
+		if (!tones(1500, VRTTY_SEARCH_S, t)) return;	// no noise figure yet
+	}
+	for (int i = 0; i < cfg.VIEWERchannels; i++) {
+		if (channel[i].state != IDLE) continue;
+		int cf = base.LowFreqCutoff + 100 * i;
+		if (cf < shift) cf = shift;
+		double best = NULLFREQ, bestp = -1;
+		for (int chf = cf; chf < cf + 100 - rtty_baud / 4; chf += 5) {
+			if (!opens_at(chf)) continue;
+			// band_snr's bins are 15.6 Hz apart: of the places that pass,
+			// the one with most power at its weaker tone in the fine spectrum
+			double p = fine(chf);
+			if (p > bestp) { bestp = p; best = chf; }
+		}
+		if (best == NULLFREQ) continue;
+		const double fine_best = centre(best);
+		if (opens_at(fine_best)) best = fine_best;
+		if (taken(i, best)) continue;
+		channel[i].frequency = channel[i].opened_at = best;
+		channel[i].freqerr = 0;
+		channel[i].metric_at = -1;
+		channel[i].tones = channel[i].hold = channel[i].gate = false;
+		channel[i].held_once = false;
+		key_reset(i);
+		channel[i].rxstate = RTTY_RX_STATE_IDLE;
+		channel[i].sigsearch = simpledigi::ModemBase::SIGSEARCH;
+		channel[i].state = SRCHG;
+		if (!channel[i].held)
+			viewaddchr(i, (int)channel[i].frequency, 0);
+	}
+	for (int i = 1; i < cfg.VIEWERchannels; i++ )
+		if (fabs(channel[i].frequency - channel[i-1].frequency) < rtty_baud/2) {
+			if (channel[i].frequency == NULLFREQ)
+				reset_channel(i);
+			else
+				clearch(i);
+		}
+}
+
+// fldigi's search, for a host that does not measure the noise.
+void view_rtty::fldigi_find_signals()
+{
+	double spwrhi = 0.0, spwrlo = 0.0, npwr = 0.0;
+	double rtty_squelch = pow(10, cfg.VIEWER_rttysquelch / 10.0);
 	for (int i = 0; i < cfg.VIEWERchannels; i++) {
 		if (channel[i].state != IDLE) continue;
 		int cf = base.LowFreqCutoff + 100 * i;
@@ -600,6 +892,7 @@ int view_rtty::rx_process(const double *buf, int buflen)
 					(channel[ch].space_mag < channel[ch].space_noise) ? symbollen / 4 : symbollen * 48);
 
 				channel[ch].noise_floor = std::min(channel[ch].space_noise, channel[ch].mark_noise);
+				key_add(ch, norm(zp_mark[i]), norm(zp_space[i]));
 
 // clipped if clipped decoder selected
 				double mclipped = 0, sclipped = 0;
@@ -618,8 +911,14 @@ int view_rtty::rx_process(const double *buf, int buflen)
 //						(channel[ch].space_env - channel[ch].noise_floor) *
 //						(channel[ch].space_env - channel[ch].noise_floor)));
 //				bit = (v > 0);
-// Kahn Square Law demodulator
-				bit = norm(zp_mark[i]) >= norm(zp_space[i]);
+// Kahn Square Law demodulator (fldigi's browser)
+//				bit = norm(zp_mark[i]) >= norm(zp_space[i]);
+				// SimpleDigi: the decoder's (rtty.cxx), optimal ATC
+				double ne = channel[ch].noise_floor;
+				bit = (mclipped - ne) * (channel[ch].mark_env - ne) -
+					(sclipped - ne) * (channel[ch].space_env - ne) - 0.25 * (
+					(channel[ch].mark_env - ne) * (channel[ch].mark_env - ne) -
+					(channel[ch].space_env - ne) * (channel[ch].space_env - ne)) > 0;
 
 				channel[ch].mark_history[channel[ch].inp_ptr] = zp_mark[i];
 				channel[ch].space_history[channel[ch].inp_ptr] = zp_space[i];
@@ -636,11 +935,22 @@ int view_rtty::rx_process(const double *buf, int buflen)
 						arg(conj(channel[ch].mark_history[mp1]) * channel[ch].mark_history[mp0]) :
 						arg(conj(channel[ch].space_history[mp1]) * channel[ch].space_history[mp0]));
 					if (fabs(ferr) > rtty_baud / 2) ferr = 0;
-					channel[ch].freqerr = decayavg ( channel[ch].freqerr, ferr / 4,
-						cfg.rtty_afcspeed == 0 ? 8 :
-						cfg.rtty_afcspeed == 1 ? 4 : 1 );
-					if (channel[ch].metric > pow(10, cfg.VIEWER_rttysquelch / 10.0))
-						channel[ch].frequency -= ferr;
+					if (spectrum && spectrum->measures_noise()) {
+						// SimpleDigi: as the decoder does (rtty.cxx). fldigi's
+						// browser moved by the whole error of each character,
+						// which near the noise is mostly noise.
+						channel[ch].freqerr = decayavg ( channel[ch].freqerr, ferr / 8,
+							cfg.rtty_afcspeed == 0 ? 8 :
+							cfg.rtty_afcspeed == 1 ? 4 : 1 );
+						if (channel[ch].tones)
+							channel[ch].frequency -= channel[ch].freqerr;
+					} else {
+						channel[ch].freqerr = decayavg ( channel[ch].freqerr, ferr / 4,
+							cfg.rtty_afcspeed == 0 ? 8 :
+							cfg.rtty_afcspeed == 1 ? 4 : 1 );
+						if (channel[ch].metric > pow(10, cfg.VIEWER_rttysquelch / 10.0))
+							channel[ch].frequency -= ferr;
+					}
 				}
 			}
 		}

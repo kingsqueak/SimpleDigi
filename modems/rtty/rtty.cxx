@@ -328,7 +328,6 @@ rtty::rtty(trx_mode tty_mode, const simpledigi::ModemContext &context)
 		mark_history[i] = space_history[i] = QI[i] = cmplx(0, 0);
 	}
 	xy = prevsmpl = cmplx(0, 0);
-	memset(FSKbuf, 0, sizeof FSKbuf);
 
 	mark_filt = (fftfilt *)0;
 	space_filt = (fftfilt *)0;

@@ -33,7 +33,6 @@ static const SettingDecl base_decls[] = {
 ModemBase::ModemBase(trx_mode m, const ModemContext &context) : ctx(context), mode(m)
 {
 	for (int i = 0; i < QUALITYDEPTH; i++) quality[i] = 0;
-	memset(outbuf, 0, sizeof outbuf);
 	if (ctx.settings) load_settings(*ctx.settings, base_decls, sizeof base_decls / sizeof *base_decls, &base);
 }
 

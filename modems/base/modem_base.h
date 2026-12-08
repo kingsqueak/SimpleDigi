@@ -19,6 +19,7 @@
 #ifndef SIMPLEDIGI_MODEM_BASE_H
 #define SIMPLEDIGI_MODEM_BASE_H
 #include <cmath>
+#include <memory>
 #include "modem_api.h"
 #include "context.h"
 
@@ -175,7 +176,10 @@ protected:
 	double tx_frequency = 1000;
 	bool   freqlock = false;          // the transmit frequency stays when the receive carrier moves
 	unsigned cap = CAP_RX | CAP_TX;
-	double outbuf[OUTBUFSIZE];
+	// The transmit buffer, 512 KB: on the heap, so that a modem is small
+	// enough to be a local variable (tests make dozens in one function).
+	std::unique_ptr<double[]> outbuf_store{new double[OUTBUFSIZE]()};
+	double *const outbuf = outbuf_store.get();
 
 	// extended s/n reporting (PSKmail)
 	double s2n_ncount = 0, s2n_sum = 0, s2n_sum2 = 0, s2n_metric = 0;

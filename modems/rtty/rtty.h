@@ -223,7 +223,9 @@ private:
 	double space_env;
 	double	noise_floor;
 
-	double FSKbuf[OUTBUFSIZE];		// signal array for qrq drive
+	// signal array for qrq drive, on the heap as outbuf is (ModemBase)
+	std::unique_ptr<double[]> FSKbuf_store{new double[OUTBUFSIZE]()};
+	double *const FSKbuf = FSKbuf_store.get();
 	double FSKphaseacc;
 	double FSKnco();
 

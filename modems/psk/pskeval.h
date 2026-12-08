@@ -60,6 +60,9 @@ public:
 	double	sigpeak(int &f, int f1, int f2);
 	double	peak(int &f, int f1, int f2, double level);
 	double	power(int f1, int f2);
+	// The signal power around f Hz (one bandwidth of it, smoothed), as
+	// sigdensity() last left it: where a station's middle is, it is highest.
+	double	power_at(int f) const { return f >= 0 && f < PSKEVAL_FFTLEN ? sigpwr[f] : 0.0; }
 };
 
 #endif

@@ -4262,6 +4262,13 @@ def wideband_peak(c, since, timeout=5, what="a wideband row"):
     return b["startHz"] + peak * b["hzPerBin"], b
 
 
+def at_level(bb, amp):
+    """Complex baseband (from iq_from_audio) scaled so that its RMS is amp."""
+    ms = sum(v * v for v in bb) / max(1, len(bb) // 2)
+    k = amp / math.sqrt(ms) if ms > 0 else 1.0
+    return array.array("f", (v * k for v in bb))
+
+
 def make_psk_recording(sd, text):
     """BPSK31 at 1000 Hz, made by an engine transmitting into a fake radio (audio source), as 48 kHz samples."""
     fake = start_fake(pace="asap")
@@ -4569,10 +4576,20 @@ def test_iq():
         # The decoder's own scanner sees about 3 kHz of its 4 kHz channel. Two
         # more stations near the window's edges, far outside that, are listed
         # too, each once, by their frequency on the air.
+        # They come in at an ordinary strong level, S9 or so: 30 dB over the
+        # fake's noise in 2.5 kHz. At the recording's own level (about 100 dB
+        # over the noise in a PSK31 channel) the scanners also read a station's
+        # keying sidebands, up to a few hundred hertz out, and the fake's image
+        # of it 2 kHz below (56 dB down), and list them as stations too. The
+        # two near the edges sit where two scanner channels meet (600 and 2600
+        # Hz in theirs): either may take one, and it is listed once.
         low, high = centre - 3900.0, centre + 4100.0
+        st = at_level(bb, 1e-3)
+        fake.clear_signals()
+        fake.add_audio(st, sig)
         n = len(c.events)
-        fake.add_audio(bb, low)
-        fake.add_audio(bb, high)
+        fake.add_audio(st, low)
+        fake.add_audio(st, high)
         rows = {}
 
         def listed(j):
@@ -4582,9 +4599,22 @@ def test_iq():
                 rows.pop(j.get("channel"), None)
             return all(any(abs(r[-1]["rfHz"] - f) < 20 and len("".join(x["text"] for x in r)) >= 8 for r in rows.values()) for f in (low, sig, high))
 
-        wait_for(c, listed, 60, "three stations in the signal browser", n)
+        def diag():   # on a failure: every row's text as it came, ms from the first
+            t0 = None
+            for j in c.events[n:]:
+                if j.get("event") in ("rx.channelText", "rx.channelClear") and j.get("channel", 0) >= 1000:
+                    t0 = t0 or j.get("timeMs")
+                    log("DIAG %6d %s %d %s %r" % ((j.get("timeMs") or 0) - t0, j["event"][3:], j["channel"], "%+.0f" % (j["rfHz"] - centre) if "rfHz" in j else "-", j.get("text")))
+        try:
+            wait_for(c, listed, 60, "three stations in the signal browser", n)
+        except BaseException:
+            diag()
+            raise
+        log("the browser's rows: %r" % [(ch, "%+.0f" % (rows[ch][-1]["rfHz"] - centre), "".join(x["text"] for x in rows[ch])[:40]) for ch in sorted(rows)])
         for f in (low, sig, high):
             chans = [ch for ch, r in rows.items() if abs(r[-1]["rfHz"] - f) < 40]
+            if len(chans) != 1:
+                diag()
             check(len(chans) == 1 and chans[0] >= 1000, "browser: the station at %+.0f Hz from the centre is listed once, by a window scanner (channels %r)" % (f - centre, chans))
         check(all(ch >= 1000 for ch in rows), "browser: with an IQ source the decoder's own scanner is not reported as well (channels %r)" % sorted(rows))
         r = [x for x in rows.values() if abs(x[-1]["rfHz"] - low) < 40][0][-1]
@@ -4602,7 +4632,7 @@ def test_iq():
         c.pump(3.0)
         quiet = centre - 2000.0
         n = len(c.events)
-        fake.add_audio(bb, quiet)
+        fake.add_audio(st, quiet)
         qrows = {}
 
         def found(j):
@@ -4610,7 +4640,11 @@ def test_iq():
                 qrows.setdefault(j["channel"], []).append(j["text"])
             return any(len("".join(t)) >= 8 for t in qrows.values())
 
-        wait_for(c, found, 60, "a station in an IQ stream 80 dB down, in the signal browser", n)
+        try:
+            wait_for(c, found, 60, "a station in an IQ stream 80 dB down, in the signal browser", n)
+        except BaseException:
+            diag()
+            raise
         check(len(qrows) == 1, "browser: in an IQ stream 80 dB down (noise at about -120 dBFS) a new station is listed, once (channels %r)" % sorted(qrows))
         # SigID hears the whole window too, at that level: the stations far from
         # the decoder are named by their frequency on the air, each once, and

@@ -149,6 +149,8 @@ private:
 	bool		is_valid_char(int &c);
 
 	inline void		timeout_check();
+	void		drop(int ch, bool keep);
+	int			dup_loser(int lo, int hi) const;
 	void		hold(int ch);
 	void		clear_text(int ch);
 	inline void		insert();

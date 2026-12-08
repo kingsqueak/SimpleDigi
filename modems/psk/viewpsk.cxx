@@ -479,22 +479,54 @@ inline void viewpsk::timeout_check()
 				clear_text(ch);
 			continue;
 		}
-		bool dup = ch && (fabs(channel[ch-1].frequency - channel[ch].frequency) < bandwidth);
-		if (channel[ch].reset || dup || (!channel[ch].timeout && !channel[ch].acquire)) {
-			bool keep = !channel[ch].reset && !dup &&
-				cfg.browser_keeps_text && channel[ch].textage > 0;
-			if (keep && !channel[ch].held) {
-				channel[ch].held = true;
-				channel[ch].textfreq = channel[ch].frequency;
-			}
-			channel[ch].reset = false;
-			channel[ch].dcd = 0;
-			channel[ch].frequency = NULLFREQ;
-			channel[ch].acquire = 0;
-			if (!keep)
-				clear_text(ch);
+		// SimpleDigi: two channels on one station. fldigi took them for one
+		// only closer than a bandwidth, and let the upper one go. But the
+		// channel beside a strong BPSK station also locks one baud off it
+		// (the carrier then turns a whole cycle a symbol, and the phase steps
+		// look right), exactly a bandwidth away, and reads it again, badly:
+		// the station was listed twice. Within 1.5 bandwidths they are one
+		// station, and the channel off its middle goes.
+		bool dup = false;
+		if (ch && channel[ch-1].frequency != NULLFREQ &&
+			fabs(channel[ch-1].frequency - channel[ch].frequency) < 1.5 * bandwidth) {
+			if (dup_loser(ch - 1, ch) == ch - 1)
+				drop(ch - 1, false);
+			else
+				dup = true;
 		}
+		if (channel[ch].reset || dup || (!channel[ch].timeout && !channel[ch].acquire))
+			drop(ch, !channel[ch].reset && !dup &&
+				cfg.browser_keeps_text && channel[ch].textage > 0);
 	}
+}
+
+// A channel stops searching or decoding; keep: its text stays (held) until
+// VIEWERtimeout.
+void viewpsk::drop(int ch, bool keep)
+{
+	if (keep && !channel[ch].held) {
+		channel[ch].held = true;
+		channel[ch].textfreq = channel[ch].frequency;
+	}
+	channel[ch].reset = false;
+	channel[ch].dcd = 0;
+	channel[ch].frequency = NULLFREQ;
+	channel[ch].acquire = 0;
+	if (!keep)
+		clear_text(ch);
+}
+
+// Of two neighbouring channels on one station, the one to let go: the one
+// with clearly less of the station's power at its frequency (off its middle),
+// else one that is not decoding, else the upper one (as fldigi).
+int viewpsk::dup_loser(int lo, int hi) const
+{
+	const double pl = evalpsk ? evalpsk->power_at((int)channel[lo].frequency) : 0.0;
+	const double ph = evalpsk ? evalpsk->power_at((int)channel[hi].frequency) : 0.0;
+	if (pl > 1.25 * ph) return hi;
+	if (ph > 1.25 * pl) return lo;
+	if (channel[lo].dcd != channel[hi].dcd) return channel[lo].dcd ? hi : lo;
+	return hi;
 }
 
 void viewpsk::findsignals()
@@ -513,6 +545,21 @@ void viewpsk::findsignals()
 		nomfreq = lowfreq + 100 * i;
 		lfreq = nomfreq - 20;
 		hfreq = nomfreq + 120; // suppress detection outside of this range
+		// SimpleDigi: BPSK's AFC cannot see an error of a whole baud (the
+		// carrier then turns a whole cycle a symbol, and every phase step
+		// looks right), so a channel that came on a station a baud off its
+		// middle stayed there, reading it badly. The spectrum shows where
+		// the middle is: a decoding channel that far from it, with clearly
+		// less of the signal's power where it is, goes there.
+		if (channel[i].dcd && channel[i].frequency != NULLFREQ) {
+			const double fc = channel[i].frequency;
+			int fm = (int)fc;
+			if (evalpsk->peak(fm, (int)(fc - bandwidth), (int)(fc + bandwidth), level) &&
+				fabs(fm - fc) > 0.6 * bandwidth && fm >= lfreq && fm < hfreq &&
+				evalpsk->power_at(fm) > 1.25 * evalpsk->power_at((int)fc)) {
+				channel[i].frequency = fm;
+			}
+		}
 		if (!channel[i].dcd && !channel[i].timeout) {
 			if (!channel[i].acquire) {
 				channel[i].frequency = NULLFREQ;

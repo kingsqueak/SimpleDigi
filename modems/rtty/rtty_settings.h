@@ -54,8 +54,13 @@ struct RttySettings {
 	// history, so that is true.
 	bool   scanner_runs = true;
 	// The signal browser keeps a station's text after its signal has gone
-	// (fldigi-qt: psk_browser_keeps_text()). No browser here: false.
-	bool   browser_keeps_text = false;
+	// (fldigi-qt: psk_browser_keeps_text()): the channel searches again
+	// VRTTY_DECODEHOLD (15 s) after its signal has gone, its text stays until
+	// VIEWERtimeout. SimpleDigi: true, as in PSK. Without it a channel that
+	// had read a 0.3 s blip, or the end of a station, kept its slot for the
+	// whole VIEWERtimeout (300 s) without searching: a station arriving
+	// 60 Hz away in that slot went unlisted for five minutes, however strong.
+	bool   browser_keeps_text = true;
 	// fldigi: bHighSpeed, set by a receive loop that replays history at
 	// speed. There is none here.
 	bool   high_speed = false;

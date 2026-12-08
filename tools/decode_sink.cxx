@@ -61,6 +61,14 @@ void DecodeSink::channel_char(int ch, int freq, char c)
 	if (c >= 32 || c == '\n') view_text[ch] += (c == '\n' ? ' ' : c);
 }
 
+void DecodeSink::channel_clear(int ch)
+{
+	counts[VIEW_CLEAR]++;
+	if (!keep_cleared_rows || ch < 0 || ch >= MAX_VIEW || view_text[ch].empty()) return;
+	if (view_cleared.size() < 4096) view_cleared.push_back({view_freq[ch], view_text[ch]});
+	view_text[ch].clear();
+}
+
 // ---- status and log ---------------------------------------------------------------
 void DecodeSink::status(int slot, const char *msg, double, bool)
 {

@@ -137,9 +137,9 @@ real Morse have been read, and starts with the first of them. See
 
 Read down it for a CQ, a call you want, or a net, and **click the line** to
 tune the main decoder to it. A line goes away when its signal has been
-quiet for 5 minutes. In PSK the browser starts looking for new stations in
-that spot after 15 seconds of quiet, and if a different station turns up
-there, it takes over the line.
+quiet for 5 minutes. In PSK and RTTY the browser starts looking for new
+stations in that spot after 15 seconds of quiet, and if a different station
+turns up there, it takes over the line.
 
 With **Wideband IQ** on, the browser covers the whole 9 kHz window, not only
 the 3 kHz around where you are tuned, and each line shows the signal's

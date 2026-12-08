@@ -19,7 +19,7 @@ For each mode:
 3. The mix is scaled to an RMS of −20 dBFS (as a receiver's AGC would hold
    it) and written as a float WAV.
 4. `modem_decode rx` decodes it with the app's defaults (squelch on at
-   level 5, AFC on) and the mode's usual flush, and the text is scored as
+   level 5 and waiting for a signal, AFC on) and the mode's usual flush, and the text is scored as
    `check.py` scores it (longest matching blocks; case ignored for modes
    that have only capitals).
 
@@ -116,6 +116,14 @@ decoder's channel. Replaying IQ through the whole engine (`audio.open` of a
 file as an IQ source) is not built yet; stage 9's changes to the host will
 need it.
 
+### The noise figure
+
+With `--iq`, `modem_decode` also measures the noise across the whole 9 kHz
+window and gives it to the squelches, as the engine does with an IQ source
+(`engine/iq.h` `IqNoise`, stage 9); with audio the noise comes from the
+audio itself. `--args '-set SquelchSignal=0'` turns off the squelch's wait
+for a signal.
+
 ### The level lift
 
 With `--iq`, `modem_decode` raises the quiet channel to the level the modems
@@ -129,9 +137,11 @@ is not. `--iq 48000 --level -80` measures the lift, and adding
 
 | File | What |
 |---|---|
-| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes |
+| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes and stage 9's squelch (item 1) |
+| `awgn-stage8.json`, `awgn-stage8.md` | the same before stage 9: commit `bf1ba74` |
 | `awgn-stage7.json`, `awgn-stage7.md` | the same before stage 8: commit `9275ec1` (`80ef8b3` and the code review's stages 1 to 6) |
 | `stage8.md` | stage 8's changes, each against the stage 7 figures: what was kept, what was dropped and why |
+| `stage9.md` | stage 9's changes against the stage 8 figures: the noise figure and the squelch that waits for a signal (item 1), what was left out and why |
 
 Measured on macOS arm64. The JSON keeps each mode's whole curve (mean copy
 and false characters at each S/N) as well as the figures. Compare a new

@@ -355,7 +355,7 @@ cmplx dominoex::mixer(int n, cmplx in)
 
 void dominoex::recvchar(int c)
 {
-	if (!rx().squelch || metric > rx().squelch_level) {
+	if (!rx().squelch || (metric > rx().squelch_level && signal_heard())) {
 
 		if (c == -1)
 			return;
@@ -819,7 +819,7 @@ void dominoex::decodeMuPskSymbol(unsigned char symbol)
 	if (c == -1)
 		return;
 
-	if (rx().squelch && metric < rx().squelch_level)
+	if (rx().squelch && (metric < rx().squelch_level || !signal_heard()))
 		return;
 
 	Mu_datashreg = (Mu_datashreg << 1) | !!c;

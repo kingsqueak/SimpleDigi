@@ -1664,6 +1664,14 @@ void psk::rx_symbol(cmplx symbol, int car)
 
 	if (metric > 100)
 		metric = 100;
+	// QPSK's metric is |mean e^(j4 phase)|^2: with phase noise of variance
+	// v it is exp(-16 v), BPSK's exp(-4 v), so at the same squelch level
+	// QPSK wanted about 6 dB more S/N than BPSK and lost 4.5 dB to its
+	// squelch (tests/sweep/stage8.md). Its fourth root reads as BPSK's does.
+	// On noise alone that root would read about 30, so it is taken only while
+	// the host hears a signal in the band (code review 2026-12-07, IQ#5).
+	if (_qpsk && rx().squelch && signal_heard())
+		metric = 100.0 * sqrt(sqrt(metric / 100.0));
 
 	afcmetric = decayavg(afcmetric, norm(quality), 50);
 
@@ -1726,7 +1734,7 @@ void psk::rx_symbol(cmplx symbol, int car)
 			break;
 
 		default:
-			if (metric > rx().squelch_level || rx().squelch == false) {
+			if ((metric > rx().squelch_level && signal_heard()) || rx().squelch == false) {
 				dcd = true;
 			// FIXME BUG OFDM FEC modes have NO DCD OFF yet. TODO KL4YFD MAR2021
 			} else if (mode != MODE_OFDM_500F && mode != MODE_OFDM_750F) { // && mode != MODE_OFDM_2000F) {
@@ -1737,6 +1745,10 @@ void psk::rx_symbol(cmplx symbol, int car)
 			break;
 	}
 	//printf("\n%08x", dcdshreg);
+
+	// A DCD-on pattern that noise made by chance opens nothing (code review
+	// 2026-12-07, IQ#5): with no signal heard in the band it is ignored.
+	if (1 == set_dcd && rx().squelch && !signal_heard()) set_dcd = -1;
 
 	// Set DCD to ON
 	if ( 1 == set_dcd ) {

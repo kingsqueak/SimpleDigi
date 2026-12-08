@@ -1730,6 +1730,47 @@ static bool host_spectrum(const std::vector<double> &mix)
 	whole.clear();
 	if (whole.power(1000) != 0) { fprintf(stderr, "spectrum: clear() left power\n"); ok = false; }
 
+	// The noise it measures (host/noise_floor.h; code review 2026-12-07,
+	// IQ#5): white noise of a known level with a strong carrier in it reads
+	// at its level, as power_density() reads it; band_snr() reads about 0
+	// where there is only noise and a clear signal where the carrier is; with
+	// no noise at all (a clean recording) the carrier is still heard.
+	{
+		simpledigi::AudioSpectrum ns;
+		uint32_t seed = 99;
+		std::vector<double> b(512);
+		const double rms = 0.01;   // the noise; uniform: mean square (2a)^2 / 12
+		const double a = rms * sqrt(3.0);
+		double nd = 0, pd = 0, snr_n = 0, snr_c = 0, sg = 0;
+		int nn = 0;
+		double r0, s0;
+		const bool told = !ns.band_snr(2500, 100, 1, r0, s0);   // nothing known before the first block
+		for (int blk = 0; blk < 300; blk++) {
+			for (int i = 0; i < 512; i++) {
+				seed = seed * 1664525u + 1013904223u;
+				b[i] = ((seed >> 8) / 16777216.0 * 2 - 1) * a + 0.05 * sin(2.0 * M_PI * 1500.0 * (blk * 512 + i) / 8000.0);
+			}
+			ns.feed(b.data(), 512);
+			double r, s;
+			if (blk < 70) continue;
+			nd += ns.noise_density(); pd += ns.power_density(2500, 1000); nn++;
+			if (ns.band_snr(2500, 100, 1, r, s)) { snr_n += r; sg += s; }
+			if (ns.band_snr(1500, 50, 1, r, s)) snr_c += r;
+		}
+		const double want = rms * rms / 4000;
+		printf("noise: %.2f dB from its level, %.2f dB from power_density; band S/N %.3f (sigma %.3f) on noise, %.0f on the carrier\n",
+			10 * log10(ns.noise_ms_per_hz() / want), 10 * log10(nd / pd), snr_n / nn, sg / nn, snr_c / nn);
+		if (!told || fabs(10 * log10(ns.noise_ms_per_hz() / want)) > 0.5 || fabs(10 * log10(nd / pd)) > 0.3
+		    || fabs(snr_n / nn) > sg / nn || !(snr_c / nn > 50)) { fprintf(stderr, "spectrum: the noise measurement failed\n"); ok = false; }
+		simpledigi::AudioSpectrum quiet;
+		for (int blk = 0; blk < 20; blk++) {
+			for (int i = 0; i < 512; i++) b[i] = 0.05 * sin(2.0 * M_PI * 1500.0 * (blk * 512 + i) / 8000.0);
+			quiet.feed(b.data(), 512);
+		}
+		double r = 0, s = 0;
+		if (!quiet.band_snr(1500, 50, 1, r, s) || !(r > 1e6)) { fprintf(stderr, "spectrum: a carrier with no noise is not heard\n"); ok = false; }
+	}
+
 	// Two PSK decoders on the mixed signals of main(), sharing one spectrum
 	// that the host feeds after the decoders, as the engine does.
 	simpledigi::AudioSpectrum spectrum;

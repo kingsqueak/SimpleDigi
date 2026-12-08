@@ -466,6 +466,8 @@ bool fsq::valid_char(int ch)
 
 bool fsq::fsq_squelch_open()
 {
+	// No signal_heard() (code review 2026-12-07, IQ#5): FSQ copies at -8.6
+	// dB S/N in its band, too low for that test, which cost it 1.4 dB.
 	return (ch_sqlch_open || 
 			metric >= rx().squelch_level  ||
 			state == IMAGE);

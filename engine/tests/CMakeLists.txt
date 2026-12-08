@@ -12,6 +12,7 @@ target_link_libraries(wav8k PRIVATE PkgConfig::SNDFILE PkgConfig::SAMPLERATE)
 
 # The IQ decimator and the window's spectrum, at 48 to 1536 kHz (no engine, no radio).
 add_executable(iq_test iq_test.cxx ../iq.cxx)
+target_include_directories(iq_test PRIVATE ../../host)
 add_test(NAME engine_iq_dsp COMMAND iq_test)
 
 # The receive level lift ahead of the decoders (host/level_lift.h; code review 2026-12-07, stage 8).

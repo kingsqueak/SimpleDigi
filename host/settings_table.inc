@@ -72,6 +72,7 @@ SD_ROW(DOUBLE, pilot_power, -30.0, "Pilot tone level", "How strong the pilot ton
 SD_LIMITS(pilot_power, -60.0, 0.0, -35.0, -25.0, "dB")
 SD_ROW(DOUBLE, ACQsn, 9.0, "Snap-to-signal threshold", "How far above the noise a PSK signal must be before the receiver snaps onto it near your click. Lower it to catch weak signals with a click; raise it if clicks snap onto noise.")
 SD_LIMITS(ACQsn, 3.0, 30.0, 6.0, 12.0, "dB")
+SD_ROW(BOOL, SquelchSignal, true, "Squelch waits for a signal", "In PSK, QPSK, 8PSK, DominoEX and most THOR modes: besides the squelch level, text prints only while the receiver measures a signal above the noise where you are tuned, so noise alone does not fill the screen with random characters, and QPSK copies weak stations as well as BPSK does. The test hears signals below what these modes can decode, so it costs no weak stations. Off: the squelch level alone decides, as in fldigi.")
 SD_ROW(BOOL, StatusDim, true, "Dim old signal reports instead of clearing", "Signal reports such as S/N and IMD turn grey after the time below instead of disappearing, so you can still read the last value.")
 SD_ROW(DOUBLE, StatusTimeout, 15.0, "Keep signal reports for", "How long a signal report such as S/N or IMD stays on screen after it was last updated. 0 keeps it until the next one.")
 SD_LIMITS(StatusTimeout, 0.0, SD_ANY, 5.0, 60.0, "s")

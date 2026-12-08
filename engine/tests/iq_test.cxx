@@ -2,11 +2,14 @@
 // TCI server may send (48 kHz to 1536 kHz): a tone lands at its offset with
 // its level, a strong signal that would fold into the window after
 // decimation is kept out, a window moved inside the stream (set_shift) shows
-// what is there, and the TCI thread keeps up with real time.
+// what is there, and the TCI thread keeps up with real time. The noise
+// across the window (IqNoise) reads what a decoder's channel holds, with
+// strong stations in the window and after the noise rises.
 #include "../iq.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <vector>
 
 static int failures = 0;
@@ -89,6 +92,67 @@ int main()
 	// A level above the top of the scale reads at the top, never wraps.
 	std::vector<unsigned char> row = window_row(48000, 0, { { 1000, 0.5 } }, nullptr);
 	check(row.size() == (size_t)iq::SPAN_HZ && row[iq::HALF_SPAN_HZ + 1000] == 255, "a -6 dBFS tone, above the scale's top (-40 dBFS), reads 255");
+
+	// The noise across the window: complex white noise of mean square s at
+	// 16 kHz, with three carriers 50 dB above the noise in a 16 Hz bin (two
+	// of them inside the channel), after 1 s of noise 30 dB quieter.
+	{
+		const double PI = 3.14159265358979323846;
+		std::mt19937 rng(7);
+		std::normal_distribution<double> g(0.0, 1.0);
+		const double s = 1e-6;   // -60 dBFS
+		iq::IqNoise noise;
+		std::vector<float> blk;
+		double ms = 0;
+		long ms_n = 0;
+		bool late = false;
+		const int quiet_n = iq::RATE, n = 4 * iq::RATE;
+		for (int k0 = 0; k0 < quiet_n + n; k0 += 800) {
+			blk.clear();
+			for (int k = k0; k < k0 + 800; k++) {
+				const double a = k < quiet_n ? sqrt(s / 2 / 1000) : sqrt(s / 2);
+				double i = a * g(rng), q = a * g(rng);
+				if (k >= quiet_n) {
+					// stations: steady carriers (hard keying would splash
+					// clicks over the whole window, which is noise too)
+					for (double f : { -3100.0, 250.0, 1730.0 }) {
+						i += 0.01 * cos(2 * PI * f * k / iq::RATE);
+						q += 0.01 * sin(2 * PI * f * k / iq::RATE);
+					}
+				}
+				blk.push_back((float)i);
+				blk.push_back((float)q);
+			}
+			noise.feed(blk.data(), blk.size() / 2);
+			// From 350 ms after the noise rose (the meter needs four rows of
+			// 64 ms of it) the figure is within 1 dB.
+			if (k0 >= quiet_n + iq::RATE * 35 / 100 && !late) {
+				const double want = s / (2.0 * iq::RATE), got = noise.audio_ms_per_hz();
+				if (!(got > 0) || fabs(10 * log10(got / want)) > 1.0) {
+					char m[160];
+					snprintf(m, sizeof m, "%.2f s: the window's noise reads %.1f dB off once it has risen", k0 / (double)iq::RATE, got > 0 ? 10 * log10(got / want) : -999.0);
+					check(false, m);
+					late = true;
+				}
+			}
+		}
+		if (!late) check(true, "the window's noise is followed within 350 ms when it rises by 30 dB");
+		const double want = s / (2.0 * iq::RATE), got = noise.audio_ms_per_hz();
+		char msg[160];
+		snprintf(msg, sizeof msg, "the window's noise, under three stations, reads %+.2f dB from the noise (within 0.3)", 10 * log10(got / want));
+		check(fabs(10 * log10(got / want)) < 0.3, msg);
+		// What a channel holds of that noise: its audio's mean square over 4 kHz.
+		iq::IqChannel c2;
+		c2.set_offset(-2000);
+		std::vector<float> wn, out;
+		for (int k = 0; k < n; k++) { wn.push_back((float)(sqrt(s / 2) * g(rng))); wn.push_back((float)(sqrt(s / 2) * g(rng))); }
+		c2.process(wn.data(), wn.size() / 2, out);
+		for (size_t j = 1000; j < out.size(); j++) { ms += (double)out[j] * out[j]; ms_n++; }
+		const double per_hz = ms / ms_n / iq::AUDIO_HZ;
+		snprintf(msg, sizeof msg, "a channel's audio holds %+.2f dB of that per hertz (within 0.3: its edges are -6 dB)", 10 * log10(per_hz / got));
+		check(fabs(10 * log10(per_hz / got)) < 0.3, msg);
+	}
+
 	iq::IqDecimator d;
 	check(!d.set_rate(3072000) && !d.set_rate(40000) && !d.set_rate(50000), "rates outside 48 to 1536 kHz, or not a multiple of 16 kHz, are refused");
 	return failures ? 1 : 0;

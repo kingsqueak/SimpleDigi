@@ -1030,6 +1030,11 @@ struct Host::Impl : Shared {
 	double center = 0;                  // the window's centre on the air; 0: not known
 	double chan_dial = 0;               // RF frequency of the decoder channel's 0 Hz; 0: not placed yet
 	iq::IqSpectrum spec;
+	// The noise across the window, for every decoder's squelch (iq.h,
+	// code review 2026-12-07 IQ#5), and that in the decoders' audio before
+	// the lift (after the input gain); 0: not known.
+	iq::IqNoise win_noise;
+	double win_noise_audio = 0;
 	iq::IqChannel chan;
 	std::vector<float> chan_audio;
 	// A start waiting for the radio to confirm its VFO (tx_request)
@@ -1777,6 +1782,8 @@ void Host::process(Chunk &c)
 		d->disc_samples = 0;
 		d->timeline("source");
 		d->spec.reset();
+		d->win_noise.reset();
+		d->win_noise_audio = 0;
 		d->chan.reset();
 		for (auto &w : d->wide) { w->chan.reset(); w->det.reset(); }
 		d->wide_sigid.clear();
@@ -1829,6 +1836,7 @@ void Host::process(Chunk &c)
 
 	if (c.iq) iq_block(c);   // from here on it is 8 kHz audio like any other
 	double g = pow(10.0, gain_db / 20.0);
+	if (d->iq) d->win_noise_audio = d->win_noise.audio_ms_per_hz() * g * g;
 	measure(c.s, c.rate, g);
 
 	if (c.rate == BASE_RATE) {
@@ -1916,6 +1924,7 @@ void Host::iq_block(Chunk &c)
 		for (auto &w : d->wide_sigid) w->feed(c.s.data(), n);
 	} else if (!d->wide_sigid.empty()) d->wide_sigid.clear();
 	d->scan_window(c.s.data(), n);
+	d->win_noise.feed(c.s.data(), n);
 	d->chan_audio.clear();
 	d->chan.process(c.s.data(), n, d->chan_audio);
 	c.s.swap(d->chan_audio);
@@ -1965,6 +1974,13 @@ void Host::block(double *buf, int n)
 	// blocks before the one it is decoding (docs/INTERFACE.md).
 	d->raw.assign(buf, buf + n);
 	if (d->iq) d->lift.apply(buf, n);
+	// An IQ source's noise is measured across its whole window; the
+	// decoders' squelches read it through the spectrum, at the lifted level.
+	// Otherwise the spectrum measures it from this audio.
+	{
+		const double lg = d->iq ? pow(10.0, d->lift.gain_db() / 20.0) : 0.0;
+		d->spectrum.set_noise(d->iq ? d->win_noise_audio * lg * lg : 0.0);
+	}
 	for (auto &kv : d->decs) {
 		if (kv.first == 0) kv.second->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
 		else kv.second->feed(buf, n, [](const double *, int) {});

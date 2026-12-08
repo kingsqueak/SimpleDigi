@@ -216,6 +216,11 @@ thor::thor(trx_mode md, const simpledigi::ModemContext &context)
 	cap |= CAP_REV;
 
 	mode = md;
+	// The slowest THOR modes, and THOR25x4 (wide and slow), copy text at an
+	// S/N in their band too low for the squelch's signal test: it cost them
+	// 0.6 to 1.9 dB (code review 2026-12-07, IQ#5; tests/sweep/stage9.md).
+	if (md == MODE_THORMICRO || md == MODE_THOR4 || md == MODE_THOR5 || md == MODE_THOR25x4)
+		heard_used = false;
 
 	int isize = 4;
 	int idepth = 10;
@@ -542,7 +547,7 @@ void thor::decodePairs(unsigned char symbol)
 	// Update confidence value for later display in GUI
 	update_quality(fec_confidence);
 
-	if (rx().squelch && metric < rx().squelch_level)
+	if (rx().squelch && (metric < rx().squelch_level || !signal_heard()))
 		return;
 
 	datashreg = (datashreg << 1) | !!c;
@@ -638,7 +643,7 @@ void thor::softdecodesymbol()
 		}
 	}
 	unsigned char symbols[4];
-	const bool puncture = outofrange || staticburst || (rx().squelch && metric < rx().squelch_level);
+	const bool puncture = outofrange || staticburst || (rx().squelch && (metric < rx().squelch_level || !signal_heard()));
 	for (int i = 0; i < 4; i++) {            // symbols[0] is the nibble's top bit
 		const int bit = 3 - i;
 		double one = 0, zero = 0;

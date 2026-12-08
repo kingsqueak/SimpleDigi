@@ -552,6 +552,9 @@ void mfsk::decodesymbol(unsigned char symbol)
 	metric = CLAMP(metric, 0.0, 100.0);
 	display_metric(metric);
 
+	// No signal_heard() here (code review 2026-12-07, IQ#5): MFSK printed
+	// next to nothing from noise already (tests/sweep/stage8.md), and the test
+	// cost it 0.3 to 2.3 dB: MFSK4 decodes too far under the noise for it.
 	if (rx().squelch && metric < rx().squelch_level)
 		return;
 

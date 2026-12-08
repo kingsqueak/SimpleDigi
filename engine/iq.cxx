@@ -165,6 +165,49 @@ void IqSpectrum::row(std::vector<unsigned char> &out) const
 	}
 }
 
+// ---- the noise across the window ------------------------------------------
+
+IqNoise::IqNoise() : window(simpledigi::NoiseFloor::window(LEN)), buf(2 * LEN)
+{
+	for (double w : window) wsum2 += w * w;
+	acc.reserve(2 * LEN);
+}
+
+void IqNoise::reset()
+{
+	acc.clear();
+	floor.reset();
+}
+
+void IqNoise::feed(const float *in, size_t n)
+{
+	const int k_max = LIMIT_HZ * LEN / RATE;   // 281 bins each side
+	for (size_t i = 0; i < n; i++) {
+		acc.push_back(in[2 * i]);
+		acc.push_back(in[2 * i + 1]);
+		if (acc.size() < 2 * (size_t)LEN) continue;
+		for (size_t j = 0; j < (size_t)LEN; j++) {
+			buf[2 * j] = acc[2 * j] * window[j];
+			buf[2 * j + 1] = acc[2 * j + 1] * window[j];
+		}
+		acc.clear();
+		fft(buf.data(), LEN);
+		row.clear();
+		for (int k = -k_max; k <= k_max; k++) {
+			const size_t j = (size_t)(k < 0 ? k + LEN : k);
+			row.push_back(buf[2 * j] * buf[2 * j] + buf[2 * j + 1] * buf[2 * j + 1]);
+		}
+		floor.add_row(row.data(), (int)row.size());
+	}
+}
+
+double IqNoise::audio_ms_per_hz() const
+{
+	// a bin holds s times the sum of the window's squares
+	const double b = floor.bin_power();
+	return b > 0 ? b / wsum2 / (2.0 * RATE) : 0.0;
+}
+
 // ---- one decoder's channel ---------------------------------------------------
 
 IqChannel::IqChannel()

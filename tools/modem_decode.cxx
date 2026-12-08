@@ -286,10 +286,17 @@ static size_t times_shown = 0;
 // source; audio recordings go as they are. -nolift for without
 static simpledigi::LevelLift lift;
 static bool use_lift = true;
+// With -iq: the noise across the window, which the squelches read (as the
+// engine's Host::block gives it to its spectrum)
+static iq::IqNoise *iq_noise = nullptr;
 static void feed_inner(double *buf, int n);
 static void feed(double *buf, int n)
 {
 	if (use_lift) lift.apply(buf, n);
+	if (iq_noise) {
+		const double g = use_lift ? pow(10.0, lift.gain_db() / 20.0) : 1.0;
+		spectrum.set_noise(iq_noise->audio_ms_per_hz() * g * g);
+	}
 	feed_inner(buf, n);
 	fed_samples += n;
 	if (show_times && sink.rx_text.size() != times_shown) {
@@ -515,6 +522,8 @@ int main(int argc, char **argv)
 			// channel of it as 8 kHz audio, and that to the modem in 512-sample blocks.
 			iq::IqDecimator dec;
 			iq::IqChannel chan;
+			static iq::IqNoise noise;
+			iq_noise = &noise;
 			if (si.channels != 2 || !dec.set_rate(si.samplerate)) {
 				fprintf(stderr, "-iq: need 2 channels (I, Q) at a whole multiple of 16 kHz from 48 kHz, got %d Hz %d ch\n", si.samplerate, si.channels);
 				return 1;
@@ -530,6 +539,7 @@ int main(int argc, char **argv)
 				for (float &v : in) if (!std::isfinite(v)) v = 0.f;
 				win.clear(); audio.clear();
 				dec.process(in.data(), (size_t)n, win);
+				noise.feed(win.data(), win.size() / 2);
 				chan.process(win.data(), win.size() / 2, audio);
 				acc.insert(acc.end(), audio.begin(), audio.end());
 				size_t at = 0;

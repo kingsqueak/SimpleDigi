@@ -97,6 +97,28 @@ public:
 	// radio's dial frequency in hertz (0: not known).
 	virtual bool   usb() const = 0;
 	virtual double dial_hz() const = 0;
+
+	// ---- the noise, measured once by the host (host/noise_floor.h) --------
+	// For an IQ source it comes from the whole 9 kHz window, otherwise from
+	// the audio. A host that does not measure it keeps these defaults.
+	// The noise alone: its mean power per hertz as power_density() reads it.
+	// 0: not known.
+	virtual double noise_density() const { return 0; }
+	// Is there a signal in a band? The power from centre_hz - bw_hz / 2 to
+	// centre_hz + bw_hz / 2 over the last span_s seconds (as far back as the
+	// host keeps), less the noise, over the noise: 0 on noise alone, 1 for a
+	// signal as strong as the noise in that band. sigma is the spread that
+	// figure has on noise alone (one standard deviation, for that band and
+	// that time); a signal is there when snr is several sigma. False: not
+	// known (no noise measured yet), snr and sigma left alone.
+	virtual bool band_snr(double centre_hz, double bw_hz, double span_s, double &snr, double &sigma) const { return false; }
+	// Does the host measure the noise at all? (Until it has a figure,
+	// band_snr() returns false.)
+	virtual bool measures_noise() const { return false; }
+	// Counts the host's measurements, one every MEASURE_S of audio:
+	// band_snr() gives the same answer until this changes.
+	virtual long measurements() const { return 0; }
+	static constexpr double MEASURE_S = 0.064;
 };
 
 // ---- 3. Event sink ----------------------------------------------------------

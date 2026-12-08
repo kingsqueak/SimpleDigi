@@ -493,6 +493,8 @@ void ifkp::process_tones()
 
 		display_metric(metric);
 
+		// No signal_heard() (code review 2026-12-07, IQ#5): IFKP copies at
+		// -9.5 dB S/N in its band, too low for that test, which cost it 1.8 dB.
 		if (metric >= rx().squelch_level ||
 			rx().squelch == false) { //) {
 			process_symbol(peak);

@@ -36,6 +36,7 @@ struct BaseSettings {
 	int    TxOffset = 0;            // transmit this many hertz below the receive carrier
 	double StatusTimeout = 15.0;    // how long an S/N or IMD status line stays
 	bool   StatusDim = true;        // ... and whether it is then dimmed (true) or cleared
+	bool   SquelchSignal = true;    // the squelch also wants signal_heard() (a modem that asks)
 };
 
 // fldigi's modem.h has macros of these three names. A file that still
@@ -135,6 +136,32 @@ protected:
 	int  get_quality(int mode = 0) const;
 	virtual void s2nreport() {}                    // PSKmail's S/N report: there is no PSKmail here
 
+	// ---- the squelch's second test (code review 2026-12-07, IQ#5) --------
+	// Does the host's measurement of the noise (Spectrum::band_snr) show a
+	// signal in this modem's band? fldigi's squelches go by each modem's own
+	// metric, which noise alone often lifts past the squelch level (8PSK,
+	// THOR, PSK-R: tests/sweep/awgn.md). A modem that asks this as well
+	// prints nothing where there is only noise. The band is the modem's
+	// (heard_centre(), heard_width()); the time starts at HEARD_BW_S / width
+	// seconds (at least HEARD_MIN_S) and doubles up to HEARD_MAX_S, and a
+	// signal heard over any of these times is heard: a strong one at once,
+	// a weak one in a slow mode once enough of it has come (an energy test
+	// needs about 8 s to hear DominoEX 4 at the S/N where it copies half its
+	// text). Once heard, a signal counts as heard for heard_hold_s more.
+	// True when the SquelchSignal setting is off and when the host does not
+	// measure the noise; false while it has not yet (the first 64 ms).
+	bool signal_heard();
+	virtual double heard_centre() const { return frequency; }
+	virtual double heard_width() const { return bandwidth; }
+	static constexpr double HEARD_Z = 4.0;         // a signal: S/N this many sigma above none
+	static constexpr double HEARD_BW_S = 400.0;
+	static constexpr double HEARD_MIN_S = 0.25, HEARD_MAX_S = 8.0;
+	double heard_hold_s = 0.5;
+	// False: signal_heard() is always true. For a mode that copies text at a
+	// lower S/N in its band than an energy test can hear (about -7 dB):
+	// there the test would cost it decibels.
+	bool heard_used = true;
+
 	trx_mode mode;
 	bool   stopflag = false;
 	int    fragmentsize = 0;
@@ -166,6 +193,8 @@ private:
 	int  quality[QUALITYDEPTH];
 	int  quality_index = 0;
 	bool tx_text_ended = false;
+	long heard_seen = -1, heard_until = -1;
+	bool heard_now = true;
 };
 
 #pragma pop_macro("QUALITYDEPTH")

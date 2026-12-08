@@ -11,6 +11,8 @@
 //                 +4499 Hz around the centre (stream 1), on the modem thread.
 //                 Its byte scale runs from REF_DB down: an IQ stream's noise
 //                 in a 1 Hz bin lies far below that of demodulated audio.
+//   IqNoise       the noise across the window, for every decoder's squelch
+//                 (host/noise_floor.h), on the modem thread.
 //   IqChannel     one decoder's channel: the stretch of the window from the
 //                 channel's dial to 4 kHz above it, mixed down to the 8 kHz
 //                 real audio every modem expects (upper sideband: an RF
@@ -25,6 +27,7 @@
 #define SIMPLEDIGI_IQ_H
 #include <cstddef>
 #include <vector>
+#include "noise_floor.h"
 
 namespace iq {
 
@@ -83,6 +86,31 @@ private:
 	size_t pos = 0, since = 0, filled = 0;
 	std::vector<double> window;
 	double norm = 1;
+};
+
+// The noise across the window (code review 2026-12-07, IQ#5): measured
+// under the signals (host/noise_floor.h) in transforms of LEN samples (64
+// ms, Blackman-Harris, no overlap) from -LIMIT_HZ to +LIMIT_HZ, where the decimator
+// is flat. Across 8.8 kHz a few stations hide much less of the noise than
+// they do in one decoder's 4 kHz. On HF the noise is about level across
+// 9 kHz, so this is the noise in every channel of the window.
+class IqNoise {
+public:
+	enum { LEN = 1024, LIMIT_HZ = 4400 };
+	IqNoise();
+	// n complex samples at RATE.
+	void feed(const float *iq, size_t n);
+	void reset();
+	// The noise's mean square per hertz in an IqChannel's audio (0 to 4000 Hz,
+	// before any gain); 0: not known yet. Complex noise of mean square s is
+	// s / RATE per hertz across the window; a channel keeps 4 kHz of it and
+	// its real part half of that, over 4 kHz of audio: s / (2 RATE) per hertz.
+	double audio_ms_per_hz() const;
+private:
+	std::vector<double> window, buf, row;
+	std::vector<float> acc;
+	double wsum2 = 0;
+	simpledigi::NoiseFloor floor;
 };
 
 class IqChannel {

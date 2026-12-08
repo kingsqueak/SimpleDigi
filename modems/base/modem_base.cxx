@@ -27,6 +27,7 @@ static const SettingDecl base_decls[] = {
 	SD_SETTING(BaseSettings, TxOffset, "Difference between RX and TX freq (rig offset)"),
 	SD_SETTING(BaseSettings, StatusTimeout, "Dim or Clear timeout (seconds)"),
 	SD_SETTING(BaseSettings, StatusDim, "Status (S/N and IMD) fields: dim (true) or clear (false) after the timeout"),
+	SD_SETTING(BaseSettings, SquelchSignal, "The squelch also wants the host's S/N to show a signal in the modem's band"),
 };
 
 ModemBase::ModemBase(trx_mode m, const ModemContext &context) : ctx(context), mode(m)
@@ -45,6 +46,26 @@ void ModemBase::settings_changed()
 	const SettingDecl *decls; int n; void *obj;
 	own_settings(decls, n, obj);
 	if (decls && obj) load_settings(*ctx.settings, decls, n, obj);
+}
+
+bool ModemBase::signal_heard()
+{
+	if (!heard_used || !base.SquelchSignal || !ctx.spectrum || !ctx.spectrum->measures_noise()) return true;
+	const long now = ctx.spectrum->measurements();
+	if (now == heard_seen) return heard_now;
+	heard_seen = now;
+	const double bw = heard_width() > 10.0 ? heard_width() : 10.0;
+	double span = HEARD_BW_S / bw;
+	span = span < HEARD_MIN_S ? HEARD_MIN_S : span > HEARD_MAX_S ? HEARD_MAX_S : span;
+	for (;; span *= 2) {
+		double snr = 0, sigma = 1;
+		// no figure yet (before the first 64 ms): nothing is heard
+		if (!ctx.spectrum->band_snr(heard_centre(), bw, span, snr, sigma)) return heard_now = false;
+		if (snr > HEARD_Z * sigma) { heard_until = now + (long)(heard_hold_s / Spectrum::MEASURE_S + 0.5); break; }
+		if (span >= HEARD_MAX_S) break;
+		if (span * 2 > HEARD_MAX_S) span = HEARD_MAX_S / 2;
+	}
+	return heard_now = now <= heard_until;
 }
 
 int ModemBase::settings_table(SettingRef *out, int max)

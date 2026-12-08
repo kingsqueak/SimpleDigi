@@ -115,6 +115,17 @@ The slider beside it sets how good the signal must be. The meter to its
 right shows the signal quality the modem measures, from 0 to 100; it turns
 green while the squelch is open (text may print).
 
+SimpleDigi also measures the noise itself (with an IQ radio, across the
+whole 9 kHz window) and, in the PSK modes (BPSK, QPSK, 8PSK, PSK-R and the
+multi-carrier ones), DominoEX and THOR 8 and faster, prints only while it
+hears a signal above that noise where you are tuned. It hears signals
+below what these modes can decode, so it costs you no weak stations, and
+noise alone prints nothing even with the slider at its usual place. The
+other modes keep their own squelch: they decode so far below the noise
+that this test would miss stations they can copy. In QPSK this also lets
+the squelch open on a signal as weak as a BPSK one. **Squelch waits for a
+signal** on the General page of [Settings](settings.md) turns this off.
+
 | What you see | Do this |
 |---|---|
 | Random letters between overs | Turn **SQL** on, or move the slider right |

@@ -97,7 +97,7 @@ is as private as its directory, no more): `engine.json` gives
 lines on stdout when it is ready:
 
 ```
-simpledigi-engine 0.2.0 listening on ws://127.0.0.1:52701
+simpledigi-engine 0.3.0 listening on ws://127.0.0.1:52701
 simpledigi-engine token file: /Users/me/Library/Application Support/SimpleDigi/engine.token
 ```
 
@@ -141,7 +141,7 @@ loopback or a network you trust, put a TLS proxy in front.
 The engine sends two text frames as soon as the WebSocket opens:
 
 ```json
-{"event":"hello","protocol":"simpledigi","version":2,"engine":"0.2.0",
+{"event":"hello","protocol":"simpledigi","version":2,"engine":"0.3.0",
  "sessionId":"5f0c7c2e9d1a4b7fa3c1e0b2d4f6a8c0","seq":41,"clientId":3,"role":"control",
  "capabilities":["rx","tx","rig","spectrum","scope","images","messages","rsid","sigid","audio.tci","audio.wav","audio.iq","audio.soundcard","settings","decoders","tx.picture"]}
 {"event":"state", ...}

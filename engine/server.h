@@ -25,6 +25,6 @@ struct ServerOptions {
 void server_test_limits(size_t control, size_t rows, size_t bulk, int stall_ms);
 int run_server(Host &host, EventQueue &events, const ServerOptions &opt, std::atomic<bool> &stop);
 
-#define SIMPLEDIGI_ENGINE_VERSION "0.2.0"
+#define SIMPLEDIGI_ENGINE_VERSION "0.3.0"
 #define SIMPLEDIGI_PROTOCOL_VERSION 2
 #endif

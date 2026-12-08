@@ -4611,21 +4611,24 @@ def test_iq():
             diag()
             raise
         log("the browser's rows: %r" % [(ch, "%+.0f" % (rows[ch][-1]["rfHz"] - centre), "".join(x["text"] for x in rows[ch])[:40]) for ch in sorted(rows)])
+        stations = set()
         for f in (low, sig, high):
             chans = [ch for ch, r in rows.items() if abs(r[-1]["rfHz"] - f) < 40]
+            stations.update(chans)
             if len(chans) != 1:
                 diag()
             check(len(chans) == 1 and chans[0] >= 1000, "browser: the station at %+.0f Hz from the centre is listed once, by a window scanner (channels %r)" % (f - centre, chans))
         check(all(ch >= 1000 for ch in rows), "browser: with an IQ source the decoder's own scanner is not reported as well (channels %r)" % sorted(rows))
         r = [x for x in rows.values() if abs(x[-1]["rfHz"] - low) < 40][0][-1]
         check(r["audioHz"] < 0, "browser: a row outside the decoder's channel has an audio frequency outside 0 to 4000 (%r) and its rfHz" % r["audioHz"])
-        # its squelch is a setting, and setting it does not empty the browser
-        # (checked while the three stations are steady: when signals come and
-        # go, rows clear of themselves)
+        # its squelch is a setting, and setting it does not empty the browser:
+        # the three stations' rows stay (other rows, a moment of a sideband or
+        # of noise, clear of themselves at any time and are not counted)
         n = len(c.events)
         c.must("settings.set", key="modem.VIEWER_psksquelch", value=4.5)
         c.pump(2.0)
-        check(not [j for j in c.events[n:] if j.get("event") == "rx.channelClear"], "browser: moving its squelch clears no row")
+        cleared = [j.get("channel") for j in c.events[n:] if j.get("event") == "rx.channelClear"]
+        check(not stations & set(cleared), "browser: moving its squelch clears no station's row (cleared %r, stations %r)" % (cleared, sorted(stations)))
         check(err_of(c, "settings.set", key="modem.VIEWER_psksquelch", value=99) is not None, "browser squelch: out of range is refused")
         c.must("settings.set", key="modem.VIEWER_psksquelch", value=-3)
         # A weak station, 12 dB under the noise in 2.5 kHz, where the decoder

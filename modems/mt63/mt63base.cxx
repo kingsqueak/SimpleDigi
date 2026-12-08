@@ -88,6 +88,8 @@ int MT63tx::Preset(double freq, int BandWidth, int LongInterleave)
 {
 	int i, p, step, incr, mask;
 
+	Rng.seed();	// SimpleDigi: the same jamming on every platform (mt63base.h)
+
 // W1HKJ
 // values used to computer the blackman3 passband filter shape
 	double hbw = 1.5*BandWidth / 2;
@@ -288,7 +290,7 @@ int MT63tx::SendJam(void)
 	right = 3 * (FFT.Size / 4);
 	for (i = 0; i < DataCarriers; i++) {
 		j = i & mask;
-		if (rand() & 0x100) // turn left 90 degrees
+		if (Rng() & 0x100) // turn left 90 degrees
 			TxVect[j] = (TxVect[j] + dspPhaseCorr[j] + left) & mask;
 		else				// turn right 90 degrees
 			TxVect[j] = (TxVect[j] + dspPhaseCorr[j] + right) & mask;
@@ -380,9 +382,10 @@ int MT63encoder::Preset(int Carriers, int Intlv, int *Pattern, int PreFill)
 	IntlvSize = IntlvLen * DataCarriers;
 	if (IntlvLen) {
 		if (dspRedspAllocArray(&IntlvPipe, IntlvSize)) goto Error;
+		Rng.seed();	// SimpleDigi: the same fill on every platform, every time
 		if (PreFill)
 			for (i = 0; i < IntlvSize; i++)
-				IntlvPipe[i] = rand() & 1;
+				IntlvPipe[i] = Rng() & 1;
 		else
 			dspClearArray(IntlvPipe,IntlvSize);
 		if (dspRedspAllocArray(&IntlvPatt, DataCarriers)) goto Error;

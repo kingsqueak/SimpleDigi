@@ -31,6 +31,15 @@
 #ifndef MT63BASE_H
 #define MT63BASE_H
 
+#include <random>
+
+// SimpleDigi: the random bits a transmission is filled and jammed with come
+// from a generator of the modem's own, restarted at each Preset, not from the
+// C library's rand(). rand() differs between C libraries (glibc, Apple's), so
+// the same text made a different signal on Linux and on the Mac, and its state
+// was shared by every modem in the process. std::minstd_rand is the same on
+// every platform.
+
 // ==========================================================================
 // Character encoder and block interleaver for the MT63 modem
 /*
@@ -73,6 +82,7 @@ private:
 	char	*IntlvPipe;
 	int	 IntlvPtr;
 	double  *WalshBuff;
+	std::minstd_rand Rng;	// SimpleDigi: the fill's random bits (above)
 } ;
 
 // ==========================================================================
@@ -200,6 +210,7 @@ private:
 	int		CarrMarkAmpl;
 
 	MT63encoder		Encoder;		// data encode and interleaver
+	std::minstd_rand Rng;			// SimpleDigi: SendJam's random turns (above)
 	int				*TxVect;		// modulator vector (dspPhases)
 	int				*dspPhaseCorr;	// dspPhase corrections for each carrier
 	dspCmpx_buff	WindowBuff;		// FFT/window buffer

@@ -137,7 +137,7 @@ is not. `--iq 48000 --level -80` measures the lift, and adding
 
 | File | What |
 |---|---|
-| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes and stage 9's squelch (item 1) |
+| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes and stage 9's squelch (item 1); MT63 measured again 2026-12-08 with its own random generator |
 | `awgn-stage8.json`, `awgn-stage8.md` | the same before stage 9: commit `bf1ba74` |
 | `awgn-stage7.json`, `awgn-stage7.md` | the same before stage 8: commit `9275ec1` (`80ef8b3` and the code review's stages 1 to 6) |
 | `stage8.md` | stage 8's changes, each against the stage 7 figures: what was kept, what was dropped and why |
@@ -168,5 +168,25 @@ change and not from the luck of the noise. Read the stated spread as how far
 the figure itself is from the truth, which is what matters when comparing
 modes with each other.
 
-A rerun on another machine or compiler may differ slightly (floating point
-in the modems); compare with `--compare`, which allows for the spread.
+Linux (x86-64, GCC 15) and the Mac (arm64, Apple clang) decode the same
+recording bit for bit the same (checked 2026-12-08 on MT63-1KS). If another
+machine gives other figures, find where before allowing for it: make the same
+recording on both and compare the files, then decode each file on both. A
+difference in the recording is not the modem's.
+
+**MT63** fills its interleaver and jams with random bits. They came from the
+C library's `rand()`, which differs between glibc and Apple's libc, so the
+same text made a different signal on Linux: MT63-1KS's 50 % point read
+0.6 dB worse there, with the decoder bit for bit the same. MT63 now uses a
+generator of its own (`std::minstd_rand`, restarted at each transmission),
+the same everywhere; its rows in `awgn.json` were measured again with it
+(the file's `remeasured`), and Linux gives the same figures and curves. The
+fill alone moved MT63's figures by up to 0.9 dB: an MT63 figure holds for
+this one fill, and a change to MT63's transmitter can move it by that much
+with no change in decoding.
+
+**Olivia and Contestia** still take their phase turns from `rand()`, so their
+signal differs between Linux and the Mac. Measured with a generator of their
+own, their figures moved 0.3 dB at most, but `psk_scan`'s check that an
+Olivia signal makes no false PSK rows failed with that phase pattern; they
+are left as they were until the PSK browser is settled.

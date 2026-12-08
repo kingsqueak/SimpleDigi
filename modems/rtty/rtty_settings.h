@@ -36,8 +36,11 @@ struct RttySettings {
 	int    VIEWERchannels = 30;
 	int    VIEWERtimeout = 300;
 	// The scanner's squelch in dB (fldigi: progStatus.VIEWER_rttysquelch,
-	// the signal browser's slider).
-	double VIEWER_rttysquelch = 0.0;
+	// the signal browser's slider). SimpleDigi: with a host that measures
+	// the noise, the least S/N of each tone in a band a baud wide; -12, the
+	// lowest, as PSK's (fldigi: 0). Below about -3 the scanner's own test
+	// against the noise decides (view_rtty::opens).
+	double VIEWER_rttysquelch = -12.0;
 
 	// ---- not declared: fldigi's program state, fixed at what it is in
 	// SimpleDigi. No host can change these; the code that tests them is kept.

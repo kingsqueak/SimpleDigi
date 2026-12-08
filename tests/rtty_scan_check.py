@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""The RTTY signal browser (modems/rtty/view_rtty): a channel searches again
-15 s after its signal goes (browser_keeps_text, as fldigi-qt), keeping its
-text until VIEWERtimeout (300 s).
+"""The RTTY signal browser (modems/rtty/view_rtty), with its squelch as it
+comes: it lists stations nearly as weak as the decoder reads them, and a
+channel searches again 15 s after its signal goes (browser_keeps_text, as
+fldigi-qt), keeping its text until VIEWERtimeout (300 s).
 
 Stations are made with modem_decode tx and mixed into white noise; the mix
 goes through modem_decode rx RTTY -scanclear, which prints a line
 "scan <Hz>: <text>" for every row the browser showed (a row a different
 station took over is printed as it was before that). Checked:
 
+- a lone station near the noise is listed with most of what the decoder
+  reads of it (before December 2026 the browser listed one only from about
+  9 to 12 dB over the noise, while the decoder reads it 6 dB under), and
+  four side by side 250 Hz apart each in its own row;
+- FSK at another speed (75 baud RTTY, NAVTEX) is not read as RTTY;
 - a station arriving in a slot 25 s after a 0.3 s blip opened a channel
   there is listed (before December 2026 the channel kept the slot for the
   whole 300 s without searching, and the station went unlisted however
@@ -16,12 +22,10 @@ station took over is printed as it was before that). Checked:
   newcomer gets a row of its own, and the finished station's row keeps its
   text;
 - a station that comes back where it was carries on in its own row;
-- noise alone lists nothing, and six other modes and a carrier only a few
-  short rows.
+- noise alone lists nothing, and six other modes and a carrier, 5 dB under
+  the noise or 10 dB over it, only a few short rows.
 
-Levels: a station's dB is its power against the noise in 2500 Hz. The RTTY
-browser lists a lone station only from about 10 dB over the noise (the
-decoder reads it 6 dB under), so the stations here are at 15 dB.
+Levels: a station's dB is its power against the noise in 2500 Hz.
 """
 import argparse
 import array
@@ -105,12 +109,56 @@ def show(rows):
     return [(hz, t[:16]) for hz, t in rows]
 
 
+# A lone station: its S/N, the least share of the text its row must have.
+# Measured on macOS (four noise seeds; the decoder tuned to it in brackets):
+# -6 dB 91-95 % (97-99 %), -9 dB 68-79 % (76-82 %), -12 dB 25-42 % (34-43 %).
+WEAK = [(-6, 80), (-9, 50), (-12, 15)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--decoder", required=True)
     ap.add_argument("--workdir", required=True)
     A = ap.parse_args()
     os.makedirs(A.workdir, exist_ok=True)
+
+    st = transmit(A.decoder, A.workdir, "RTTY", 1050, TEXT)
+    for snr, least in WEAK:
+        for seed in (1, 2):
+            rows = scan(A.decoder, A.workdir, "weak.wav", mix([(st, 1, snr)], len(st) / RATE + 3, seed))
+            near = [match(tx) for hz, tx in rows if abs(hz - 1050) <= 40]
+            stray = [(hz, tx[:16]) for hz, tx in rows if abs(hz - 1050) > 40]
+            check(len(near) == 1 and near[0] >= least,
+                  "seed %d: a station %d dB under the noise is listed, in one row with at least %d%% of its text (%s)"
+                  % (seed, -snr, least, ["%.0f%%" % m for m in near]))
+            check(not stray, "seed %d: ... and nothing else (%r)" % (seed, stray))
+
+    # Four stations 250 Hz apart, 6 dB under the noise (measured 87-94 %).
+    calls = ["K1AA", "W2BB", "N3CC", "K4DD"]
+    texts = [("CQ TEST %s %s " % (k, k)) * 8 for k in calls]
+    four = [transmit(A.decoder, A.workdir, "RTTY", 800 + 250 * n, t) for n, t in enumerate(texts)]
+    rows = scan(A.decoder, A.workdir, "four.wav", mix([(a, 1, -6) for a in four], max(len(a) for a in four) / RATE + 3))
+    for n, t in enumerate(texts):
+        f = 800 + 250 * n
+        near = [match(tx, t) for hz, tx in rows if abs(hz - f) <= 40]
+        check(len(near) == 1 and near[0] >= 75,
+              "four stations side by side, 6 dB under the noise: the one at %d Hz has a row of its own with at least 75%% of its text (%s)"
+              % (f, ["%.0f%%" % m for m in near]))
+
+    # FSK of another speed on 170 Hz: the bits are not steady where a
+    # 45 baud bit's middle is (measured: no row; before the test of how
+    # steady they are, 100 to 150 characters in a minute).
+    for name, mode, sets in [("75 baud RTTY", "RTTY", ["-set", "rtty_baud=4"]), ("NAVTEX", "NAVTEX", [])]:
+        path = os.path.join(A.workdir, "fsk.wav")
+        subprocess.run([A.decoder, "tx", mode, "1500", path, TEXT * 2, *sets], capture_output=True, check=True)
+        w = wave.open(path)
+        a = array.array("h")
+        a.frombytes(w.readframes(w.getnframes()))
+        a = [x / 32768.0 for x in a]
+        for snr in (-5, 10):
+            rows = scan(A.decoder, A.workdir, "fsk_mix.wav", mix([(a, 1, snr)], len(a) / RATE + 2))
+            chars = sum(len(tx) for _, tx in rows)
+            check(chars <= 30, "%s %+d dB against the noise: not read as 45 baud RTTY (%d characters: %r)" % (name, snr, chars, show(rows)))
 
     X = transmit(A.decoder, A.workdir, "RTTY", 1010, "DE K1ABC K")
     Y = transmit(A.decoder, A.workdir, "RTTY", 1070, TEXT)
@@ -149,12 +197,15 @@ def main():
 
     rows = scan(A.decoder, A.workdir, "noise.wav", mix([], 120))
     check(not rows, "two minutes of noise alone: nothing is listed (%r)" % show(rows))
-    # Measured (macOS, numpy noise, 100 s): 52 and 72 characters when a
-    # channel held 300 s, 62 and 62 now.
-    others = [(transmit(A.decoder, A.workdir, m, f, TEXT * 2), 1, 10) for m, f in OTHERS]
-    rows = scan(A.decoder, A.workdir, "others.wav", mix(others, 100, carrier_db=10))
-    chars = sum(len(tx) for _, tx in rows)
-    check(chars <= 150, "six other modes and a carrier, 10 dB over the noise: at most a few short rows (%d characters: %r)" % (chars, show(rows)))
+    # Measured (macOS, numpy noise, 100 s, two seeds): no row 5 dB under
+    # the noise or 10 dB over it (8 characters once, at -10 and -5 dB). The
+    # browser of before December 2026: none 5 dB under (it listed nothing
+    # so weak), 52 to 72 characters 10 dB over.
+    sigs = [transmit(A.decoder, A.workdir, m, f, TEXT * 2) for m, f in OTHERS]
+    for snr in (-5, 10):
+        rows = scan(A.decoder, A.workdir, "others.wav", mix([(a, 1, snr) for a in sigs], 100, carrier_db=snr))
+        chars = sum(len(tx) for _, tx in rows)
+        check(chars <= 60, "six other modes and a carrier, %+d dB against the noise: at most a few short rows (%d characters: %r)" % (snr, chars, show(rows)))
     return 1 if failures else 0
 
 

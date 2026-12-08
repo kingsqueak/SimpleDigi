@@ -262,7 +262,7 @@ SD_ROW(INT, VIEWERtimeout, 300, "Clear scanner text after", "A scanner channel's
 SD_LIMITS(VIEWERtimeout, 1, SD_ANY, 60, 600, "s")
 SD_ROW(DOUBLE, VIEWER_psksquelch, -3.0, "Signal browser squelch (PSK)", "How strong a PSK signal must be before the signal browser lists it. At the lowest setting, the default, it lists stations down near the noise, about as weak as the decoder can read. Raise it if the browser fills with rows of nonsense. The slider above the signal browser sets the same thing.")
 SD_LIMITS(VIEWER_psksquelch, -3, 20, 0, 6, "dB")
-SD_ROW(DOUBLE, VIEWER_rttysquelch, 0.0, "Signal browser squelch (RTTY)", "How strong an RTTY signal must be before the signal browser lists it. Lower it to list weaker stations; raise it if the browser fills with rows of nonsense from noise. The slider above the signal browser sets the same thing.")
+SD_ROW(DOUBLE, VIEWER_rttysquelch, -12.0, "Signal browser squelch (RTTY)", "How strong an RTTY signal must be before the signal browser lists it. At the lowest setting, the default, it lists stations down near the noise, about as weak as the decoder can read; below about -3 it makes no difference. Raise it to list only stronger stations. The slider above the signal browser sets the same thing.")
 SD_LIMITS(VIEWER_rttysquelch, -12, 20, -3, 6, "dB")
 SD_ROW(DOUBLE, VIEWER_cwsquelch, 12.0, "Signal browser squelch (CW)", "How far a Morse signal must stand out of the noise before the signal browser lists it. Lower it to list weaker stations; raise it if rows of nonsense appear. The slider above the signal browser sets the same thing.")
 SD_LIMITS(VIEWER_cwsquelch, 3, 40, 9, 20, "dB")

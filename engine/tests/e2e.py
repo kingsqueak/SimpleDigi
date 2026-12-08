@@ -4748,12 +4748,10 @@ def test_iq():
         tty = fm.iq_from_audio(fm.resample_linear(au, rate, 48000), 1500.0)
         fake.add_audio(tty, centre - 3800.0)
         fake.add_audio(tty, centre + 3800.0)
-        # RTTY's scanner compares each tone with 66 times the power between the
-        # two (3000 Hz of it against one baud), so at its default of 0 dB a clean
-        # signal is only just over: the browser's squelch, lower, makes it sure.
-        c.must("settings.set", key="modem.VIEWER_rttysquelch", value=-6.0)
+        # At the browser's own squelch, as it comes (until December 2026 the
+        # test lowered it: RTTY's scanner held each tone against 66 times the
+        # power between the two, and a clean signal was only just over).
         window_rows("RTTY", centre - 3800.0, centre + 3800.0, 60, "RTTY: stations 3.8 kHz below and above the centre are in the signal browser", 90)
-        c.must("settings.set", key="modem.VIEWER_rttysquelch", value=0.0)
 
         # CW's scanner finds its signals itself, between the two cutoffs.
         fake.clear_signals()

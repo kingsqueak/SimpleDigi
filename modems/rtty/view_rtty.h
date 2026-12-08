@@ -46,6 +46,40 @@
 // With a browser that keeps text, a channel searches again this many
 // seconds after its signal has gone (fldigi-qt: VDECODEHOLD).
 #define VRTTY_DECODEHOLD 15
+// SimpleDigi, with a host that measures the noise (view_rtty.cxx, opens,
+// Metric): a station is looked for in the last VRTTY_SEARCH_S seconds of the
+// spectrum and held while it is there over VRTTY_HOLD_S; its characters are
+// shown while its tones have been there over the last VRTTY_TAIL_S too, at
+// VRTTY_TAIL of their level over VRTTY_HOLD_S or more.
+#define VRTTY_SEARCH_S 2.0
+#define VRTTY_HOLD_S 2.0
+#define VRTTY_TAIL_S 0.5
+#define VRTTY_TAIL 0.4
+// Each tone so many standard deviations over the noise, to open a channel
+// and to hold it.
+#define VRTTY_ZOPEN 4.0
+#define VRTTY_ZHOLD 2.0
+// Between the tones no more than VRTTY_MID (to open) or VRTTY_MIDHOLD (to
+// hold) of the weaker tone, and VRTTY_ZMID standard deviations.
+#define VRTTY_MID 0.12
+#define VRTTY_MIDHOLD 0.14
+#define VRTTY_ZMID 3.0
+// A station is still arriving while its tones over the last VRTTY_TAIL_S
+// are more than this times their level over VRTTY_SEARCH_S.
+#define VRTTY_ARRIVING 3.0
+// Keyed: the mark and space filters' powers, over at least VRTTY_KEYMIN
+// seconds, must be correlated by less than VRTTY_KEYED times what an RTTY
+// station of that S/N gives, and less than VRTTY_KEYFLOOR (keyed()).
+#define VRTTY_KEYED 0.45
+#define VRTTY_KEYFLOOR -0.15
+#define VRTTY_KEYMIN 1.0
+// Steady: the bits, over the middle half of each, agree with their middle
+// by at least 1 - VRTTY_EYE / x (x as in keyed()), between VRTTY_EYEFLOOR
+// and VRTTY_EYECAP, over VRTTY_EYEMIN frames' weight and more (steady()).
+#define VRTTY_EYE 0.4
+#define VRTTY_EYECAP 0.95
+#define VRTTY_EYEFLOOR 0.8
+#define VRTTY_EYEMIN 1.5
 #ifndef NULLFREQ
 #define NULLFREQ 1e6
 #endif
@@ -147,6 +181,37 @@ struct RTTY_CHANNEL {
 	cmplx		space_history[VIEW_MAXPIPE];
 
 	int			sigsearch;
+
+	// SimpleDigi: with a host that measures the noise (Spectrum::band_snr).
+	// The tones' S/N over the last VRTTY_HOLD_S seconds and VRTTY_TAIL_S,
+	// worked out once a measurement (metric_at: the one they are of).
+	long		metric_at;
+	double		tone_short;		// both tones' S/N, their mean, over the last VRTTY_TAIL_S
+	bool		tones;			// both tones are there (long): AFC
+	bool		hold;			// and little between them: the station is there
+	bool		gate;			// and still there (short): its characters are shown
+	bool		held_once;		// hold has been true since the channel opened
+	double		opened_at;		// where it opened
+	// The power out of the mark and the space filter, every half symbol:
+	// their means, mean squares and mean product, over the last kn of them
+	// (up to about VRTTY_HOLD_S). One tone is on at a time in RTTY, so the
+	// two go opposite ways (keyed).
+	double		km, ks, kmm, kss, kms;
+	int			kn, kcnt;
+	// How steady the bit is over the middle half of each bit of a frame
+	// (start bit to stop bit): the share of it that agrees with the middle,
+	// a frame's mean decaying by 0.8 a frame (eyes: their count, likewise);
+	// frame_eye, frame_bits: the frame being read.
+	double		eye, eyes, frame_eye;
+	int			frame_bits;
+};
+
+// SimpleDigi: what band_snr() says of an RTTY station centred somewhere.
+struct Tones {
+	double lo, hi;		// each tone: S/N in a band one baud wide
+	double sigma;		// their spread on noise alone
+	double mid;			// between the tones, where an RTTY signal has little
+	double sigma_mid;	// its spread; 0: too narrow a gap to measure
 };
 
 	const RttySettings &cfg;
@@ -204,6 +269,21 @@ struct RTTY_CHANNEL {
 	int rttyxprocess();
 	char baudot_dec(int ch, unsigned char data);
 	void Metric(int ch);
+	void fldigi_metric(int ch);
+	void count_down(int ch);
+	void fldigi_find_signals();
+	bool tones(double f, double span_s, Tones &t) const;
+	bool opens(const Tones &t) const;
+	bool opens_at(double f) const;
+	double centre(double f) const;
+	bool taken(int ch, double f) const;
+	double fine(double f) const;
+	void key_reset(int ch);
+	void key_add(int ch, double m, double s);
+	double keying(int ch) const;
+	bool keyed(int ch, double tone) const;
+	bool steady(int ch, double tone) const;
+	double squelch() const;
 	int decode_hold();
 	int text_hold();
 	void reset_channel(int ch);
@@ -230,6 +310,7 @@ public:
 
 	bool is_mark_space(int ch, int &);
 	bool is_mark(int ch);
+	void look(int ch);
 
 };
 

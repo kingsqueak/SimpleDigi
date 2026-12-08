@@ -130,7 +130,11 @@ void viewpsk::init()
 		channel[i].held = false;
 		channel[i].textfreq = NULLFREQ;
 		for (int j = 0; j < 16; j++)
-			channel[i].syncbuf[j] = 0.0;
+			channel[i].syncbuf[j] = channel[i].env[j] = 0.0;
+		channel[i].envdepth = 0.0;
+		channel[i].nsym = 0;
+		channel[i].dmag_avg = 0.0;
+		channel[i].qsoft[0] = channel[i].qsoft[1] = 128;
 	}
 	for (int i = 0; i < nchannels; i++)
 		viewclearchannel(i);
@@ -227,18 +231,30 @@ void viewpsk::restart(trx_mode pskmode)
 		break;
 	}
 
-	raisedcosfilt(fir1c, FIRLEN);
-	for (int i = 0; i <= FIRLEN; i++)
-		fir2c[i] = pskcore_filter[i];
+	// SimpleDigi: the decoder's filters (psk::init_modem): PSKcore's for 31
+	// and 63 baud, sinc filters scaled to the symbol rate from 125 baud.
+	// fldigi's browser had PSKcore's for every mode, whose first filter is
+	// as wide in hertz whatever the mode: it cut away most of a 250 or 500
+	// baud signal, which then never got a row.
+	const bool sinc = symbollen <= 64;
+	if (sinc) {
+		wsincfilt(fir1c, 1.0 / symbollen, FIRLEN);
+		wsincfilt(fir2c, 1.0 / 16.0, FIRLEN);
+	} else {
+		raisedcosfilt(fir1c, FIRLEN);
+		for (int i = 0; i <= FIRLEN; i++)
+			fir2c[i] = pskcore_filter[i];
+	}
+	const int firlen = sinc ? FIRLEN : FIRLEN + 1;
 
 	for (int i = 0; i < MAXCHANNELS; i++) {
 		if (channel[i].fir1) delete channel[i].fir1;
 		channel[i].fir1 = new C_FIR_filter();
-		channel[i].fir1->init(FIRLEN+1, symbollen / 16, fir1c, fir1c);
+		channel[i].fir1->init(firlen, symbollen > 15 ? symbollen / 16 : 1, fir1c, fir1c);
 
 		if (channel[i].fir2) delete channel[i].fir2;
 		channel[i].fir2 = new C_FIR_filter();
-		channel[i].fir2->init(FIRLEN+1, 1, fir2c, fir2c);
+		channel[i].fir2->init(firlen, 1, fir2c, fir2c);
 
 		if (_qpsk) {
 			if (channel[i].dec) delete channel[i].dec;
@@ -294,7 +310,7 @@ void viewpsk::rx_bit(int ch, int bit)
 			c = varidec(channel[ch].shreg >> 1);
 			channel[ch].shreg = 1;
 			// Voting at the character level
-			if (channel[ch].fecmet >= channel[ch].fecmet2) {
+			if (channel[ch].fecmet >= channel[ch].fecmet2 && channel[ch].dcd) {
 				if (is_valid_char(c))
 					viewaddchr(ch, (int)channel[ch].frequency, c);
 			}
@@ -318,7 +334,7 @@ void viewpsk::rx_bit2(int ch, int bit)
 	if ((channel[ch].shreg2 & 7) == 1) {
 		c = varidec(channel[ch].shreg2 >> 1);
 		// Voting at the character level
-		if (channel[ch].fecmet < channel[ch].fecmet2) {
+		if (channel[ch].fecmet < channel[ch].fecmet2 && channel[ch].dcd) {
 			if (is_valid_char(c))
 				viewaddchr(ch, (int)channel[ch].frequency, c);
 		}
@@ -393,11 +409,9 @@ void viewpsk::rx_qpsk(int ch, int bits)
 	unsigned char sym[2];
 	int c;
 
-	if (!owner->get_reverse())
-		bits = (4 - bits) & 3;
-
-	sym[0] = (bits & 1) ? 255 : 0;
-	sym[1] = (bits & 2) ? 0 : 255;	// top bit is flipped
+	(void)bits;	// SimpleDigi: soft decisions (qpsk_softsymbols)
+	sym[0] = channel[ch].qsoft[0];
+	sym[1] = channel[ch].qsoft[1];
 
 	c = channel[ch].dec->decode(sym, NULL);
 
@@ -424,7 +438,14 @@ void viewpsk::afc(int ch)
 		error = (channel[ch].phase - channel[ch].bits * M_PI / 2);
 		if (error < M_PI / 2.0) error += 2 * M_PI;
 		if (error > M_PI / 2.0) error -= 2 * M_PI;
-		error *= (VPSKSAMPLERATE / (symbollen * 2 * M_PI))/16.0;
+		// SimpleDigi: fldigi's browser moved a 16th of the error every
+		// symbol in every mode: in PSK31 half a second's worth, in PSK125
+		// an eighth. Near the noise the faster modes wandered off the
+		// carrier and lost text the decoder read; PSK31 itself lost none. With
+		// the DCD on, every mode moves as PSK31 does in a second; while
+		// the channel takes a new station, a 16th a symbol, to pull in.
+		error *= (VPSKSAMPLERATE / (symbollen * 2 * M_PI)) /
+			(channel[ch].dcd ? 16.0 * 256 / symbollen : 16.0);
 		channel[ch].frequency -= error;
 		channel[ch].frequency = CLAMP(channel[ch].frequency, lower_bound, upper_bound);
 	}
@@ -484,14 +505,17 @@ inline void viewpsk::timeout_check()
 		// channel beside a strong BPSK station also locks one baud off it
 		// (the carrier then turns a whole cycle a symbol, and the phase steps
 		// look right), exactly a bandwidth away, and reads it again, badly:
-		// the station was listed twice. Within 1.5 bandwidths they are one
-		// station, and the channel off its middle goes.
+		// the station was listed twice. Such a channel has clearly less of
+		// the signal's power than its neighbour, and goes. Two channels a
+		// baud or more apart with like power are two stations and both stay,
+		// as in fldigi: a weak station beside another is still worth reading.
 		bool dup = false;
-		if (ch && channel[ch-1].frequency != NULLFREQ &&
-			fabs(channel[ch-1].frequency - channel[ch].frequency) < 1.5 * bandwidth) {
-			if (dup_loser(ch - 1, ch) == ch - 1)
+		if (ch && channel[ch-1].frequency != NULLFREQ) {
+			const double df = fabs(channel[ch-1].frequency - channel[ch].frequency);
+			const int loser = df < 1.3 * bandwidth ? dup_loser(ch - 1, ch, df < bandwidth) : -1;
+			if (loser == ch - 1)
 				drop(ch - 1, false);
-			else
+			else if (loser == ch)
 				dup = true;
 		}
 		if (channel[ch].reset || dup || (!channel[ch].timeout && !channel[ch].acquire))
@@ -516,23 +540,89 @@ void viewpsk::drop(int ch, bool keep)
 		clear_text(ch);
 }
 
-// Of two neighbouring channels on one station, the one to let go: the one
-// with clearly less of the station's power at its frequency (off its middle),
-// else one that is not decoding, else the upper one (as fldigi).
-int viewpsk::dup_loser(int lo, int hi) const
+// Of two neighbouring channels, the one to let go, or -1 to keep both: the
+// one with clearly less of the signal's power at its frequency (off a
+// station's middle). Two closer than a bandwidth (same) are one station
+// whatever their power: then one that is not decoding, else the upper one
+// (as fldigi).
+int viewpsk::dup_loser(int lo, int hi, bool same) const
 {
 	const double pl = evalpsk ? evalpsk->power_at((int)channel[lo].frequency) : 0.0;
 	const double ph = evalpsk ? evalpsk->power_at((int)channel[hi].frequency) : 0.0;
 	if (pl > 1.25 * ph) return hi;
 	if (ph > 1.25 * pl) return lo;
+	if (!same) return -1;
 	if (channel[lo].dcd != channel[hi].dcd) return channel[lo].dcd ? hi : lo;
 	return hi;
+}
+
+// SimpleDigi: how much a channel's envelope swings at the symbol rate, for
+// the DCD (rx_symbol). A PSK signal dips where its phase changes, once a
+// symbol; noise spreads over every rate, and another mode's tones keep a
+// steady envelope or swing at their own rate, which averages away here. env
+// holds the envelope at each of the steps of a symbol, slowly averaged; its
+// first harmonic against its mean is 0 for a flat one.
+void viewpsk::envelope(int ch, int steps)
+{
+	double re = 0, im = 0, dc = 0;
+	for (int k = 0; k < steps; k++) {
+		re += channel[ch].env[k] * cos(2 * M_PI * k / steps);
+		im += channel[ch].env[k] * sin(2 * M_PI * k / steps);
+		dc += channel[ch].env[k];
+	}
+	channel[ch].envdepth = dc > 0 ? sqrt(re * re + im * im) / dc : 0;
+	channel[ch].nsym++;
+}
+
+// SimpleDigi: over how many symbols the DCD's quality is averaged. At
+// fldigi's SQLDECAY (20) the DCD kept dropping on stations near the noise
+// that the decoder still read, and their text was lost or split over two
+// rows; QPSK's quality (its phase steps times four) is noisier still at the
+// same S/N, and PSK-R's FEC reads through more phase noise than BPSK's text
+// does. Over more symbols the quality is steadier; the threshold drops in
+// step (rx_symbol), so that noise alone, whose quality shrinks the same way,
+// opens it no more often than BPSK's. A new channel gets as many symbols
+// again to show its signal (findsignals).
+//
+// The faster modes average over as many seconds as the slowest of their
+// kind (PSK31, QPSK31, PSK125R), not as many symbols: over 140 symbols,
+// 2.2 s of QPSK63, the DCD of a station 10 dB under the noise in 2.5 kHz
+// was open a third of the time, and the browser read a fifth of what the
+// decoder did; over 4.5 s, as QPSK31, about two thirds of it.
+int viewpsk::sqldecay() const
+{
+	const int base = _pskr ? 10 * VDCDDECAY : _qpsk ? 4 * VDCDDECAY : VDCDDECAY;
+	return base * (_pskr ? 64 : 256) / symbollen;
+}
+
+// SimpleDigi: the envelope test likewise: averaged over as many seconds in
+// every mode as over VENVDECAY symbols of PSK31. Its reading of noise and of
+// other modes then shrinks with the averaging, and a weak station's swing
+// does not: the thresholds come down by the fourth root of the symbol rate
+// against PSK31's (BPSK63 at -12 dB read a quarter of its text, now three
+// fifths; with the square root, other modes were read as PSK in the wide
+// ones).
+int viewpsk::envdecay() const
+{
+	return VENVDECAY * 256 / symbollen;
+}
+
+double viewpsk::envthreshold() const
+{
+	return pow(256.0 / symbollen, -0.25);
 }
 
 void viewpsk::findsignals()
 {
 	if (!evalpsk) return;
-	double level = cfg.VIEWER_psksquelch;
+	// SimpleDigi: the squelch is how far a peak must stand over the noise,
+	// measured over about a bandwidth (pskeval::sigdensity). Over a wider
+	// one the noise is smoother: its highest reading in two minutes of
+	// noise alone fell from 4.8 for PSK31 to 1.0 for PSK125 and 0.4 for
+	// PSK500, nearly as bandwidth to the power -0.8. The same squelch shut
+	// out every station of a mode 250 Hz wide; now each mode stands as far
+	// over its own noise as PSK31 does.
+	double level = cfg.VIEWER_psksquelch - 8.0 * log10(bandwidth / 31.25);
 	int nomfreq = 0;
 	int lfreq = 0;
 	int hfreq = 0;
@@ -561,20 +651,27 @@ void viewpsk::findsignals()
 			}
 		}
 		if (!channel[i].dcd && !channel[i].timeout) {
+			// SimpleDigi: a channel searches where it may take a station
+			// (lfreq to hfreq). fldigi searched from half a bandwidth below
+			// its spot, 100 Hz up, and kept only what fell in that range:
+			// for PSK31 nearly the same, but a station of a wider mode was
+			// found in less of it, and one 250 Hz wide or more never. Nor
+			// did fldigi look below two bandwidths, 1000 Hz for BPSK500;
+			// edge keeps a station's lower side inside the band.
+			const int edge = (int)std::max(2 * 31.25, 0.6 * bandwidth + 20);
 			if (!channel[i].acquire) {
 				channel[i].frequency = NULLFREQ;
-				f1 = nomfreq - 0.5 * bandwidth;
-				if (f1 < 2 * bandwidth) f1 = 2 * bandwidth;
-				f2 = f1 + 100;
+				f1 = std::max(lfreq, edge);
+				f2 = hfreq;
 				ftest = (f1 + f2) / 2;
 			} else {
-				if (channel[i].frequency < lfreq || channel[i].frequency >= hfreq) 
+				if (channel[i].frequency < lfreq || channel[i].frequency >= hfreq)
 					channel[i].frequency = nomfreq + 50;
 				ftest = channel[i].frequency;
 				f1 = ftest - bandwidth;
 				f2 = ftest + bandwidth;
-				if (f1 < 2 * bandwidth) {
-					f1 = 2 * bandwidth;
+				if (f1 < edge) {
+					f1 = edge;
 					f2 = f1 + bandwidth;
 				}
 			}
@@ -585,16 +682,19 @@ void viewpsk::findsignals()
 				if (evalpsk->peak(ftest, f1, f2, level)) {
 					if (ftest < lfreq || ftest >= hfreq) goto nexti;
 					if (i && 
-						(channel[i-1].dcd || channel[i-1].acquire) && 
+						(channel[i-1].dcd || channel[i-1].acquire || channel[i-1].timeout) && 
 						fabs(channel[i-1].frequency - ftest) < bandwidth) goto nexti;
 					if ((i < nchannels - 1) &&
-						(channel[i+1].dcd || channel[i+1].acquire) &&
+						(channel[i+1].dcd || channel[i+1].acquire || channel[i+1].timeout) &&
 						fabs(channel[i+1].frequency - ftest) < bandwidth) goto nexti;
 					channel[i].frequency = ftest;
 					channel[i].freqerr = 0.0;
+					for (int k = 0; k < 16; k++) channel[i].env[k] = 0.0;
+					channel[i].envdepth = 0.0;
+					channel[i].nsym = 0;
 					channel[i].metric = 0.0;
 					if (!channel[i].acquire)
-						channel[i].acquire = 2 * 8000 / 512;
+						channel[i].acquire = 2 * 8000 / 512 + sqldecay();
 				}
 			}
 		}
@@ -610,7 +710,8 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 	double softamp;
 	double sigamp = norm(symbol);
 
-	channel[ch].phase = arg ( conj(channel[ch].prevsymbol) * symbol );
+	const cmplx dsym = conj(channel[ch].prevsymbol) * symbol;
+	channel[ch].phase = arg ( dsym );
 	channel[ch].prevsymbol = symbol;
 
 	if (channel[ch].phase < 0)
@@ -619,6 +720,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 	if (_qpsk) {
 		n = 4;
 		channel[ch].bits = ((int) (channel[ch].phase / M_PI_2 + 0.5)) & (n-1);
+		qpsk_softsymbols(ch, dsym);
 	} else {
 		channel[ch].bits = (((int) (channel[ch].phase / M_PI + 0.5)) & (n-1)) << 1;
 
@@ -626,23 +728,23 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 	// softbit = (bits & 2) ? 0 : 255;  
 	// reversed as we normally pass "!bits" when hard decoding
 	// Soft decode section below
+		// SimpleDigi: the soft bit as the decoder (psk::rx_symbol) makes it.
+		// fldigi's browser had its own: a weak symbol only, not a strong
+		// one, counted as less sure, and every bit's value was squeezed
+		// into the middle half of the scale.
 		channel[ch].averageamp = decayavg(channel[ch].averageamp, sigamp, SQLDECAY);
 		if (sigamp > 0 && channel[ch].averageamp > 0) {
-			softamp = clamp( channel[ch].averageamp / sigamp, 1.0, 1e6);
+			if (sigamp > channel[ch].averageamp)
+				softamp = clamp( sqrt(sigamp / channel[ch].averageamp), 1.0, 1e6);
+			else
+				softamp = clamp( sqrt(channel[ch].averageamp / sigamp), 1.0, 1e6);
 		} else {
-			softamp = 1; // arbritary number (50% impact)
+			softamp = 2; // arbritary number (50% impact)
 		}
-	// Compute values between -128 and +127 for phase value only
-		if (channel[ch].phase > M_PI) {
-			softangle = (127 - (((2 * M_PI - channel[ch].phase) / M_PI) * (double) 255));
-		} else {
-			softangle = (127 - ((channel[ch].phase / M_PI) * (double) 255));
-		}
-	// Then apply impact of amplitude. Finally, re-centre on 127-128
-	// as the decoder needs values between 0-255
-		// SimpleDigi: through int, so a negative value wraps as fldigi's does
-	// on Intel (a direct cast is undefined, and gave 0 on ARM)
-		softbit = (unsigned char) (int) ((softangle / (1 + softamp)) - 127);
+		double alpha = channel[ch].phase / M_PI;
+		if (alpha > 1.0) alpha = 2.0 - alpha;
+		softangle = 127.0 - 255.0 * alpha;
+		softbit = (unsigned char) ((softangle / ( 1.0 + softamp / 2.0)) + 128);
 	}
 
 	channel[ch].dcdshreg <<= (symbits + 1);
@@ -663,8 +765,12 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 			channel[ch].acquire = 0;
 			break;
 
-	// pskr DCD on
+	// pskr DCD on (SimpleDigi: all four, as the decoder: the FEC pipeline
+	// is flushed with alternating 1/0, which can land in four phases)
 		case 0x0A0A0A0A:
+		case 0x28282828:
+		case 0xA0A0A0A0:
+		case 0x82828282:
 			if (!_pskr) break;
 			if (!channel[ch].dcd)
 				viewaddchr(ch, (int)channel[ch].frequency, 0);
@@ -676,6 +782,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 			break;
 
 	case 0:			/* DCD off by postamble */
+		if (_pskr) break;	// SimpleDigi: PSK-R has none (as the decoder)
 		channel[ch].dcd = false;
 		channel[ch].quality = cmplx (0.0, 0.0);
 		channel[ch].metric = 0;
@@ -684,10 +791,17 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 
 	default:
 		channel[ch].quality = cmplx (
-			decayavg(channel[ch].quality.real(), cos(n*channel[ch].phase), SQLDECAY),
-			decayavg(channel[ch].quality.imag(), sin(n*channel[ch].phase), SQLDECAY));
+			decayavg(channel[ch].quality.real(), cos(n*channel[ch].phase), sqldecay()),
+			decayavg(channel[ch].quality.imag(), sin(n*channel[ch].phase), sqldecay()));
 		channel[ch].metric = norm(channel[ch].quality);
-		if (channel[ch].metric > (cfg.VIEWER_psksquelch + 6.0)/26.0) {
+		// SimpleDigi: steady phase steps alone also come from any steady
+		// tone (an FSK mode's, a carrier), and with the squelch low enough
+		// to list stations near the noise, the browser filled with other
+		// modes read as PSK. A PSK station's envelope also dips at its
+		// phase changes, in step with its symbols; theirs does not. It
+		// must dip clearly to open the DCD (VENVON), less to hold it.
+		if (channel[ch].metric > (cfg.VIEWER_psksquelch + 6.0)/26.0 * SQLDECAY / sqldecay() * (channel[ch].dcd ? (_qpsk ? VQPSKHOLD : VDCDHOLD) : 1.0) &&
+			(channel[ch].nsym < VENVWARM || channel[ch].envdepth >= (channel[ch].dcd ? VENVMIN : VENVON) * envthreshold())) {
 			channel[ch].dcd = true;
 		} else {
 			channel[ch].dcd = false;
@@ -707,10 +821,35 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		}
 		hold(ch);
 		if (_qpsk) rx_qpsk(ch, channel[ch].bits);
-		else if (_pskr) rx_pskr(ch, softbit);
-		else rx_bit(ch, !channel[ch].bits);
+		else if (!_pskr) rx_bit(ch, !channel[ch].bits);
 		channel[ch].acquire = 0;
 	}
+	// SimpleDigi: PSK-R's deinterleaver and Viterbi decoder run on every
+	// symbol, as in the decoder; only the text waits for the DCD (rx_bit).
+	// Fed only while the DCD was on, they lost their place at every dropout
+	// and read nonsense until they had filled again.
+	if (_pskr) rx_pskr(ch, softbit);
+}
+
+// SimpleDigi: QPSK soft decisions, as the decoder's (psk::qpsk_softsymbols):
+// the Viterbi decoder had only hard 0/255 here. d is the differential phasor.
+void viewpsk::qpsk_softsymbols(int ch, cmplx d)
+{
+	channel[ch].dmag_avg = decayavg(channel[ch].dmag_avg, abs(d), 32);
+	const double ref = channel[ch].dmag_avg > 1e-30 ? channel[ch].dmag_avg : 1.0;
+	const bool reverse = owner->get_reverse();
+	const double m[4] = { d.real(), d.imag(), -d.real(), -d.imag() };
+	double one[2] = { -1e300, -1e300 }, zero[2] = { -1e300, -1e300 };
+	for (int k = 0; k < 4; k++) {
+		int b = !reverse ? ((4 - k) & 3) : k;
+		for (int i = 0; i < 2; i++) {
+			bool hi = i == 0 ? (b & 1) : !(b & 2);	// sym[1] is 255 for a top bit of 0
+			if (hi) one[i] = std::max(one[i], m[k]);
+			else zero[i] = std::max(zero[i], m[k]);
+		}
+	}
+	for (int i = 0; i < 2; i++)
+		channel[ch].qsoft[i] = (unsigned char)CLAMP(128.0 + VQPSK_SOFT_SCALE * (one[i] - zero[i]) / ref, 0.0, 255.0);
 }
 
 int viewpsk::rx_process(const double *buf, int len)
@@ -737,6 +876,7 @@ int viewpsk::rx_process(const double *buf, int len)
 				sum = 0.0;
 				ampsum = 0.0;
 				channel[ch].syncbuf[idx] = 0.8 * channel[ch].syncbuf[idx] + 0.2 * abs(z2);
+				channel[ch].env[idx] = decayavg(channel[ch].env[idx], abs(z2), envdecay());
 
 				double bitsteps = (symbollen >= 16 ? 16 : symbollen);
 				int symsteps = (int) (bitsteps / 2);
@@ -753,6 +893,7 @@ int viewpsk::rx_process(const double *buf, int len)
 				if (channel[ch].bitclk < 0) channel[ch].bitclk += bitsteps;
 				if (channel[ch].bitclk >= bitsteps) {
 					channel[ch].bitclk -= bitsteps;
+					envelope(ch, (int)bitsteps);
 					rx_symbol(ch, z2);
 					afc(ch);
 				}

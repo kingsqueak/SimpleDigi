@@ -49,6 +49,32 @@
 // With a browser that keeps text, a channel searches again this many
 // seconds after its signal has gone (fldigi-qt: VDECODEHOLD).
 #define VPSK_DECODEHOLD 15
+// SimpleDigi: the envelope test of the DCD (viewpsk::envelope). Measured on
+// BPSK31 against six other modes and a carrier: from -12 dB S/N the station's
+// swing is mostly over 0.02, theirs mostly under it. Opening the DCD takes
+// VENVON; holding it, VENVMIN. For PSK31; the faster modes average over as
+// many seconds and come down by the fourth root of their speed
+// (viewpsk::envdecay, envthreshold).
+#define VENVDECAY 64		// symbols of PSK31
+#define VENVMIN 0.02
+#define VENVON 0.035
+// SimpleDigi: the DCD's quality is averaged over this many PSK31 symbols
+// (four times as many for QPSK31, ten for PSK125R, and as many seconds in
+// the faster modes; viewpsk::sqldecay), not fldigi's
+// SQLDECAY, and its threshold lowered in step, so that noise opens it no
+// more often than before. 35 against 20 and 50, tests/psk_scan_check.py.
+#define VDCDDECAY 35
+// SimpleDigi: once open, the DCD holds while the quality stays over this
+// share of the threshold that opened it (near the noise it dipped under,
+// and the text was lost).
+#define VDCDHOLD 0.5
+// QPSK's quality is its phase steps times four, and near the noise it
+// swings further under its average than BPSK's: QPSK31 at -12 dB read
+// 53-64% of its text holding at half, 69-83% at a quarter (the decoder
+// 83-89%), with no more rows of noise or of other modes.
+#define VQPSKHOLD 0.25
+#define VENVWARM 16			// symbols before it counts
+#define VQPSK_SOFT_SCALE 100.0	// as psk.cxx's QPSK_SOFT_SCALE
 //=====================================================================
 
 struct CHANNEL {
@@ -63,6 +89,11 @@ struct CHANNEL {
 	double			freqerr;
 	double			phase;
 	double			syncbuf[16];
+	double			env[16];		// SimpleDigi: the envelope over a symbol, slowly averaged (envelope())
+	double			envdepth;		// its swing at the symbol rate, against its mean
+	int				nsym;			// symbols since the channel took its frequency
+	double			dmag_avg;		// SimpleDigi: QPSK soft decisions (qpsk_softsymbols)
+	unsigned char	qsoft[2];
 	double			averageamp;
 
 	C_FIR_filter	*fir1;
@@ -150,7 +181,12 @@ private:
 
 	inline void		timeout_check();
 	void		drop(int ch, bool keep);
-	int			dup_loser(int lo, int hi) const;
+	void		envelope(int ch, int steps);
+	void		qpsk_softsymbols(int ch, cmplx d);
+	int			sqldecay() const;
+	int			envdecay() const;
+	double		envthreshold() const;
+	int			dup_loser(int lo, int hi, bool same) const;
 	void		hold(int ch);
 	void		clear_text(int ch);
 	inline void		insert();

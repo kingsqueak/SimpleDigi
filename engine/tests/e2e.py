@@ -4620,14 +4620,47 @@ def test_iq():
         r = [x for x in rows.values() if abs(x[-1]["rfHz"] - low) < 40][0][-1]
         check(r["audioHz"] < 0, "browser: a row outside the decoder's channel has an audio frequency outside 0 to 4000 (%r) and its rfHz" % r["audioHz"])
         # its squelch is a setting, and setting it does not empty the browser
+        # (checked while the three stations are steady: when signals come and
+        # go, rows clear of themselves)
         n = len(c.events)
         c.must("settings.set", key="modem.VIEWER_psksquelch", value=4.5)
         c.pump(2.0)
         check(not [j for j in c.events[n:] if j.get("event") == "rx.channelClear"], "browser: moving its squelch clears no row")
         check(err_of(c, "settings.set", key="modem.VIEWER_psksquelch", value=99) is not None, "browser squelch: out of range is refused")
+        c.must("settings.set", key="modem.VIEWER_psksquelch", value=-3)
+        # A weak station, 12 dB under the noise in 2.5 kHz, where the decoder
+        # still reads nearly all of it: with the squelch as it comes, listed
+        # once, and not taken for a ghost of anything.
+        weak = centre + 2500.0
+        noise_25k = 2 * fake.iq_noise ** 2 * 2500.0 / fake.iq_rate
+        fake.add_audio(at_level(bb, math.sqrt(noise_25k * 10 ** (-12 / 10))), weak)
+        n = len(c.events)
+        wrows = {}
+
+        def weak_found(j):
+            if j.get("event") == "rx.channelText" and "rfHz" in j and abs(j["rfHz"] - weak) < 40:
+                wrows.setdefault(j["channel"], []).append(j["text"])
+            return any(len("".join(t)) >= 8 for t in wrows.values())
+
+        try:
+            wait_for(c, weak_found, 60, "a station 12 dB under the noise in 2.5 kHz, in the signal browser", n)
+        except BaseException:
+            diag()
+            raise
+        c.pump(5.0)
+        wrows = {}
+        for j in c.events[n:]:
+            weak_found(j)
+            if j.get("event") == "rx.channelClear":
+                wrows.pop(j.get("channel"), None)
+        log("the weak station's rows: %r" % {ch: "".join(t)[:40] for ch, t in wrows.items()})
+        check(len(wrows) == 1, "browser: a station 12 dB under the noise in 2.5 kHz is listed, once (channels %r)" % sorted(wrows))
+        fake.clear_signals()
+        for f in (sig, low, high):
+            fake.add_audio(st, f)
         # A radio's IQ samples are small numbers: 80 dB down, noise and all, a
         # station that comes up then is found like the others.
-        c.must("settings.set", key="modem.VIEWER_psksquelch", value=3)
+        c.must("settings.set", key="modem.VIEWER_psksquelch", value=-3)
         fake.iq_scale = 1e-4
         c.pump(3.0)
         quiet = centre - 2000.0
@@ -4645,6 +4678,16 @@ def test_iq():
         except BaseException:
             diag()
             raise
+        # listed once: the rows it has a moment later (a neighbouring channel
+        # that took it too is let go, and its row cleared)
+        c.pump(5.0)
+        qrows = {}
+        for j in c.events[n:]:
+            found(j)
+            if j.get("event") == "rx.channelClear":
+                qrows.pop(j.get("channel"), None)
+        if len(qrows) != 1:
+            diag()
         check(len(qrows) == 1, "browser: in an IQ stream 80 dB down (noise at about -120 dBFS) a new station is listed, once (channels %r)" % sorted(qrows))
         # SigID hears the whole window too, at that level: the stations far from
         # the decoder are named by their frequency on the air, each once, and
@@ -4668,7 +4711,7 @@ def test_iq():
         check(not [x for x in hits if abs(x.get("rfHz", 0) - sig) < 30], "SigID: the signal the decoder is receiving in its own mode is not named")
         c.must("settings.set", key="modem.sigid", value=False)
         fake.iq_scale = 1.0
-        c.must("settings.set", key="modem.VIEWER_psksquelch", value=3.0)
+        c.must("settings.set", key="modem.VIEWER_psksquelch", value=-3.0)
         # a window that moves: the rows go, and come back at the same frequencies on the air
         n = len(c.events)
         c.must("rig.set", centerRfHz=centre + 300)

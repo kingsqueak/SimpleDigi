@@ -953,7 +953,7 @@ struct Host::Impl : Shared {
 		case MODE_QPSK31: case MODE_QPSK63: case MODE_QPSK125: case MODE_QPSK250: case MODE_QPSK500:   // psk::viewer_mode()
 			lo = st.get_int("LowFreqCutoff");
 			hi = std::min(lo + 100 * st.get_int("VIEWERchannels"), st.get_int("HighFreqCutoff"));
-			tol = std::max(30.0, 1.5 * mi->bandwidth);   // a channel one baud off a station reads it too (viewpsk.cxx, timeout_check)
+			tol = std::max(30.0, 1.3 * mi->bandwidth);   // a channel one baud off a station reads it too (viewpsk.cxx, timeout_check)
 			return true;
 		default:
 			return false;

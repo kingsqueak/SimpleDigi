@@ -23,8 +23,10 @@ struct PskSettings {
 	int    VIEWERchannels = 30;
 	int    VIEWERtimeout = 300;
 	// The scanner's squelch in dB (fldigi: progStatus.VIEWER_psksquelch, the
-	// signal browser's slider).
-	double VIEWER_psksquelch = 3.0;
+	// signal browser's slider). SimpleDigi: -3, the lowest, not fldigi's 3,
+	// so that stations near the noise are listed (viewpsk's envelope test
+	// keeps other modes out).
+	double VIEWER_psksquelch = -3.0;
 
 	// ---- not declared: fldigi's program state, fixed at what it is in
 	// SimpleDigi. No host can change these; the code that tests them is kept.
@@ -48,8 +50,14 @@ struct PskSettings {
 	// history, so that is true.
 	bool   scanner_runs = true;
 	// The signal browser keeps a station's text after its signal has gone
-	// (fldigi-qt: psk_browser_keeps_text()). No browser here: false.
-	bool   browser_keeps_text = false;
+	// (fldigi-qt: psk_browser_keeps_text()): the channel searches again
+	// VPSK_DECODEHOLD (15 s) after its signal has gone, its text stays until
+	// VIEWERtimeout. SimpleDigi: true. Without it a channel that had read a
+	// moment of noise, or the end of a station, kept its place for the whole
+	// VIEWERtimeout (300 s) without searching, sitting a few hertz off
+	// whatever came there next: a station 12 dB under the noise arriving in
+	// such a place went unlisted for five minutes.
+	bool   browser_keeps_text = true;
 	// fldigi's test signal window: third-order products added to the
 	// transmitted shape (test_signal_window visible and btn_imd_on), at
 	// xmtimd dB. There is no such window: off.

@@ -166,10 +166,9 @@ near the noise: a BPSK31 or QPSK31 station 12 dB under the noise (measured
 in 2500 Hz) still gets a line with most of its text, and so does a BPSK63,
 QPSK63 or PSK125R station 10 dB under, a BPSK125 or QPSK125 station 8 dB
 under. A QPSK31 station 14 dB under is still listed, with part of its text.
-Other modes'
-signals, RTTY, MFSK, Olivia and the rest, are told apart by their shape and
-are not listed as PSK; on a busy band a few short lines of nonsense can
-still appear, and raising the slider a little removes them.
+Other modes' signals, RTTY, MFSK, Olivia and the rest, are told apart by
+their shape and are not listed as PSK; on a busy band a few short lines of
+nonsense can still appear, and raising the slider a little removes them.
 
 RTTY starts at the bottom of the slider too. A 45-baud station 9 dB under
 the noise (in 2500 Hz) gets a line with about three quarters of its text,

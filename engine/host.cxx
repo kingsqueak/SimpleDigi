@@ -1731,6 +1731,7 @@ bool Host::start(std::string &err)
 	at_start = settings::engine;
 	at_start_call = settings::modem().get_string("myCall");
 	{ std::lock_guard<std::mutex> l(swap_m); swap_list = settings::engine.iqSwapServers; }
+	apply_blanker();
 	double lv = settings::engine.txLevelDb;
 	tx.level_db = lv > 0 ? 0 : lv < -60 ? -60 : lv;
 	thread = std::thread([this] { run(); });
@@ -2765,6 +2766,11 @@ void Host::engine_setting_changed(const char *name)
 	emit(Event::state("settings", j));
 }
 
+void Host::apply_blanker()
+{
+	nb_db = settings::engine.iqBlanker ? settings::engine.iqBlankerDb : std::nan("");
+}
+
 bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 {
 	// Decoder 0's receive controls and the receive gain work at once, as
@@ -2797,6 +2803,7 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 	j["value"] = value;
 	emit(Event::state("settings", j));
 	if (key.compare(0, 14, "engine.monitor") == 0) apply_monitor();
+	if (key.compare(0, 16, "engine.iqBlanker") == 0) apply_blanker();
 	// A modem reads some settings only when it starts.
 	if (key.compare(0, 6, "modem.") == 0) {
 		for (auto &kv : d->decs) {

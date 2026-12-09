@@ -252,6 +252,7 @@ struct TciClient::Session {
 	std::string rig_warning;
 	// IQ
 	iq::IqDecimator dec;
+	iq::IqBlanker nb;          // set up (rate 0: not yet) while the noise blanker is on
 	std::vector<float> iq_in, iq_out;
 	bool iq_rate_warned = false;
 	// transmit
@@ -762,6 +763,14 @@ struct TciClient::Session {
 		memcpy(iq_in.data(), data.data() + 64, 2 * n * sizeof(float));
 		if (c.swap) for (size_t i = 0; i < n; i++) std::swap(iq_in[2 * i], iq_in[2 * i + 1]);
 		for (float &v : iq_in) if (!std::isfinite(v)) v = 0.f;   // no NaN or infinity into the filters
+		const double nb_db = c.host.iq_blanker();
+		if (std::isnan(nb_db)) {
+			if (nb.rate()) nb.set_rate(0);   // off: turned on again, it starts afresh
+		} else {
+			if (nb.rate() != (int)rate) nb.set_rate((int)rate);
+			if (nb.get_level() != nb_db) nb.set_level(nb_db);
+			nb.process(iq_in.data(), n);
+		}
 		iq_out.clear();
 		dec.process(iq_in.data(), n, iq_out);
 		if (!audio_running) {

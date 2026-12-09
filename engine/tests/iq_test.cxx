@@ -204,6 +204,127 @@ int main()
 		check(20 * log10(amp / worst) > 40, msg);
 	}
 
+	{
+		// The stopbands (IQ#17): at least 95 dB kept out, measured on the
+		// samples themselves (the spectrum's own window would cap it).
+		const double PI = 3.14159265358979323846;
+		// The share of a full-scale tone at f in a stream at rate that comes
+		// out of the decimator, at the frequency it folds to.
+		auto fold_db = [&](int rate, double f) {
+			iq::IqDecimator dec;
+			dec.set_rate(rate);
+			const size_t n = (size_t)rate / 2;
+			std::vector<float> in(2 * n), out;
+			for (size_t k = 0; k < n; k++) {
+				const double a = 2 * PI * f * (double)k / rate;
+				in[2 * k] = (float)cos(a);
+				in[2 * k + 1] = (float)sin(a);
+			}
+			dec.process(in.data(), n, out);
+			double ms = 0;
+			size_t m = 0;
+			for (size_t k = 200; k < out.size() / 2; k++, m++) ms += (double)out[2 * k] * out[2 * k] + (double)out[2 * k + 1] * out[2 * k + 1];
+			return 10 * log10(ms / (double)m + 1e-30);
+		};
+		for (int rate : { 48000, 96000, 192000 }) {
+			double worst = -999;
+			// everything from 11.5 kHz up to the stream's edge folds into the window or next to it
+			for (double f = 11500; f < rate / 2.0; f += rate == 48000 ? 250 : 1000) {
+				worst = std::max(worst, fold_db(rate, f));
+				worst = std::max(worst, fold_db(rate, -f));
+			}
+			snprintf(msg, sizeof msg, "%d Hz: a full-scale tone from 11.5 kHz out is at most %.1f dB after the decimator (at least 95 down)", rate, worst);
+			check(worst < -95, msg);
+		}
+		snprintf(msg, sizeof msg, "48000 Hz: a tone at 4.5 kHz, the window's edge, comes through at %+.4f dB (flat within 0.01)", fold_db(48000, 4500));
+		check(fabs(fold_db(48000, 4500)) < 0.01, msg);
+		// A channel (dial 2000 Hz below the window's centre: its middle at 0)
+		// against a tone in the window outside it.
+		auto chan_db = [&](double f) {
+			iq::IqChannel ch;
+			ch.set_offset(-2000);
+			const int n = iq::RATE;
+			std::vector<float> in(2 * (size_t)n), out;
+			for (int k = 0; k < n; k++) {
+				const double a = 2 * PI * f * k / iq::RATE;
+				in[2 * (size_t)k] = (float)cos(a);
+				in[2 * (size_t)k + 1] = (float)sin(a);
+			}
+			ch.process(in.data(), (size_t)n, out);
+			double ms = 0;
+			for (size_t k = 600; k < out.size(); k++) ms += (double)out[k] * out[k];
+			return 10 * log10(2 * ms / (double)(out.size() - 600) + 1e-30);   // a real sine's mean square is half
+		};
+		const double inside = chan_db(-500);
+		double worst = -999, at = 0;
+		for (double f = 2100; f <= 4500; f += 50)
+			for (double s : { -1.0, 1.0 }) {
+				const double v = chan_db(s * f) - inside;
+				if (v > worst) { worst = v; at = s * f; }
+			}
+		snprintf(msg, sizeof msg, "a channel keeps out a tone 100 Hz or more past its edges: at most %.1f dB (at %+.0f Hz; at least 95 down)", worst, at);
+		check(worst < -95, msg);
+	}
+
+	{
+		// The noise blanker (IQ#7).
+		const double PI = 3.14159265358979323846;
+		std::mt19937 rng(11);
+		std::normal_distribution<double> g(0.0, 1.0);
+		const double sigma = 1e-3;   // each of I and Q: -57 dBFS of noise
+		// 2 s of noise at rate, with clicks (one sample, 60 dB over the
+		// noise's power) every 20 ms, and a carrier (power over the noise's,
+		// dB) keyed on and off every 20 ms with hard edges.
+		auto make = [&](int rate, bool clicks, double carrier_db) {
+			std::vector<float> v(2 * (size_t)rate * 2);
+			const double amp = sqrt(2 * sigma * sigma * pow(10.0, carrier_db / 10));
+			for (size_t k = 0; k < v.size() / 2; k++) {
+				double i = sigma * g(rng), q = sigma * g(rng);
+				if (carrier_db > -100 && (k * 1000 / (size_t)rate / 20) % 2 == 1) {
+					const double a = 2 * PI * 3000 * (double)k / rate;
+					i += amp * cos(a);
+					q += amp * sin(a);
+				}
+				if (clicks && k % ((size_t)rate / 50) == (size_t)rate / 100) { i += sigma * 1000; q -= sigma * 700; }
+				v[2 * k] = (float)i;
+				v[2 * k + 1] = (float)q;
+			}
+			return v;
+		};
+		auto run = [&](int rate, const std::vector<float> &in, std::vector<float> &out) {
+			iq::IqBlanker nb;
+			nb.set_rate(rate);
+			nb.set_level(15);
+			out = in;
+			for (size_t k = 0; k < out.size() / 2; k += 2400) nb.process(&out[2 * k], std::min<size_t>(2400, out.size() / 2 - k));
+			return nb;
+		};
+		std::vector<float> in = make(48000, false, -200), out;
+		iq::IqBlanker nb = run(48000, in, out);
+		const size_t d = nb.delay();
+		bool same = true;
+		for (size_t k = d; k < in.size() / 2 && same; k++) same = out[2 * k] == in[2 * (k - d)] && out[2 * k + 1] == in[2 * (k - d) + 1];
+		snprintf(msg, sizeof msg, "blanker on plain noise: %llu of %llu samples blanked (none), the stream comes out %zu samples late and otherwise as it went in", nb.blanked(), nb.seen(), d);
+		check(nb.blanked() == 0 && same, msg);
+		for (int rate : { 48000, 192000 }) {
+			in = make(rate, true, -200);
+			nb = run(rate, in, out);
+			double peak = 0;
+			for (size_t k = (size_t)rate / 10; k < out.size() / 2; k++) peak = std::max(peak, hypot((double)out[2 * k], (double)out[2 * k + 1]));
+			const double per = (double)nb.blanked() / 99.0;
+			snprintf(msg, sizeof msg, "%d Hz: 100 clicks 60 dB over the noise: the loudest sample left is %.1f sigma, %.1f samples blanked a click (%.0f us)", rate, peak / sigma, per, 1e6 * per / rate);
+			check(peak < 6 * sigma && per >= 1 && per * 1e6 / rate < 200, msg);
+			in = make(rate, false, 60);
+			nb = run(rate, in, out);
+			snprintf(msg, sizeof msg, "%d Hz: a carrier 60 dB over the noise keyed on and off every 20 ms with hard edges: %llu samples blanked (none)", rate, nb.blanked());
+			check(nb.blanked() == 0, msg);
+			in = make(rate, true, 20);
+			nb = run(rate, in, out);
+			snprintf(msg, sizeof msg, "%d Hz: the clicks over that carrier at +20 dB: %llu samples blanked (some: they stand 40 dB over it)", rate, nb.blanked());
+			check(nb.blanked() > 0, msg);
+		}
+	}
+
 	iq::IqDecimator d;
 	check(!d.set_rate(3072000) && !d.set_rate(40000) && !d.set_rate(50000), "rates outside 48 to 1536 kHz, or not a multiple of 16 kHz, are refused");
 	return failures ? 1 : 0;

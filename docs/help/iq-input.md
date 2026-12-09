@@ -95,11 +95,30 @@ you know. The station must show **above** the dial line, at its own
 frequency. If it shows below, turn **I/Q swap** on (it is beside the level
 meter while IQ is in use). SimpleDigi remembers it for that radio.
 
+## Noise blanker
+
+Clicks and crackle, from a car's ignition, an electric fence, a switching
+power supply or a light dimmer, can wipe out a weak signal completely: each
+click is far stronger than the station, and the decoder's narrow filters
+spread it out over tens of milliseconds. **NB**, beside **I/Q swap**, cuts
+each click out of the radio's IQ stream before SimpleDigi filters it.
+
+- Turn it on when you hear or see clicks: short bright speckles or vertical
+  lines across the whole waterfall.
+- Leave it off on a quiet band. Each click is cut out of everything in the
+  stream for a fraction of a millisecond, strong stations included, so with
+  no clicks it can only take something away.
+- It does nothing for steady noise, hiss or a buzz that never stops.
+- **Noise blanker threshold** in **Settings** sets how much a click must
+  stand above the band to be cut out: 15 dB suits most bands. Lower it to
+  catch weaker clicks; raise it if strong stations start to sound choppy.
+
 ## When to stay with audio
 
 - Your radio program does not offer IQ over TCI.
 - You want the radio's own filters and noise reduction to work on what the
-  decoder hears. IQ is taken before them.
+  decoder hears. IQ is taken before them (apart from SimpleDigi's own
+  [noise blanker](#noise-blanker)).
 - You use a sound card. IQ needs TCI.
 
 See also [Tuning in a signal](tuning.md).

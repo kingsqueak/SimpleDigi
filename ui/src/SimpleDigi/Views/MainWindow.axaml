@@ -155,6 +155,8 @@
                   ToolTip.Tip="{Binding RecordPath, StringFormat='Recording the received audio to {0}. Click to stop.'}" />
           <ToggleButton Classes="seg" Content="I/Q swap" IsChecked="{Binding IqSwap}" IsVisible="{Binding IsIq}" VerticalAlignment="Center"
                         ToolTip.Tip="Swaps I and Q, for a radio whose IQ stream is mirrored. Check it with a station you know: tune the radio's dial below it and the station must show above the dial on the waterfall, at its own frequency. If it shows below, turn this on. Remembered for this TCI server." />
+          <ToggleButton Classes="seg" Content="NB" IsChecked="{Binding IqBlanker}" IsVisible="{Binding IsIq}" VerticalAlignment="Center"
+                        ToolTip.Tip="Noise blanker: takes out clicks and crackle, such as from a car's ignition, an electric fence or a switching power supply, before they spread over the weak signals. Leave it off when there are no clicks: each click is cut out of the whole I/Q slice, strong stations included. The threshold is in Settings." />
             <Border Classes="div" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,6,2" Height="26">

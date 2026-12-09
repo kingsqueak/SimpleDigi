@@ -582,6 +582,20 @@ centre (TCI `dds`), and:
   that server is opened again; switching it off forgets the server. The
   `audio` event and state carry it as `iqSwap`. `bad_request` without an
   open IQ source, `no_radio` before the server has said what it is.
+- **The noise blanker** (`engine.iqBlanker`, off by default;
+  `engine.iqBlankerDb`, default 15) takes clicks out of the radio's stream
+  at its own rate, before the window is filtered and decimated (code
+  review 2026-12-07, IQ#7; `engine/iq.h` `IqBlanker`). A click is a run of
+  samples whose power stands `iqBlankerDb` or more above the stream's
+  20 ms average, no longer than 300 µs; it is blanked whole, with 50 µs
+  either side, faded over 10 µs. A longer run (a station keying up) is
+  never blanked. Each click costs every signal in the stream about 150 µs.
+  The stream is delayed by the blanker's look-ahead (about 0.5 ms at
+  48 kHz). Both settings work at once (`settings.set`).
+- **The filters** (the decimator's and each channel's) are Kaiser-windowed,
+  about 100 dB down in their stopbands (IQ#17): what lies more than
+  11.5 kHz from the window's centre in the stream, and what lies more than
+  100 Hz outside a channel, is kept 100 dB down.
 - Gain (`gainDb`) and the level events work as for audio.
 
 **The receive and transmit filters.** On opening a TCI source, of either

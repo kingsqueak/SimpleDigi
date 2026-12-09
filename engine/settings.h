@@ -32,6 +32,10 @@ struct EngineSettings {
 	// TCI servers whose I/Q is swapped, "host:port/device" separated by ';'.
 	// Set with audio.set iqSwap while connected; applied whenever that server is opened.
 	std::string iqSwapServers;
+	// The noise blanker on an IQ source's stream (engine/iq.h IqBlanker),
+	// and how far a click stands above the stream's average power.
+	bool        iqBlanker = false;
+	double      iqBlankerDb = 15.0;
 	std::string wavPath;
 	// A sound card (docs/ENGINE-PLAN.md section 2b): devices by name, empty
 	// for the system's default; sample-rate correction in ppm, as fldigi's.

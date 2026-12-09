@@ -39,6 +39,9 @@
 //   -iqshift HZ  with -iq: the 9 kHz window's centre, Hz from the stream's centre (default 0)
 //   -iqband C:W  with -iq: the channel's passband, centre C and width W in its audio
 //            (default 2000:4000, the whole channel; engine/iq.h IqChannel::set_band)
+//   -iqnb DB  with -iq: the engine's noise blanker on the stream ahead of the decimator,
+//            blanking clicks DB or more above the average power (engine/iq.h IqBlanker);
+//            its share of samples blanked goes to stderr as "iqnb: ..."
 //   -iqraw RATE  with -iq: the file is raw complex float32 (I, Q interleaved, little-endian,
 //            no header; .cf32 as SDR programs write it) at RATE Hz
 //            (tests/sweep.py measures decoding against noise with these)
@@ -398,6 +401,7 @@ int main(int argc, char **argv)
 	bool iq_in = false;
 	double iq_dial = 0, iq_shift = 0, iq_band_c = 2000, iq_band_w = 4000;
 	int iq_raw_rate = 0;
+	double iq_nb_db = NAN;   // -iqnb: the blanker's level; NaN: off
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-lead") && i + 1 < argc) lead = atof(argv[++i]);
@@ -422,6 +426,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-iqshift") && i + 1 < argc) iq_shift = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-iqband") && i + 1 < argc && sscanf(argv[i + 1], "%lf:%lf", &iq_band_c, &iq_band_w) == 2) i++;
 		else if (!strcmp(argv[i], "-iqraw") && i + 1 < argc) iq_raw_rate = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-iqnb") && i + 1 < argc) iq_nb_db = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-set") && i + 1 < argc) sets.push_back(argv[++i]);
 		else if (tx) tx_text.text = argv[i];
 	}
@@ -533,6 +538,7 @@ int main(int argc, char **argv)
 			// Host::iq_block): the decimator to the 16 kHz window, the decoder's
 			// channel of it as 8 kHz audio, and that to the modem in 512-sample blocks.
 			iq::IqDecimator dec;
+			iq::IqBlanker nb;
 			iq::IqChannel chan;
 			static iq::IqNoise noise;
 			iq_noise = &noise;
@@ -542,6 +548,8 @@ int main(int argc, char **argv)
 			}
 			if (fabs(iq_shift) > iq::IqDecimator::max_shift(si.samplerate)) { fprintf(stderr, "-iqshift: at most %.0f Hz at this rate\n", iq::IqDecimator::max_shift(si.samplerate)); return 1; }
 			dec.set_shift(iq_shift);
+			const bool use_nb = !std::isnan(iq_nb_db);
+			if (use_nb) { nb.set_rate(si.samplerate); nb.set_level(iq_nb_db); }
 			chan.set_offset(iq_dial - iq_shift);
 			chan.set_band(iq_band_c, iq_band_w);
 			quiet(lead);
@@ -551,6 +559,7 @@ int main(int argc, char **argv)
 			std::vector<double> acc;
 			while ((n = sf_readf_float(f, in.data(), frames)) > 0) {
 				for (float &v : in) if (!std::isfinite(v)) v = 0.f;
+				if (use_nb) nb.process(in.data(), (size_t)n);
 				win.clear(); audio.clear();
 				dec.process(in.data(), (size_t)n, win);
 				noise.feed(win.data(), win.size() / 2);
@@ -565,6 +574,7 @@ int main(int argc, char **argv)
 				acc.erase(acc.begin(), acc.begin() + (long)at);
 			}
 			if (!acc.empty()) feed(acc.data(), (int)acc.size());   // the last part block, as the host does
+			if (use_nb) fprintf(stderr, "iqnb: %llu of %llu samples blanked (%.4f %%)\n", nb.blanked(), nb.seen(), nb.seen() ? 100.0 * (double)nb.blanked() / (double)nb.seen() : 0.0);
 		} else {
 			if (si.samplerate != 8000 || si.channels != 1) { fprintf(stderr, "need 8 kHz mono, got %d Hz %d ch\n", si.samplerate, si.channels); return 1; }
 			quiet(lead);   // the receiver ran on a quiet band before the recording starts

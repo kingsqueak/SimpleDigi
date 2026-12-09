@@ -31,6 +31,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _centerText = "";
     /// <summary>iq.swap: I and Q are exchanged (a mirrored stream).</summary>
     [ObservableProperty] private bool _iqSwap;
+    /// <summary>engine.iqBlanker: the noise blanker on the IQ stream.</summary>
+    [ObservableProperty] private bool _iqBlanker;
     /// <summary>The decoder's RF frequency (from the rx event).</summary>
     [ObservableProperty] private double? _rxRfHz;
     [ObservableProperty] private string _rxRfText = "";
@@ -132,6 +134,30 @@ public sealed partial class MainViewModel
     {
         if (_applying || !IsIq) return;
         Send("audio.set", new JsonObject { ["iqSwap"] = value });
+    }
+
+    partial void OnIqBlankerChanged(bool value)
+    {
+        if (_applying) return;
+        Send("settings.set", new JsonObject { ["key"] = "engine.iqBlanker", ["value"] = value });
+    }
+
+    /// <summary>The noise blanker's setting, read after each snapshot.</summary>
+    private async Task ReadIqBlanker(EngineConnection c)
+    {
+        try
+        {
+            var r = await c.SendAsync("settings.get", new JsonObject { ["key"] = "engine.iqBlanker" });
+            if (!r.Ok) return;
+            bool on = r.Json["value"]?.GetValue<bool>() ?? false;
+            Ui(() =>
+            {
+                _applying = true;
+                try { IqBlanker = on; }
+                finally { _applying = false; }
+            });
+        }
+        catch (ReplyLostException) { }
     }
 
     /// <summary>A click or the wheel on the waterfall, in view frequencies.

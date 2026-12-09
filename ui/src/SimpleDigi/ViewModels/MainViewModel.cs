@@ -477,6 +477,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
             await ReadSigid(c);
+            await ReadIqBlanker(c);
             if (SettingsOpen) await Dispatcher.UIThread.InvokeAsync(LoadSettings);
             long next = _text.Next(0, "rx");
             var hist = await c.SendAsync("rx.history", next >= 0

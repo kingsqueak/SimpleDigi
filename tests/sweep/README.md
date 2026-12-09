@@ -79,6 +79,7 @@ All off for the baseline; any can be combined.
 | `--carrier HZ:DB` | a steady carrier HZ from the signal, DB relative to its power |
 | `--qrm HZ:DB` | another transmission of the same mode with other text, HZ away |
 | `--impulses N:DB` | N clicks a second (0.5 ms noise bursts), DB relative to the signal |
+| `--impulse-us US` | each click US µs long instead (at least one sample; with `--iq`, white across the whole stream) |
 | `--level DB` | the mix's RMS in dBFS: −40, −60, −80 for the low-level tests |
 | `--int16` | the mix rounded to 16 bits, as a sound card delivers it |
 | `--iq RATE` | see below |
@@ -97,7 +98,12 @@ puts it through the engine's own `IqDecimator` and `IqChannel`
 (`engine/iq.cxx`) and hands the channel's audio to the modem in 512-sample
 blocks, as `Host::iq_block` and `Host::block` do. `--iq-dial` (default
 −2000 Hz) is the decoder channel's dial and `--iq-shift` (default 0) the
-window's centre, both from the stream's centre.
+window's centre, both from the stream's centre. `--iq-tone HZ:DB[:MS]`
+adds a carrier HZ from the stream's centre, DB relative to the signal,
+keyed on and off every MS ms with hard edges if MS is given (a strong
+station outside the channel, for the filters' stopbands and the noise
+blanker). `--iq-nb DB` turns the engine's noise blanker on at DB
+(`modem_decode -iqnb`, `engine/iq.h` `IqBlanker`).
 
 Measured at baseline: the IQ path lands within 0.3 dB of the audio path for
 the six modes tried (BPSK31, QPSK31, OLIVIA-8/500, RTTY, CW, MT63-1KL), so the IQ chain in itself neither gains nor loses (as both
@@ -143,6 +149,7 @@ is not. `--iq 48000 --level -80` measures the lift, and adding
 | `stage8.md` | stage 8's changes, each against the stage 7 figures: what was kept, what was dropped and why |
 | `stage9.md` | stage 9's changes against the stage 8 figures: the noise figure and the squelch that waits for a signal (item 1), what was left out and why |
 | `iq6.md` | stage 9 item 2 step 1 (IQ#6): decoders 1 and up on channels of their own with a passband to suit the mode, against the whole 4 kHz channel; clean, a station 40 dB up 1 kHz away, drift |
+| `iq7.md` | stage 9 item 3 (IQ#7, IQ#17): the noise blanker on the IQ stream (plain noise, clicks, bursts, a keyed station) and the deeper IQ stopbands (a station 90 dB up just past each filter's edge) |
 
 Measured on macOS arm64. The JSON keeps each mode's whole curve (mean copy
 and false characters at each S/N) as well as the figures. Compare a new

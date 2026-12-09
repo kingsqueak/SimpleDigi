@@ -35,7 +35,8 @@ It has two lines. On the first, from left to right:
   [Recording and playing audio](recording.md).
 - **● REC**: shown while the received audio is being recorded. Click it to
   stop.
-- **I/Q swap**: only with [wideband IQ](iq-input.md).
+- **I/Q swap** and **NB** (the noise blanker): only with
+  [wideband IQ](iq-input.md).
 - **The level meter and Gain**: how loud the audio reaching the decoder is.
   See [Setting receive and transmit levels](levels.md).
 - **Log…**, **Contest…** and **Cluster…**, at the right: the windows of

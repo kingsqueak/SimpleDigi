@@ -8,6 +8,7 @@
 #ifndef SIMPLEDIGI_HOST_H
 #define SIMPLEDIGI_HOST_H
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -65,6 +66,10 @@ public:
 	// remembering it (kept in the settings file, engine.iqSwapServers). Any thread.
 	bool iq_swap_for(const std::string &server);
 	void remember_swap(const std::string &server, bool on);
+	// The noise blanker on an IQ source's stream (engine.iqBlanker, at
+	// engine.iqBlankerDb; engine/iq.h IqBlanker): its level in dB, or NaN
+	// while it is off. Any thread; the TCI thread reads it with each block.
+	double iq_blanker() const { return nb_db.load(); }
 
 	// A recording as the audio source. Call from one thread only (the network thread).
 	bool open_wav(const std::string &path, bool fast, bool loop, std::string &err);
@@ -222,6 +227,8 @@ private:
 	std::mutex swap_m;
 	std::string swap_list;   // engine.iqSwapServers: the servers whose I/Q is swapped, separated by ';'
 	std::atomic<double> gain_db{0.0};
+	std::atomic<double> nb_db{std::nan("")};
+	void apply_blanker();
 
 	std::thread wav_thread;
 	std::atomic<bool> wav_quit{false};

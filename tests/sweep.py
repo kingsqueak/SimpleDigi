@@ -29,11 +29,18 @@ Channel options (all off by default; any of them can be combined):
     --carrier HZ:DB  a steady carrier HZ from the signal, DB relative to it
     --qrm HZ:DB      another transmission of the same mode, HZ away, DB relative
     --impulses N:DB  N clicks a second (0.5 ms bursts), DB relative to the signal
+    --impulse-us US  ... each click US microseconds long instead (white noise
+                     over the whole stream; at least one sample)
     --level DB       the mix's RMS, dBFS (-40, -60, -80 for low-level tests)
     --int16          the mix rounded to 16 bits, as a sound card delivers it
     --iq RATE        wideband IQ at RATE Hz instead of 8 kHz audio: complex noise
                      over the whole stream, through the engine's own decimator and
                      channel (modem_decode -iq); --iq-dial, --iq-shift place them
+    --iq-tone HZ:DB[:MS]  with --iq: a carrier HZ from the stream's centre, DB
+                     relative to the signal; with MS, keyed on and off every MS
+                     milliseconds with hard edges (a strong station, for the
+                     filters' stopbands and the noise blanker)
+    --iq-nb DB       with --iq: the engine's noise blanker on, at DB (-iqnb)
 
     sweep.py --decoder build/modem_decode [--modes A,B] [--trials 16]
              [--out results.json] [--table results.md] [--compare base.json]
@@ -245,6 +252,13 @@ class Channel:
                     audio[lead:lead + m] += q[:m]
             if a.iq:
                 x, px = to_iq(audio, a.iq, a.iq_dial), 2 * ps
+                if a.iq_tone and not noise_only:
+                    hz, db, ms = a.iq_tone
+                    t = np.arange(len(x)) / a.iq
+                    tone = math.sqrt(px * 10 ** (db / 10)) * np.exp(2j * math.pi * hz * t)
+                    if ms > 0:
+                        tone *= (np.floor(t * 1000.0 / ms) % 2 == 0)
+                    x = x + tone
             else:
                 x, px = audio.real.copy(), ps
             if a.fading and not noise_only:
@@ -270,7 +284,7 @@ class Channel:
         if a.impulses:
             per_s, db = a.impulses
             amp = math.sqrt(px * 10 ** (db / 10))
-            width = max(1, int(0.0005 * rate))
+            width = max(1, int(round(a.impulse_us * 1e-6 * rate)))
             for p in rng.integers(0, len(x) - width, rng.poisson(per_s * len(x) / rate)):
                 burst = rng.standard_normal(width) * amp
                 if a.iq:
@@ -292,6 +306,8 @@ def run_decoder(args, mode, path):
         cmd.append("-ocr")
     if args.iq:
         cmd += ["-iq", str(args.iq_dial), "-iqshift", str(args.iq_shift)]
+        if args.iq_nb is not None:
+            cmd += ["-iqnb", str(args.iq_nb)]
     cmd += args.extra
     r = subprocess.run(cmd, capture_output=True, timeout=900)
     if r.returncode != 0:
@@ -493,6 +509,18 @@ def git_rev(path):
         return "?"
 
 
+def tone_arg(s):
+    try:
+        v = [float(p) for p in s.split(":")]
+        if len(v) == 2:
+            v.append(0.0)
+        if len(v) != 3:
+            raise ValueError
+        return tuple(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError("--iq-tone: HZ:DB or HZ:DB:MS")
+
+
 def pair(s, what):
     try:
         a, b = s.split(":")
@@ -515,11 +543,14 @@ def main():
     ap.add_argument("--carrier", type=lambda s: pair(s, "--carrier"))
     ap.add_argument("--qrm", type=lambda s: pair(s, "--qrm"))
     ap.add_argument("--impulses", type=lambda s: pair(s, "--impulses"))
+    ap.add_argument("--impulse-us", type=float, default=500.0, help="each click's length (default 500)")
     ap.add_argument("--level", type=float, default=-20.0)
     ap.add_argument("--int16", action="store_true")
     ap.add_argument("--iq", type=int, default=0, help="IQ rate, a multiple of 16000 from 48000")
     ap.add_argument("--iq-dial", type=float, default=-2000.0, help="the channel's dial, Hz from the stream's centre")
     ap.add_argument("--iq-shift", type=float, default=0.0, help="the window's centre, Hz from the stream's centre")
+    ap.add_argument("--iq-tone", type=tone_arg, help="HZ:DB[:MS] a carrier in the stream, keyed every MS ms")
+    ap.add_argument("--iq-nb", type=float, help="the engine's noise blanker at DB (modem_decode -iqnb)")
     ap.add_argument("--args", default="", help="extra modem_decode rx options, e.g. '-sql 30'")
     ap.add_argument("--tx-args", default="", help="extra modem_decode tx options, e.g. '-set DOMINOEX_FEC=1'")
     ap.add_argument("--workdir", help="for the temporary recordings (default: the system's)")
@@ -530,6 +561,8 @@ def main():
     a.extra = a.args.split()
     if a.iq and (a.iq % 16000 or a.iq < 48000):
         ap.error("--iq: a multiple of 16000 from 48000")
+    if (a.iq_tone or a.iq_nb is not None) and not a.iq:
+        ap.error("--iq-tone and --iq-nb need --iq")
     if a.int16 and a.level > -3:
         ap.error("--int16 with --level above -3 dBFS clips")
     a.workdir = tempfile.mkdtemp(prefix="sweep-", dir=a.workdir)
@@ -542,6 +575,11 @@ def main():
 
     channel = {k: getattr(a, k) for k in ("carrier_hz", "offset", "drift", "fading", "carrier", "qrm",
                                           "impulses", "level", "int16", "iq", "iq_dial", "iq_shift", "args")}
+    if a.impulses and a.impulse_us != 500.0:
+        channel["impulse_us"] = a.impulse_us
+    for k in ("iq_tone", "iq_nb"):
+        if getattr(a, k) is not None:
+            channel[k] = getattr(a, k)
     doc = {"about": "tests/sweep.py results: S/N in dB, noise in 2500 Hz (see tests/sweep/README.md)",
            "commit": git_rev(os.path.dirname(os.path.abspath(__file__))),
            "date": datetime.date.today().isoformat(),

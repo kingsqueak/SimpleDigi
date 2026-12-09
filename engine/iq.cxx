@@ -10,15 +10,33 @@ namespace {
 
 const double PI = 3.14159265358979323846;
 
-// Windowed-sinc low-pass, Blackman window, gain 1 at 0 Hz. cutoff in cycles a sample.
+// The zeroth-order modified Bessel function, for the Kaiser window.
+double bessel_i0(double x)
+{
+	double sum = 1, term = 1;
+	for (int k = 1; k < 60 && term > 1e-12 * sum; k++) {
+		const double h = x / (2 * k);
+		term *= h * h;
+		sum += term;
+	}
+	return sum;
+}
+
+// Windowed-sinc low-pass, gain 1 at 0 Hz. cutoff in cycles a sample (-6 dB
+// there). Kaiser window, beta 10 (code review 2026-12-07, IQ#17): about
+// 100 dB down past the transition, which is (A - 8) / (14.36 (len - 1)) of
+// the rate wide, about 92 / 14.36 / (len - 1). The Blackman window used
+// before gave 75 dB over a transition only 15 % narrower.
 std::vector<float> lowpass(int len, double cutoff)
 {
+	const double beta = 10.0, i0b = bessel_i0(beta);
 	std::vector<double> h((size_t)len);
 	double sum = 0;
 	for (int i = 0; i < len; i++) {
 		double m = i - (len - 1) / 2.0;
 		double s = m == 0 ? 2 * cutoff : sin(2 * PI * cutoff * m) / (PI * m);
-		double w = 0.42 - 0.5 * cos(2 * PI * i / (len - 1)) + 0.08 * cos(4 * PI * i / (len - 1));
+		const double r = len > 1 ? 2.0 * i / (len - 1) - 1 : 0;
+		double w = bessel_i0(beta * sqrt(std::max(0.0, 1 - r * r))) / i0b;
 		h[(size_t)i] = s * w;
 		sum += h[(size_t)i];
 	}
@@ -45,6 +63,86 @@ inline void fir(const std::vector<float> &taps, const std::vector<float> &hist, 
 
 } // namespace
 
+// ---- noise blanker ----------------------------------------------------------
+
+void IqBlanker::set_rate(int rate)
+{
+	if (rate <= 0) { in_rate = 0; len = 0; ring.clear(); gate.clear(); return; }
+	in_rate = rate;
+	auto us = [rate](double u, size_t least) { return std::max(least, (size_t)lround(u * 1e-6 * rate)); };
+	adv = us(ADV_US, 2);
+	hang = us(HANG_US, 2);
+	ramp = us(RAMP_US, 1);
+	maxw = us(MAX_US, 4);
+	len = maxw + adv + hang + 2 * ramp + 2;
+	a = rate > 0 ? 1.0 / (AVG_MS * 1e-3 * rate) : 0;
+	reset();
+}
+
+void IqBlanker::reset()
+{
+	ring.assign(2 * len, 0.f);
+	gate.assign(len, 1.f);
+	t = 0;
+	avg = 0;
+	n_avg = 0;
+	in_run = run_long = false;
+	run_start = last_over = 0;
+	n_blanked = n_seen = 0;
+}
+
+// Samples from to to (absolute numbers) blanked, with the fades either side;
+// only those still in the delay line (the newest is t - 1).
+void IqBlanker::mark(unsigned long long from, unsigned long long to)
+{
+	const unsigned long long oldest = t > len ? t - len : 0;
+	const unsigned long long lo = from > ramp ? from - ramp : 0, hi = std::min(to + ramp, t - 1);
+	for (unsigned long long k = std::max(lo, oldest); k <= hi; k++) {
+		double g = 0;
+		if (k < from) g = 0.5 - 0.5 * cos(PI * (double)(from - k) / (double)(ramp + 1));
+		else if (k > to) g = 0.5 - 0.5 * cos(PI * (double)(k - to) / (double)(ramp + 1));
+		float &x = gate[(size_t)(k % len)];
+		if ((float)g < x) x = (float)g;
+	}
+}
+
+void IqBlanker::process(float *iq, size_t n)
+{
+	if (!len) return;
+	for (size_t i = 0; i < n; i++) {
+		const size_t slot = (size_t)(t % len);
+		// Out: the sample taken len ago, with its gain; the average from the
+		// ones not blanked.
+		const float oi = ring[2 * slot], oq = ring[2 * slot + 1], g = gate[slot];
+		if (t >= len) {
+			n_seen++;
+			if (g < 1.f) n_blanked++;
+			else {
+				n_avg++;
+				avg += std::max(a, 1.0 / (double)n_avg) * ((double)oi * oi + (double)oq * oq - avg);
+			}
+		}
+		// In: this sample.
+		const float xi = iq[2 * i], xq = iq[2 * i + 1];
+		ring[2 * slot] = xi;
+		ring[2 * slot + 1] = xq;
+		gate[slot] = 1.f;
+		iq[2 * i] = oi * g;
+		iq[2 * i + 1] = oq * g;
+		const double p = (double)xi * xi + (double)xq * xq;
+		const unsigned long long now = t++;
+		if (p > thr * avg) {
+			if (!in_run) { in_run = true; run_long = false; run_start = now; }
+			last_over = now;
+			if (now - run_start + 1 > maxw) run_long = true;
+		} else if (in_run && now - last_over >= hang + ramp) {
+			// over: blanked to last_over + hang, faded in up to this sample
+			in_run = false;
+			if (!run_long && (double)n_avg * a >= 0.25) mark(run_start > adv ? run_start - adv : 0, last_over + hang);
+		}
+	}
+}
+
 // ---- decimator -------------------------------------------------------------
 
 bool IqDecimator::set_rate(int rate)
@@ -53,10 +151,11 @@ bool IqDecimator::set_rate(int rate)
 	if (rate < 48000 || rate > MAX_RATE || rate % RATE != 0) { in_rate = factor = 0; return false; }
 	in_rate = rate;
 	factor = rate / RATE;
-	// -6 dB at 8 kHz (the output's Nyquist frequency); flat to about 5 kHz,
-	// and more than 70 dB down from 11.5 kHz, the lowest frequency that would
-	// fold back into the window (16 kHz - 4.5 kHz).
-	taps = lowpass(16 * factor + 1, 8000.0 / rate);
+	// Flat (within 0.001 dB) to 5 kHz and about 100 dB down from 11.5 kHz,
+	// the lowest frequency that would fold back into the window (16 kHz -
+	// 4.5 kHz): -6 dB at 8.25 kHz, half way. The transition is the same
+	// 6.5 kHz at every rate, since the taps grow with the rate.
+	taps = lowpass(16 * factor + 1, 8250.0 / rate);
 	reset();
 	set_shift(shift_hz);
 	return true;
@@ -216,7 +315,7 @@ IqChannel::IqChannel()
 	// The channel's 4 kHz, mixed to -2 kHz .. +2 kHz, is cut out by this
 	// filter and brought to 8 kHz; then it is moved up by 2 kHz and its real
 	// part is the audio. -6 dB at the channel's edges (0 and 4000 Hz audio),
-	// flat from about 100 Hz to 3900 Hz.
+	// flat from about 100 Hz to 3900 Hz, about 100 dB down 100 Hz outside them.
 	taps = lowpass(511, 2000.0 / RATE);
 	reset();
 }

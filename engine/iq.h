@@ -1,12 +1,15 @@
 // iq.h -- wideband IQ input (docs/INTERFACE.md section 3b, docs/PROTOCOL.md
 // "Wideband IQ input"). Three pieces, all plain DSP with no fldigi types:
 //
+//   IqBlanker     an optional noise blanker on the radio's IQ, ahead of the
+//                 decimator, on the TCI thread.
 //   IqDecimator   the radio's IQ (48 kHz, or another whole multiple of 16 kHz
 //                 up to 1536 kHz) to 16 kHz complex, on the TCI thread. The
 //                 window is a segment of the radio's stream: set_shift()
 //                 picks where, as an offset from the stream's centre, so
 //                 moving the window never retunes the radio. Flat to about 5 kHz,
-//                 and nothing above 11.5 kHz folds back into the 9 kHz window.
+//                 and what lies above 11.5 kHz is 100 dB down before it can
+//                 fold back into the 9 kHz window.
 //   IqSpectrum    the spectrum of the 9 kHz window, 1 Hz bins from -4500 to
 //                 +4499 Hz around the centre (stream 1), on the modem thread.
 //                 Its byte scale runs from REF_DB down: an IQ stream's noise
@@ -25,6 +28,7 @@
 // exchanged) before it reaches the decimator.
 #ifndef SIMPLEDIGI_IQ_H
 #define SIMPLEDIGI_IQ_H
+#include <cmath>
 #include <cstddef>
 #include <vector>
 #include "noise_floor.h"
@@ -41,6 +45,57 @@ enum {
 	// whatever is asked for (SimpleHPSDR: 48 kHz to 1536 kHz, the ANAN's
 	// Protocol 2 ladder), so the engine takes what comes.
 	MAX_RATE = 1536000
+};
+
+// The noise blanker (code review 2026-12-07, IQ#7): clicks (ignition,
+// electric fences, switching supplies) taken out of the radio's stream at its
+// own rate, before any filter here spreads them. At 48 kHz a click is a sample
+// or two; the decimator would smear it over a millisecond and a decoder's
+// narrow filter over tens.
+//
+// A click is a run of samples whose power stands level_db or more above the
+// stream's average power (20 ms, taken over the samples not blanked), no
+// longer than MAX_US. A longer run is a signal, a station keying up: it is
+// never blanked, and the average follows it. Nothing is blanked in the
+// first AVG_MS / 4 (the average is the plain mean of what has come, until
+// AVG_MS of it has). The output is the input
+// delayed by delay() samples, so that a click is known whole before any of
+// it leaves; it is blanked from ADV_US before it to HANG_US after it, faded
+// out and in over RAMP_US. Gaps of up to HANG_US + RAMP_US inside a run (a click's
+// ringing in the radio's own filters) do not end it.
+//
+// The whole stream is blanked, so a strong station anywhere in it loses
+// those moments too, and a click must stand above the strongest stations'
+// sum: it helps most on a quiet band with a noisy neighbour. Off by default.
+class IqBlanker {
+public:
+	enum { MAX_US = 300, ADV_US = 50, HANG_US = 50, RAMP_US = 10, AVG_MS = 20 };
+	// The stream's rate; the delay line is cleared. 0: off (process does nothing).
+	void set_rate(int rate);
+	int rate() const { return in_rate; }
+	// How far a sample's power must stand above the average, dB.
+	void set_level(double db) { thr = pow(10.0, db / 10.0); level = db; }
+	double get_level() const { return level; }
+	// n complex samples, I and Q interleaved, blanked in place: what comes out
+	// is the input of delay() samples before (zeros at the start).
+	void process(float *iq, size_t n);
+	size_t delay() const { return len; }
+	void reset();
+	// Samples blanked (whole or in part) and seen, since set_rate or reset.
+	unsigned long long blanked() const { return n_blanked; }
+	unsigned long long seen() const { return n_seen; }
+private:
+	void mark(unsigned long long from, unsigned long long to);
+	int in_rate = 0;
+	size_t len = 0, adv = 0, hang = 0, ramp = 0, maxw = 0;
+	double level = 15, thr = 31.6, avg = 0, a = 0;
+	unsigned long long n_avg = 0;   // samples the average has taken
+	std::vector<float> ring;   // the delay line: I, Q
+	std::vector<float> gate;   // each sample's gain on the way out, 0 to 1
+	unsigned long long t = 0;  // the number of samples taken in
+	bool in_run = false, run_long = false;
+	unsigned long long run_start = 0, last_over = 0;
+	unsigned long long n_blanked = 0, n_seen = 0;
 };
 
 class IqDecimator {

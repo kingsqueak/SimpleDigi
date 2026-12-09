@@ -41,9 +41,15 @@ every Morse signal on the waterfall at once, a line each, whatever their
 speeds. Read down it for a CQ or a call you want and **click the line** to
 tune to it. See [Signals heard](signals-heard.md).
 
-In CW, tuning is by hand: **AFC** and **REV** have no effect. The
-receive filter is narrow, so a signal 100 Hz off prints nothing. If a
-station drifts, click it again.
+Click near the station: the decoder looks up to 100 Hz either side of
+where you clicked, moves onto the nearest Morse signal and then listens
+through a narrow filter matched to its speed, following it as it drifts.
+That takes a second or two after the station starts sending; until then
+it listens through the wider **Receive filter width**. When the station
+has been quiet for about four seconds it looks again, so the other side
+of a contact is found too. A steady carrier is not Morse and is passed
+over. With **AFC** off it does not move: the narrow filter is used only
+when you have tuned within a few hertz. **REV** has no effect in CW.
 
 What prints:
 
@@ -59,8 +65,8 @@ On the **CW** page of [Settings](settings.md):
 
 | Setting | Usual | What it does, and when to change it |
 |---|---|---|
-| **Receive filter width** | 150 Hz | How wide a slice the decoder listens to. Narrow it to 50 to 100 Hz when another station is close by. Widen it to 250 Hz for easier tuning on a quiet band. |
-| **Narrow filter matched to your speed** | Off | Sets the filter from **Transmit speed**: very narrow and good for one weak station. Tune with care, and set your speed near the other station's first. |
+| **Narrow filter that finds and follows the station** | On | Leave on: weak stations copy about 5 dB better. Turn off for Morse sent very unevenly by hand, which a narrow filter can blur. |
+| **Receive filter width** | 150 Hz | How wide a slice the decoder listens to while it looks for the station (and all the time with the narrow filter off). Narrow it to 50 to 100 Hz when another station is close by. |
 | **Receive filter sharpness** | 512 samples | Sharper edges for a crowded band, at the cost of text a moment later |
 | **Follow the other station's speed** | On | Leave on. Turn off only when noise makes the decoder's speed wander: it then reads at your **Transmit speed** only, so set that to the station's speed. |
 | **Pattern-matching decoder** | Off | Try it on Morse sent by hand with a straight key or a bug, when the normal decoder prints run-together or broken letters |
@@ -172,7 +178,7 @@ It is separate from the CW mode and has its own speed. See
 
 | What happens | Try this |
 |---|---|
-| Nothing prints | Tune exactly onto the signal with **Zoom**. Check **SQL** is not holding it back. |
+| Nothing prints | Click on the signal (within 100 Hz is enough with **AFC** on). Check **SQL** is not holding it back. |
 | Mostly `*` and single E's and T's | The signal is too weak or too close to another. Narrow **Receive filter width**, and the radio's filter. |
 | Letters run together or break apart | Uneven sending. Try **Pattern-matching decoder**. |
 | The speed shown jumps about, and text with it | Turn **Follow the other station's speed** off, and set **Transmit speed** to the station's speed |

@@ -43,6 +43,7 @@
 #include "morse.h"
 #include "cw_settings.h"
 #include "view_cw.h"
+#include "cw_rx.h"
 
 #define	CW_SAMPLERATE	8000
 
@@ -133,10 +134,28 @@ protected:
 	unsigned int	smpl_ctr;		// sample counter for timing cw rx
 	double		agc_peak;		// threshold for tone detection 
 
-	bool		use_matched_filter;
 
 
-	C_FIR_filter	*cw_filter;		// decimate in time Finite Impulse Response (FIR) filters
+	// The receive front end (cw_rx.h; code review 2026-12-07, stage 9 item 4):
+	// the wide filter (the width setting) while the decoder hunts for the
+	// station, a narrow one matched to its dots once it has found it.
+	CwRx		rxf;
+	enum { RX_HUNT, RX_LOCKED } rxstate = RX_HUNT;
+	double		wide_bw = 150;		// the wide filter's width, as built
+	double		base_freq = 1500;	// where the operator tuned: the search keeps near it
+	double		reported_freq = 1500;	// the carrier the host was last told of
+	int			search_tick = 0;	// 800 Hz samples since the last search
+	double		cand_prev = 0;		// hunting: the last search's find
+	int			cand_agree = 0;		// how many searches running found it there
+	int			absent = 0;			// locked: searches running that did not find the station
+	int			pairs = 0;			// locked: dot-dash pairs the speed tracking has taken
+	bool		narrow_ok() const;
+	int			narrow_len_now() const;
+	void		rx_control();
+	void		rx_hunt();
+	void		rx_lock();
+	void		rx_move(double hz, bool far);
+	void		set_rx_bitfilter();
 
 	Cmovavg		*bitfilter;
 	Cmovavg		*trackingfilter;
@@ -242,6 +261,8 @@ public:
 	void	rx_init() override;
 	void	tx_init() override;
 	void	restart() override {};
+	void	set_freq(double hz) override;
+	void	snap_to_signal() override;
 	void	settings_changed() override;
 
 	int		rx_process(const double *buf, int len) override;

@@ -55,7 +55,7 @@ struct CwSettings {
 	int    CWbandwidth = 150;
 	int    CW_fillen = 2;                // 0=128, 1=256, 2=512, 3=1024 taps
 	bool   CWtrack = true;
-	bool   CWmfilt = false;
+	bool   CWnarrow = true;              // the narrow filter that finds and follows the station (cw_rx.h)
 	bool   CWuseSOMdecoding = false;
 	int    cwrx_attack = 1;
 	int    cwrx_decay = 1;
@@ -107,7 +107,7 @@ static const simpledigi::SettingDecl cw_setting_decls[] = {
 	SD_SETTING(CwSettings, CWbandwidth, "Filter bandwidth (Hz)"),
 	SD_SETTING(CwSettings, CW_fillen, "CW FIR receive filter length in samples; 0=128, 1=256, 2=512, 3=1024"),
 	SD_SETTING(CwSettings, CWtrack, "Automatic receive speed tracking"),
-	SD_SETTING(CwSettings, CWmfilt, "Matched Filter in use"),
+	SD_SETTING(CwSettings, CWnarrow, "Narrow filter that finds and follows the station"),
 	SD_SETTING(CwSettings, CWuseSOMdecoding, "Self Organizing Map decoding"),
 	SD_SETTING(CwSettings, cwrx_attack, "Detector attack: 0 slow, 1 medium, 2 fast"),
 	SD_SETTING(CwSettings, cwrx_decay, "Detector decay: 0 slow, 1 medium, 2 fast"),

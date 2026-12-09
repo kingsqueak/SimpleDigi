@@ -143,13 +143,14 @@ is not. `--iq 48000 --level -80` measures the lift, and adding
 
 | File | What |
 |---|---|
-| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes and stage 9's squelch (item 1); MT63 measured again 2026-12-08 with its own random generator |
+| `awgn.json`, `awgn.md` | **the baseline**: white noise only, audio path, −20 dBFS, 16 trials, seed 1, with stage 8's decoding changes and stage 9's squelch (item 1); MT63 measured again 2026-12-08 with its own random generator; CW 2026-12-09 with its narrow filter (stage 9 item 4) |
 | `awgn-stage8.json`, `awgn-stage8.md` | the same before stage 9: commit `bf1ba74` |
 | `awgn-stage7.json`, `awgn-stage7.md` | the same before stage 8: commit `9275ec1` (`80ef8b3` and the code review's stages 1 to 6) |
 | `stage8.md` | stage 8's changes, each against the stage 7 figures: what was kept, what was dropped and why |
 | `stage9.md` | stage 9's changes against the stage 8 figures: the noise figure and the squelch that waits for a signal (item 1), what was left out and why |
 | `iq6.md` | stage 9 item 2 step 1 (IQ#6): decoders 1 and up on channels of their own with a passband to suit the mode, against the whole 4 kHz channel; clean, a station 40 dB up 1 kHz away, drift |
 | `iq7.md` | stage 9 item 3 (IQ#7, IQ#17): the noise blanker on the IQ stream (plain noise, clicks, bursts, a keyed station) and the deeper IQ stopbands (a station 90 dB up just past each filter's edge) |
+| `cw-narrow.md`, `cw-narrow.json` | stage 9 item 4 (IQ#11): the CW decoder's narrow filter that finds the station and follows its speed, at 12 to 35 WPM, tuned off, drifting, fading, beside another station or a carrier, quiet and IQ; why three quarters of a dot and the search's following (the JSON: 18 WPM, prometheus) |
 
 Measured on macOS arm64. The JSON keeps each mode's whole curve (mean copy
 and false characters at each S/N) as well as the figures. Compare a new

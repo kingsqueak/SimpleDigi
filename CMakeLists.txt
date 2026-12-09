@@ -111,6 +111,7 @@ add_library(simpledigi_modems OBJECT
   modems/contestia/contestia.cxx
   modems/contestia/register.cxx
   modems/cw/cw.cxx
+  modems/cw/cw_rx.cxx
   modems/cw/morse.cxx
   modems/cw/register.cxx
   modems/cw/view_cw.cxx

@@ -43,6 +43,15 @@ add_test(NAME cw_scan
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/cw_scan)
 set_tests_properties(cw_scan PROPERTIES TIMEOUT 300)
 
+# The CW decoder's narrow filter (modems/cw/cw_rx.h): it finds a station
+# tuned 40 Hz off, moves onto it and copies it where the 150 Hz filter alone
+# cannot, follows the speed, passes over a steady carrier, and stays put on
+# noise alone.
+add_test(NAME cw_narrow
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cw_narrow_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/cw_narrow)
+set_tests_properties(cw_narrow PROPERTIES TIMEOUT 120)
+
 # The PSK signal browser (modems/psk/viewpsk): BPSK, QPSK and PSK-R stations near the noise
 # is listed with its text, other modes are not read as PSK, and noise alone
 # lists nothing.
@@ -202,6 +211,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/thor/thor.cxx
   ${PROJECT_SOURCE_DIR}/modems/thor/thorvaricode.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/cw.cxx
+  ${PROJECT_SOURCE_DIR}/modems/cw/cw_rx.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/morse.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/view_cw.cxx
   ${PROJECT_SOURCE_DIR}/modems/feld/feld.cxx

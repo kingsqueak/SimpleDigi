@@ -238,7 +238,6 @@ void cw::init()
 
 cw::~cw() {
 	delete cwviewer;
-	if (cw_filter) delete cw_filter;
 	if (bitfilter) delete bitfilter;
 	if (trackingfilter) delete trackingfilter;
 }
@@ -302,11 +301,7 @@ cw::cw(trx_mode mode, const simpledigi::ModemContext &context)
 	agc_peak = 0.0;
 	in_replay = 0;
 
-	use_matched_filter = cfg.CWmfilt;
-
 	bandwidth = cfg.CWbandwidth;
-	if (use_matched_filter)
-		bandwidth = 2 * cfg.CWspeed;
 
 	switch (cfg.CW_fillen) {
 		case 0: FIR_FILTER_LEN = 128; break;
@@ -316,8 +311,8 @@ cw::cw(trx_mode mode, const simpledigi::ModemContext &context)
 	}
 	filnbr = cfg.CW_fillen;
 
-	cw_filter = new C_FIR_filter();
-	cw_filter->init_bandpass(FIR_FILTER_LEN, FIR_DECIMATE, 1.0*(frequency - bandwidth/2)/samplerate, 1.0*(frequency + bandwidth/2)/samplerate);
+	wide_bw = bandwidth;
+	rxf.init(wide_bw, FIR_FILTER_LEN);
 
 
 	int bfv = (symbollen / FIR_DECIMATE ) / 3;
@@ -343,12 +338,12 @@ cw::cw(trx_mode mode, const simpledigi::ModemContext &context)
 
 void cw::reset_rx_filter()
 {
+	// The carrier is not here: the front end mixes it to 0 Hz as it goes, so
+	// a new one (the operator's, or the decoder following the station) needs
+	// no new filter.
 	if (first_time ||
-		(cw_freq != frequency) ||
-		(use_matched_filter != cfg.CWmfilt) ||
 		filnbr != cfg.CW_fillen ||
-		(cfg.CWmfilt && (cw_speed != cfg.CWspeed)) ||
-		(bandwidth != cfg.CWbandwidth && !use_matched_filter)) {
+		wide_bw != cfg.CWbandwidth) {
 
 		cw_speed = cfg.CWspeed;
 
@@ -356,11 +351,7 @@ void cw::reset_rx_filter()
 		// waterfall's, or at first from the sweet spot or the saved carrier.
 		cw_freq = frequency;
 
-		use_matched_filter = cfg.CWmfilt;
-
 		bandwidth = cfg.CWbandwidth;
-		if (use_matched_filter)
-			bandwidth = 2 * cfg.CWspeed;
 
 		filnbr = cfg.CW_fillen;
 		switch (cfg.CW_fillen) {
@@ -370,11 +361,12 @@ void cw::reset_rx_filter()
 			case 3: FIR_FILTER_LEN = 1024; break;
 		}
 
-		cw_filter->init_bandpass(FIR_FILTER_LEN, FIR_DECIMATE, 1.0*(frequency - bandwidth/2)/samplerate, 1.0*(frequency + bandwidth/2)/samplerate);
+		wide_bw = bandwidth;
+		rxf.init(wide_bw, FIR_FILTER_LEN);
+		base_freq = reported_freq = frequency;
+		rx_hunt();
 
 		FFTphase = 0;
-
-		set_bandwidth(bandwidth);
 
 		pipesize = (22 * samplerate * 12) / (cfg.CWspeed * 160);
 		if (pipesize < 0) pipesize = 512;
@@ -388,10 +380,7 @@ void cw::reset_rx_filter()
 		symbollen = (int)round(samplerate * 1.2 / cfg.CWspeed);
 		fsymlen = (int)round(samplerate * 1.2 / cfg.CWfarnsworth);
 
-		int bfv = (symbollen / FIR_DECIMATE ) / 3;
-		if (bfv < 1) bfv = 1;
-
-		bitfilter->setLength(bfv);
+		set_rx_bitfilter();
 
 		phaseacc = 0.0;
 		FFTphase = 0.0;
@@ -484,9 +473,17 @@ inline void cw::update_tracking(int dur_1, int dur_2)
 	if (dur_1 < min_dot || dur_2 < min_dot) return;
 	if (dur_1 > max_dash || dur_2 > max_dash) return;
 
-	two_dots = trackingfilter->run((dur_1 + dur_2) / 2);
+	// Locked, from the difference: a dash less a dot is two dots, whatever
+	// the narrow filter added to both (their mean would read the station
+	// slower, and a longer filter for it slower still).
+	if (rxstate == RX_LOCKED)
+		two_dots = trackingfilter->run(dur_2 - dur_1);
+	else
+		two_dots = trackingfilter->run((dur_1 + dur_2) / 2);
 
 	sync_parameters();
+
+	if (rxstate == RX_LOCKED) pairs++;   // the narrow filter follows the speed (rx_control)
 }
 
 void cw::update_Status()
@@ -597,7 +594,9 @@ void cw::decode_stream(double value)
 	cw_lower = 0.95 * norm_sig;
 
 	metric = 0.8 * metric;
-	if ((noise_floor > 1e-4) && (noise_floor < sig_avg))
+	// (fldigi: noise_floor > 1e-4, an absolute level that a quiet sound card
+	// or the narrow filter's lower noise could fall under: the metric stopped)
+	if ((noise_floor > 1e-12) && (noise_floor < sig_avg))
 		metric += 0.2 * clamp(2.5 * (20*log10(norm_sig / norm_noise)) , 0, 100);
 
 	pipe[pipeptr] = norm_value;
@@ -667,18 +666,176 @@ void cw::rx_FFTprocess(const double *buf, int len)
 {
 	if (len <= 0) return;
 
-	int n = 0;
-	double fil_in = 0, fil_out = 0, bit_value = 0;
-
+	cmplx wide, narrow;
 	for (int i = 0; i < len; i++) {
-		fil_in = buf[i];
-		n = cw_filter->Irun(fil_in, fil_out);
 		smpl_ctr++;
-		if (n) {
-			bit_value = bitfilter->run(std::fabs(fil_out));   // abs() is int abs(int) under libstdc++
-			decode_stream(bit_value);
+		if (!rxf.run(buf[i], frequency, wide, narrow)) continue;
+		const double v = rxstate == RX_LOCKED ? abs(narrow) : abs(wide);
+		decode_stream(bitfilter->run(v));
+		rx_control();
+	}
+}
+
+// ---- finding the station and staying on it (cw_rx.h) ----------------------
+
+// Hunting, a keyed tone this far over the window's quiet frames is a station
+// (two searches running must agree on it); locked, the station is still
+// there while it stands this far over them.
+static const double CW_FIND_DB = 15.0;
+static const double CW_FIND_S = 1.5;       // seconds of spectra the first find needs
+static const double CW_KEEP_DB = 10.0;
+static const double CW_REACH_HZ = 100.0;   // how far from the carrier the decoder looks
+static const int    CW_ABSENT = 8;         // searches (0.5 s apart) without it: hunt again
+
+bool cw::narrow_ok() const
+{
+	return cfg.CWnarrow;
+}
+
+// The narrow filter's length at 800 Hz: three quarters of a dot at the
+// station's speed. Until the speed tracking has taken a few dot-dash pairs
+// from the station, at 30 WPM or faster, so a fast station is not smeared
+// out of reach.
+//
+// Not a whole dot, which measured 0.5 to 0.9 dB better in white noise: an
+// average as long as a dot bridges the one-dot spaces inside a character, so
+// a few wrong pairs (a fade, another station) read the station slower, the
+// filter grows longer and reads it slower still. On an off-air contest
+// recording a 30 WPM station ran down to 11 WPM in 40 s and printed nothing
+// but M's from there (2026-12-09, tests/sweep/cw-narrow.md).
+static const double CW_NARROW_DOTS = 0.75;
+
+int cw::narrow_len_now() const
+{
+	double wpm = cw_receive_speed > 0 ? cw_receive_speed : cfg.CWspeed;
+	if (pairs < 6 && wpm < 30) wpm = 30;
+	const double dot = (double)CwRx::OUT_RATE * 1.2 / wpm;
+	int n = (int)lround(CW_NARROW_DOTS * dot);
+	return n < 1 ? 1 : n;
+}
+
+void cw::set_rx_bitfilter()
+{
+	int bfv;
+	if (rxstate == RX_LOCKED) {
+		double wpm = cw_receive_speed > 0 ? cw_receive_speed : cfg.CWspeed;
+		if (pairs < 6 && wpm < 30) wpm = 30;
+		bfv = (int)lround(CwRx::OUT_RATE * 1.2 / wpm / 3);   // a third of a dot
+	} else
+		bfv = (symbollen / FIR_DECIMATE) / 3;   // fldigi's: a third of a dot at the transmit speed
+	if (bfv < 1) bfv = 1;
+	bitfilter->setLength(bfv);
+}
+
+void cw::rx_hunt()
+{
+	rxstate = RX_HUNT;
+	// back where the operator tuned: the station nearest there is the one
+	// wanted (from where the decoder last was, a stronger neighbour could be
+	// nearer, 2026-12-09)
+	if (fabs(frequency - base_freq) > 2) rx_move(base_freq, true);
+	cand_agree = 0;
+	absent = 0;
+	set_rx_bitfilter();
+	set_bandwidth(wide_bw);
+}
+
+void cw::rx_lock()
+{
+	rxstate = RX_LOCKED;
+	absent = 0;
+	pairs = 0;
+	rxf.set_narrow(narrow_len_now());
+	set_rx_bitfilter();
+	set_bandwidth(std::max(10.0, round((double)CwRx::OUT_RATE / rxf.narrow_len())));
+}
+
+// The decoder moves its own carrier: within reach of where the operator
+// tuned. The host hears of it when it has moved a hertz.
+void cw::rx_move(double hz, bool far)
+{
+	const double lo = base_freq - CW_REACH_HZ - 10, hi = base_freq + CW_REACH_HZ + 10;
+	if (hz < lo) hz = lo;
+	if (hz > hi) hz = hi;
+	frequency = hz;
+	if (!freqlocked()) tx_frequency = frequency;
+	if (fabs(frequency - reported_freq) >= 1.0) {
+		ModemBase::set_freq(frequency);
+		reported_freq = frequency;
+	}
+	if (far) rxf.clear_history();
+}
+
+void cw::rx_control()
+{
+	if (!narrow_ok()) {   // (turned off while locked: back to the width setting)
+		if (rxstate == RX_LOCKED) rx_hunt();
+		return;
+	}
+
+	// Locked, the narrow filter follows the speed: in a word space, where
+	// a new length (and the detector's smoothing starting again) cannot
+	// break a character. Between the elements of one it did (2026-12-09:
+	// "QUICA" for "QUICK" on a clean signal).
+	if (rxstate == RX_LOCKED && cw_receive_state == RS_IDLE && space_sent) {
+		const int len = narrow_len_now();
+		if (abs(len - rxf.narrow_len()) * 10 > rxf.narrow_len()) {
+			rxf.set_narrow(len);
+			set_rx_bitfilter();
+			set_bandwidth(std::max(10.0, round((double)CwRx::OUT_RATE / len)));
 		}
 	}
+
+	if (++search_tick < CwRx::OUT_RATE / 2) return;   // the search, every 0.5 s
+	search_tick = 0;
+
+	double off = 0, db = 0;
+	if (rxstate == RX_HUNT) {
+		if (!rxf.search(CW_REACH_HZ, CW_FIND_DB, CW_FIND_S, off, db)) { cand_agree = 0; return; }
+		if (cand_agree && fabs(off - cand_prev) < 5) {
+			if (rx().afc) {
+				if (fabs(off) > 0.5) rx_move(frequency + off, fabs(off) > 3);
+				rx_lock();
+			} else if (fabs(off) <= 4)
+				rx_lock();   // no following: narrow only on a station tuned well
+			cand_agree = 0;
+			return;
+		}
+		cand_prev = off;
+		cand_agree = 1;
+		return;
+	}
+	if (!rxf.ready(1.0)) return;
+	if (rxf.search(8, CW_KEEP_DB, 1.0, off, db)) {
+		absent = 0;
+		if (rx().afc) {   // following: a part of the way each time (the spectra lag 2 s behind)
+			double step = 0.3 * off;
+			if (step > 2) step = 2;
+			if (step < -2) step = -2;
+			rx_move(frequency + step, false);
+		}
+	}
+	else if (++absent >= CW_ABSENT)
+		rx_hunt();
+}
+
+// The operator tuned (or the host moved the carrier, as for a
+// transmission): hunt again from there.
+void cw::set_freq(double hz)
+{
+	const bool moved = fabs(hz - frequency) > 0.5;
+	ModemBase::set_freq(hz);
+	base_freq = reported_freq = frequency;
+	if (moved) {
+		rxf.clear_history();
+		rx_hunt();
+	}
+}
+
+void cw::snap_to_signal()
+{
+	rxf.clear_history();
+	rx_hunt();
 }
 
 int cw::rx_process(const double *buf, int len)

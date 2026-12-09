@@ -1965,8 +1965,8 @@ CW speed (WPM) -->
 <!-- type: int; default: 3 -->
 <RTTYSHIFT>-3</RTTYSHIFT>
 
-<!-- type: bool; default: false -->
-<CWMFILT>yes</CWMFILT>
+<!-- type: bool; default: true -->
+<CWTRACK>yes</CWTRACK>
 
 <!-- type: double; default: 245 -->
 <HELL_BW0>1225</HELL_BW0>
@@ -2020,9 +2020,9 @@ def test_import():
               and c.must("settings.get", key="engine.tciHost")["value"] == "127.0.0.1",
               "without apply nothing changes")
         ref = {x["key"]: x["reason"] for x in r["refused"]}
-        check(set(ref) == {"modem.rtty_shift", "modem.CWmfilt"} and ref["modem.rtty_shift"].startswith("out of range")
-              and ref["modem.CWmfilt"] == "not a bool",
-              "refused: rtty_shift -3 (out of range), CWmfilt \"yes\" (not a bool): %s" % ref)
+        check(set(ref) == {"modem.rtty_shift", "modem.CWtrack"} and ref["modem.rtty_shift"].startswith("out of range")
+              and ref["modem.CWtrack"] == "not a bool",
+              "refused: rtty_shift -3 (out of range), CWtrack \"yes\" (not a bool): %s" % ref)
         check(len(r["notTaken"]) == 1 and r["notTaken"][0].startswith("HELL_BW0"), "HELL_BW0 is not taken, and said so")
         check(r["same"] == 1 and r["notChosen"] == 3 and all(x.get("label") for x in r["changes"]),
               "TCI_PORT 50001 is already the same; CWSPEED, RTTYBAUD, CONTESTIA8BIT at fldigi's default are not chosen; labels given")

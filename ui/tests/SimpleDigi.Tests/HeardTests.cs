@@ -5,7 +5,7 @@ namespace SimpleDigi.Tests;
 
 // The Heard list: SigID's and RSID's lines, and the text of a station SigID
 // settled by decoding it (rx.sigidText, code review 2026-12-07 stage 9 item 2
-// step 4).
+// step 4) or whose RSID started a decoder (rx.rsidText, item 2's RSID half).
 public class HeardTests
 {
     private static readonly DateTime T0 = new(2026, 12, 8, 12, 0, 0);
@@ -107,6 +107,42 @@ public class HeardTests
         Assert.Same(line, tags[0]);
         HeardList.Expire(tags, DateTime.Now.AddSeconds(130));
         Assert.Empty(tags);
+    }
+
+    private static SignalTag Rsid(string mode, double hz, double sec = 0, double? rf = null, bool iq = false)
+        => new("rsid", mode, mode, hz, rf, 100, T0.AddSeconds(sec), iq);
+
+    [Fact]
+    public void RsidTextGoesOnTheRsidsLineAndStaysThroughLaterNames()
+    {
+        var tags = new List<SignalTag> { Rsid("MFSK16", 1003), Sigid("MFSK16 or Cont-16/250", 2000) };
+        var line = HeardList.Text(tags, 7, Rsid("MFSK16", 1002.8, 2), "CQ CQ de SD1TEST", Width);
+        Assert.Equal(2, tags.Count);
+        Assert.Same(line, tags[0]);
+        Assert.Equal("RSID MFSK16", line.Display);
+        Assert.Equal("CQ CQ de SD1TEST", line.Live.Text);
+        Assert.False(tags[1].Live.HasText);   // SigID's look-alike elsewhere is left alone
+        // SigID names the same signal, then the station sends its RSID again: the text stays on the line
+        HeardList.Add(tags, Sigid("MFSK16", 1000, 70), Width);
+        HeardList.Add(tags, Rsid("MFSK16", 1001, 30), Width);
+        HeardList.Text(tags, 7, Rsid("MFSK16", 1001, 31), " pse k", Width);
+        Assert.Equal(2, tags.Count);
+        Assert.Equal("RSID MFSK16", tags[0].Display);
+        Assert.Equal("CQ CQ de SD1TEST pse k", tags[0].Live.Text);
+        HeardList.End(tags, 7);
+        Assert.False(tags[0].Live.Running);
+    }
+
+    [Fact]
+    public void RsidTextWithNoRsidLineMakesOneInPlaceOfSigidsLine()
+    {
+        // (the RSID's own line expired, or came before the list was cleared)
+        var tags = new List<SignalTag> { Sigid("MFSK16", 1500), Sigid("RTTY", 2200) };
+        HeardList.Text(tags, 8, Rsid("MFSK16", 1505, 1), "abc", Width);
+        Assert.Equal(2, tags.Count);
+        Assert.Equal("RSID MFSK16", tags[0].Display);
+        Assert.Equal("RTTY 60%", tags[1].Display);
+        Assert.Equal("abc", tags[0].Live.Text);
     }
 
     [Fact]

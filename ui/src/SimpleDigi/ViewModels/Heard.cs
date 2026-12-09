@@ -2,9 +2,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace SimpleDigi.ViewModels;
 
-/// <summary>The text of a station SigID settled by decoding it
-/// (<c>rx.sigidText</c>): the decoder that told it from its look-alikes
-/// keeps reading it, and the Heard list shows the newest of what it reads.</summary>
+/// <summary>The text of a station the engine decodes on its own: one SigID
+/// settled by decoding it (<c>rx.sigidText</c>: the decoder that told it from
+/// its look-alikes keeps reading it), or one that sent an RSID away from where
+/// the operator is tuned (<c>rx.rsidText</c>). The Heard list shows the newest
+/// of what it reads.</summary>
 public sealed partial class StationText : ObservableObject
 {
     /// <summary>The engine's number for the decoder; 0: none yet.</summary>
@@ -31,8 +33,8 @@ public sealed partial class StationText : ObservableObject
 /// waterfall and in the Heard list. Clicking it tunes there in that mode.</summary>
 public sealed record SignalTag(string Source, string Mode, string Label, double AudioHz, double? RfHz, int Confidence, DateTime Heard, bool Iq = false)
 {
-    /// <summary>What SigID's decoder reads from it, once SigID has settled it
-    /// by decoding (empty until then, and for RSID).</summary>
+    /// <summary>What the engine's decoder reads from it: once SigID has settled
+    /// it by decoding, or once its RSID started one (empty until then).</summary>
     public StationText Live { get; init; } = new();
     /// <summary>When it was last heard: named, or its text grew.</summary>
     public DateTime LastHeard => Live.LastHeard > Heard ? Live.LastHeard : Heard;
@@ -46,21 +48,21 @@ public sealed record SignalTag(string Source, string Mode, string Label, double 
 }
 
 /// <summary>The Heard list's rules: one line per signal, the newest first,
-/// and a station's text (<c>rx.sigidText</c>) on its line.</summary>
+/// and a station's text (<c>rx.sigidText</c>, <c>rx.rsidText</c>) on its line.</summary>
 public static class HeardList
 {
     public const int Max = 40;
 
     /// <summary>A signal named (<c>rx.sigid</c>, <c>rx.rsid</c>). A new report
     /// near the same frequency replaces the old line. A station's text stays
-    /// with it when SigID names it again in the same mode. widthOf gives a
-    /// mode's bandwidth in Hz (0: not known).</summary>
+    /// with it when SigID or an RSID names it again in the same mode. widthOf
+    /// gives a mode's bandwidth in Hz (0: not known).</summary>
     public static void Add(IList<SignalTag> tags, SignalTag tag, Func<string, double> widthOf)
     {
         for (int i = tags.Count - 1; i >= 0; i--)
         {
             var old = tags[i];
-            bool keepsText = old.Live.Station != 0 && tag.Live.Station == 0 && tag.Source == "sigid"
+            bool keepsText = old.Live.Station != 0 && tag.Live.Station == 0
                              && SameMode(old, tag) && !LookAlike(tag) && Near(old, tag, widthOf);
             if (keepsText) tag = tag with { Live = old.Live };
             if (keepsText || SameSignal(old, tag)) tags.RemoveAt(i);
@@ -70,16 +72,17 @@ public static class HeardList
     }
 
     /// <summary>Text from the decoder SigID keeps on a station it settled by
-    /// decoding. It usually comes a moment before SigID names the signal again
-    /// with the one mode. heard: the station as the event places it (mode,
+    /// decoding (it usually comes a moment before SigID names the signal again
+    /// with the one mode), or from the decoder an RSID started (its line is
+    /// the RSID's). heard: the station as the event places it (source, mode,
     /// frequency, time). Returns its line.</summary>
     public static SignalTag Text(IList<SignalTag> tags, int station, SignalTag heard, string text, Func<string, double> widthOf)
     {
         var tag = tags.FirstOrDefault(t => t.Live.Station == station);
         if (tag == null)
         {
-            // its line, if SigID has already named it in this mode
-            tag = tags.FirstOrDefault(t => t.Source == "sigid" && t.Live.Station == 0 && SameMode(t, heard)
+            // its line, if SigID (or its RSID) has already named it in this mode
+            tag = tags.FirstOrDefault(t => t.Source == heard.Source && t.Live.Station == 0 && SameMode(t, heard)
                                            && !LookAlike(t) && Near(t, heard, widthOf));
             if (tag == null)
             {

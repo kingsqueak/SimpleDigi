@@ -352,8 +352,10 @@ public sealed partial class MainViewModel : ObservableObject
                 case "rx.cwSpeed": CwWpm = $"{e["wpm"]?.GetValue<double>():0} WPM"; break;
                 case "rx.rsid": OnRsid(e); break;
                 case "rx.sigid": OnSigid(e); break;
-                case "rx.sigidText": OnSigidText(e); break;
-                case "rx.sigidTextEnd": OnSigidTextEnd(e); break;
+                case "rx.sigidText": OnStationText(e, "sigid"); break;
+                case "rx.sigidTextEnd": OnStationTextEnd(e); break;
+                case "rx.rsidText": OnStationText(e, "rsid"); break;
+                case "rx.rsidTextEnd": OnStationTextEnd(e); break;
                 case "audio": ApplyAudio(e); break;
                 case "audio.level": ApplyLevel(e); break;
                 case "rig": ApplyRig(e); break;

@@ -527,17 +527,19 @@ public sealed partial class MainViewModel
         TryFollow();
     }
 
-    private void OnSigidText(JsonObject e)
+    /// <summary>A station's text from a decoder the engine runs on its own:
+    /// source "sigid" (<c>rx.sigidText</c>) or "rsid" (<c>rx.rsidText</c>).</summary>
+    private void OnStationText(JsonObject e, string source)
     {
         int station = e["station"]?.GetValue<int>() ?? 0;
         var text = e["text"]?.GetValue<string>() ?? "";
         if (station <= 0 || text.Length == 0) return;
         var mode = e["mode"]?.GetValue<string>() ?? "";
-        var heard = new SignalTag("sigid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 0, DateTime.Now, IsIq);
+        var heard = new SignalTag(source, mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), source == "rsid" ? 100 : 0, DateTime.Now, IsIq);
         HeardList.Text(Tags, station, heard, text, WidthOf);
     }
 
-    private void OnSigidTextEnd(JsonObject e) => HeardList.End(Tags, e["station"]?.GetValue<int>() ?? 0);
+    private void OnStationTextEnd(JsonObject e) => HeardList.End(Tags, e["station"]?.GetValue<int>() ?? 0);
 
     private double WidthOf(string mode) => Find(mode)?.BandwidthHz ?? 0;
 

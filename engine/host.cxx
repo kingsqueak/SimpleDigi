@@ -11,6 +11,7 @@
 #include <set>
 #include <sndfile.h>
 #include <samplerate.h>
+#include <cctype>
 #include <cerrno>
 #include <fcntl.h>
 #ifdef _WIN32
@@ -28,6 +29,7 @@
 #include "registry.h"
 #include "rsid.h"
 #include "sigid.h"
+#include "trials.h"
 #include "rtty.h"
 
 #include "host.h"
@@ -154,6 +156,9 @@ struct Shared : simpledigi::AudioClock, simpledigi::TxText {
 	// station may send several RSIDs in a row.
 	struct RsidSeen { int mode; bool eot; double hz; int source; bool dropped; std::chrono::steady_clock::time_point at; };
 	std::vector<RsidSeen> rsid_seen;
+	// An RSID was reported (rx.rsid): Impl may start a decoder for it.
+	// hz: the audio frequency of decoder 0's channel, as rx.rsid's audioHz.
+	virtual void rsid_reported(int mode, double hz, bool eot) {}
 
 	// AudioClock, for the modems
 	double block_ms() const override { return clock_ms; }
@@ -266,7 +271,13 @@ struct Dec : simpledigi::EventSink {
 		for (auto &kv : made) delete kv.second;
 		if (modem_src) src_delete(modem_src);
 	}
-	void add(Event &&e) { e.decoder = number; o.add(std::move(e)); }
+	void add(Event &&e) { if (hidden) return; e.decoder = number; o.add(std::move(e)); }
+	// A decoder started for an RSID (Impl::RsidDec): none of its events go
+	// out; its received text is kept here and sent as rx.rsidText.
+	bool hidden = false;
+	std::string heard;                  // its text, the last few thousand characters
+	unsigned long heard_total = 0;      // characters it has made in all: the last heard.size() of them are heard
+	double heard_ms = 0;                // the audio clock when it last made one
 	bool reused = false;                // modem came from `made`, not new
 
 	// Another mode: the running modem is shut down and mi's takes its place,
@@ -359,6 +370,15 @@ struct Dec : simpledigi::EventSink {
 	void text(int channel, unsigned int c, int style) override
 	{
 		if (c == 0 || channel < 0 || channel > 2) return;   // Throb sends NUL for an idle symbol
+		if (hidden) {
+			// printable (Latin-1) and new lines, as the modem gave them
+			if (channel != TEXT_RX || style != STYLE_RECV || c > 255 || !(c == '\n' || (c >= 32 && c != 127 && (c < 128 || c >= 160)))) return;
+			heard += (char)c;
+			heard_total++;
+			heard_ms = o.clock_ms;
+			if (heard.size() > 8192) heard.erase(0, 4096);
+			return;
+		}
 		std::string out;
 		utf[channel].feed(out, (unsigned char)c);
 		if (channel == TEXT_RX) raw += (char)c;   // as the modem gave it: what the NBEMS programs get
@@ -625,6 +645,7 @@ struct Dec : simpledigi::EventSink {
 		j["switchRequested"] = switch_requested;   // fldigi would change mode here; the engine only reports
 		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
 		add(Event::state("rx.rsid", j));
+		o.rsid_reported(mode, freq, eot);
 	}
 	void setting_changed(const char *name) override
 	{
@@ -664,6 +685,27 @@ struct Dec : simpledigi::EventSink {
 		Json j = Json::object();
 		j["station"] = station;
 		add(Event::state("rx.sigidTextEnd", j));
+	}
+	// The same for a decoder started for an RSID (Impl::RsidDec).
+	void rsid_text(int station, int mode, double freq, const std::string &text)
+	{
+		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
+		Json j = Json::object();
+		j["station"] = station;
+		j["mode"] = m ? m->name : "";
+		j["audioHz"] = round(freq * 10) / 10;
+		if (rf_of(freq) > 0) j["rfHz"] = round(rf_of(freq) * 10) / 10;
+		std::string t;
+		for (char c : text) Utf8::latin1(t, (unsigned char)c);
+		j["text"] = t;
+		add(Event::state("rx.rsidText", j));
+	}
+	void rsid_text_end(int station, const char *why)
+	{
+		Json j = Json::object();
+		j["station"] = station;
+		j["reason"] = why;
+		add(Event::state("rx.rsidTextEnd", j));
 	}
 
 	// A message of a modem's own protocol (context.h) becomes rx.message.
@@ -764,6 +806,160 @@ struct Host::Impl : Shared {
 	enum { MAX_DECODERS = 32 };
 	simpledigi::Modem *mm() const { return main->modem; }
 	Dec *dec(int n) const { auto it = decs.find(n); return it == decs.end() ? 0 : it->second; }
+
+	// ---- decoders started for RSIDs (code review 2026-12-07, stage 9 item 2) ----
+	// An RSID heard away from decoder 0 starts a decoder in its mode there,
+	// while modem.rsid_decoders is on: with an IQ source on a channel of its
+	// own (IQ#6), with a sound card at its carrier in decoder 0's audio. It
+	// is none of the client's decoders: decoder.list does not show it, and
+	// its events stay in. Its received text goes out as rx.rsidText, as that
+	// of the stations SigID's decoders settle does (rx.sigidText), with
+	// station numbers from the same count. It stops on an end-of-transmission
+	// RSID there, after RSID_IDLE_S of audio with no text (or only junk),
+	// when the window moves away from it, and when the source changes.
+	struct RsidDec {
+		int serial;
+		std::unique_ptr<Dec> dc;
+		double active_ms = 0;           // audio clock: started, or its RSID heard again
+		unsigned long sent = 0;         // dc->heard_total when its text last went out
+		unsigned long judged = 0;       // ... when its text was last judged
+		double judged_ms = 0;
+	};
+	std::vector<RsidDec> rsid_decs;
+	enum { MAX_RSID_DECODERS = 4 };
+	static constexpr double RSID_IDLE_S = 45;
+	// The audio frequency of decoder 0's channel where a decoder listens.
+	double hz0(const Dec *dc) const { return dc->own ? dc->own->dial + dc->freq - chan_dial : dc->freq; }
+	static double near_hz(const simpledigi::mode_entry *mi) { return std::max(30.0, (mi ? mi->bandwidth : 0) / 2); }
+	static double last_active(const RsidDec &r) { return std::max(r.active_ms, r.dc->heard_ms); }
+	void rsid_log(const char *fmt, const Dec *dc, double hz, const char *more)
+	{
+		char line[256];
+		const double rf = rf_of(hz);
+		char where[64];
+		if (iq && rf > 0) snprintf(where, sizeof where, "%.2f kHz", rf / 1000);
+		else snprintf(where, sizeof where, "%.0f Hz", hz);
+		snprintf(line, sizeof line, fmt, dc && dc->cur ? dc->cur->name : "", where, more);
+		main->log(simpledigi::EventSink::LOG_INFO, "rsid", line);
+	}
+	void rsid_reported(int mode, double hz, bool eot) override
+	{
+		if (!S().get_bool("rsid_decoders") || !main) return;
+		const simpledigi::mode_entry *mi = simpledigi::find_mode((trx_mode)mode);
+		if (!mi || !mi->make || mi->receive_only || (mi->adif_mode && !strcmp(mi->adif_mode, "FAX"))) return;   // a fax has no text
+		const double rf = rf_of(hz);
+		if (iq ? center <= 0 || chan_dial == 0 || fabs(rf - center) > iq::HALF_SPAN_HZ : hz < 0 || hz > iq::AUDIO_HZ) return;
+		auto apart = [&](const Dec *dc) { return fabs(hz0(dc) - hz); };
+		if (eot) {
+			// the station is done: the decoder on it stops
+			for (size_t i = rsid_decs.size(); i-- > 0;)
+				if (apart(rsid_decs[i].dc.get()) < near_hz(rsid_decs[i].dc->cur)) rsid_end(i, "end");
+			return;
+		}
+		// on decoder 0's frequency the client switches, or offers to (RsidRule)
+		if (fabs(main->freq - hz) <= std::max(50.0, (double)S().get_int("rsid_min_bw")) / 2) return;
+		// a client's decoder is on it in that mode already
+		for (auto &kv : decs)
+			if (kv.second != main && kv.second->cur == mi && apart(kv.second) < near_hz(mi)) return;
+		for (size_t i = rsid_decs.size(); i-- > 0;) {
+			RsidDec &r = rsid_decs[i];
+			if (apart(r.dc.get()) >= std::max(near_hz(mi), near_hz(r.dc->cur))) continue;
+			if (r.dc->cur == mi) { r.active_ms = clock_ms; return; }   // the same station again
+			rsid_end(i, "replaced");    // another mode there now
+		}
+		if (rsid_decs.size() >= MAX_RSID_DECODERS) {
+			// the one quiet longest makes room, if it has been quiet a while
+			size_t q = 0;
+			for (size_t i = 1; i < rsid_decs.size(); i++) if (last_active(rsid_decs[i]) < last_active(rsid_decs[q])) q = i;
+			if (clock_ms - last_active(rsid_decs[q]) < 15000) {
+				rsid_log("RSID: not decoding %s at %s: %s", 0, hz, "four RSID decoders are busy");
+				return;
+			}
+			rsid_end(q, "replaced");
+		}
+		RsidDec r;
+		r.serial = SigIdTrials::new_serial();
+		r.dc.reset(new Dec(*this, -r.serial));
+		Dec *dc = r.dc.get();
+		dc->hidden = true;
+		dc->rx.reverse = main->rx.reverse;   // AFC on, squelch at its usual level
+		if (iq) {
+			dc->carrier = iq::AUDIO_HZ / 2;
+			dc->freq = dc->carrier;
+			place(dc, rf - dc->carrier);
+		} else {
+			dc->carrier = (int)lround(hz);
+			dc->freq = dc->carrier;
+		}
+		dc->pick(mi);
+		dc->begin();
+		r.active_ms = r.judged_ms = clock_ms;
+		rsid_decs.push_back(std::move(r));
+		rsid_log("RSID: decoding %s at %s%s", dc, hz, "");
+	}
+	// Its new text, if any, to the clients.
+	void rsid_send(RsidDec &r)
+	{
+		Dec *dc = r.dc.get();
+		if (dc->heard_total == r.sent) return;
+		const size_t n = (size_t)std::min<unsigned long>(dc->heard_total - r.sent, dc->heard.size());
+		main->rsid_text(r.serial, (int)dc->cur->mode, hz0(dc), dc->heard.substr(dc->heard.size() - n));
+		r.sent = dc->heard_total;
+	}
+	// why: "end" (its end-of-transmission RSID), "quiet", "noise", "tuned",
+	// "replaced", "window", "source", "off".
+	void rsid_end(size_t i, const char *why)
+	{
+		RsidDec &r = rsid_decs[i];
+		rsid_send(r);
+		if (r.sent) main->rsid_text_end(r.serial, why);   // a station begins with its first character
+		char more[64];
+		snprintf(more, sizeof more, " (%s)", why);
+		rsid_log("RSID: stopped decoding %s at %s%s", r.dc.get(), hz0(r.dc.get()), more);
+		if (r.dc->modem) r.dc->modem->shutdown();
+		rsid_decs.erase(rsid_decs.begin() + (long)i);
+	}
+	void rsid_end_all(const char *why) { while (!rsid_decs.empty()) rsid_end(rsid_decs.size() - 1, why); }
+	// About once a second of audio: text out, and the decoders done stop.
+	// Junk: text that reads as no words (the decoder's squelch let noise
+	// through), judged as SigID's trials judge theirs; but not data, such as
+	// the base64 of an NBEMS transfer (flamp, flmsg), which reads as no words
+	// either and comes in long unbroken runs, where junk comes in short bursts.
+	static bool looks_like_data(const std::string &t)
+	{
+		int runs = 0, run = 0;
+		for (char ch : t) {
+			const unsigned char c = (unsigned char)ch;
+			if (isalnum(c) || c == '+' || c == '/' || c == '=') { if (++run == 24) runs++; }
+			else run = 0;
+		}
+		return runs >= 2;
+	}
+	void rsid_tick()
+	{
+		const bool on = S().get_bool("rsid_decoders");
+		for (size_t i = rsid_decs.size(); i-- > 0;) {
+			RsidDec &r = rsid_decs[i];
+			Dec *dc = r.dc.get();
+			if (!on) { rsid_end(i, "off"); continue; }
+			rsid_send(r);
+			// the operator took the offer: decoder 0 (or a client's decoder) is on it now
+			bool tuned = false;
+			for (auto &kv : decs) tuned = tuned || (kv.second->cur == dc->cur && fabs(hz0(kv.second) - hz0(dc)) < near_hz(dc->cur));
+			if (tuned) { rsid_end(i, "tuned"); continue; }
+			if (clock_ms - last_active(r) > RSID_IDLE_S * 1000) { rsid_end(i, "quiet"); continue; }
+			if (clock_ms - r.judged_ms >= RSID_IDLE_S * 1000) {
+				const size_t made = (size_t)std::min<unsigned long>(dc->heard_total - r.judged, dc->heard.size());
+				double share = 0, ev = 0;
+				int chars = 0;
+				const std::string t = dc->heard.substr(dc->heard.size() - made);
+				SigIdTrials::judge(t, &share, &ev, &chars);
+				r.judged = dc->heard_total;
+				r.judged_ms = clock_ms;
+				if (chars >= 20 && share < 0.3 && ev < 1 && !looks_like_data(t)) { rsid_end(i, "noise"); continue; }
+			}
+		}
+	}
 
 	// RSID and SigID, listening beside decoder 0 when their settings
 	// (modem.rsid, modem.sigid) are on: what they ask about the modem, where
@@ -1191,6 +1387,13 @@ struct Host::Impl : Shared {
 			for (auto &kv : decs) if (kv.second != main) place(kv.second);
 		}
 		update_ref();
+		// a decoder started for an RSID stays on its station, or stops when
+		// the window has left it
+		for (size_t i = rsid_decs.size(); i-- > 0;) {
+			Dec *dc = rsid_decs[i].dc.get();
+			if (hz <= 0 || !dc->own || fabs(dc->own->dial + dc->freq - hz) > iq::HALF_SPAN_HZ) rsid_end(i, "window");
+			else place(dc);
+		}
 		h.emit_rx_all();
 	}
 	// IQ#6: decoder dc (not 0) on its own channel. A new one starts on
@@ -1241,6 +1444,7 @@ struct Host::Impl : Shared {
 	{
 		scans.clear();   // their modems may still report as they shut down
 		wide_sigid.clear();   // they end their stations' text to decoder 0
+		rsid_decs.clear();
 		delete rsid;
 		delete sigid;
 		for (auto &kv : decs) delete kv.second;
@@ -1938,6 +2142,7 @@ void Host::process(Chunk &c)
 		for (auto &w : d->wide) { w->chan.reset(); w->det.reset(); }
 		d->wide_sigid.clear();
 		for (auto &w : d->scans) w->restart_rx();
+		d->rsid_end_all("source");      // the signals are others
 	} else if (!c.end) {
 		// Where the clock says this chunk should start, against where its
 		// time stamp says it does. Follow small differences slowly (the
@@ -2078,13 +2283,15 @@ void Host::iq_block(Chunk &c, float gain)
 	d->scan_window(c.s.data(), n);
 	d->win_noise.feed(c.s.data(), n);
 	// the other decoders' own channels (IQ#6), with the input gain
-	for (auto &kv : d->decs) {
-		Dec::Own *w = kv.second->own.get();
-		if (!w) continue;
+	auto own_audio = [&](Dec *dc) {
+		Dec::Own *w = dc->own.get();
+		if (!w) return;
 		const size_t from = w->audio.size();
 		w->chan.process(c.s.data(), n, w->audio);
 		for (size_t i = from; i < w->audio.size(); i++) w->audio[i] *= gain;
-	}
+	};
+	for (auto &kv : d->decs) own_audio(kv.second);
+	for (auto &r : d->rsid_decs) own_audio(r.dc.get());
 	d->chan_audio.clear();
 	d->chan.process(c.s.data(), n, d->chan_audio);
 	c.s.swap(d->chan_audio);
@@ -2146,34 +2353,37 @@ void Host::block(double *buf, int n)
 		const double lg = d->iq ? pow(10.0, d->lift.gain_db() / 20.0) : 0.0;
 		d->spectrum.set_noise(d->iq ? d->win_noise_audio * lg * lg : 0.0);
 	}
-	for (auto &kv : d->decs) {
-		Dec *dc = kv.second;
-		if (kv.first == 0) dc->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
-		else if (!dc->own) dc->feed(buf, n, [](const double *, int) {});
-		else {
-			// Its own channel, with its own lift. A channel made since decoder
-			// 0's last block may be a sample short: it waits for the next block.
-			// After a recording it hears the same quiet noise as decoder 0.
-			Dec::Own &w = *dc->own;
-			double b[BLOCK];
-			int k = 0;
-			if (d->tail) { k = n; for (int i = 0; i < n; i++) b[i] = d->raw[(size_t)i]; }
-			else if (w.audio.size() >= (size_t)n || n < BLOCK) {
-				k = (int)std::min<size_t>((size_t)n, w.audio.size());
-				for (int i = 0; i < k; i++) b[i] = w.audio[(size_t)i];
-				w.audio.erase(w.audio.begin(), w.audio.begin() + k);
-			}
-			if (k == 0) continue;
-			w.lift.hold(d->tail);
-			w.lift.set_noise(d->win_noise_audio * iq::AUDIO_HZ);
-			w.lift.apply(b, k);
-			const double lift_g = pow(10.0, w.lift.gain_db() / 20.0);
-			w.spec.set_noise(d->win_noise_audio * lift_g * lift_g);
-			dc->feed(b, k, [](const double *, int) {});
-			w.spec.feed(b, k);
-			dc->follow_band();
+	auto feed_other = [&](Dec *dc) {
+		if (!dc->own) { dc->feed(buf, n, [](const double *, int) {}); return; }
+		// Its own channel, with its own lift. A channel made since decoder
+		// 0's last block may be a sample short: it waits for the next block.
+		// After a recording it hears the same quiet noise as decoder 0.
+		Dec::Own &w = *dc->own;
+		double b[BLOCK];
+		int k = 0;
+		if (d->tail) { k = n; for (int i = 0; i < n; i++) b[i] = d->raw[(size_t)i]; }
+		else if (w.audio.size() >= (size_t)n || n < BLOCK) {
+			k = (int)std::min<size_t>((size_t)n, w.audio.size());
+			for (int i = 0; i < k; i++) b[i] = w.audio[(size_t)i];
+			w.audio.erase(w.audio.begin(), w.audio.begin() + k);
 		}
+		if (k == 0) return;
+		w.lift.hold(d->tail);
+		w.lift.set_noise(d->win_noise_audio * iq::AUDIO_HZ);
+		w.lift.apply(b, k);
+		const double lift_g = pow(10.0, w.lift.gain_db() / 20.0);
+		w.spec.set_noise(d->win_noise_audio * lift_g * lift_g);
+		dc->feed(b, k, [](const double *, int) {});
+		w.spec.feed(b, k);
+		dc->follow_band();
+	};
+	for (auto &kv : d->decs) {
+		if (kv.first == 0) kv.second->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
+		else feed_other(kv.second);
 	}
+	// the decoders started for RSIDs (one may have started in decoder 0's block)
+	for (auto &r : d->rsid_decs) feed_other(r.dc.get());
+	if (d->blocks % 16 == 0) d->rsid_tick();   // about once a second
 	d->spectrum.feed(buf, n);
 	if (d->rec) {
 		if (sf_write_double(d->rec, d->raw.data(), n) != n) record_stop("error");
@@ -2538,6 +2748,7 @@ void Host::set_source_kind(bool iq_source, bool sound)
 	d->spec.reset();
 	d->chan.reset();
 	for (auto &kv : d->decs) d->unplace(kv.second);
+	d->rsid_end_all("source");
 	d->update_ref();
 	emit_rx_all();
 }
@@ -2907,6 +3118,12 @@ void Host::tx_finish(const char *why)
 	for (auto &kv : d->decs) {
 		Dec *dc = kv.second;
 		if (dc != d->main && dc->modem) dc->modem->rx_init();
+		if (dc->modem_src) src_reset(dc->modem_src);
+		if (dc->own) { dc->own->audio.clear(); dc->own->spec.clear(); }
+	}
+	for (auto &r : d->rsid_decs) {
+		Dec *dc = r.dc.get();
+		if (dc->modem) dc->modem->rx_init();
 		if (dc->modem_src) src_reset(dc->modem_src);
 		if (dc->own) { dc->own->audio.clear(); dc->own->spec.clear(); }
 	}

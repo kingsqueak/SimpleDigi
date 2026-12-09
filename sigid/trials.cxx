@@ -814,7 +814,7 @@ void SigIdTrials::finish(size_t i, const char *stopped, SigId &sid)
 			if (set.decoders[k]->mode != o.winner)
 				continue;
 			std::unique_ptr<kept> kp(new kept);
-			kp->serial = ++kept_serial;
+			kp->serial = new_serial();
 			kp->id = set.id;
 			kp->freq = set.decoders[k]->freq;
 			kp->move_hz = set.move_hz;
@@ -912,6 +912,11 @@ void SigIdTrials::stations(std::vector<station> &out) const
 int SigIdTrials::kept_everywhere()
 {
 	return kept_total;
+}
+
+int SigIdTrials::new_serial()
+{
+	return ++kept_serial;
 }
 
 bool SigIdTrials::judge(const std::string &text, double *share, double *evidence, int *chars)

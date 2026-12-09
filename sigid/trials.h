@@ -115,6 +115,9 @@ public:
 	void stations(std::vector<station> &out) const;
 	int kept_running() const { return (int)keep.size(); }
 	static int kept_everywhere();
+	// A new station number, never used before in the program: for the
+	// decoders the host starts for RSIDs too, so the two never share one.
+	static int new_serial();
 
 	// How a text is judged (trials.cxx), for a test tool: the share of it in
 	// words, its evidence points, its characters, and whether a decoder with

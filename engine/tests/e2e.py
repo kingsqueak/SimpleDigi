@@ -786,12 +786,67 @@ def test_image():
             m = c.ws.recv(0.5)
             if m and m[0] == "text":
                 j = json.loads(m[1])
-                if j.get("event") == "rx.rsid":
+                if j.get("event") in ("rx.rsid", "rx.rsidText"):
                     heard.append(j)
                 ended = j.get("event") == "audio" and j.get("state") == "ended"
-        check(len(heard) == 1 and heard[0]["mode"] == "MFSK16" and abs(heard[0]["audioHz"] - 1500) <= 3 and heard[0]["switchRequested"],
-              "rx.rsid: MFSK16 heard at 1500 Hz while decoding BPSK31; the engine reports, it does not switch")
+        check(len(heard) == 1 and heard[0]["event"] == "rx.rsid" and heard[0]["mode"] == "MFSK16" and abs(heard[0]["audioHz"] - 1500) <= 3 and heard[0]["switchRequested"],
+              "rx.rsid: MFSK16 heard at 1500 Hz while decoding BPSK31; the engine reports, it does not switch, and starts no decoder on decoder 0's frequency")
         check(c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31", "the mode is still BPSK31")
+
+        # Decoders started for RSIDs (modem.rsid_decoders, on by default): the
+        # RSID above was on decoder 0's frequency, which the client switches
+        # to, so none started. One 500 Hz away starts a decoder in its mode
+        # there, none of the client's: its text comes as rx.rsidText, and
+        # rx.rsidTextEnd once it has been quiet for 45 s of audio.
+        rtx = os.path.join(work, "rsid-1000-tx.wav")
+        subprocess.run([A.decoder, "tx", "MFSK16", "1000", rtx, "CQ CQ de SD1TEST SD1TEST pse k", "-rsid"], capture_output=True, check=True)
+        rquiet = os.path.join(work, "rsid-1000-quiet.wav")
+        rwav2 = os.path.join(work, "rsid-1000.wav")
+        mix_wavs(rquiet, [rtx], lead_s=0.5, tail_s=55)
+        add_noise(rquiet, rwav2, 10)
+
+        def play_rsid(path):
+            got = {"rsid": [], "text": [], "end": [], "other": []}
+            c.must("audio.open", source="wav", path=path, pace="fast")
+            running, ended, t_end = False, False, time.time() + 120
+            while time.time() < t_end and not ended:
+                m = c.ws.recv(0.5)
+                if m and m[0] == "text":
+                    j = json.loads(m[1])
+                    ev = j.get("event")
+                    if ev == "audio" and j.get("state") == "running":
+                        running = True
+                    if not running:
+                        continue        # what the last recording left
+                    if ev == "rx.rsid":
+                        got["rsid"].append(j)
+                    elif ev == "rx.rsidText":
+                        got["text"].append(j)
+                    elif ev == "rx.rsidTextEnd":
+                        got["end"].append(j)
+                    elif ev == "decoder.created" or (j.get("decoder", 0) != 0 and ev not in ("audio", "audio.timeline", "audio.level")):
+                        got["other"].append(j)
+                    ended = ev == "audio" and j.get("state") == "ended"
+            return got
+
+        c.must("settings.set", key="modem.rsidWideSearch", value=True)   # RSID hears the whole passband
+        got = play_rsid(rwav2)
+        said = "".join(x["text"] for x in got["text"])
+        stations = {x["station"] for x in got["text"]}
+        check(len(got["rsid"]) == 1 and got["rsid"][0]["mode"] == "MFSK16" and abs(got["rsid"][0]["audioHz"] - 1000) <= 6,
+              "rx.rsid: MFSK16 at 1000 Hz, 500 Hz from decoder 0: %r" % [(x["mode"], x["audioHz"]) for x in got["rsid"]])
+        check(len(stations) == 1 and all(x["mode"] == "MFSK16" and abs(x["audioHz"] - 1000) < 10 for x in got["text"]),
+              "rx.rsidText: one station, MFSK16 at 1000 Hz: %r" % [(x["station"], x["mode"], x["audioHz"]) for x in got["text"][:3]])
+        check("SD1TEST SD1TEST" in said, "rx.rsidText: the station's text, read without leaving BPSK31: %r" % said)
+        check([(x["station"], x["reason"]) for x in got["end"]] == [(min(stations or {0}), "quiet")],
+              "rx.rsidTextEnd: once, after 45 s with no text: %r" % got["end"])
+        check(got["other"] == [] and len(c.must("state.get")["state"]["decoders"]) == 1,
+              "the RSID's decoder is none of the client's: no decoder.created, no events of another decoder, state.get lists decoder 0 alone")
+        c.must("settings.set", key="modem.rsid_decoders", value=False)
+        got = play_rsid(rwav2)
+        check(len(got["rsid"]) == 1 and got["text"] == [] and got["end"] == [], "modem.rsid_decoders off: the RSID is reported, nothing is decoded")
+        c.must("settings.set", key="modem.rsid_decoders", value=True)
+        c.must("settings.set", key="modem.rsidWideSearch", value=False)
         c.must("settings.set", key="modem.rsid", value=False)
 
         # SigID's trial decoders (sigid/trials.h): MFSK16 at 0 dB, which SigID
@@ -4699,6 +4754,25 @@ def test_iq():
         got = rsids(near, True)
         check(len(got) == 1 and abs(got[0]["rfHz"] - near) <= 6 and got[0]["switchRequested"],
               "wide search: an RSID inside the decoder's channel, heard by two detectors, is reported once: %r" % got)
+
+        # A decoder started for an RSID (modem.rsid_decoders): far outside
+        # decoder 0's channel, on a channel of its own, it reads the station
+        # while decoder 0 stays where it is.
+        ltx = os.path.join(work, "rsid-text.wav")
+        subprocess.run([A.decoder, "tx", "MFSK16", "1500", ltx, "CQ CQ de SD1TEST SD1TEST pse k", "-rsid"], capture_output=True, check=True)
+        rate, au = fm.read_wav_mono(ltx)
+        far2 = centre - 3700.0
+        before = [j for j in c.events if j.get("event") == "rx.frequency" and j.get("decoder") == 0][-1]
+        n = len(c.events)
+        fake.add_audio(fm.iq_from_audio(fm.resample_linear(au, rate, 48000), 1500.0), far2, loop=False)
+        c.pump(len(au) / rate + 3.0)
+        texts = [j for j in c.events[n:] if j.get("event") == "rx.rsidText" and abs(j["rfHz"] - far2) < 200]   # (the test's earlier RSIDs started decoders too)
+        said = "".join(j["text"] for j in texts)
+        check(texts and all(j["mode"] == "MFSK16" and abs(j["rfHz"] - far2) < 10 for j in texts) and len({j["station"] for j in texts}) == 1,
+              "IQ: an RSID 3.7 kHz below the centre starts a decoder there: rx.rsidText MFSK16 at %r" % sorted({round(j["rfHz"]) for j in texts}))
+        check("SD1TEST SD1TEST" in said, "IQ: the RSID's decoder reads the station on its own channel: %r" % said)
+        after = [j for j in c.events if j.get("event") == "rx.frequency" and j.get("decoder") == 0][-1]
+        check(abs(after["rfHz"] - before["rfHz"]) < 5, "IQ: decoder 0 stayed where it was (%.0f, %.0f)" % (before["rfHz"], after["rfHz"]))
         c.must("settings.set", key="modem.rsid", value=False)
 
         # ---- E. the signal browser across the whole window ----------------------------

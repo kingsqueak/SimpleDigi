@@ -63,6 +63,23 @@ RSID heard: MFSK32 at 1500 Hz      [Switch and tune]  [Ignore]
 **Switch and tune** changes to that mode and tunes to the station.
 **Ignore** dismisses it; it also goes by itself after 30 seconds.
 
+Meanwhile the station **is read for you** where it is, without your own
+mode or frequency changing (this needs **Listen for RSID across the whole
+waterfall**, since otherwise only RSIDs on your own frequency are heard): its RSID line in the Heard list gets a second
+line with the station's text, the newest at the right.
+
+```
+14:32:07  RSID MFSK32                     1000 Hz
+    CQ CQ de K2ABC K2ABC pse k
+```
+
+So you can see whether it is a CQ, a net or a contact you care about before
+you switch. The text greys when the station has sent nothing for 45 seconds
+(or when it sends an end-of-transmission RSID), and the line goes two
+minutes after its last text. Up to four stations are read like this at
+once. The setting **Decode stations that send an RSID** turns it off; turn
+it off on a slow computer.
+
 With the radio's wide (I/Q) input and **Listen for RSID across the whole
 waterfall** on, RSIDs are heard across the whole 9 kHz window, not only
 the part your decoder is in. One outside that part is listed by its
@@ -76,6 +93,7 @@ Useful settings on the **RSID** page:
 | **Narrow RSID search width** | How close to your frequency an RSID must be to change the mode by itself: half this width either side (200 Hz gives 100 Hz either side) |
 | **Only tag RSIDs, do not offer to switch** | On when the offers become a nuisance on a busy band |
 | **Keep my frequency when switching for an RSID** | On to change only the mode |
+| **Decode stations that send an RSID** | Off on a slow computer: RSIDs are then only listed and offered, not read |
 | **Send RSID at the start of each transmission** | On to announce your own mode to others. It is not sent in CW, BPSK31 or RTTY, which everyone recognises. |
 
 A macro can turn RSID on and off: `<RXRSID:on>`, `<TXRSID:off>`. See

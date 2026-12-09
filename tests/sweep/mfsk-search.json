@@ -1,0 +1,2522 @@
+{
+ "about": "tests/sweep.py results for the MFSK tone search (tests/sweep/mfsk-search.md); 8 trials, seed 1, prometheus (Linux x86_64, GCC)",
+ "runs": {
+  "base o0": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -20.11,
+     "s50_sd": 0.13,
+     "s90": -18.68,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 20.81,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -16.25,
+     "s50_sd": 0.15,
+     "s90": -12.31,
+     "s90_sd": 0.8,
+     "clean": 1.0,
+     "ttf90": 12.2,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -16.51,
+     "s50_sd": 0.08,
+     "s90": -15.23,
+     "s90_sd": 0.06,
+     "clean": 1.0,
+     "ttf90": 10.54,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -15.4,
+     "s50_sd": 0.09,
+     "s90": -14.06,
+     "s90_sd": 0.12,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -14.07,
+     "s50_sd": 0.11,
+     "s90": -12.1,
+     "s90_sd": 0.33,
+     "clean": 1.0,
+     "ttf90": 4.42,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.77,
+     "s50_sd": 0.08,
+     "s90": -11.47,
+     "s90_sd": 0.21,
+     "clean": 1.0,
+     "ttf90": 3.53,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.7,
+     "s50_sd": 0.09,
+     "s90": -11.44,
+     "s90_sd": 0.13,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.81,
+     "s50_sd": 0.13,
+     "s90": -8.72,
+     "s90_sd": 0.24,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.68,
+     "s50_sd": 0.08,
+     "s90": -5.5,
+     "s90_sd": 0.26,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -8.94,
+     "s50_sd": 0.25,
+     "s90": -4.8,
+     "s90_sd": 0.77,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.75,
+     "s50_sd": 0.34,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base o3": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 3.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1636,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -14.32,
+     "s50_sd": 0.21,
+     "s90": -10.56,
+     "s90_sd": 0.46,
+     "clean": 1.0,
+     "ttf90": 12.71,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -15.5,
+     "s50_sd": 0.23,
+     "s90": -14.04,
+     "s90_sd": 0.22,
+     "clean": 1.0,
+     "ttf90": 10.54,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -14.73,
+     "s50_sd": 0.03,
+     "s90": -13.72,
+     "s90_sd": 0.14,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -13.64,
+     "s50_sd": 0.11,
+     "s90": -12.24,
+     "s90_sd": 0.1,
+     "clean": 1.0,
+     "ttf90": 5.29,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.88,
+     "s50_sd": 0.13,
+     "s90": -11.21,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 3.62,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.59,
+     "s50_sd": 0.1,
+     "s90": -11.27,
+     "s90_sd": 0.11,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.71,
+     "s50_sd": 0.27,
+     "s90": -8.26,
+     "s90_sd": 0.18,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.64,
+     "s50_sd": 0.05,
+     "s90": -5.39,
+     "s90_sd": 0.17,
+     "clean": 1.0,
+     "ttf90": 1.19,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -9.21,
+     "s50_sd": 0.39,
+     "s90": -6.84,
+     "s90_sd": 1.0,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -4.37,
+     "s50_sd": 0.45,
+     "s90": 0.15,
+     "s90_sd": 0.85,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base o6": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 6.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1545,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1364,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1545,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -13.14,
+     "s50_sd": 0.13,
+     "s90": -12.03,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 6.7,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -12.57,
+     "s50_sd": 0.15,
+     "s90": -11.03,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 5.13,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.6,
+     "s50_sd": 0.12,
+     "s90": -10.8,
+     "s90_sd": 0.67,
+     "clean": 1.0,
+     "ttf90": 3.46,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.4,
+     "s50_sd": 0.13,
+     "s90": -11.12,
+     "s90_sd": 0.23,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.54,
+     "s50_sd": 0.08,
+     "s90": -8.35,
+     "s90_sd": 0.12,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.69,
+     "s50_sd": 0.17,
+     "s90": -5.22,
+     "s90_sd": 0.66,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -9.0,
+     "s50_sd": 0.44,
+     "s90": -6.38,
+     "s90_sd": 0.33,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.34,
+     "s50_sd": 0.47,
+     "s90": -1.54,
+     "s90_sd": 0.32,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base o12": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 12.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1636,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1455,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1182,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1636,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -10.1,
+     "s50_sd": 0.23,
+     "s90": -9.07,
+     "s90_sd": 0.11,
+     "clean": 1.0,
+     "ttf90": 3.59,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -10.46,
+     "s50_sd": 0.05,
+     "s90": -9.13,
+     "s90_sd": 0.08,
+     "clean": 1.0,
+     "ttf90": 3.37,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.12,
+     "s50_sd": 0.18,
+     "s90": -8.02,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.57,
+     "s50_sd": 0.09,
+     "s90": -5.28,
+     "s90_sd": 0.29,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -8.84,
+     "s50_sd": 0.73,
+     "s90": -4.47,
+     "s90_sd": 0.67,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.49,
+     "s50_sd": 0.36,
+     "s90": -1.23,
+     "s90_sd": 1.87,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base o25": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 25.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1364,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1455,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1818,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0818,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -7.33,
+     "s50_sd": 0.2,
+     "s90": -5.39,
+     "s90_sd": 0.54,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.31,
+     "s50_sd": 0.12,
+     "s90": -4.63,
+     "s90_sd": 0.24,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -7.8,
+     "s50_sd": 0.42,
+     "s90": -4.51,
+     "s90_sd": 0.54,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -4.77,
+     "s50_sd": 0.61,
+     "s90": 1.02,
+     "s90_sd": 1.1,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base o50": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 50.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0909,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1545,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1091,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1273,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1091,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1909,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -4.36,
+     "s50_sd": 0.11,
+     "s90": -2.7,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.6455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.76,
+     "s50_sd": 0.9,
+     "s90": -1.21,
+     "s90_sd": 0.89,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s7 o0": {
+   "decoder": "with the search (as committed)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -20.11,
+     "s50_sd": 0.13,
+     "s90": -18.68,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 20.81,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -16.25,
+     "s50_sd": 0.15,
+     "s90": -12.31,
+     "s90_sd": 0.8,
+     "clean": 1.0,
+     "ttf90": 12.2,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -16.51,
+     "s50_sd": 0.08,
+     "s90": -15.23,
+     "s90_sd": 0.06,
+     "clean": 1.0,
+     "ttf90": 10.54,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -15.4,
+     "s50_sd": 0.09,
+     "s90": -14.06,
+     "s90_sd": 0.12,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -14.07,
+     "s50_sd": 0.11,
+     "s90": -12.1,
+     "s90_sd": 0.33,
+     "clean": 1.0,
+     "ttf90": 4.42,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.77,
+     "s50_sd": 0.08,
+     "s90": -11.48,
+     "s90_sd": 0.21,
+     "clean": 1.0,
+     "ttf90": 3.53,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.7,
+     "s50_sd": 0.09,
+     "s90": -11.44,
+     "s90_sd": 0.13,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.81,
+     "s50_sd": 0.13,
+     "s90": -8.72,
+     "s90_sd": 0.24,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.68,
+     "s50_sd": 0.08,
+     "s90": -5.5,
+     "s90_sd": 0.26,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -8.94,
+     "s50_sd": 0.25,
+     "s90": -4.79,
+     "s90_sd": 0.77,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.76,
+     "s50_sd": 0.34,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s7 o12": {
+   "decoder": "with the search (as committed)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 12.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -12.8,
+     "s50_sd": 0.25,
+     "s90": -11.01,
+     "s90_sd": 0.74,
+     "clean": 0.9545,
+     "ttf90": 28.49,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -9.71,
+     "s50_sd": 0.42,
+     "s90": -7.25,
+     "s90_sd": 0.86,
+     "clean": 0.9364,
+     "ttf90": 13.93,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -13.24,
+     "s50_sd": 0.24,
+     "s90": -9.78,
+     "s90_sd": 0.4,
+     "clean": 0.9545,
+     "ttf90": 12.58,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -11.57,
+     "s50_sd": 0.34,
+     "s90": -8.46,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 8.84,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -9.43,
+     "s50_sd": 0.37,
+     "s90": -6.15,
+     "s90_sd": 0.5,
+     "clean": 0.9727,
+     "ttf90": 6.86,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -11.8,
+     "s50_sd": 0.34,
+     "s90": -10.01,
+     "s90_sd": 0.25,
+     "clean": 1.0,
+     "ttf90": 5.06,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -10.5,
+     "s50_sd": 0.05,
+     "s90": -9.17,
+     "s90_sd": 0.09,
+     "clean": 1.0,
+     "ttf90": 3.37,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.12,
+     "s50_sd": 0.18,
+     "s90": -8.02,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.57,
+     "s50_sd": 0.09,
+     "s90": -5.21,
+     "s90_sd": 0.65,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -8.84,
+     "s50_sd": 0.73,
+     "s90": -4.47,
+     "s90_sd": 0.67,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.49,
+     "s50_sd": 0.36,
+     "s90": -1.24,
+     "s90_sd": 1.87,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s7 o25": {
+   "decoder": "with the search (as committed)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 25.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -12.7,
+     "s50_sd": 0.45,
+     "s90": -8.0,
+     "s90_sd": 0.66,
+     "clean": 0.9818,
+     "ttf90": 29.26,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -9.24,
+     "s50_sd": 0.46,
+     "s90": -6.25,
+     "s90_sd": 0.26,
+     "clean": 1.0,
+     "ttf90": 13.22,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -13.58,
+     "s50_sd": 0.28,
+     "s90": -9.63,
+     "s90_sd": 0.84,
+     "clean": 0.9909,
+     "ttf90": 12.42,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -12.03,
+     "s50_sd": 0.28,
+     "s90": -8.13,
+     "s90_sd": 0.4,
+     "clean": 1.0,
+     "ttf90": 8.58,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -9.35,
+     "s50_sd": 0.21,
+     "s90": -5.52,
+     "s90_sd": 0.8,
+     "clean": 0.9727,
+     "ttf90": 6.54,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -11.53,
+     "s50_sd": 0.17,
+     "s90": -8.74,
+     "s90_sd": 0.57,
+     "clean": 0.9545,
+     "ttf90": 4.78,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -7.66,
+     "s50_sd": 0.41,
+     "s90": -5.11,
+     "s90_sd": 0.35,
+     "clean": 0.9727,
+     "ttf90": 4.74,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -7.33,
+     "s50_sd": 0.19,
+     "s90": -5.85,
+     "s90_sd": 0.29,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.37,
+     "s50_sd": 0.14,
+     "s90": -4.68,
+     "s90_sd": 0.25,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -7.8,
+     "s50_sd": 0.42,
+     "s90": -4.51,
+     "s90_sd": 0.54,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -4.78,
+     "s50_sd": 0.61,
+     "s90": 1.02,
+     "s90_sd": 1.04,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s4 o6": {
+   "decoder": "with the search, before the steady-carrier handling (same as s7 on these runs: 12 and 25 Hz equal)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 6.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -12.66,
+     "s50_sd": 0.21,
+     "s90": -10.74,
+     "s90_sd": 0.28,
+     "clean": 0.9818,
+     "ttf90": 27.85,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -9.81,
+     "s50_sd": 0.34,
+     "s90": -7.2,
+     "s90_sd": 0.18,
+     "clean": 0.9727,
+     "ttf90": 13.29,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -12.96,
+     "s50_sd": 0.4,
+     "s90": -10.03,
+     "s90_sd": 0.7,
+     "clean": 0.9545,
+     "ttf90": 13.32,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -13.14,
+     "s50_sd": 0.13,
+     "s90": -12.04,
+     "s90_sd": 0.17,
+     "clean": 1.0,
+     "ttf90": 6.7,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -12.57,
+     "s50_sd": 0.15,
+     "s90": -11.03,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 5.13,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.61,
+     "s50_sd": 0.12,
+     "s90": -10.99,
+     "s90_sd": 0.41,
+     "clean": 1.0,
+     "ttf90": 3.46,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.4,
+     "s50_sd": 0.13,
+     "s90": -11.12,
+     "s90_sd": 0.23,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.54,
+     "s50_sd": 0.08,
+     "s90": -8.35,
+     "s90_sd": 0.12,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.61,
+     "s50_sd": 0.15,
+     "s90": -5.2,
+     "s90_sd": 0.64,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -9.0,
+     "s50_sd": 0.44,
+     "s90": -6.38,
+     "s90_sd": 0.33,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.35,
+     "s50_sd": 0.47,
+     "s90": -1.54,
+     "s90_sd": 0.32,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s4 o50": {
+   "decoder": "with the search, before the steady-carrier handling (same as s7 on these runs: 12 and 25 Hz equal)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 50.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0909,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -9.66,
+     "s50_sd": 0.36,
+     "s90": -6.5,
+     "s90_sd": 0.36,
+     "clean": 0.9455,
+     "ttf90": 13.26,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1091,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -11.27,
+     "s50_sd": 0.62,
+     "s90": 0.0,
+     "s90_sd": 1.86,
+     "clean": 1.0,
+     "ttf90": 9.8,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -9.43,
+     "s50_sd": 0.41,
+     "s90": -4.77,
+     "s90_sd": 0.13,
+     "clean": 0.9818,
+     "ttf90": 5.67,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.24,
+     "s50_sd": 0.14,
+     "s90": -8.22,
+     "s90_sd": 0.51,
+     "clean": 0.9455,
+     "ttf90": 5.42,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -7.8,
+     "s50_sd": 0.42,
+     "s90": -5.01,
+     "s90_sd": 0.4,
+     "clean": 0.9727,
+     "ttf90": 4.68,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -3.72,
+     "s50_sd": 0.67,
+     "s90": -1.02,
+     "s90_sd": 0.29,
+     "clean": 1.0,
+     "ttf90": 2.5,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -5.71,
+     "s50_sd": 0.22,
+     "s90": -3.8,
+     "s90_sd": 0.32,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": 16.72,
+     "s50_sd": 5.89,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.6455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -3.76,
+     "s50_sd": 0.91,
+     "s90": -1.21,
+     "s90_sd": 0.89,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base fade": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": "moderate",
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -17.72,
+     "s50_sd": 0.27,
+     "s90": -14.97,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 19.02,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -14.62,
+     "s50_sd": 0.2,
+     "s90": -9.44,
+     "s90_sd": 1.95,
+     "clean": 0.9864,
+     "ttf90": 10.76,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -14.14,
+     "s50_sd": 0.41,
+     "s90": -9.25,
+     "s90_sd": 0.51,
+     "clean": 1.0,
+     "ttf90": 8.84,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -14.02,
+     "s50_sd": 0.45,
+     "s90": -9.7,
+     "s90_sd": 0.48,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -11.87,
+     "s50_sd": 0.38,
+     "s90": -7.36,
+     "s90_sd": 0.55,
+     "clean": 1.0,
+     "ttf90": 4.62,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -9.8,
+     "s50_sd": 0.48,
+     "s90": -4.73,
+     "s90_sd": 0.64,
+     "clean": 0.9977,
+     "ttf90": 3.46,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.16,
+     "s50_sd": 0.79,
+     "s90": -7.14,
+     "s90_sd": 0.45,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -8.4,
+     "s50_sd": 0.48,
+     "s90": -2.9,
+     "s90_sd": 1.29,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -5.08,
+     "s50_sd": 0.82,
+     "s90": -0.67,
+     "s90_sd": 0.42,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -7.74,
+     "s50_sd": 1.05,
+     "s90": -2.57,
+     "s90_sd": 0.45,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 0.19,
+     "s50_sd": 0.82,
+     "s90": 7.01,
+     "s90_sd": 2.44,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s4 fade": {
+   "decoder": "with the search, before the steady-carrier handling (same as s7 on these runs: 12 and 25 Hz equal)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": "moderate",
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -17.72,
+     "s50_sd": 0.27,
+     "s90": -14.97,
+     "s90_sd": 0.19,
+     "clean": 1.0,
+     "ttf90": 19.02,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": -14.62,
+     "s50_sd": 0.2,
+     "s90": -9.44,
+     "s90_sd": 1.85,
+     "clean": 0.9864,
+     "ttf90": 10.76,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -14.14,
+     "s50_sd": 0.41,
+     "s90": -9.25,
+     "s90_sd": 0.5,
+     "clean": 1.0,
+     "ttf90": 8.84,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -14.02,
+     "s50_sd": 0.45,
+     "s90": -9.83,
+     "s90_sd": 0.43,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -11.87,
+     "s50_sd": 0.38,
+     "s90": -7.36,
+     "s90_sd": 0.55,
+     "clean": 1.0,
+     "ttf90": 4.62,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -9.84,
+     "s50_sd": 0.49,
+     "s90": -4.42,
+     "s90_sd": 0.67,
+     "clean": 0.9977,
+     "ttf90": 3.46,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.16,
+     "s50_sd": 0.79,
+     "s90": -7.2,
+     "s90_sd": 0.45,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -8.4,
+     "s50_sd": 0.48,
+     "s90": -2.77,
+     "s90_sd": 1.32,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -5.08,
+     "s50_sd": 0.82,
+     "s90": -0.6,
+     "s90_sd": 0.41,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -7.74,
+     "s50_sd": 1.05,
+     "s90": -2.57,
+     "s90_sd": 0.45,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 0.17,
+     "s50_sd": 0.86,
+     "s90": 7.01,
+     "s90_sd": 2.44,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base drift": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 30.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1182,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1727,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.2909,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -13.27,
+     "s50_sd": 0.18,
+     "s90": -7.45,
+     "s90_sd": 0.84,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -12.95,
+     "s50_sd": 0.11,
+     "s90": -11.39,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 4.42,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.7,
+     "s50_sd": 0.08,
+     "s90": -11.33,
+     "s90_sd": 0.76,
+     "clean": 1.0,
+     "ttf90": 3.53,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.51,
+     "s50_sd": 0.1,
+     "s90": -11.35,
+     "s90_sd": 0.16,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.87,
+     "s50_sd": 0.18,
+     "s90": -8.45,
+     "s90_sd": 0.18,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.39,
+     "s50_sd": 0.16,
+     "s90": -5.24,
+     "s90_sd": 0.17,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -8.73,
+     "s50_sd": 0.63,
+     "s90": -5.47,
+     "s90_sd": 0.68,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -4.34,
+     "s50_sd": 1.13,
+     "s90": 0.92,
+     "s90_sd": 0.66,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s4 drift": {
+   "decoder": "with the search, before the steady-carrier handling (same as s7 on these runs: 12 and 25 Hz equal)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 30.0,
+    "fading": null,
+    "carrier": null,
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1818,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.2818,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -12.63,
+     "s50_sd": 0.31,
+     "s90": -10.37,
+     "s90_sd": 0.23,
+     "clean": 1.0,
+     "ttf90": 8.84,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -13.27,
+     "s50_sd": 0.17,
+     "s90": -10.75,
+     "s90_sd": 0.26,
+     "clean": 1.0,
+     "ttf90": 6.15,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -12.95,
+     "s50_sd": 0.11,
+     "s90": -11.39,
+     "s90_sd": 0.27,
+     "clean": 1.0,
+     "ttf90": 4.42,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -12.7,
+     "s50_sd": 0.08,
+     "s90": -11.39,
+     "s90_sd": 0.18,
+     "clean": 1.0,
+     "ttf90": 3.53,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -12.51,
+     "s50_sd": 0.1,
+     "s90": -11.35,
+     "s90_sd": 0.16,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -9.87,
+     "s50_sd": 0.18,
+     "s90": -8.45,
+     "s90_sd": 0.18,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -6.34,
+     "s50_sd": 0.15,
+     "s90": -5.22,
+     "s90_sd": 0.13,
+     "clean": 1.0,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": -8.73,
+     "s50_sd": 0.63,
+     "s90": -5.47,
+     "s90_sd": 0.68,
+     "clean": 1.0,
+     "ttf90": 19.98,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": -4.29,
+     "s50_sd": 1.13,
+     "s90": 0.92,
+     "s90_sd": 0.66,
+     "clean": 1.0,
+     "ttf90": 19.59,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base car": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": [
+     40.0,
+     0.0
+    ],
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -9.91,
+     "s50_sd": 4.13,
+     "s90": 12.17,
+     "s90_sd": 2.2,
+     "clean": 1.0,
+     "ttf90": 18.5,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1273,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -10.93,
+     "s50_sd": 1.58,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -11.95,
+     "s50_sd": 0.15,
+     "s90": -6.86,
+     "s90_sd": 1.0,
+     "clean": 1.0,
+     "ttf90": 6.12,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -8.42,
+     "s50_sd": 7.06,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -4.96,
+     "s50_sd": 2.65,
+     "s90": 22.83,
+     "s90_sd": 0.7,
+     "clean": 1.0,
+     "ttf90": 3.43,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -7.23,
+     "s50_sd": 1.43,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -4.33,
+     "s50_sd": 0.31,
+     "s90": 4.48,
+     "s90_sd": 3.2,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -0.53,
+     "s50_sd": 1.48,
+     "s90": 24.92,
+     "s90_sd": 1.18,
+     "clean": 0.5545,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1364,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 5.48,
+     "s50_sd": 2.5,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.8909,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s7 car": {
+   "decoder": "with the search (as committed)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": [
+     40.0,
+     0.0
+    ],
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -14.45,
+     "s50_sd": 0.78,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7909,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.3909,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.6273,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -11.95,
+     "s50_sd": 0.52,
+     "s90": -1.76,
+     "s90_sd": 3.2,
+     "clean": 1.0,
+     "ttf90": 6.12,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -8.46,
+     "s50_sd": 1.89,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -7.36,
+     "s50_sd": 8.55,
+     "s90": 29.98,
+     "s90_sd": 0.25,
+     "clean": 0.9545,
+     "ttf90": 3.46,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -6.99,
+     "s50_sd": 0.52,
+     "s90": 25.24,
+     "s90_sd": 4.92,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -4.33,
+     "s50_sd": 0.58,
+     "s90": 11.65,
+     "s90_sd": 1.63,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -0.64,
+     "s50_sd": 2.51,
+     "s90": 17.97,
+     "s90_sd": 1.56,
+     "clean": 0.9545,
+     "ttf90": 1.16,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1364,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 5.48,
+     "s50_sd": 2.5,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.8909,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s8 car": {
+   "decoder": "as committed but without the AFC leash",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": [
+     40.0,
+     0.0
+    ],
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -14.44,
+     "s50_sd": 0.69,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7818,
+     "ttf90": null,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.3,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": 21.61,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.4727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -11.95,
+     "s50_sd": 0.52,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.8364,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -8.47,
+     "s50_sd": 2.93,
+     "s90": 19.41,
+     "s90_sd": 0.57,
+     "clean": 1.0,
+     "ttf90": 4.42,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -4.98,
+     "s50_sd": 3.42,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7818,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -7.3,
+     "s50_sd": 0.53,
+     "s90": 10.27,
+     "s90_sd": 2.66,
+     "clean": 0.9727,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -4.33,
+     "s50_sd": 0.73,
+     "s90": 12.2,
+     "s90_sd": 1.39,
+     "clean": 1.0,
+     "ttf90": 1.74,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -0.61,
+     "s50_sd": 1.17,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1364,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 5.48,
+     "s50_sd": 2.5,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.8909,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "base car2": {
+   "decoder": "before (no search)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": [
+     -60.0,
+     0.0
+    ],
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -19.33,
+     "s50_sd": 0.18,
+     "s90": -17.16,
+     "s90_sd": 0.16,
+     "clean": 0.7909,
+     "ttf90": 26.18,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1727,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -9.9,
+     "s50_sd": 1.0,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7364,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -10.35,
+     "s50_sd": 9.82,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -8.95,
+     "s50_sd": 3.53,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.2091,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -5.59,
+     "s50_sd": 2.02,
+     "s90": 9.18,
+     "s90_sd": 1.54,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": 3.62,
+     "s50_sd": 2.33,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -1.18,
+     "s50_sd": 1.3,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 0.97,
+     "s50_sd": 8.89,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.2455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s7 car2": {
+   "decoder": "with the search (as committed)",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": [
+     -60.0,
+     0.0
+    ],
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -19.33,
+     "s50_sd": 0.18,
+     "s90": -17.16,
+     "s90_sd": 0.16,
+     "clean": 0.7909,
+     "ttf90": 26.18,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.0909,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -9.83,
+     "s50_sd": 1.05,
+     "s90": null,
+     "s90_sd": 3.34,
+     "clean": 0.9,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -10.33,
+     "s50_sd": 0.15,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9091,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -8.86,
+     "s50_sd": 1.81,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.7818,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -5.54,
+     "s50_sd": 0.91,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9273,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -6.66,
+     "s50_sd": 0.25,
+     "s90": -1.35,
+     "s90_sd": 3.61,
+     "clean": 0.9364,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -3.41,
+     "s50_sd": 0.35,
+     "s90": 1.7,
+     "s90_sd": 2.39,
+     "clean": 1.0,
+     "ttf90": 1.99,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -1.28,
+     "s50_sd": 3.88,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9818,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 1.01,
+     "s50_sd": 8.89,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.2455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  },
+  "s8 car2": {
+   "decoder": "as committed but without the AFC leash",
+   "channel": {
+    "carrier_hz": 1500.0,
+    "offset": 0.0,
+    "drift": 0.0,
+    "fading": null,
+    "carrier": [
+     -60.0,
+     0.0
+    ],
+    "qrm": null,
+    "impulses": null,
+    "level": -20.0,
+    "int16": false,
+    "iq": 0,
+    "iq_dial": -2000.0,
+    "iq_shift": 0.0,
+    "args": ""
+   },
+   "modes": {
+    "MFSK4": {
+     "s50": -19.33,
+     "s50_sd": 0.18,
+     "s90": -17.16,
+     "s90_sd": 0.16,
+     "clean": 0.7909,
+     "ttf90": 26.18,
+     "false_per_min": 0.2
+    },
+    "MFSK8": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1545,
+     "ttf90": null,
+     "false_per_min": 1.4
+    },
+    "MFSK11": {
+     "s50": -9.89,
+     "s50_sd": 1.11,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 1.0,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK16": {
+     "s50": -10.2,
+     "s50_sd": 0.15,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.5545,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK22": {
+     "s50": -8.82,
+     "s50_sd": 1.47,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.8273,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK31": {
+     "s50": -5.95,
+     "s50_sd": 0.59,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9273,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK32": {
+     "s50": -6.63,
+     "s50_sd": 0.24,
+     "s90": -1.77,
+     "s90_sd": 1.16,
+     "clean": 1.0,
+     "ttf90": 3.08,
+     "false_per_min": 0.0
+    },
+    "MFSK64": {
+     "s50": -3.57,
+     "s50_sd": 0.24,
+     "s90": -0.06,
+     "s90_sd": 2.84,
+     "clean": 0.9455,
+     "ttf90": 2.22,
+     "false_per_min": 0.0
+    },
+    "MFSK128": {
+     "s50": -1.18,
+     "s50_sd": 2.5,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.9818,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK64L": {
+     "s50": null,
+     "s50_sd": null,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.1727,
+     "ttf90": null,
+     "false_per_min": 0.0
+    },
+    "MFSK128L": {
+     "s50": 1.01,
+     "s50_sd": 8.89,
+     "s90": null,
+     "s90_sd": null,
+     "clean": 0.2455,
+     "ttf90": null,
+     "false_per_min": 0.0
+    }
+   }
+  }
+ }
+}

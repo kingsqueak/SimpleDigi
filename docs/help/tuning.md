@@ -96,6 +96,10 @@ nothing, however well you tune. If you do not know the mode, see
 drifts, as many do, a few hertz over a contact. Leave it **on** for almost
 everything.
 
+In **CW** and **MFSK** it also finds the station for you: click near the
+signal and the decoder moves onto it once it has heard enough of it (see
+[CW](mode-cw.md) and [MFSK](mode-mfsk.md) for how near).
+
 Turn it off when:
 
 - two signals are very close and AFC keeps sliding onto the wrong one;

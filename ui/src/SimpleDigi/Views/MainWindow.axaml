@@ -333,7 +333,7 @@
           <Button Content="▶" Command="{Binding SearchUpCommand}" Width="26" Padding="0" HorizontalContentAlignment="Center"
                   ToolTip.Tip="Find the next signal above (PSK, RTTY and SCAMP)" />
           <Border Classes="div" />
-          <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="AFC keeps the decoder on a signal that drifts. Leave it on for PSK and RTTY. It does nothing in Olivia, MT63, Thor and some other modes." />
+          <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="AFC keeps the decoder on a signal that drifts. In CW and MFSK it also finds the station near where you click. Leave it on for PSK, RTTY, CW and MFSK. It does nothing in Olivia, MT63, Thor and some other modes." />
           <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="REV swaps the high and low tones. Try it when a well tuned RTTY signal prints rubbish; leave it off otherwise." />
           <ToggleButton Classes="seg" Content="SQL" IsChecked="{Binding Squelch}" ToolTip.Tip="Squelch: text prints only while a signal is there. Off, noise prints as random letters between overs." />
           <Slider Minimum="0" Maximum="100" Value="{Binding SquelchLevel}" Width="80" VerticalAlignment="Center"

@@ -29,17 +29,27 @@ sent, accented letters too; lower case goes fastest.
 
 ## Tuning
 
-MFSK is the family that asks most of your tuning. The decoder must be
-within a quarter of the gap between two tones: about **4 Hz** for MFSK16,
-**2 Hz** for MFSK8, 8 Hz for MFSK32.
+MFSK is the family that asks most of your tuning: to read a station the
+decoder must sit within a quarter of the gap between two tones, about
+**4 Hz** for MFSK16, **1 Hz** for MFSK4, 8 Hz for MFSK32. With **AFC** on
+it gets there by itself.
 
-- The two yellow lines show the width. Put them **exactly over the edges**
-  of the signal: the lowest tone on the left line, the highest on the
-  right. Use **Zoom** to see what you are doing.
-- A station that is idle sends mostly its **lowest tone**, which shows as
-  a steady line at the left edge. Put the left yellow line on it.
-- Leave **AFC** on. Once you are within reach it pulls in the last few
-  hertz and follows slow drift.
+- **Click the middle of the signal.** With AFC on the decoder looks for
+  the station's tones within a quarter of the mode's width either side
+  of where you clicked: **60 Hz** for MFSK16 and MFSK8, **30 Hz** for
+  MFSK4, up to **100 Hz** for the wide modes. Once it has heard every one
+  of the station's tones, the lowest and highest too, it moves onto them,
+  and AFC then follows any drift.
+- That takes a few seconds on a clear signal: the first words print as
+  rubbish or not at all. On a weak one it takes longer, and a signal you
+  can barely see may not be found at all: then tune by hand as below.
+- An **idle** station sends only its lowest tone, which shows as a steady
+  line at the left edge of the signal. That is not enough to find: the
+  decoder waits until the station sends text.
+- **By hand:** the two yellow lines show the width. Put them exactly over
+  the edges of the signal: the lowest tone on the left line, the highest
+  on the right, or the left line on an idle station's steady tone. Use
+  **Zoom** to see what you are doing.
 - Easiest of all: when the station sends an **RSID**, press **Switch and
   tune** and you are tuned exactly. See
   [Signals heard](signals-heard.md). Send one yourself so others can do
@@ -105,7 +115,8 @@ On the **MFSK** page of [Settings](settings.md).
 
 | What happens | Try this |
 |---|---|
-| Nothing prints from a clear signal | Tune more closely, with **Zoom**. Then try **REV**. Then check the mode: MFSK16 and MFSK8 are nearly the same width but do not read each other. |
+| Nothing prints from a clear signal | Check **AFC** is on, click the middle of the signal and give it a few seconds of text. Or tune by hand, with **Zoom**. Then try **REV**. Then check the mode: MFSK16 and MFSK8 are nearly the same width but do not read each other. |
+| The decoder jumps onto another signal nearby | Another MFSK station within reach is being found. Tune on the one you want; if it keeps happening, turn **AFC** off once you are tuned. |
 | Text comes in bursts with gaps | The signal is fading below what this mode reads: ask for a slower mode, or try [Olivia](mode-olivia.md) |
 | Good text turns to nothing after a while | A radio has drifted. Retune; lower **Drift following speed** if it keeps happening. |
 | The tuning wanders off during pauses | Noise is pulling the AFC: turn **AFC** off once you are tuned |

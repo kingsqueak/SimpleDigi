@@ -137,6 +137,7 @@ add_library(simpledigi_modems OBJECT
   modems/wefax/wefax-pic.cxx
   modems/mfsk/interleave.cxx
   modems/mfsk/mfsk.cxx
+  modems/mfsk/mfsk_search.cxx
   modems/mfsk/register.cxx
   modems/mfsk/mfskvaricode.cxx
   modems/mt63/register.cxx

@@ -52,6 +52,13 @@ add_test(NAME cw_narrow
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/cw_narrow)
 set_tests_properties(cw_narrow PROPERTIES TIMEOUT 120)
 
+# The MFSK decoder's search for the station's tones (code review 2026-12-07,
+# stage 9 item 4, IQ#13).
+add_test(NAME mfsk_search
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mfsk_search_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/mfsk_search)
+set_tests_properties(mfsk_search PROPERTIES TIMEOUT 120)
+
 # The PSK signal browser (modems/psk/viewpsk): BPSK, QPSK and PSK-R stations near the noise
 # is listed with its text, other modes are not read as PSK, and noise alone
 # lists nothing.
@@ -208,6 +215,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/olivia/olivia.cxx
   ${PROJECT_SOURCE_DIR}/modems/contestia/contestia.cxx
   ${PROJECT_SOURCE_DIR}/modems/mfsk/mfsk.cxx
+  ${PROJECT_SOURCE_DIR}/modems/mfsk/mfsk_search.cxx
   ${PROJECT_SOURCE_DIR}/modems/thor/thor.cxx
   ${PROJECT_SOURCE_DIR}/modems/thor/thorvaricode.cxx
   ${PROJECT_SOURCE_DIR}/modems/cw/cw.cxx

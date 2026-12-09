@@ -38,6 +38,7 @@
 #include "mbuffer.h"
 #include "rx_picture.h"
 #include "mfsk_settings.h"
+#include "mfsk_search.h"
 
 
 #define	MFSKSampleRate		8000
@@ -189,6 +190,20 @@ protected:
 	std::vector<unsigned char> xmtpicbuff;  // the picture being sent, in the order it is sent
 	int		tx_spp = SAMPLES_PER_PIXEL;     // the speed the next picture is sent at
 
+	// The search for the station's tones (code review 2026-12-07, IQ#13;
+	// mfsk_search.h): with AFC on, the decoder moves onto them within its
+	// reach of where the operator tuned (anchor_freq).
+	MfskSearch	search;
+	double	anchor_freq = 0;
+	int		search_tick = 0;
+	bool	search_on = false;
+	bool	cand_have = false;
+	double	cand_off = 0;
+	double	leash = 0;          // where the search last had the station
+	int		leash_age = -1;     // checks since then; -1: AFC is free
+	void	search_step();
+	void	move_freq(double hz);
+
 	void own_settings(const simpledigi::SettingDecl *&d, int &n, void *&o) override
 	{ d = mfsk_setting_decls; n = MFSK_SETTING_COUNT; o = &cfg; }
 	void	showRxViewer(int W, int H);
@@ -233,6 +248,9 @@ public:
 	int		rx_process(const double *buf, int len) override;
 	int		tx_process() override;
 	void	shutdown() override;
+	// The operator tuned (or the host moved the carrier): the search's
+	// anchor. The decoder's own moves (AFC, the search) go round it.
+	void	set_freq(double hz) override;
 	// A picture to send (fldigi: the send window's "send colour" and "send
 	// grey" buttons, or the macros that load a file).
 	bool	send_picture(const unsigned char *rgb, int w, int h, bool grey) override;

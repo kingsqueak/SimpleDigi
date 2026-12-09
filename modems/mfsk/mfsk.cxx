@@ -300,6 +300,11 @@ mfsk::mfsk(trx_mode mfsk_mode, const simpledigi::ModemContext &context)
 
 	scopedata.alloc(symlen * 2);
 
+	// how far from where tuned the search looks: a quarter of the mode's
+	// width, at least two tones, at most 100 Hz (MFSK4 30 Hz, MFSK16 59,
+	// MFSK32 100). The wide modes copy 25 Hz off without it (MFSK128 50).
+	search.init(samplerate, symlen, numtones, std::min(100.0, std::max(bw / 4, 2 * tonespacing)));
+
 	fragmentsize = symlen;
 	bandwidth = (numtones - 1) * tonespacing;
 
@@ -791,9 +796,74 @@ void mfsk::afc()
 
 	if ( fabs(f1 - f) < ts) {
 		freqerr = decayavg(freqerr, (f1 - f), cfg.mfsk_avg);
-		set_freq(frequency - freqerr);
+		double hz = frequency - freqerr;
+		// on the search's leash while it has the station (see search_step)
+		if (leash_age >= 0)
+			hz = std::max(leash - tonespacing / 4, std::min(leash + tonespacing / 4, hz));
+		move_freq(hz);
 	}
 
+}
+
+// The decoder moves its own carrier (AFC, the search); the host hears of it.
+void mfsk::move_freq(double hz)
+{
+	ModemBase::set_freq(hz);
+}
+
+void mfsk::set_freq(double hz)
+{
+	const bool moved = fabs(hz - anchor_freq) > 0.5;
+	ModemBase::set_freq(hz);
+	anchor_freq = frequency;
+	if (moved) {
+		search.clear();
+		cand_have = false;
+		leash_age = -1;
+	}
+}
+
+// Each symbol: the search's spectrum of it; every fourth, where the
+// station's tones are. Two finds in a row that agree within a quarter of a
+// tone, more than 0.3 of a tone from where the decoder is, move it
+// there; AFC takes it from there. While the search keeps finding the
+// station, AFC may not take the decoder more than a quarter of a tone from
+// where it is (the leash): a steady carrier on the station pulled AFC half a
+// tone off it, the search pulled it back, and each jump cost text
+// (2026-12-09, MFSK22 and MFSK11). Eight checks without a find (32
+// symbols) let it go.
+void mfsk::search_step()
+{
+	if (!rx().afc) {
+		if (search_on) search.clear();
+		search_on = false;
+		cand_have = false;
+		leash_age = -1;
+		return;
+	}
+	search_on = true;
+	search.frame(anchor_freq, frequency - (tonespacing * basetone + bandwidth / 2));
+	if (++search_tick < 4) return;
+	search_tick = 0;
+
+	MfskSearch::found f;
+	const bool ok = search.find(f);
+	if (!ok) {
+		cand_have = false;
+		if (leash_age >= 0 && ++leash_age > 8) leash_age = -1;
+		return;
+	}
+	if (cand_have && fabs(f.off - cand_off) < tonespacing / 4) {
+		const double target = anchor_freq + f.off;
+		if (fabs(target - frequency) > 0.3 * tonespacing) {
+			move_freq(target);
+			freqerr = 0;
+		}
+		leash = target;
+		leash_age = 0;
+	}
+	cand_have = true;
+	cand_off = f.off;
 }
 
 void mfsk::eval_s2n()
@@ -833,6 +903,7 @@ int mfsk::rx_process(const double *buf, int len)
 		hbfilt->run ( z, z );
 // shift in frequency to the base freq
 		z = mixer(z, frequency);
+		search.put(z);   // before the band pass: the search looks wider
 // bandpass filter around the shifted center frequency
 // with required bandwidth
 		bpfilt->run ( z, z );
@@ -878,6 +949,7 @@ int mfsk::rx_process(const double *buf, int len)
 
 // frequency tracking
 			afc();
+			search_step();
 			eval_s2n();
 
 			prev2symbol = prev1symbol;

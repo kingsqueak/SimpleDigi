@@ -725,6 +725,13 @@ struct Dec : simpledigi::EventSink {
 	}
 };
 
+// SigID's trial decoders get their modems from the registry (host/listener.h).
+simpledigi::Modem *make_any_modem(int mode, const simpledigi::ModemContext &ctx)
+{
+	const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
+	return m && m->make ? m->make(m->mode, ctx) : 0;
+}
+
 } // namespace
 
 struct Host::Impl : Shared {
@@ -814,6 +821,7 @@ struct Host::Impl : Shared {
 		{
 			simpledigi::ListenerContext c;   // no modem: what decoder 0 receives is left out below
 			c.events = me;
+			c.make_modem = make_any_modem;
 			return c;
 		}
 		void feed(const float *iqs, size_t n)
@@ -1755,6 +1763,7 @@ void Host::run()
 	// RSID and SigID listen beside decoder 0 and report to it; RSID's tones go
 	// out with its transmit audio. set_mode() keeps listener.modem its modem.
 	d->listener.events = d->main;
+	d->listener.make_modem = make_any_modem;
 	d->listener.tx_audio = &d->txo;
 	d->rsid = new cRsId(settings::modem(), d->listener);   // listens only while the setting modem.rsid is on
 	d->sigid = new SigIdReceiver(settings::modem(), d->listener);

@@ -32,6 +32,7 @@
 #include <stddef.h>
 
 #include <string>
+#include <vector>
 
 #include "globals.h"
 
@@ -106,8 +107,23 @@ public:
 	// max names and scores. Returns how many were written.
 	size_t top_matches(int id, const char **names, double *scores, size_t max) const;
 
-	// Samples taken in at the analysis rate, for the test tool.
+	// Samples taken in at the analysis rate.
 	unsigned long long samples_seen() const;
+
+	// The last n samples of audio at the analysis rate (at most the 20 s
+	// kept), oldest first: what SigID's trial decoders hear (trials.h).
+	void recent_audio(size_t n, std::vector<float> &out) const;
+
+	// The modes candidate id may still be while it is one of a look-alike
+	// group that SigID has not told apart (the candidate's "mode or
+	// alternate"): up to max into out, returning how many. 0 when the
+	// candidate is settled, not of such a group, or gone.
+	size_t lookalikes(int id, trx_mode *out, size_t max) const;
+
+	// Decoding has shown candidate id to be mode, one of its look-alikes:
+	// SigID names it so from now on, as long as its spectrum keeps it in
+	// that group. False when there is no such candidate or mode.
+	bool settle(int id, trx_mode mode);
 
 	static const int analysis_rate = 8000;
 

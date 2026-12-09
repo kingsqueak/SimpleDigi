@@ -114,6 +114,9 @@ struct track {
 	int verified;
 	bool verified_settled;
 	int verified_group;
+	// The verdict came from trial decoders (SigId::settle): the cheap
+	// check no longer runs for this group.
+	bool by_trial;
 	double next_verify_s;
 };
 
@@ -357,9 +360,10 @@ struct sigid_impl {
 			tr.verified = -1;
 			tr.verified_settled = false;
 			tr.verified_group = group;
+			tr.by_trial = false;
 			tr.next_verify_s = t;
 		}
-		if (!group || t < tr.next_verify_s)
+		if (!group || tr.by_trial || t < tr.next_verify_s)
 			return;
 		// Decoding needs symbols: give it all the audio kept, less the
 		// first seconds of the signal, where preambles (PSK-R's among
@@ -426,6 +430,7 @@ struct sigid_impl {
 				tr.verified = -1;
 				tr.verified_settled = false;
 				tr.verified_group = 0;
+				tr.by_trial = false;
 			}
 			tr.lo_hz = r.lo_hz;
 			tr.hi_hz = r.hi_hz;
@@ -543,6 +548,82 @@ size_t SigId::top_matches(int id, const char **names, double *scores, size_t max
 	return 0;
 }
 
+// What a track is named: the spectral winner, or the member of its group
+// the look-alike check (or a trial) picked; the runner-up; and whether the
+// group is still undecided. narrowed: the check picked a family of the group
+// (MFSK64 or MFSK64L) but not the member.
+static void name_track(const track &tr, int &row, int &alt, bool &ambiguous, bool &narrowed)
+{
+	const classification &k = tr.cls;
+	row = k.index;
+	alt = k.alternate;
+	// The look-alike check, when it has spoken for this group, picks
+	// the member; the spectral winner is then the alternate.
+	bool checked = row >= 0 && tr.verified >= 0
+		&& signatures[tr.verified].group == signatures[row].group;
+	if (checked && tr.verified != row) {
+		alt = row;
+		row = tr.verified;
+	}
+	narrowed = checked && !tr.verified_settled;
+	// Narrowed but not settled (MFSK64 or MFSK64L): the alternate
+	// is the other member of the same family.
+	if (narrowed)
+		for (int j = 0; j < signature_count; j++)
+			if (j != row && signatures[j].group == signatures[row].group
+			    && signatures[j].fam == signatures[row].fam) {
+				alt = j;
+				break;
+			}
+	ambiguous = row >= 0 && signatures[row].group && !(checked && tr.verified_settled);
+}
+
+void SigId::recent_audio(size_t n, std::vector<float> &out) const
+{
+	impl->recent(n, out);
+}
+
+size_t SigId::lookalikes(int id, trx_mode *out, size_t max) const
+{
+	for (size_t i = 0; i < impl->tracks.size(); i++) {
+		const track &tr = impl->tracks[i];
+		if (tr.id != id)
+			continue;
+		int row, alt;
+		bool ambiguous, narrowed;
+		name_track(tr, row, alt, ambiguous, narrowed);
+		if (!ambiguous)
+			return 0;
+		size_t n = 0;
+		for (int j = 0; j < signature_count && n < max; j++)
+			if (signatures[j].group == signatures[row].group
+			    && (!narrowed || signatures[j].fam == signatures[row].fam))
+				out[n++] = signatures[j].mode;
+		return n;
+	}
+	return 0;
+}
+
+bool SigId::settle(int id, trx_mode mode)
+{
+	for (size_t i = 0; i < impl->tracks.size(); i++) {
+		track &tr = impl->tracks[i];
+		if (tr.id != id || tr.cls.index < 0)
+			continue;
+		int group = signatures[tr.cls.index].group;
+		for (int j = 0; j < signature_count; j++)
+			if (signatures[j].mode == mode && group && signatures[j].group == group) {
+				tr.verified = j;
+				tr.verified_settled = true;
+				tr.verified_group = group;
+				tr.by_trial = true;
+				return true;
+			}
+		return false;
+	}
+	return false;
+}
+
 size_t SigId::candidates(sigid_candidate *out, size_t max) const
 {
 	double t = impl->now_s();
@@ -561,32 +642,18 @@ size_t SigId::candidates(sigid_candidate *out, size_t max) const
 			c.age = tr.last_s - tr.first_s;
 			c.parts = tr.parts;
 			const classification &k = tr.cls;
-			// The look-alike check, when it has spoken for this group, picks
-			// the member; the spectral winner is then the alternate.
-			int row = k.index, alt = k.alternate;
-			bool checked = row >= 0 && tr.verified >= 0
-				&& signatures[tr.verified].group == signatures[row].group;
-			if (checked && tr.verified != row) {
-				alt = row;
-				row = tr.verified;
-			}
-			// Narrowed but not settled (MFSK64 or MFSK64L): the alternate
-			// is the other member of the same family.
-			if (checked && !tr.verified_settled)
-				for (int j = 0; j < signature_count; j++)
-					if (j != row && signatures[j].group == signatures[row].group
-					    && signatures[j].fam == signatures[row].fam) {
-						alt = j;
-						break;
-					}
+			int row, alt;
+			bool ambiguous, narrowed;
+			name_track(tr, row, alt, ambiguous, narrowed);
 			c.mode = row >= 0 ? signatures[row].mode : NUM_MODES;
 			c.name = row >= 0 ? signatures[row].name : "";
 			c.confidence = row >= 0 ? k.confidence : 0;
 			c.alternate = alt >= 0 ? signatures[alt].mode : NUM_MODES;
 			c.alternate_name = alt >= 0 ? signatures[alt].name : "";
-			c.ambiguous = row >= 0 && signatures[row].group
-				&& !(checked && tr.verified_settled);
-			c.stable = tr.same_index >= STABLE_PASSES;
+			c.ambiguous = ambiguous;
+			// A verdict from decoding (SigId::settle) is worth showing at once:
+			// the spectral winner may still swap between the look-alikes.
+			c.stable = tr.same_index >= STABLE_PASSES || (tr.by_trial && !ambiguous);
 		}
 		n++;
 	}

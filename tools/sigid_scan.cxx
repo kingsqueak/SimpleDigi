@@ -26,9 +26,15 @@
 // a summary line per file. With --candidates it also prints the signals
 // found so far, every --every seconds and at the end of each file. Reads
 // 16-bit PCM WAV only.
+//
+// --trials runs SigID's trial decoders beside it (sigid/trials.h), as a
+// receiver does, and prints each verdict as a JSON line with "trial";
+// --trial-at HZ:MODE,MODE,... starts trials of those modes at HZ from the
+// start of each file whatever SigID finds (on plain noise, for one).
 
 #include <config.h>
 
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,6 +43,9 @@
 #include <vector>
 
 #include "sigid.h"
+#include "trials.h"
+#include "registry.h"
+#include "settings_store.h"
 #include "sigid_signatures.h"
 #include "sigid_internal.h"
 
@@ -124,6 +133,52 @@ static void on_hit(const sigid_hit &h, void *arg)
 
 static int top_n = 0;
 
+// Trials: the registry's modems at default settings.
+static simpledigi::Modem *make_modem(int mode, const simpledigi::ModemContext &ctx)
+{
+	const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
+	return m && m->make ? m->make(m->mode, ctx) : 0;
+}
+
+struct trial_state {
+	const char *file;
+	const SigId *sigid;
+};
+
+static void json_text(const std::string &t)
+{
+	putchar('"');
+	for (size_t i = 0; i < t.size(); i++) {
+		unsigned char c = (unsigned char)t[i];
+		if (c == '"' || c == '\\')
+			printf("\\%c", c);
+		else if (c >= 32 && c < 127)
+			putchar(c);
+		else
+			printf("\\u%04x", c);
+	}
+	putchar('"');
+}
+
+static void on_trial(const SigIdTrials::outcome &o, void *arg)
+{
+	trial_state *s = static_cast<trial_state *>(arg);
+	printf("{\"file\":\"%s\",\"trial\":%d,\"t\":%.2f,\"freq\":%.1f,\"winner\":\"%s\","
+	       "\"stopped\":\"%s\",\"seconds\":%.1f,\"tried\":%d,\"detail\":",
+	       s->file, o.id, (double)s->sigid->samples_seen() / SigId::analysis_rate, o.freq,
+	       o.winner_name, o.stopped, o.seconds, o.tried);
+	json_text(o.detail);
+	printf(",\"text\":");
+	json_text(o.text.size() > 200 ? o.text.substr(o.text.size() - 200) : o.text);
+	printf(",\"texts\":{");
+	for (size_t k = 0; k < o.texts.size(); k++) {
+		printf("%s\"%s\":", k ? "," : "", o.texts[k].first);
+		const std::string &t = o.texts[k].second;
+		json_text(t.size() > 300 ? t.substr(t.size() - 300) : t);
+	}
+	printf("}}\n");
+}
+
 static void print_candidates(const char *file, double t, const SigId &sigid)
 {
 	sigid_candidate c[64];
@@ -154,7 +209,11 @@ static void usage()
 		"Runs the SigID core over each file and prints hits as JSON lines.\n"
 		"--candidates also prints the signals found, at the end of each file\n"
 		"and every S seconds when --every is given.\n"
-		"--signatures prints the signature table as JSON lines.\n");
+		"--signatures prints the signature table as JSON lines.\n"
+		"--trials runs the trial decoders on look-alikes SigID leaves undecided;\n"
+		"--trial-at HZ:MODE,MODE,... tries those modes at HZ from the start\n"
+		"(names as in --signatures); --trial-squelch L runs them with the squelch\n"
+		"on at level L.\n");
 }
 
 int main(int argc, char **argv)
@@ -163,7 +222,40 @@ int main(int argc, char **argv)
 	bool show_candidates = false;
 	double every = 0;
 	std::vector<const char *> files;
+	bool trials = false;
+	double trial_at = 0, trial_sql = -1;
+	std::vector<trx_mode> trial_modes;
 	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--trials")) {
+			trials = true;
+			continue;
+		}
+		if (!strcmp(argv[i], "--trial-squelch") && i + 1 < argc) {
+			trial_sql = atof(argv[++i]);
+			continue;
+		}
+		if (!strcmp(argv[i], "--trial-at") && i + 1 < argc) {
+			std::string spec = argv[++i];
+			size_t colon = spec.find(':');
+			trial_at = atof(spec.substr(0, colon).c_str());
+			std::string rest = colon == std::string::npos ? "" : spec.substr(colon + 1);
+			while (!rest.empty()) {
+				size_t comma = rest.find(',');
+				std::string name = rest.substr(0, comma);
+				rest = comma == std::string::npos ? "" : rest.substr(comma + 1);
+				int k = 0;
+				for (; k < sigid::signature_count; k++)
+					if (!strcasecmp(sigid::signatures[k].name, name.c_str()))
+						break;
+				if (k == sigid::signature_count) {
+					fprintf(stderr, "no signature %s\n", name.c_str());
+					return 2;
+				}
+				trial_modes.push_back(sigid::signatures[k].mode);
+			}
+			trials = true;
+			continue;
+		}
 		if (!strcmp(argv[i], "--block") && i + 1 < argc)
 			block = (size_t)atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--candidates"))
@@ -212,22 +304,40 @@ int main(int argc, char **argv)
 		}
 		scan_state st = { files[n], 0 };
 		SigId sigid(on_hit, &st);
-		double next_print = every;
+		static simpledigi::SettingsStore settings;
+		trial_state ts = { files[n], &sigid };
+		SigIdTrials tr(trials ? make_modem : 0, &settings, on_trial, &ts);
+		if (trial_sql >= 0)
+			tr.set_squelch(true, trial_sql);
+		if (!trial_modes.empty())
+			tr.start(0, trial_at, &trial_modes[0], (int)trial_modes.size(), sigid);
+		clock_t cpu0 = clock();
+		double next_print = every, next_trial = 1.0;
 		for (size_t at = 0; at < audio.size(); at += block) {
 			size_t len = audio.size() - at < block ? audio.size() - at : block;
 			sigid.receive(&audio[at], len, rate);
 			double t = (double)(at + len) / rate;
+			if (trials && t >= next_trial) {
+				tr.update(sigid);
+				next_trial += 1.0;
+			}
 			if (show_candidates && every > 0 && t >= next_print) {
 				print_candidates(files[n], t, sigid);
 				next_print += every;
 			}
 		}
+		int still_running = tr.running();
+		if (trials) {
+			tr.update(sigid);
+			tr.judge_all(sigid);
+		}
 		if (show_candidates)
 			print_candidates(files[n], (double)audio.size() / rate, sigid);
 		printf("{\"file\":\"%s\",\"summary\":true,\"rate\":%d,\"seconds\":%.2f,"
-		       "\"analysed\":%llu,\"hits\":%d}\n",
+		       "\"analysed\":%llu,\"hits\":%d,\"cpu\":%.2f,\"trialsRunning\":%d}\n",
 		       files[n], rate, (double)audio.size() / rate,
-		       sigid.samples_seen(), st.hits);
+		       sigid.samples_seen(), st.hits, (double)(clock() - cpu0) / CLOCKS_PER_SEC,
+		       still_running);
 	}
 	if (sigid::trace) {
 		static const char *fam[] = { "OOK", "HELL_OOK", "FSK2", "MFSK", "OLIVIA", "IFK",

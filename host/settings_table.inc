@@ -27,6 +27,7 @@ SD_ROW(BOOL, sigid_marks, true, "Tag identified signals", "Adds a tag for each s
 SD_ROW(INT, sigid_min_conf, 10, "Smallest confidence to tag", "SigID tags a signal only when it is at least this sure of the mode. Raise it, for example to 40, if you see too many wrong guesses; lower it to see guesses on weaker signals.")
 SD_LIMITS(sigid_min_conf, 0, 100, 10, 50, "%")
 SD_ROW(BOOL, sigid_ambiguous, true, "Tag look-alikes before they are told apart", "Some modes look alike at first, such as THOR and DominoEX. On: such a signal is tagged at once as one or the other. Off: it is tagged only once SigID is sure which it is.")
+SD_ROW(BOOL, sigid_trials, true, "Decode look-alikes to tell them apart", "Some modes look the same on the waterfall, such as Olivia and Contestia, MFSK16 and Contestia 16/250, or THOR and DominoEX. When SigID cannot tell which one a signal is, it briefly decodes it as each of them and keeps the one that gives readable text. Turn this off on a slow computer.")
 SD_ROW(INT, sigid_repeat_s, 300, "Tag the same signal again after", "A signal already tagged is not tagged again until this much time has passed. Lower it to be reminded more often of stations that stay on frequency.")
 SD_LIMITS(sigid_repeat_s, 10, SD_ANY, 60, 900, "s")
 SD_ROW(BOOL, TransmitRSid, false, "Send RSID at the start of each transmission", "Sends a short burst before your transmission that tells other stations' software which mode you are using, so they can switch to it. Not sent in CW, BPSK31 or RTTY, which everyone recognises.")

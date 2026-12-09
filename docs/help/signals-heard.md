@@ -96,6 +96,16 @@ not on at start, because it uses more of the computer's power.
 A signal is named only after it has held the same answer for a while, and
 then not again for 5 minutes. The one you are decoding is not named.
 
+Some modes look the same on the waterfall: Olivia and Contestia of the same
+size, MFSK16 and Contestia 16/250, MFSK64 and MFSK64L, Thor and DominoEX at
+the same speed. SigID first tags such a signal with both names ("MFSK16 or
+Cont-16/250"). When it cannot tell them apart by itself, it decodes the
+signal briefly as each of them, out of sight, and keeps the one that gives
+readable text; the signal is then tagged again with that one name. This
+takes 10 to 20 seconds for most of these modes and up to a minute and a half
+for the slowest (Olivia 64/500, Thor Micro). On a weak signal it may not
+decide; the tag then keeps both names, and it tries again two minutes later.
+
 With **Wideband IQ** on, SigID looks at the whole 9 kHz window, not only
 around where you are tuned, and the Heard list shows each signal's
 frequency on the air in kHz (`14071.20 kHz`) in place of an audio frequency.
@@ -105,6 +115,7 @@ frequency on the air in kHz (`14071.20 kHz`) in place of an audio frequency.
 |---|---|
 | **Smallest confidence to tag** | Raise it (to 40, say) if you see too many wrong names; lower it to see guesses on weak signals |
 | **Tag look-alikes before they are told apart** | Off to see only names SigID is sure of |
+| **Decode look-alikes to tell them apart** | Off on a slow computer: SigID then names fewer look-alikes |
 | **Tag the same signal again after** | Lower it to be reminded more often of a station that stays put |
 
 ## Follow

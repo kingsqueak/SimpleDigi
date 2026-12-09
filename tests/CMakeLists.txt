@@ -126,6 +126,12 @@ add_test(NAME sigid_full
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sigid/check_sigid.py
   --scan $<TARGET_FILE:sigid_scan> --key full)
 set_tests_properties(sigid_full PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+# SigID's trial decoders: look-alikes SigID leaves undecided (MFSK16 and
+# Olivia 8/125 at 0 dB, THOR Micro) named rightly; none named on plain noise.
+add_test(NAME sigid_trials
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sigid/trials_check.py
+  --scan $<TARGET_FILE:sigid_scan> --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/sigid_trials)
+set_tests_properties(sigid_trials PROPERTIES TIMEOUT 600)
 
 # Every test has a time limit (modem_decode also caps transmit audio and text).
 set_tests_properties(registry PROPERTIES TIMEOUT 60)
@@ -219,6 +225,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/sigid/sigid.cxx
   ${PROJECT_SOURCE_DIR}/sigid/sigid_trx.cxx
   ${PROJECT_SOURCE_DIR}/sigid/signatures.cxx
+  ${PROJECT_SOURCE_DIR}/sigid/trials.cxx
   ${PROJECT_SOURCE_DIR}/sigid/verify.cxx)
 target_link_libraries(modern_alone PRIVATE ${SIMPLEDIGI_AUDIO_LIBS})   # libsamplerate: RSID's resampler
 target_include_directories(modern_alone PRIVATE $<TARGET_PROPERTY:simpledigi_modems,INTERFACE_INCLUDE_DIRECTORIES>

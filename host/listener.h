@@ -24,6 +24,10 @@ struct ListenerContext {
 	EventSink *events = 0;
 	// RSID's tones, written between the modem's own audio. Null: they go nowhere.
 	TxAudio   *tx_audio = 0;
+	// Makes a modem of a mode in the context given, as the registry's
+	// entries do: SigID's trial decoders (sigid/trials.h), which decode a
+	// signal it cannot name from its look alone. Null: no trials.
+	Modem    *(*make_modem)(int mode, const ModemContext &ctx) = 0;
 };
 
 } // namespace simpledigi

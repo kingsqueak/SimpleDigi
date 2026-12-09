@@ -794,6 +794,42 @@ def test_image():
         check(c.must("state.get")["state"]["decoders"][0]["mode"]["mode"] == "BPSK31", "the mode is still BPSK31")
         c.must("settings.set", key="modem.rsid", value=False)
 
+        # SigID's trial decoders (sigid/trials.h): MFSK16 at 0 dB, which SigID
+        # alone leaves as "MFSK16 or Cont-16/250", is decoded both ways and
+        # then named MFSK16 alone
+        swav = os.path.join(work, "sigid-mfsk16.wav")
+        stx = os.path.join(work, "sigid-mfsk16-tx.wav")
+        subprocess.run([A.decoder, "tx", "MFSK16", "1500", stx,
+                        "CQ CQ de KC2RGW KC2RGW pse k. The quick brown fox jumps over the lazy dog 0123456789. " * 2],
+                       capture_output=True, check=True)
+        with wave.open(stx, "rb") as w:
+            sig = [v / 32768.0 for v in array.array("h", w.readframes(w.getnframes()))][:60 * 8000]
+        rng = random.Random(5)
+        noise_sd = math.sqrt(sum(v * v for v in sig) / len(sig) * 4000 / 2500.0)   # 0 dB in 2500 Hz
+        mixed = [v + rng.gauss(0, noise_sd) for v in [0.0] * 32000 + sig + [0.0] * 32000]
+        k = 0.1 / math.sqrt(sum(v * v for v in mixed) / len(mixed))
+        with wave.open(swav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(array.array("h", [max(-32768, min(32767, int(round(v * k * 32767)))) for v in mixed]).tobytes())
+        c.must("settings.set", key="modem.sigid", value=True)
+        c.must("audio.open", source="wav", path=swav, pace="fast")
+        named, ended = [], False
+        t_end = time.time() + 120
+        while time.time() < t_end and not ended:
+            m = c.ws.recv(0.5)
+            if m and m[0] == "text":
+                j = json.loads(m[1])
+                if j.get("event") == "rx.sigid":
+                    named.append(j)
+                ended = j.get("event") == "audio" and j.get("state") == "ended"
+        labels = [(x["label"], round(x["audioHz"])) for x in named]
+        check(any(x["label"] == "MFSK16" and x["mode"] == "MFSK16" and abs(x["audioHz"] - 1500) < 30 for x in named)
+              and all("MFSK16" in x["label"] for x in named if abs(x["audioHz"] - 1500) < 100),
+              "rx.sigid: MFSK16 at 0 dB is named MFSK16 alone once its trial decoders have told it from Contestia 16/250: %r" % labels)
+        c.must("settings.set", key="modem.sigid", value=False)
+
         # ---- Hell and WEFAX (finding 13 of the design review): open-ended grey
         # pictures, through the host and the WebSocket, against modem_decode's own
         def receive(mode, carrier, path, then_mode=None):

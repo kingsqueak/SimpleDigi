@@ -44,6 +44,7 @@
 #include "listener.h"
 #include "modem_api.h"
 #include "sigid.h"
+#include "trials.h"
 
 namespace {
 
@@ -78,6 +79,9 @@ struct SigIdReceiver::impl {
 	const simpledigi::SettingsStore &cfg;
 	const simpledigi::ListenerContext &lc;
 	SigId *sigid = 0;
+	// Decoders tried on look-alikes SigID cannot tell apart (trials.h);
+	// none when the host makes no modems for it.
+	SigIdTrials *trials = 0;
 
 	double last_log_s = -LOG_EVERY_S;
 	std::string last_logged;
@@ -91,7 +95,24 @@ struct SigIdReceiver::impl {
 	std::chrono::steady_clock::time_point labels_time;
 
 	impl(const simpledigi::SettingsStore &s, const simpledigi::ListenerContext &l) : cfg(s), lc(l) {}
-	~impl() { delete sigid; }
+	~impl() { delete trials; delete sigid; }
+
+	// A trial's verdict goes to the log: SigID's name for the signal changes
+	// with it, and is marked again as such.
+	static void trial_outcome(const SigIdTrials::outcome &o, void *arg)
+	{
+		impl *me = static_cast<impl *>(arg);
+		if (!me->lc.events || *o.stopped)
+			return;
+		char line[512];
+		if (o.winner != NUM_MODES)
+			snprintf(line, sizeof(line), "SigID: decoding shows the signal at %.0f Hz is %s (%.0f s; %s)",
+				o.freq, o.winner_name, o.seconds, o.detail.c_str());
+		else
+			snprintf(line, sizeof(line), "SigID: decoding could not tell which mode the signal at %.0f Hz is (%.0f s; %s)",
+				o.freq, o.seconds, o.detail.c_str());
+		me->lc.events->log(simpledigi::EventSink::LOG_INFO, "trials", line);
+	}
 
 	void publish_labels(const std::vector<sigid_label> &now)
 	{
@@ -227,6 +248,10 @@ void SigIdReceiver::start()
 	if (!p->sigid)
 		p->sigid = new SigId;
 	p->sigid->reset();
+	if (!p->trials && p->lc.make_modem)
+		p->trials = new SigIdTrials(p->lc.make_modem, &p->cfg, impl::trial_outcome, p);
+	if (p->trials)
+		p->trials->reset();
 	p->forget();
 }
 
@@ -254,6 +279,12 @@ void SigIdReceiver::receive(const float *buf, size_t len, int samplerate)
 	double now = (double)p->sigid->samples_seen() / SigId::analysis_rate;
 	if (now - p->last_mark_s >= MARK_EVERY_S) {
 		p->last_mark_s = now;
+		if (p->trials) {
+			if (p->cfg.get_bool("sigid_trials"))
+				p->trials->update(*p->sigid);
+			else if (p->trials->running())
+				p->trials->reset();
+		}
 		sigid_candidate c[32];
 		size_t n = std::min(p->sigid->candidates(c, 32), (size_t)32);
 		p->update_labels(c, n);

@@ -169,6 +169,7 @@ add_library(simpledigi_modems OBJECT
   sigid/sigid.cxx
   sigid/sigid_trx.cxx
   sigid/signatures.cxx
+  sigid/trials.cxx
   sigid/verify.cxx
   dsp/fftfilt.cxx
   dsp/filters.cxx
@@ -245,7 +246,7 @@ target_include_directories(modem_decode PRIVATE tools engine)
 add_executable(jtty_decode tools/jtty_decode.cxx)
 target_link_libraries(jtty_decode PRIVATE simpledigi_modems)
 
-# SigID over WAV files (TCIdigi's sigid-scan, unmodified): prints hits and candidates as JSON lines.
+# SigID over WAV files (TCIdigi's sigid-scan): prints hits and candidates as JSON lines; --trials runs its trial decoders.
 add_executable(sigid_scan tools/sigid_scan.cxx)
 target_link_libraries(sigid_scan PRIVATE simpledigi_modems)
 

@@ -1,0 +1,702 @@
+// ----------------------------------------------------------------------------
+//
+//	trials.cxx -- SigID's trial decoders
+//
+// Copyright (C) 2026
+//		Chris, KC2RGW
+//
+// This file is part of fldigi.
+//
+// Fldigi is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Fldigi is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with fldigi.  If not, see <http://www.gnu.org/licenses/>.
+// ----------------------------------------------------------------------------
+
+#include <config.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cctype>
+#include <cstring>
+
+#include <samplerate.h>
+
+#include "context.h"
+#include "modem_api.h"
+#include "sigid.h"
+#include "sigid_internal.h"
+#include "sigid_signatures.h"
+#include "trials.h"
+
+using namespace sigid;
+
+namespace {
+
+// Decoders running at once in the whole program. A signal's trials start
+// only when all its decoders fit. The Olivia receiver is the costly one.
+const int MAX_DECODERS = 6;
+std::atomic<int> running_total(0);
+
+// A signal SigID has left undecided this long (it has had a few tries of
+// its own by then) gets trials.
+const double START_AGE_S = 6.0;
+// Trials outlast SigID losing the signal (or seeing it moved, or named
+// otherwise) for this long.
+const double LOST_S = 10.0;
+// ... and the same look-alikes for this many calls running.
+const int HOLD_CALLS = 3;
+// The audio SigID already holds, up to this much, goes to new decoders at
+// once, so they need not wait for the signal's next minute.
+const double PRIME_S = 15.0;
+// A signal whose trials found no winner is tried again after this long.
+const double RETRY_S = 120.0;
+// Trials end once the signal moves this far (or a tenth of its width, for
+// wide ones: SigID's middle of a 2 kHz signal wanders), or after this many seconds of
+// audio (from the characters a decoder of the slowest mode makes).
+const double MOVE_HZ = 25.0;
+const double LIMIT_MIN_S = 20.0;
+const double LIMIT_MAX_S = 90.0;
+// (Olivia 64/500 makes about two thirds of the characters its numbers
+// promise: 0.47 a second.)
+const double LIMIT_CHARS = 45.0;
+
+// The text is judged on at least this many characters (spaces aside).
+const int MIN_CHARS = 12;
+// ... and a winner has at least this many words of two characters or more
+// ("CQ CQ CQ de").
+const int MIN_WORDS = 4;
+
+const signature *find_row(trx_mode mode)
+{
+	for (int i = 0; i < signature_count; i++)
+		if (signatures[i].mode == mode)
+			return &signatures[i];
+	return 0;
+}
+
+// The three families trials are for (code review 2026-12-07, stage 9 item 2:
+// the other look-alike pairs are told apart well enough, or are rare).
+bool in_scope(const signature &s)
+{
+	return s.fam == FAM_OLIVIA || s.fam == FAM_MFSK || s.fam == FAM_IFK;
+}
+
+// Characters a second a decoder of the mode makes, roughly: what it takes
+// to judge it.
+double chars_per_s(const signature &s)
+{
+	double bits = log2((double)std::max(2, s.tones));
+	switch (s.fam) {
+	case FAM_OLIVIA:
+		// A block of 64 symbols (Contestia 32) carries one character per bit
+		// of a symbol.
+		return s.baud * bits / (s.name[0] == 'C' ? 32.0 : 64.0);
+	case FAM_MFSK:
+		// Rate 1/2 FEC, about 8 varicode bits a character with its gap.
+		return s.baud * bits / 2 / 8;
+	case FAM_IFK:
+		// Four bits a symbol: DominoEX about 8 to a character, THOR twice that.
+		return s.baud * 4 / (s.name[0] == 'T' ? 16.0 : 8.0);
+	default:
+		return 1;
+	}
+}
+
+// How much of a decoder's output reads as words. The right decoder prints
+// the station's text; a wrong one prints junk, and a varicode decoder's
+// junk is mostly common letters, so counting letters is not enough (THOR
+// Micro read as DominoEX scores 0.98 that way). A word here is what an
+// operator types: letters in one case (or capitalised), or a callsign,
+// locator or number in capitals and digits, 1 to 12 long, with a vowel
+// once it has 4 letters and no more than 4 consonants in a row, perhaps
+// ending in punctuation. The score is the share of the characters (spaces
+// aside) that are in such words. A first cut: step 3 is a better judge.
+struct judged {
+	int chars = 0;          // characters other than spaces and line ends
+	int good = 0;           // those in words that look like words
+	int words = 0;          // such words of two characters or more
+	double share() const { return chars ? (double)good / chars : 0; }
+};
+
+bool is_vowel(char c)
+{
+	return strchr("aeiouyAEIOUY", c) != 0;
+}
+
+bool up(char c) { return c >= 'A' && c <= 'Z'; }
+bool dg(char c) { return c >= '0' && c <= '9'; }
+
+// KC2RGW, G4ABC, 9A1AA, VK2/G4ABC, KC2RGW/P: a prefix of up to three
+// capitals and digits, a digit, then one to four capitals; perhaps more
+// such parts joined by '/'.
+bool callsign_like(const std::string &w)
+{
+	bool any = false;
+	size_t at = 0;
+	while (at <= w.size()) {
+		size_t slash = w.find('/', at);
+		std::string part = w.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
+		size_t k = part.size();
+		while (k > 0 && up(part[k - 1]))
+			k--;
+		size_t suffix = part.size() - k;
+		bool call = suffix >= 1 && suffix <= 4 && k >= 2 && k <= 4 && dg(part[k - 1]);
+		for (size_t i = 0; call && i + 1 < k; i++)
+			call = up(part[i]) || dg(part[i]);
+		bool plain = !part.empty() && part.size() <= 3;   // the P of /P, the VK2 of VK2/
+		for (size_t i = 0; plain && i < part.size(); i++)
+			plain = up(part[i]) || dg(part[i]);
+		if (!call && !plain)
+			return false;
+		any = any || call;
+		if (slash == std::string::npos)
+			break;
+		at = slash + 1;
+	}
+	return any;
+}
+
+// FN30, FN30as: a Maidenhead locator.
+bool locator_like(const std::string &w)
+{
+	if (w.size() != 4 && w.size() != 6)
+		return false;
+	bool ok = up(w[0]) && up(w[1]) && w[0] <= 'R' && w[1] <= 'R' && dg(w[2]) && dg(w[3]);
+	if (ok && w.size() == 6)
+		ok = ((w[4] >= 'a' && w[4] <= 'x') || (w[4] >= 'A' && w[4] <= 'X'))
+		     && ((w[5] >= 'a' && w[5] <= 'x') || (w[5] >= 'A' && w[5] <= 'X'));
+	return ok;
+}
+
+// 50W, 15C, 100w, 7MHz: digits, then at most three letters.
+bool number_with_unit(const std::string &w)
+{
+	size_t k = 0;
+	while (k < w.size() && dg(w[k]))
+		k++;
+	if (k == 0 || w.size() - k > 3)
+		return false;
+	for (size_t i = k; i < w.size(); i++)
+		if (!((w[i] >= 'a' && w[i] <= 'z') || up(w[i])))
+			return false;
+	return true;
+}
+
+bool lower_abbreviation(const std::string &w)
+{
+	static const char *const list[] = {
+		"tnx", "thx", "hw", "pwr", "rst", "qth", "wx", "cw", "gm", "gn", "fb", "hr", "nr",
+		"sk", "kn", "bk", "dx", "tx", "rx", "ssb", "qrz", "qsl", "qso", "qrm", "qrn", "qsb",
+		"qsy", "qrp", "mr", "ms", "mrs", "dr", "st", "nd", "rd", "th", "km", "hz", "khz", "mhz",
+		"w", "ft", "cq", "pls", "msg", "wkd", "cfm", "vy", "gl", "hpy", "frm", "bcnu", "cl", 0 };
+	std::string lw;
+	for (size_t i = 0; i < w.size(); i++)
+		lw += (char)tolower((unsigned char)w[i]);
+	for (int i = 0; list[i]; i++)
+		if (lw == list[i])
+			return true;
+	return false;
+}
+
+bool word_like(const std::string &w0)
+{
+	std::string w = w0;
+	while (!w.empty() && strchr(".,?!:;", w[w.size() - 1]))
+		w.erase(w.size() - 1);
+	if (w.empty() || w.size() > 12)
+		return false;
+	int upper = 0, lower = 0, digit = 0, vowels = 0, run = 0, longest = 0;
+	for (size_t i = 0; i < w.size(); i++) {
+		char c = w[i];
+		bool up = c >= 'A' && c <= 'Z', lo = c >= 'a' && c <= 'z', dg = c >= '0' && c <= '9';
+		if (!up && !lo && !dg && c != '/' && c != '-' && c != '\'')
+			return false;
+		upper += up;
+		lower += lo;
+		digit += dg;
+		if (up || lo) {
+			if (is_vowel(c))
+				vowels++, run = 0;
+			else
+				longest = std::max(longest, ++run);
+		} else
+			run = 0;
+	}
+	// One case, or a capital and then lower case.
+	bool capitalised = upper == 1 && w[0] >= 'A' && w[0] <= 'Z';
+	if (upper && lower && !capitalised)
+		return false;
+	// A letter alone: only the words a, I and k (over). Junk is full of them.
+	if (w.size() == 1 && !digit)
+		return strchr("aAIkK", w[0]) != 0;
+	// Letters and no vowel: an abbreviation in capitals (QTH, RST, CQ) or one
+	// operators type in lower case. Junk is full of "gtm", "rn".
+	if (!digit && !vowels && (lower || capitalised) && !lower_abbreviation(w))
+		return false;
+	// Letters with digits: a callsign, a locator, or a number with a unit.
+	if (digit && (upper || lower) && !callsign_like(w) && !locator_like(w) && !number_with_unit(w))
+		return false;
+	if (!digit && upper + lower >= 4 && !vowels)
+		return false;
+	return longest <= 4;
+}
+
+judged judge_text(const std::string &t)
+{
+	judged j;
+	std::string w;
+	for (size_t i = 0; i <= t.size(); i++) {
+		char c = i < t.size() ? t[i] : ' ';
+		// Spaces, line ends and control characters part words; only what
+		// lies between them is counted.
+		if ((unsigned char)c <= ' ' || c == 127) {
+			if (!w.empty()) {
+				j.chars += (int)w.size();
+				if (word_like(w)) {
+					j.good += (int)w.size();
+					j.words += w.size() >= 2;
+				}
+				w.clear();
+			}
+		} else
+			w += c;
+	}
+	return j;
+}
+
+// A winner reads as text and clearly better than every other decoder.
+const double WIN_SHARE = 0.7;
+const double WIN_LEAD = 0.3;
+
+} // namespace
+
+// One decoder of a trial: a modem of one mode, fed SigID's 8 kHz audio
+// (through a converter when the modem runs at another rate), whose text is
+// kept.
+struct SigIdTrials::decoder : simpledigi::EventSink {
+	trx_mode mode;
+	const signature *row;
+	simpledigi::RxControls rx;
+	simpledigi::ModemContext ctx;
+	simpledigi::Modem *modem = 0;
+	SRC_STATE *src = 0;
+	double ratio = 1.0;
+	std::string got;        // its text
+	std::vector<float> conv;
+	std::vector<double> dbl;
+
+	decoder(trx_mode m, const signature *r) : mode(m), row(r) {}
+	~decoder()
+	{
+		if (modem) {
+			modem->shutdown();
+			delete modem;
+			running_total--;
+		}
+		if (src)
+			src_delete(src);
+	}
+	bool make(SigIdTrials::maker mk, const simpledigi::SettingsSource *settings, double freq,
+	          bool squelch, double level)
+	{
+		rx.afc = true;
+		rx.squelch = squelch;
+		rx.squelch_level = level;
+		ctx.settings = settings;
+		ctx.rx = &rx;
+		ctx.events = this;
+		modem = mk((int)mode, ctx);
+		if (!modem)
+			return false;
+		running_total++;
+		modem->settings_changed();
+		modem->init();
+		modem->set_freq(freq);
+		modem->rx_init();
+		int rate = modem->get_samplerate();
+		if (rate != SigId::analysis_rate) {
+			int err = 0;
+			src = src_new(SRC_SINC_FASTEST, 1, &err);
+			if (!src)
+				return false;
+			ratio = (double)rate / SigId::analysis_rate;
+		}
+		return true;
+	}
+	void feed(const float *x, size_t n)
+	{
+		if (!n)
+			return;
+		if (!src) {
+			dbl.assign(x, x + n);
+		} else {
+			conv.resize((size_t)(n * ratio) + 256);
+			SRC_DATA d;
+			memset(&d, 0, sizeof d);
+			d.data_in = x;
+			d.input_frames = (long)n;
+			d.data_out = &conv[0];
+			d.output_frames = (long)conv.size();
+			d.src_ratio = ratio;
+			if (src_process(src, &d) != 0)
+				return;
+			dbl.assign(conv.begin(), conv.begin() + d.output_frames_gen);
+		}
+		for (size_t at = 0; at < dbl.size(); at += 512)
+			modem->rx_process(&dbl[at], (int)std::min<size_t>(512, dbl.size() - at));
+	}
+	void text(int channel, unsigned int c, int style) override
+	{
+		if (channel == TEXT_RX && style == STYLE_RECV && c < 256)
+			got += (char)c;
+	}
+};
+
+struct SigIdTrials::trial_set {
+	int id;
+	double freq;
+	double heard_s = 0;     // audio the decoders have had
+	double limit_s;
+	double move_hz;         // it has moved once its middle is this far off
+	double lost_s = 0;      // how long SigID has not shown it where it was
+	bool forced;
+	std::string key;        // the look-alikes it was started for (holding's key)
+	std::vector<std::unique_ptr<decoder> > decoders;
+};
+
+// Where the middle of an MFSK, THOR or DominoEX signal's tones is, from
+// the audio x heard of it, near SigID's f0. SigID's middle is the middle of
+// the energy it sees, which on a weak signal can be 10 Hz off; MFSK16's
+// tones are 15.6 Hz apart and its decoder copies nothing that far off. The
+// power at each frequency near f0 (in frames of one symbol, added up) is
+// laid against the mode's comb of tones, moved by up to 1.5 tones either
+// way: the place where the comb takes the most power is the signal's. Other
+// families (Olivia and Contestia search for their tones themselves), or too
+// little audio: f0.
+static double tone_centre(const std::vector<float> &x, double f0, const signature &row)
+{
+	if ((row.fam != FAM_MFSK && row.fam != FAM_IFK) || x.size() < (size_t)(2 * SigId::analysis_rate))
+		return f0;
+	const double sp = row.spacing;
+	const int tones = row.tones;
+	const double search = 1.5 * sp;
+	const double half = (tones - 1) / 2.0 * sp + search + sp;
+	// The last 8 s at most.
+	size_t use = std::min(x.size(), (size_t)(8 * SigId::analysis_rate));
+	std::vector<std::complex<double> > z;
+	double fz = zoom(&x[x.size() - use], use, f0, half / 0.6, z);
+	int len = std::max(4, (int)floor(fz / row.baud + 0.5));
+	if (z.size() < (size_t)(4 * len))
+		return f0;
+	const double step = std::max(0.25, sp / 16);
+	const int k_half = (int)ceil(half / step);
+	std::vector<double> power(2 * k_half + 1, 0.0);
+	std::vector<std::complex<double> > rot(power.size());
+	for (size_t g = 0; g < power.size(); g++) {
+		double w = -2 * M_PI * ((int)g - k_half) * step / fz;
+		rot[g] = std::complex<double>(cos(w), sin(w));
+	}
+	for (size_t at = 0; at + len <= z.size(); at += len)
+		for (size_t g = 0; g < power.size(); g++) {
+			std::complex<double> acc(0, 0), ph(1, 0);
+			for (int i = 0; i < len; i++) {
+				acc += z[at + i] * ph;
+				ph *= rot[g];
+			}
+			power[g] += std::norm(acc);
+		}
+	// The power at f Hz from f0, between grid points.
+	auto at_hz = [&](double f) {
+		double p = f / step + k_half;
+		int i = (int)floor(p);
+		if (i < 0 || i + 1 >= (int)power.size())
+			return 0.0;
+		return power[i] + (p - i) * (power[i + 1] - power[i]);
+	};
+	double best = 0, best_off = 0;
+	for (double off = -search; off <= search + 1e-9; off += step) {
+		double sum = 0;
+		for (int k = 0; k < tones; k++)
+			sum += at_hz(off + (k - (tones - 1) / 2.0) * sp);
+		if (sum > best) {
+			best = sum;
+			best_off = off;
+		}
+	}
+	return f0 + best_off;
+}
+
+// The decoder that reads as text and clearly better than every other (one
+// with too little text counts as none), or -1.
+static int pick(const SigIdTrials::trial_set &set)
+{
+	int best = -1;
+	double best_share = 0, second = 0;
+	for (size_t k = 0; k < set.decoders.size(); k++) {
+		judged j = judge_text(set.decoders[k]->got);
+		double s = j.chars >= MIN_CHARS && j.words >= MIN_WORDS ? j.share() : 0;
+		if (s > best_share) {
+			second = best_share;
+			best_share = s;
+			best = (int)k;
+		} else
+			second = std::max(second, s);
+	}
+	return best >= 0 && best_share >= WIN_SHARE && best_share - second >= WIN_LEAD ? best : -1;
+}
+
+SigIdTrials::SigIdTrials(maker mk, const simpledigi::SettingsSource *st, outcome_callback cb, void *arg)
+	: make(mk), settings(st), callback(cb), callback_arg(arg)
+{
+}
+
+SigIdTrials::~SigIdTrials()
+{
+}
+
+void SigIdTrials::reset()
+{
+	sets.clear();
+	retry_at.clear();
+	holding.clear();
+	last_seen = 0;
+}
+
+int SigIdTrials::running() const
+{
+	int n = 0;
+	for (size_t i = 0; i < sets.size(); i++)
+		n += (int)sets[i]->decoders.size();
+	return n;
+}
+
+int SigIdTrials::running_everywhere()
+{
+	return running_total;
+}
+
+bool SigIdTrials::start(int id, double freq, const trx_mode *modes, int n, SigId &sid)
+{
+	if (last_seen == 0)
+		last_seen = sid.samples_seen();
+	return begin(id, freq, modes, n, 0, true, sid);
+}
+
+bool SigIdTrials::begin(int id, double freq, const trx_mode *modes, int n, double prime_s, bool forced, SigId &sid)
+{
+	if (!make || n < 1)
+		return false;
+	std::unique_ptr<trial_set> set(new trial_set);
+	set->id = id;
+	set->freq = freq;
+	set->forced = forced;
+	double slowest = 1e9;
+	set->move_hz = MOVE_HZ;
+	// What SigID has already heard of the signal: where its tones are, and
+	// a start for the decoders.
+	std::vector<float> past;
+	if (prime_s > 0)
+		sid.recent_audio((size_t)(prime_s * SigId::analysis_rate), past);
+	for (int i = 0; i < n; i++) {
+		const signature *row = find_row(modes[i]);
+		if (!row)
+			return false;
+		slowest = std::min(slowest, chars_per_s(*row));
+		set->move_hz = std::max(set->move_hz, row->bandwidth / 10);
+		std::unique_ptr<decoder> d(new decoder(modes[i], row));
+		if (!d->make(make, settings, tone_centre(past, freq, *row), squelch, squelch_level))
+			return false;
+		set->decoders.push_back(std::move(d));
+	}
+	set->limit_s = std::min(LIMIT_MAX_S, std::max(LIMIT_MIN_S, LIMIT_CHARS / slowest + 10));
+	for (size_t i = 0; i < set->decoders.size(); i++)
+		set->decoders[i]->feed(past.empty() ? 0 : &past[0], past.size());
+	set->heard_s = (double)past.size() / SigId::analysis_rate;
+	sets.push_back(std::move(set));
+	return true;
+}
+
+void SigIdTrials::finish(size_t i, const char *stopped, SigId &sid)
+{
+	trial_set &set = *sets[i];
+	outcome o;
+	o.id = set.id;
+	o.freq = set.freq;
+	o.winner = NUM_MODES;
+	o.winner_name = "";
+	o.stopped = stopped ? stopped : "";
+	o.seconds = set.heard_s;
+	o.tried = (int)set.decoders.size();
+	if (!stopped) {
+		char one[96];
+		for (size_t k = 0; k < set.decoders.size(); k++) {
+			const decoder &d = *set.decoders[k];
+			judged j = judge_text(d.got);
+			snprintf(one, sizeof(one), "%s%s %.2f of %d", k ? ", " : "", d.row->name, j.share(), j.chars);
+			o.detail += one;
+			o.texts.push_back(std::make_pair(d.row->name, d.got));
+		}
+		int best = pick(set);
+		if (best >= 0) {
+			const decoder &d = *set.decoders[best];
+			o.winner = d.mode;
+			o.winner_name = d.row->name;
+			o.text = d.got;
+			if (!set.forced)
+				sid.settle(set.id, d.mode);
+		} else if (!set.forced) {
+			retry_at[set.id] = (double)sid.samples_seen() / SigId::analysis_rate + RETRY_S;
+		}
+	}
+	if (callback)
+		callback(o, callback_arg);
+	sets.erase(sets.begin() + (long)i);
+}
+
+void SigIdTrials::judge_all(SigId &sid)
+{
+	while (!sets.empty())
+		finish(sets.size() - 1, 0, sid);
+}
+
+void SigIdTrials::update(SigId &sid)
+{
+	const unsigned long long seen = sid.samples_seen();
+	const double now = (double)seen / SigId::analysis_rate;
+
+	// What SigID heard since the last call (it keeps 20 s; this runs every second).
+	const double step_s = (double)(seen - last_seen) / SigId::analysis_rate;
+	if (!sets.empty() && seen > last_seen) {
+		std::vector<float> fresh;
+		sid.recent_audio((size_t)(seen - last_seen), fresh);
+		for (size_t i = 0; i < sets.size(); i++) {
+			for (size_t k = 0; k < sets[i]->decoders.size(); k++)
+				sets[i]->decoders[k]->feed(fresh.empty() ? 0 : &fresh[0], fresh.size());
+			sets[i]->heard_s += (double)fresh.size() / SigId::analysis_rate;
+		}
+	}
+	last_seen = seen;
+
+	sigid_candidate c[32];
+	size_t n = std::min(sid.candidates(c, 32), (size_t)32);
+
+	// Trials end with a winner, at their time limit, or (unjudged) when the
+	// signal goes, moves, or SigID settles it on its own.
+	for (size_t i = sets.size(); i-- > 0;) {
+		trial_set &set = *sets[i];
+		if (!set.forced) {
+			const sigid_candidate *cand = 0;
+			for (size_t k = 0; k < n; k++)
+				if (c[k].id == set.id)
+					cand = &c[k];
+			// SigID sees a wide, slow signal (Olivia 64/500) in pieces now and
+			// then, and its track comes back under a new number: the same
+			// look-alikes where the decoders listen are the same signal.
+			for (size_t k = 0; k < n && !cand; k++) {
+				if (!c[k].ambiguous || set.freq < c[k].lo - set.move_hz || set.freq > c[k].hi + set.move_hz)
+					continue;
+				bool taken = false;
+				for (size_t j = 0; j < sets.size() && !taken; j++)
+					taken = sets[j]->id == c[k].id;
+				trx_mode other[16];
+				size_t m = sid.lookalikes(c[k].id, other, 16);
+				if (!taken && std::string((const char *)other, m * sizeof(trx_mode)) == set.key) {
+					set.id = c[k].id;
+					cand = &c[k];
+				}
+			}
+			trx_mode now_modes[16];
+			size_t m = cand && cand->ambiguous ? sid.lookalikes(cand->id, now_modes, 16) : 0;
+			// Its middle wanders too: moved means by more than half its width.
+			double moved = cand ? std::max(set.move_hz, (cand->hi - cand->lo) / 2) : 0;
+			const char *why = !cand ? "gone" : !cand->ambiguous ? "settled by SigID"
+				: fabs(cand->center - set.freq) > moved ? "moved"
+				: std::string((const char *)now_modes, m * sizeof(trx_mode)) != set.key ? "named anew" : 0;
+			// SigID settling it ends the trials at once. Losing it, or seeing
+			// it elsewhere or named otherwise, only when that lasts: SigID's
+			// track of a weak, wide signal breaks up every few seconds.
+			if (why && cand && cand->ambiguous == 0) {
+				finish(i, why, sid);
+				continue;
+			}
+			set.lost_s = why ? set.lost_s + step_s : 0;
+			if (set.lost_s > LOST_S) {
+				finish(i, why, sid);
+				continue;
+			}
+		}
+		// Judged at the time limit, or sooner once one is clearly right and
+		// every decoder has said enough (or the right one has said plenty:
+		// a wrong one may print nothing at all).
+		bool enough = true;
+		int most = 0;
+		for (size_t k = 0; k < set.decoders.size(); k++) {
+			int chars = judge_text(set.decoders[k]->got).chars;
+			enough = enough && chars >= MIN_CHARS;
+			most = std::max(most, chars);
+		}
+		enough = enough || most >= 3 * MIN_CHARS;
+		if (set.heard_s >= set.limit_s || (enough && pick(set) >= 0))
+			finish(i, 0, sid);
+	}
+
+	// New trials for signals SigID has left undecided: the same look-alikes
+	// for a few calls running. (Not SigID's "stable": that wants the same
+	// member each pass, and MFSK16 against Contestia 16/250 swaps
+	// members on every pass while the group holds.)
+	std::map<int, held> now_held;
+	for (size_t k = 0; k < n; k++) {
+		const sigid_candidate &cand = c[k];
+		trx_mode modes[16];
+		size_t m = cand.ambiguous ? sid.lookalikes(cand.id, modes, 16) : 0;
+		if (m < 2)
+			continue;
+		std::string key((const char *)modes, m * sizeof(trx_mode));
+		std::map<int, held>::const_iterator h = holding.find(cand.id);
+		held &hn = now_held[cand.id];
+		hn.key = key;
+		hn.calls = h != holding.end() && h->second.key == key ? h->second.calls + 1 : 1;
+		if (hn.calls < HOLD_CALLS || cand.age < START_AGE_S)
+			continue;
+		bool busy = false;
+		for (size_t i = 0; i < sets.size() && !busy; i++)
+			busy = sets[i]->id == cand.id;
+		if (busy)
+			continue;
+		std::map<int, double>::iterator r = retry_at.find(cand.id);
+		if (r != retry_at.end() && now < r->second)
+			continue;
+		bool ok = true;
+		for (size_t j = 0; j < m && ok; j++) {
+			const signature *row = find_row(modes[j]);
+			ok = row && in_scope(*row);
+		}
+		if (!ok || running_total + (int)m > MAX_DECODERS)
+			continue;
+		if (begin(cand.id, cand.center, modes, (int)m, std::min(PRIME_S, cand.age), false, sid))
+			sets.back()->key = key;
+	}
+	holding.swap(now_held);
+	// Forget retry times of signals long gone.
+	for (std::map<int, double>::iterator r = retry_at.begin(); r != retry_at.end();) {
+		bool here = false;
+		for (size_t k = 0; k < n && !here; k++)
+			here = c[k].id == r->first;
+		if (!here && now >= r->second)
+			retry_at.erase(r++);
+		else
+			++r;
+	}
+}

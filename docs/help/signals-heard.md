@@ -108,6 +108,23 @@ takes 10 to 40 seconds for most of these modes and up to two minutes
 for the slowest (Olivia 64/500, Thor Micro). On a weak signal it may not
 decide; the tag then keeps both names, and it tries again two minutes later.
 
+Once a station is settled this way, SigID **keeps reading it**, and its
+line in the Heard list gets a second line with the station's text, the
+newest at the right, as the signal browser shows PSK and RTTY:
+
+```
+14:33:12  MFSK16 71%                      1500 Hz
+    CQ CQ de K2ABC K2ABC pse k
+```
+
+Read it for a CQ or a call you want, then click the line to tune to the
+station and read it in the main window. The text greys when the station
+has been gone for 20 seconds, and the line goes two minutes after its last
+text. Up to four stations are read like this at once; a fifth is named but
+not read. This works only for the look-alike modes above (Olivia,
+Contestia, MFSK, Thor and DominoEX), and only for signals SigID had to
+decode to tell apart: a station SigID names at once gets no text line.
+
 With **Wideband IQ** on, SigID looks at the whole 9 kHz window, not only
 around where you are tuned, and the Heard list shows each signal's
 frequency on the air in kHz (`14071.20 kHz`) in place of an audio frequency.
@@ -117,7 +134,7 @@ frequency on the air in kHz (`14071.20 kHz`) in place of an audio frequency.
 |---|---|
 | **Smallest confidence to tag** | Raise it (to 40, say) if you see too many wrong names; lower it to see guesses on weak signals |
 | **Tag look-alikes before they are told apart** | Off to see only names SigID is sure of |
-| **Decode look-alikes to tell them apart** | Off on a slow computer: SigID then names fewer look-alikes |
+| **Decode look-alikes to tell them apart** | Off on a slow computer: SigID then names fewer look-alikes, and no station gets a text line |
 | **Tag the same signal again after** | Lower it to be reminded more often of a station that stays put |
 
 ## Follow

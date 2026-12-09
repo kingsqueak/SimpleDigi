@@ -204,6 +204,14 @@ struct EventSink {
 	// SigID: a signal identified in the passband (fldigi's mode number, its
 	// label, the audio frequency, confidence in percent).
 	virtual void sigid(int mode, const char *label, double freq, int confidence) {}
+	// SigID's decoding of a look-alike it settled (sigid/trials.h): the
+	// decoder that won keeps decoding that station, and its text comes here
+	// as it grows. station numbers the decoder (never used again); text is
+	// what is new since the last call, printable Latin-1 and newlines; freq
+	// is where the decoder listens now. Then sigid_text_end once, when it
+	// stops (the signal gone, SigID off or started again).
+	virtual void sigid_text(int station, int mode, double freq, const char *text) {}
+	virtual void sigid_text_end(int station) {}
 	// A listener changed a setting itself (RSID: the RTTY speed and shift of
 	// a code it heard, DominoEX's FEC, "rsid" with rsid_auto_disable). The
 	// store holds the new value; the host tells its clients.

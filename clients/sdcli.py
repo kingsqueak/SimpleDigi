@@ -324,6 +324,9 @@ class Client:
                 self.note("level: source %.1f peak / %.1f rms dBFS%s, to modem %.1f / %.1f%s, gain %g dB" % (
                     j.get("peakDbfs", 0), j.get("rmsDbfs", 0), " (clipping)" if j.get("clipping") else "",
                     j.get("postPeakDbfs", 0), j.get("postRmsDbfs", 0), " (CLIPPING)" if j.get("postClipping") else "", j.get("gainDb", 0)))
+            elif ev == "rx.sigidText":
+                self.note("[sigid station %s, %s at %s] %s" % (j.get("station"), j.get("mode"),
+                          "%.0f Hz" % j["rfHz"] if "rfHz" in j else "%.0f Hz audio" % j.get("audioHz", 0), j.get("text", "")))
             elif ev in ("rx.metric", "rx.channelClear"):
                 pass   # too many (rx.status has S/N); a scanner channel going quiet is for a UI
             else:

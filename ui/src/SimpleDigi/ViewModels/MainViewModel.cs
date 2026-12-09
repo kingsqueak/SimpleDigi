@@ -270,8 +270,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_s2Until is { } b && now > b) { S2 = ""; _s2Until = null; }
         if (_mainUntil is { } m && now > m) { StatusMain = ""; _mainUntil = null; }
         if (ContactCall.Length > 0) RefreshContactInfo();
-        for (int i = Tags.Count - 1; i >= 0; i--)
-            if ((now - Tags[i].Heard).TotalSeconds > 120) Tags.RemoveAt(i);
+        HeardList.Expire(Tags, now);
         for (int i = Channels.Count - 1; i >= 0; i--)
             if ((now - Channels[i].LastHeard).TotalMinutes > 5) Channels.RemoveAt(i);
         if (RsidPrompt != null && now > _rsidUntil) RsidPrompt = null;
@@ -353,6 +352,8 @@ public sealed partial class MainViewModel : ObservableObject
                 case "rx.cwSpeed": CwWpm = $"{e["wpm"]?.GetValue<double>():0} WPM"; break;
                 case "rx.rsid": OnRsid(e); break;
                 case "rx.sigid": OnSigid(e); break;
+                case "rx.sigidText": OnSigidText(e); break;
+                case "rx.sigidTextEnd": OnSigidTextEnd(e); break;
                 case "audio": ApplyAudio(e); break;
                 case "audio.level": ApplyLevel(e); break;
                 case "rig": ApplyRig(e); break;

@@ -7,6 +7,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SimpleDigi.Protocol/SimpleDigi.Protocol.csproj" />
@@ -20,6 +21,8 @@
     <Compile Include="../../src/SimpleDigi/TextLook.cs" Link="Linked/TextLook.cs" />
     <Compile Include="../../src/SimpleDigi/UiSettings.cs" Link="Linked/UiSettings.cs" />
     <Compile Include="../../src/SimpleDigi/Cw/CwWordFormer.cs" Link="Linked/CwWordFormer.cs" />
+    <!-- The Heard list's rules (SigID and RSID lines, a station's text) -->
+    <Compile Include="../../src/SimpleDigi/ViewModels/Heard.cs" Link="Linked/Heard.cs" />
     <EmbeddedResource Include="../../src/SimpleDigi/Cw/cw-words.txt" LogicalName="cw-words.txt" />
   </ItemGroup>
 </Project>

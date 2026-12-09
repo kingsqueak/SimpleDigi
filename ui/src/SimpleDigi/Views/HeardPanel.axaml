@@ -20,10 +20,14 @@
            SelectionChanged="OnTagSelected">
     <ListBox.ItemTemplate>
       <DataTemplate x:DataType="vm:SignalTag">
-        <Grid ColumnDefinitions="60,*,70">
+        <Grid ColumnDefinitions="60,*,70" RowDefinitions="Auto,Auto">
           <TextBlock Text="{Binding TimeText}" Classes="muted" />
           <TextBlock Grid.Column="1" Text="{Binding Display}" />
           <TextBlock Grid.Column="2" Text="{Binding HzText}" Classes="muted" HorizontalAlignment="Right" />
+          <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="{Binding Live.Text}" IsVisible="{Binding Live.HasText}"
+                     Classes.muted="{Binding !Live.Running}" TextTrimming="None" ClipToBounds="True"
+                     FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" HorizontalAlignment="Right"
+                     ToolTip.Tip="What this station is sending, as SigID reads it after telling its mode from a look-alike. Grey once the station has gone. Click the line to tune to it and read it in the main window." />
         </Grid>
       </DataTemplate>
     </ListBox.ItemTemplate>

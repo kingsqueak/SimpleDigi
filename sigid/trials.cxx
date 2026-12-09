@@ -54,6 +54,8 @@ std::atomic<int> running_total(0);
 // a winner names its signal and stops.
 const int MAX_KEPT = 4;
 std::atomic<int> kept_total(0);
+// The kept decoders' numbers (station::serial), in the whole program.
+std::atomic<int> kept_serial(0);
 // A kept decoder stops once SigID has not had its signal, where it was and
 // as its mode, for this long.
 const double KEPT_LOST_S = 20.0;
@@ -489,6 +491,7 @@ struct SigIdTrials::decoder : simpledigi::EventSink {
 	double ratio = 1.0;
 	std::atomic<int> *count = &running_total;   // which total it counts in
 	std::string got;        // its text
+	unsigned long total = 0;   // characters it has made, got's and those cut from it
 	double freq = 0;        // where it listens
 	std::vector<float> conv;
 	std::vector<double> dbl;
@@ -558,6 +561,7 @@ struct SigIdTrials::decoder : simpledigi::EventSink {
 	{
 		if (channel == TEXT_RX && style == STYLE_RECV && c < 256) {
 			got += (char)c;
+			total++;
 			if (count == &kept_total && got.size() > KEPT_TEXT)
 				got.erase(0, KEPT_TEXT / 2);
 		}
@@ -578,6 +582,7 @@ struct SigIdTrials::trial_set {
 };
 
 struct SigIdTrials::kept {
+	int serial;
 	int id;
 	double freq;            // the decoder's frequency when it won
 	double move_hz;         // as trial_set's
@@ -809,6 +814,7 @@ void SigIdTrials::finish(size_t i, const char *stopped, SigId &sid)
 			if (set.decoders[k]->mode != o.winner)
 				continue;
 			std::unique_ptr<kept> kp(new kept);
+			kp->serial = ++kept_serial;
 			kp->id = set.id;
 			kp->freq = set.decoders[k]->freq;
 			kp->move_hz = set.move_hz;
@@ -891,12 +897,14 @@ void SigIdTrials::stations(std::vector<station> &out) const
 	out.clear();
 	for (size_t i = 0; i < keep.size(); i++) {
 		station st;
+		st.serial = keep[i]->serial;
 		st.id = keep[i]->id;
-		st.freq = keep[i]->freq;
+		st.freq = keep[i]->dec->modem->get_freq();
 		st.mode = keep[i]->dec->mode;
 		st.name = keep[i]->dec->row->name;
 		st.seconds = keep[i]->heard_s;
 		st.text = keep[i]->dec->got;
+		st.total = keep[i]->dec->total;
 		out.push_back(st);
 	}
 }

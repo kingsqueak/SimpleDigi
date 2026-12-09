@@ -8,6 +8,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 #include <sndfile.h>
 #include <samplerate.h>
 #include <cerrno>
@@ -645,6 +646,25 @@ struct Dec : simpledigi::EventSink {
 		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
 		add(Event::state("rx.sigid", j));
 	}
+	void sigid_text(int station, int mode, double freq, const char *text) override
+	{
+		const simpledigi::mode_entry *m = simpledigi::find_mode((trx_mode)mode);
+		Json j = Json::object();
+		j["station"] = station;
+		j["mode"] = m ? m->name : "";
+		j["audioHz"] = freq;
+		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
+		std::string t;
+		for (const char *c = text; *c; c++) Utf8::latin1(t, (unsigned char)*c);
+		j["text"] = t;
+		add(Event::state("rx.sigidText", j));
+	}
+	void sigid_text_end(int station) override
+	{
+		Json j = Json::object();
+		j["station"] = station;
+		add(Event::state("rx.sigidTextEnd", j));
+	}
 
 	// A message of a modem's own protocol (context.h) becomes rx.message.
 	// kind "fsq.reply" is protocol fsq, kind reply; a kind without a dot
@@ -850,6 +870,24 @@ struct Host::Impl : Shared {
 			if (m && (int)m->get_mode() == mode && fabs(m->get_freq() - hz) < std::max(25.0, m->get_bandwidth() / 2)) return;
 			im.main->sigid(mode, label, hz, confidence);
 		}
+		// A station its trial decoders settled: its text, from the one whose
+		// share of the window it was in when its text began (as sigid()),
+		// wherever it drifts after.
+		std::set<int> texting;
+		void sigid_text(int station, int mode, double freq, const char *text) override
+		{
+			const double rel = offset + freq;
+			if (!texting.count(station)) {
+				if (rel < lo || rel >= hi || !im.main) return;
+				texting.insert(station);
+			}
+			im.main->sigid_text(station, mode, im.center + rel - im.chan_dial, text);
+		}
+		void sigid_text_end(int station) override
+		{
+			if (texting.erase(station) && im.main) im.main->sigid_text_end(station);
+		}
+		~WideSigid() { det.stop(); }
 	};
 	std::vector<std::unique_ptr<WideSigid>> wide_sigid;
 	double wide_sigid_center = 0;       // the window's centre they were made for
@@ -1202,6 +1240,7 @@ struct Host::Impl : Shared {
 	~Impl()
 	{
 		scans.clear();   // their modems may still report as they shut down
+		wide_sigid.clear();   // they end their stations' text to decoder 0
 		delete rsid;
 		delete sigid;
 		for (auto &kv : decs) delete kv.second;
@@ -2073,13 +2112,18 @@ void Host::push_batch()
 // gives it to them, when their settings (modem.rsid, modem.sigid) are on.
 void Host::listen(const double *buf, int n)
 {
+	if (d->sigid_on && !S().get_bool("sigid")) {
+		// SigID turned off: its decoders stop (start() when it is on again)
+		d->sigid->stop();
+		d->sigid_on = false;
+	}
 	if (!S().get_bool("rsid") && !S().get_bool("sigid")) return;
 	float f[4096];
 	if (n > 4096) n = 4096;
 	for (int i = 0; i < n; i++) f[i] = (float)buf[i];
 	if (d->rsid && S().get_bool("rsid")) d->rsid->receive(f, n);
 	// with an IQ source SigID listens across the window instead (Impl::WideSigid)
-	if (!d->wide_sigid.empty()) d->sigid_on = false;
+	if (!d->wide_sigid.empty()) { if (d->sigid_on) d->sigid->stop(); d->sigid_on = false; }
 	else if (d->sigid && S().get_bool("sigid")) {
 		if (!d->sigid_on) { d->sigid->start(); d->sigid_on = true; }
 		d->sigid->receive(f, n, d->mm()->get_samplerate());

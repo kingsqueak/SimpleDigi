@@ -815,7 +815,7 @@ def test_image():
             w.writeframes(array.array("h", [max(-32768, min(32767, int(round(v * k * 32767)))) for v in mixed]).tobytes())
         c.must("settings.set", key="modem.sigid", value=True)
         c.must("audio.open", source="wav", path=swav, pace="fast")
-        named, ended = [], False
+        named, texts, ended = [], [], False
         t_end = time.time() + 120
         while time.time() < t_end and not ended:
             m = c.ws.recv(0.5)
@@ -823,11 +823,20 @@ def test_image():
                 j = json.loads(m[1])
                 if j.get("event") == "rx.sigid":
                     named.append(j)
+                elif j.get("event") == "rx.sigidText":
+                    texts.append(j)
                 ended = j.get("event") == "audio" and j.get("state") == "ended"
         labels = [(x["label"], round(x["audioHz"])) for x in named]
         check(any(x["label"] == "MFSK16" and x["mode"] == "MFSK16" and abs(x["audioHz"] - 1500) < 30 for x in named)
               and all("MFSK16" in x["label"] for x in named if abs(x["audioHz"] - 1500) < 100),
               "rx.sigid: MFSK16 at 0 dB is named MFSK16 alone once its trial decoders have told it from Contestia 16/250: %r" % labels)
+        # the decoder that won keeps decoding: its text, as it grows, for the Heard list
+        stations = sorted(set(x.get("station") for x in texts))
+        said = "".join(x.get("text", "") for x in texts)
+        check(len(stations) == 1 and all(x.get("mode") == "MFSK16" and abs(x.get("audioHz", 0) - 1500) < 30 for x in texts)
+              and "KC2RGW" in said and "lazy dog" in said and len(texts) > 1,
+              "rx.sigidText: the winning MFSK16 decoder's text arrives in parts, one station at 1500 Hz: %d events, stations %r, %r"
+              % (len(texts), stations, said[-120:]))
         c.must("settings.set", key="modem.sigid", value=False)
 
         # ---- Hell and WEFAX (finding 13 of the design review): open-ended grey

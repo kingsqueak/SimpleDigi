@@ -151,7 +151,9 @@ namespace simpledigi { class SettingsStore; struct ListenerContext; }
 // SigID in a receiver (sigid_trx.cxx): fed the audio a decoder hears, from
 // the host's receive loop while the setting sigid is on. Once a second the
 // signals SigID has named are checked, and each new one is reported to the
-// host (EventSink::sigid; fldigi: a clickable mark in the receive pane);
+// host (EventSink::sigid; fldigi: a clickable mark in the receive pane),
+// and so is the text of each look-alike its trial decoders settled
+// (EventSink::sigid_text);
 // the same signals are kept as waterfall labels (labels()). The host's log
 // gets the list whenever it changes. A host has one for each decoder it
 // wants identification beside (fldigi: the global SigID, beside its modem).
@@ -164,6 +166,10 @@ public:
 	~SigIdReceiver();
 	// Begin, or begin again: every signal, mark and label is forgotten.
 	void start();
+	// SigID is turned off, or the host is done with this receiver: the
+	// decoders it runs stop, and each station whose text was sent is ended
+	// (EventSink::sigid_text_end). start() begins again.
+	void stop();
 	// Mono audio at the modem's rate. Nothing happens before start().
 	void receive(const float *buf, size_t len, int samplerate);
 	// The labels to show now: up to max into out, returning how many. Empty

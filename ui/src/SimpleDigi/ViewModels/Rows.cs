@@ -45,19 +45,6 @@ public sealed partial class ChannelRow : ObservableObject
     }
 }
 
-/// <summary>A signal named by signal identification or an RSID, shown on the
-/// waterfall and in the Heard list. Clicking it tunes there in that mode.</summary>
-public sealed record SignalTag(string Source, string Mode, string Label, double AudioHz, double? RfHz, int Confidence, DateTime Heard, bool Iq = false)
-{
-    public string Display => Source == "rsid" ? $"RSID {Mode}" : $"{Label} {Confidence}%";
-    /// <summary>The audio frequency. With an IQ source (Iq: RSID and SigID
-    /// hear the whole window, and the operator tunes by frequency), the
-    /// frequency on the air in kHz.</summary>
-    public string HzText => RfHz is { } rf && (Iq || AudioHz < 0 || AudioHz > 4000)
-        ? (rf / 1000).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " kHz" : $"{AudioHz:0} Hz";
-    public string TimeText => Heard.ToString("HH:mm:ss");
-}
-
 /// <summary>An <c>rx.message</c>: FSQ, IFKP, WEFAX, NAVTEX bulletins today; slot protocols later.</summary>
 public sealed record MessageRow(long Id, string Time, string Protocol, string Kind, string Text, double AudioHz, string Fields)
 {

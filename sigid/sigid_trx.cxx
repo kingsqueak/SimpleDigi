@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -94,6 +95,11 @@ struct SigIdReceiver::impl {
 	std::vector<sigid_label> labels;
 	std::chrono::steady_clock::time_point labels_time;
 
+	// The kept decoders' text sent so far: station serial -> its characters
+	// sent (station::total when last sent).
+	std::map<int, unsigned long> sent;
+	std::vector<SigIdTrials::station> stations;
+
 	impl(const simpledigi::SettingsStore &s, const simpledigi::ListenerContext &l) : cfg(s), lc(l) {}
 	~impl() { delete trials; delete sigid; }
 
@@ -117,6 +123,38 @@ struct SigIdReceiver::impl {
 			snprintf(line, sizeof(line), "SigID: decoding could not tell which mode the signal at %.0f Hz is (%.0f s; %s)",
 				o.freq, o.seconds, o.detail.c_str());
 		me->lc.events->log(simpledigi::EventSink::LOG_INFO, "trials", line);
+	}
+
+	// Each kept decoder's new text goes to the host; one gone is ended.
+	void send_text()
+	{
+		if (trials)
+			trials->stations(stations);
+		else
+			stations.clear();
+		std::map<int, unsigned long> now;
+		for (size_t i = 0; i < stations.size(); i++) {
+			const SigIdTrials::station &st = stations[i];
+			std::map<int, unsigned long>::const_iterator was = sent.find(st.serial);
+			unsigned long fresh = st.total - (was == sent.end() ? 0 : was->second);
+			size_t from = st.text.size() > fresh ? st.text.size() - fresh : 0;
+			std::string out;
+			for (size_t k = from; k < st.text.size(); k++) {
+				unsigned char ch = (unsigned char)st.text[k];
+				if (ch == '\n' || (ch >= 32 && ch != 127 && (ch < 128 || ch >= 160)))
+					out += (char)ch;
+			}
+			// a station begins with its first character worth showing
+			if (out.empty() && was == sent.end())
+				continue;
+			now[st.serial] = st.total;
+			if (!out.empty() && lc.events)
+				lc.events->sigid_text(st.serial, (int)st.mode, st.freq, out.c_str());
+		}
+		for (std::map<int, unsigned long>::const_iterator it = sent.begin(); it != sent.end(); ++it)
+			if (!now.count(it->first) && lc.events)
+				lc.events->sigid_text_end(it->first);
+		sent.swap(now);
 	}
 
 	void publish_labels(const std::vector<sigid_label> &now)
@@ -257,7 +295,15 @@ void SigIdReceiver::start()
 		p->trials = new SigIdTrials(p->lc.make_modem, &p->cfg, impl::trial_outcome, p);
 	if (p->trials)
 		p->trials->reset();
+	p->send_text();
 	p->forget();
+}
+
+void SigIdReceiver::stop()
+{
+	if (p->trials)
+		p->trials->reset();
+	p->send_text();
 }
 
 size_t SigIdReceiver::labels(sigid_label *out, size_t max)
@@ -289,6 +335,7 @@ void SigIdReceiver::receive(const float *buf, size_t len, int samplerate)
 				p->trials->update(*p->sigid);
 			else if (p->trials->running() || p->trials->kept_running())
 				p->trials->reset();
+			p->send_text();
 		}
 		sigid_candidate c[32];
 		size_t n = std::min(p->sigid->candidates(c, 32), (size_t)32);

@@ -527,6 +527,20 @@ public sealed partial class MainViewModel
         TryFollow();
     }
 
+    private void OnSigidText(JsonObject e)
+    {
+        int station = e["station"]?.GetValue<int>() ?? 0;
+        var text = e["text"]?.GetValue<string>() ?? "";
+        if (station <= 0 || text.Length == 0) return;
+        var mode = e["mode"]?.GetValue<string>() ?? "";
+        var heard = new SignalTag("sigid", mode, mode, e["audioHz"]?.GetValue<double>() ?? 0, e["rfHz"]?.GetValue<double>(), 0, DateTime.Now, IsIq);
+        HeardList.Text(Tags, station, heard, text, WidthOf);
+    }
+
+    private void OnSigidTextEnd(JsonObject e) => HeardList.End(Tags, e["station"]?.GetValue<int>() ?? 0);
+
+    private double WidthOf(string mode) => Find(mode)?.BandwidthHz ?? 0;
+
     private void OnRsid(JsonObject e)
     {
         var mode = e["mode"]?.GetValue<string>() ?? "";
@@ -563,20 +577,7 @@ public sealed partial class MainViewModel
     }
     private bool _rsidPromptKeeps;      // the offer on show changes the mode only
 
-    private void AddTag(SignalTag tag)
-    {
-        // One tag per signal: a new report near the same frequency replaces the old.
-        for (int i = Tags.Count - 1; i >= 0; i--)
-            if (SameSignal(Tags[i], tag)) Tags.RemoveAt(i);
-        Tags.Insert(0, tag);
-        while (Tags.Count > 40) Tags.RemoveAt(Tags.Count - 1);
-    }
-
-    // With an IQ source a tag's audio frequency is one of the decoder's channel
-    // as it lay when the tag was made, and the channel moves with the decoder:
-    // two tags are compared by their frequencies on the air.
-    private static bool SameSignal(SignalTag a, SignalTag b) =>
-        a.Iq && b.Iq && a.RfHz is { } ra && b.RfHz is { } rb ? Math.Abs(ra - rb) < 30 : Math.Abs(a.AudioHz - b.AudioHz) < 30;
+    private void AddTag(SignalTag tag) => HeardList.Add(Tags, tag, WidthOf);
 
     /// <summary>Tune to a named signal in its mode.</summary>
     [RelayCommand]

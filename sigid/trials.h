@@ -103,12 +103,14 @@ public:
 	// The winners kept running: one decoder each on a signal decoding has
 	// named, decoding it for as long as SigID keeps the signal.
 	struct station {
+		int serial;             // this decoder's own number, never used again in the program
 		int id;                 // SigID's candidate (it may renumber the track)
-		double freq;            // where the decoder listens, Hz of SigID's audio
+		double freq;            // where the decoder listens now, Hz of SigID's audio
 		trx_mode mode;
 		const char *name;
 		double seconds;         // of audio it has heard
 		std::string text;       // its text (the last few thousand characters)
+		unsigned long total;    // characters it has made in all: the last text.size() of them are text
 	};
 	void stations(std::vector<station> &out) const;
 	int kept_running() const { return (int)keep.size(); }

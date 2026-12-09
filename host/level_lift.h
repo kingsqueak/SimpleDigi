@@ -69,6 +69,14 @@ public:
 	// While held the gain stays as it is: for the quiet noise a host feeds
 	// before and after a recording, which says nothing of the source.
 	void hold(bool on) { held = on; }
+	// The noise, measured elsewhere: its mean square over the audio's 0 to
+	// 4 kHz as fed here (before this gain). For a channel too narrow to show
+	// its own noise: a decoder's channel of an IQ window, whose noise is
+	// measured across the window (engine/iq.h IqNoise; code review
+	// 2026-12-07, IQ#6). 0: not known yet (the gain stays where it is); below
+	// 0, the default: measured from this audio. The cap on the loudest 8 ms
+	// still goes by this audio.
+	void set_noise(double ms) { ext_noise = ms; }
 	// A new source: measure again from nothing.
 	void reset();
 	double gain_db() const;
@@ -81,6 +89,7 @@ private:
 	double loudest() const;
 	std::vector<std::complex<double>> x;
 	double wsum2 = 0;         // sum of the window's squares
+	double ext_noise = -1;    // set_noise()
 	double gain = 1.0;        // what is applied now
 	double target = 1.0;      // where it is going
 	int est_at = 0, est_n = 0;

@@ -37,6 +37,8 @@
 //            channel (engine/iq.h) as an IQ radio's stream is. DIAL is the channel's dial,
 //            Hz from the stream's centre: a signal at RF offset x is heard at audio x - DIAL.
 //   -iqshift HZ  with -iq: the 9 kHz window's centre, Hz from the stream's centre (default 0)
+//   -iqband C:W  with -iq: the channel's passband, centre C and width W in its audio
+//            (default 2000:4000, the whole channel; engine/iq.h IqChannel::set_band)
 //   -iqraw RATE  with -iq: the file is raw complex float32 (I, Q interleaved, little-endian,
 //            no header; .cf32 as SDR programs write it) at RATE Hz
 //            (tests/sweep.py measures decoding against noise with these)
@@ -293,8 +295,13 @@ static bool use_lift = true;
 // engine's Host::block gives it to its spectrum)
 static iq::IqNoise *iq_noise = nullptr;
 static void feed_inner(double *buf, int n);
+// With -iqband narrower than the channel the lift takes its noise from the
+// window, as the engine's does for a decoder on a channel of its own
+// (Host::block): a narrow channel holds too little noise to measure.
+static bool lift_window_noise = false;
 static void feed(double *buf, int n)
 {
+	if (use_lift && lift_window_noise && iq_noise) lift.set_noise(iq_noise->audio_ms_per_hz() * iq::AUDIO_HZ);
 	if (use_lift) lift.apply(buf, n);
 	if (iq_noise) {
 		const double g = use_lift ? pow(10.0, lift.gain_db() / 20.0) : 1.0;
@@ -389,7 +396,7 @@ int main(int argc, char **argv)
 	double lead = 0;
 	double max_tx_s = 300;   // longest transmission written, seconds   // only the long interleavers need it
 	bool iq_in = false;
-	double iq_dial = 0, iq_shift = 0;
+	double iq_dial = 0, iq_shift = 0, iq_band_c = 2000, iq_band_w = 4000;
 	int iq_raw_rate = 0;
 	for (int i = 5; i < argc; i++) {
 		if (!strcmp(argv[i], "-tail") && i + 1 < argc) tail = atof(argv[++i]);
@@ -413,6 +420,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-scanclear")) sink.keep_cleared_rows = true;
 		else if (!strcmp(argv[i], "-iq") && i + 1 < argc) { iq_in = true; iq_dial = atof(argv[++i]); }
 		else if (!strcmp(argv[i], "-iqshift") && i + 1 < argc) iq_shift = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-iqband") && i + 1 < argc && sscanf(argv[i + 1], "%lf:%lf", &iq_band_c, &iq_band_w) == 2) i++;
 		else if (!strcmp(argv[i], "-iqraw") && i + 1 < argc) iq_raw_rate = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-set") && i + 1 < argc) sets.push_back(argv[++i]);
 		else if (tx) tx_text.text = argv[i];
@@ -535,8 +543,10 @@ int main(int argc, char **argv)
 			if (fabs(iq_shift) > iq::IqDecimator::max_shift(si.samplerate)) { fprintf(stderr, "-iqshift: at most %.0f Hz at this rate\n", iq::IqDecimator::max_shift(si.samplerate)); return 1; }
 			dec.set_shift(iq_shift);
 			chan.set_offset(iq_dial - iq_shift);
+			chan.set_band(iq_band_c, iq_band_w);
 			quiet(lead);
 			const int frames = si.samplerate / 20;   // 50 ms, as the radio's blocks
+			lift_window_noise = chan.band_width() < iq::AUDIO_HZ;
 			std::vector<float> in((size_t)frames * 2), win, audio;
 			std::vector<double> acc;
 			while ((n = sf_readf_float(f, in.data(), frames)) > 0) {
@@ -547,7 +557,11 @@ int main(int argc, char **argv)
 				chan.process(win.data(), win.size() / 2, audio);
 				acc.insert(acc.end(), audio.begin(), audio.end());
 				size_t at = 0;
-				for (; at + 512 <= acc.size(); at += 512) feed(&acc[at], 512);
+				for (; at + 512 <= acc.size(); at += 512) {
+					feed(&acc[at], 512);
+					// a narrow passband follows AFC as the engine's does (Dec::follow_band)
+					if (lift_window_noise && M && fabs(M->get_freq() - chan.band_centre()) > 62.5) chan.set_band(M->get_freq(), chan.band_width());
+				}
 				acc.erase(acc.begin(), acc.begin() + (long)at);
 			}
 			if (!acc.empty()) feed(acc.data(), (int)acc.size());   // the last part block, as the host does

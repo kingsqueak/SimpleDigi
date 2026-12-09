@@ -265,7 +265,7 @@ A command that is refused changes nothing.
 | any | `decoder` | whole number | | a decoder that exists; default 0 |
 | `decoder.create` | `mode` | string | yes | a mode whose `multiDecoder` is true (every mode) |
 | | `carrierHz` | number | one of the two | 0 to 4000 |
-| | `rfHz` | number | one of the two | within 0 to 4000 Hz of the dial |
+| | `rfHz` | number | one of the two | IQ source: inside the window; audio source: 0 to 4000 Hz from the dial |
 | | `fromTimeMs`, `toTimeMs` | number | | reserved: `not_implemented` |
 | `auth` | `token` | string | yes | |
 | `rx.history` | `kind` | string | | `text` (default), `messages` |
@@ -410,12 +410,30 @@ with its own mode, carrier, receive controls and text.
   yet modernised shared global variables and ran only as decoder 0, and
   `decoder.create` and `mode.set` answered `not_implemented` for it). A
   client still looks at the field: a mode added later may not have it.
-- **What it hears.** The same audio as decoder 0: the radio's passband, or
-  with an IQ source the 4 kHz channel decoder 0 is tuned to. `rfHz` is
-  worked out to a carrier in that audio, so it must be within 0 to 4000 Hz
-  of the dial (`out_of_range`), and needs a known dial frequency
-  (`no_radio`). Give `carrierHz` or `rfHz`, not both and not neither
-  (`bad_request`).
+- **What it hears.** With an audio source, the same audio as decoder 0:
+  the radio's passband. `rfHz` is worked out to a carrier in that audio, so
+  it must be within 0 to 4000 Hz of the dial (`out_of_range`), and needs a
+  known dial frequency (`no_radio`).
+  With an IQ source (since 2026-12-08), a **channel of its own**, cut out of
+  the window as decoder 0's is, so it can be anywhere in the window:
+  - `rfHz` anywhere in the window (`out_of_range` outside it, `no_radio`
+    before the centre is known). Inside decoder 0's channel the carrier is
+    where decoder 0 would hear it; elsewhere it is 2000 Hz, the middle of
+    the decoder's channel. `carrierHz` is a carrier in decoder 0's channel,
+    as before: the new decoder's channel starts on decoder 0's dial.
+  - `rx.set` with `rfHz` moves the decoder's own channel, its carrier
+    staying, as for decoder 0. When decoder 0 or the window moves, the other
+    decoders stay on their frequencies on the air; one the window leaves
+    behind goes to its nearest edge.
+  - Its `carrierHz` and `audioHz` are offsets in its own channel; `rfHz`
+    (in `rx`, `rx.frequency`, `decoder.list`) is where it is on the air.
+  - The channel passes only the mode's bandwidth and 250 Hz each side,
+    around where the decoder is tracking (it follows AFC): a strong station
+    outside that never reaches it. Olivia, Contestia and modes wider than
+    3.5 kHz keep the whole 4 kHz (Olivia's receiver searches by its own
+    setting, `modem.oliviasmargin`, and gains nothing from a narrower
+    channel). Measured in `tests/sweep/iq6.md`.
+  Give `carrierHz` or `rfHz`, not both and not neither (`bad_request`).
 - **Its receive controls** start as decoder 0's are at that moment (`afc`,
   `squelch`, `squelchLevel`, `reverse`); `rx.set` with its number then
   changes its own.

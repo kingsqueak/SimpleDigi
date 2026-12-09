@@ -2,6 +2,7 @@
 #include "iq.h"
 #include <cmath>
 #include <cstring>
+#include <algorithm>
 
 namespace iq {
 
@@ -225,7 +226,36 @@ void IqChannel::reset()
 	hist.assign(4 * taps.size(), 0.f);
 	at = 0;
 	odd = 0;
-	ph_in = ph_out = 0;
+	ph_in = 0;
+	ph_out = 0;
+}
+
+void IqChannel::set_band(double centre_hz, double width_hz)
+{
+	double lo = centre_hz - width_hz / 2, hi = centre_hz + width_hz / 2;
+	if (lo < 0) lo = 0;
+	if (hi > AUDIO_HZ) hi = AUDIO_HZ;
+	if (hi - lo < 100) {   // at least 100 Hz, inside the channel
+		const double c = std::min(std::max(centre_hz, 50.0), AUDIO_HZ - 50.0);
+		lo = c - 50; hi = c + 50;
+	}
+	const double w = hi - lo, c = (lo + hi) / 2;
+	if (w == width && c == centre) return;
+	width = w;
+	centre = c;
+	if (w >= AUDIO_HZ) { ctaps.clear(); return; }
+	// A low-pass of half the width, moved up to the passband's place in the
+	// mixed-down channel (c - 2000 Hz); its phase is 0 at its middle tap, so
+	// its delay is the whole channel's. hist is oldest first: tap k meets the
+	// sample len - 1 - k back.
+	const std::vector<float> lp = lowpass((int)taps.size(), w / 2 / RATE);
+	const double f0 = (c - AUDIO_HZ / 2.0) / RATE, mid = (taps.size() - 1) / 2.0;
+	ctaps.resize(2 * lp.size());
+	for (size_t k = 0; k < lp.size(); k++) {
+		const double ph = -2 * PI * f0 * ((double)k - mid);
+		ctaps[2 * k] = (float)(lp[k] * cos(ph));
+		ctaps[2 * k + 1] = (float)(lp[k] * sin(ph));
+	}
 }
 
 void IqChannel::process(const float *in, size_t n, std::vector<float> &out)
@@ -242,11 +272,20 @@ void IqChannel::process(const float *in, size_t n, std::vector<float> &out)
 		if (++odd < 2) continue;
 		odd = 0;
 		double yi, yq;
-		fir(taps, hist, at, yi, yq);
+		if (ctaps.empty()) fir(taps, hist, at, yi, yq);
+		else {
+			const float *h = &hist[2 * at], *t = ctaps.data();
+			double si = 0, sq = 0;
+			for (size_t k = 0; k < len; k++) {
+				si += t[2 * k] * h[2 * k] - t[2 * k + 1] * h[2 * k + 1];
+				sq += t[2 * k] * h[2 * k + 1] + t[2 * k + 1] * h[2 * k];
+			}
+			yi = si; yq = sq;
+		}
 		// Up by 2 kHz at 8 kHz is a quarter turn a sample: 1, j, -1, -j.
 		// The real part of y times that.
-		const int q = (int)ph_out;
-		ph_out = (double)((q + 1) & 3);
+		const int q = ph_out;
+		ph_out = (q + 1) & 3;
 		const double re = q == 0 ? yi : q == 1 ? -yq : q == 2 ? -yi : yq;
 		out.push_back((float)re);
 	}

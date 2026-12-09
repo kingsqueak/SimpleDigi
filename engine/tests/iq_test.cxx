@@ -153,6 +153,57 @@ int main()
 		check(fabs(10 * log10(per_hz / got)) < 0.3, msg);
 	}
 
+	{
+		// A passband to suit the mode (IQ#6): a tone inside it comes through
+		// as in the whole channel; one 1 kHz away is gone; moving the centre
+		// does not make the audio's phase jump.
+		const double PI = 3.14159265358979323846;
+		auto tone = [&](double audio_hz, double centre, double width, double move_to, std::vector<float> &out) {
+			iq::IqChannel ch;
+			ch.set_offset(-2000);          // audio a is at -2000 + a in the window
+			ch.set_band(centre, width);
+			std::vector<float> in;
+			const int n = iq::RATE * 2;
+			for (int k = 0; k < n; k++) {
+				const double ph = 2 * PI * (-2000 + audio_hz) * k / iq::RATE;
+				in.push_back((float)(0.1 * cos(ph)));
+				in.push_back((float)(0.1 * sin(ph)));
+			}
+			ch.process(in.data(), (size_t)n / 2, out);
+			if (move_to > 0) ch.set_band(move_to, width);
+			ch.process(in.data() + n, (size_t)n / 2, out);
+		};
+		auto rms = [](const std::vector<float> &v, size_t from, size_t to) {
+			double s = 0;
+			for (size_t i = from; i < to; i++) s += (double)v[i] * v[i];
+			return sqrt(s / (double)(to - from));
+		};
+		std::vector<float> whole, narrow, far, moved;
+		tone(1500, 2000, 4000, 0, whole);
+		tone(1500, 1500, 500, 0, narrow);
+		tone(2500, 1500, 500, 0, far);
+		const double w = rms(whole, 2000, whole.size()), nr = rms(narrow, 2000, narrow.size()), fr = rms(far, 2000, far.size());
+		char msg[160];
+		snprintf(msg, sizeof msg, "a 500 Hz passband at 1500 Hz: a tone at 1500 comes through %+.2f dB from the whole channel (within 0.1)", 20 * log10(nr / w));
+		check(fabs(20 * log10(nr / w)) < 0.1, msg);
+		snprintf(msg, sizeof msg, "... and a tone at 2500 Hz, 750 Hz past its edge, is %.0f dB down (at least 70)", 20 * log10(w / fr));
+		check(20 * log10(w / fr) > 70, msg);
+		// The tone at 1500, with the passband moved from 1500 to 1560 half
+		// way: its audio stays one steady sine (no jump in phase or level).
+		tone(1500, 1500, 500, 1560, moved);
+		double worst = 0;
+		// fit the phase on the first half, then measure the error over all of it
+		double c = 0, s = 0;
+		for (size_t i = 2000; i < 8000; i++) { c += moved[i] * cos(2 * PI * 1500 * (double)i / iq::AUDIO_RATE); s += moved[i] * sin(2 * PI * 1500 * (double)i / iq::AUDIO_RATE); }
+		const double amp = 2 * sqrt(c * c + s * s) / 6000, ph = atan2(-s, c);
+		for (size_t i = 2000; i < moved.size(); i++) {
+			const double e = fabs(moved[i] - amp * cos(2 * PI * 1500 * (double)i / iq::AUDIO_RATE + ph));
+			if (e > worst) worst = e;
+		}
+		snprintf(msg, sizeof msg, "moving the passband's centre leaves a steady tone as it was: worst error %.1f dB below it (at least 40)", 20 * log10(amp / worst));
+		check(20 * log10(amp / worst) > 40, msg);
+	}
+
 	iq::IqDecimator d;
 	check(!d.set_rate(3072000) && !d.set_rate(40000) && !d.set_rate(50000), "rates outside 48 to 1536 kHz, or not a multiple of 16 kHz, are refused");
 	return failures ? 1 : 0;

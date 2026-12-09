@@ -80,6 +80,10 @@ set_tests_properties(engine_tx_safety_queue engine_soundcard_ptt engine_nbems_gu
 # decoding by RF frequency, and transmitting on the frequency received on.
 add_test(NAME engine_iq COMMAND ${e2e} iq)
 set_tests_properties(engine_iq PROPERTIES TIMEOUT 300)
+# Decoders other than 0 on an IQ source, each on a channel of its own anywhere
+# in the window (code review 2026-12-07, IQ#6).
+add_test(NAME engine_iq_decoders COMMAND ${e2e} iq_decoders)
+set_tests_properties(engine_iq_decoders PROPERTIES TIMEOUT 300)
 # Several decoders in one engine (S4a, S4b): two PSK signals in one recording,
 # decoder.create, decoder.destroy, decoder.list, and what each decoder keeps to itself.
 add_test(NAME engine_decoders COMMAND ${e2e} decoders)

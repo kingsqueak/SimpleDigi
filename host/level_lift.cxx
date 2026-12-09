@@ -55,27 +55,33 @@ double LevelLift::loudest() const { return *std::max_element(loud.begin(), loud.
 
 void LevelLift::measure()
 {
-	for (int i = 0; i < FFT_LEN; i++) x[i] = std::complex<double>(acc[i] * win[i], 0.0);
 	const double total_ms = loud_ms(acc.data(), FFT_LEN);
-	fft->ComplexFFT(x.data());
-	std::vector<double> p(HI_BIN - LO_BIN + 1);
-	for (int k = LO_BIN; k <= HI_BIN; k++) p[k - LO_BIN] = std::norm(x[k]);
-	// The 20th percentile: a signal may fill up to four fifths of the band
-	// (PSK1000RC2 fills 70 %; with the median its own power read as noise
-	// and the gain flipped by 4 dB in mid-transmission).
-	const size_t q = p.size() / 5;
-	std::nth_element(p.begin(), p.begin() + q, p.end());
-	// White noise of mean square s gives each bin an exponential power of
-	// mean s * sum(w^2); its 20th percentile is -ln(0.8) times the mean.
-	const double noise_ms = p[q] / (-std::log(0.8) * wsum2);
-	if (!(noise_ms > 1e-30) || !(total_ms > 1e-30)) return;   // digital silence (or NaN): nothing to go by
+	double noise_ms = ext_noise;
+	if (ext_noise < 0) {
+		for (int i = 0; i < FFT_LEN; i++) x[i] = std::complex<double>(acc[i] * win[i], 0.0);
+		fft->ComplexFFT(x.data());
+		std::vector<double> p(HI_BIN - LO_BIN + 1);
+		for (int k = LO_BIN; k <= HI_BIN; k++) p[k - LO_BIN] = std::norm(x[k]);
+		// The 20th percentile: a signal may fill up to four fifths of the band
+		// (PSK1000RC2 fills 70 %; with the median its own power read as noise
+		// and the gain flipped by 4 dB in mid-transmission).
+		const size_t q = p.size() / 5;
+		std::nth_element(p.begin(), p.begin() + q, p.end());
+		// White noise of mean square s gives each bin an exponential power of
+		// mean s * sum(w^2); its 20th percentile is -ln(0.8) times the mean.
+		noise_ms = p[q] / (-std::log(0.8) * wsum2);
+	}
+	if (!(noise_ms > 1e-30) || !(total_ms > 1e-30)) return;   // digital silence (or NaN), or not known yet: nothing to go by
 
-	est[est_at] = noise_ms;
-	est_at = (est_at + 1) % MEDIAN_BLOCKS;
-	if (est_n < MEDIAN_BLOCKS) est_n++;
-	std::vector<double> e(est.begin(), est.begin() + est_n);
-	std::nth_element(e.begin(), e.begin() + e.size() / 2, e.end());
-	const double noise = e[e.size() / 2];
+	double noise = noise_ms;   // a noise from elsewhere is its own estimate already
+	if (ext_noise < 0) {
+		est[est_at] = noise_ms;
+		est_at = (est_at + 1) % MEDIAN_BLOCKS;
+		if (est_n < MEDIAN_BLOCKS) est_n++;
+		std::vector<double> e(est.begin(), est.begin() + est_n);
+		std::nth_element(e.begin(), e.begin() + e.size() / 2, e.end());
+		noise = e[e.size() / 2];
+	}
 
 	loud[loud_at] = total_ms;
 	loud_at = (loud_at + 1) % HOLD_BLOCKS;

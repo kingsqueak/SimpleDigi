@@ -4302,6 +4302,90 @@ def ptt_between(cmds, names):
     return False
 
 
+def test_iq_decoders():
+    """Decoders other than 0 on an IQ source: each on a channel of its own,
+    anywhere in the window (code review 2026-12-07, IQ#6)."""
+    sd = load_client_module()
+    centre = 14071000
+    rec = make_psk_recording(sd, TX_TEXT + " " + TX_TEXT)
+    bb = sd_fake_mod().iq_from_audio(rec, 1000.0)
+    sig = centre - 3200.4          # outside decoder 0's channel (centre - 1500 to + 2500)
+    fake = start_fake()
+    fake.add_audio(bb, sig)
+    eng = Engine("iq-decoders")
+    try:
+        c = make_client(sd, eng.url)
+        n = len(c.events)
+        c.must("audio.open", source="tci", kind="iq", host="127.0.0.1", port=fake.port)
+        wait_for(c, lambda j: j.get("event") == "audio" and j.get("centerRfHz") == centre and j.get("state") == "running", 15, "the IQ source", n)
+        c.must("mode.set", mode="BPSK31")
+        z = [x for x in c.must("decoder.list")["decoders"] if x["decoder"] == 0][0]
+        dial0 = z["rfHz"] - z["audioHz"]            # decoder 0's channel's 0 Hz
+        check(not (dial0 <= sig <= dial0 + 4000), "the station (%.1f) is outside decoder 0's channel (%.0f to %.0f)" % (sig, dial0, dial0 + 4000))
+
+        check(err_of(c, "decoder.create", mode="BPSK31", rfHz=centre + 4600) == "out_of_range",
+              "decoder.create: rfHz outside the window -> out_of_range")
+        n = len(c.events)
+        d1 = c.must("decoder.create", mode="BPSK31", rfHz=sig + 2)["decoder"]
+        made = wait_for(c, lambda j: j.get("event") == "decoder.created" and j.get("decoder") == d1, 5, "decoder.created", n)
+        check(abs(made.get("rfHz", 0) - (sig + 2)) < 0.01 and made.get("audioHz") == 2000,
+              "a decoder made outside decoder 0's channel: rfHz as asked (%r), carrier in the middle of its own channel (%r)" % (made.get("rfHz"), made.get("audioHz")))
+        c.must("rx.set", decoder=d1, afc=True, squelch=False)
+        end = time.time() + 40
+        while "SD1TEST" not in text_of(c, d1, n):
+            if time.time() > end:
+                fail("decoder %d: nothing decoded in 40 s: %r" % (d1, text_of(c, d1, n)[-200:]))
+            c.pump(0.1)
+        c.pump(1.0)
+        f = [j for j in c.events[n:] if j.get("event") == "rx.frequency" and j.get("decoder") == d1 and "rfHz" in j][-1]
+        check(abs(f["rfHz"] - sig) < 1, "decoder %d decodes a station 3.2 kHz below the centre; AFC put it at %.2f Hz, the station is at %.2f" % (d1, f["rfHz"], sig))
+        check("SD1TEST" not in text_of(c, 0, n), "decoder 0, whose channel does not hold the station, does not decode it")
+
+        # A carrierHz still means a carrier in decoder 0's channel.
+        n = len(c.events)
+        d2 = c.must("decoder.create", mode="BPSK31", carrierHz=1800)["decoder"]
+        made = wait_for(c, lambda j: j.get("event") == "decoder.created" and j.get("decoder") == d2, 5, "decoder.created", n)
+        check(abs(made.get("rfHz", 0) - (dial0 + 1800)) < 0.01, "decoder.create carrierHz 1800: on decoder 0's channel, rfHz %r" % made.get("rfHz"))
+
+        # Decoder 0 moves; the others stay where they are on the air.
+        def listed():
+            return {x["decoder"]: x for x in c.must("decoder.list")["decoders"]}
+        before = listed()
+        c.must("rx.set", rfHz=centre + 3000)
+        after = listed()
+        check(abs(after[0]["rfHz"] - (centre + 3000)) < 1 and all(abs(after[k]["rfHz"] - before[k]["rfHz"]) < 1 for k in (d1, d2)),
+              "decoder 0 moved to +3000 Hz; decoders %d and %d stayed on their frequencies (%r)" % (d1, d2, {k: after[k]["rfHz"] for k in (d1, d2)}))
+
+        # rx.set rfHz moves the decoder's own channel: anywhere in the window.
+        check(err_of(c, "rx.set", decoder=d2, rfHz=centre - 4600) == "out_of_range", "rx.set rfHz of decoder %d outside the window -> out_of_range" % d2)
+        n = len(c.events)
+        c.must("rx.set", decoder=d2, rfHz=sig - 2)
+        rx = [j for j in c.events[n:] if j.get("event") == "rx" and j.get("decoder") == d2][-1]
+        check(abs(rx.get("rfHz", 0) - (sig - 2)) < 0.01 and rx.get("carrierHz") == 1800,
+              "rx.set rfHz moves decoder %d's channel, its carrier stays 1800 (rfHz %r)" % (d2, rx.get("rfHz")))
+        c.must("rx.set", decoder=d2, afc=True, squelch=False)
+        end = time.time() + 40
+        while "SD1TEST" not in text_of(c, d2, n):
+            if time.time() > end:
+                fail("decoder %d: nothing decoded in 40 s after it moved: %r" % (d2, text_of(c, d2, n)[-200:]))
+            c.pump(0.1)
+        check(True, "decoder %d decodes the station after rx.set rfHz moved it there" % d2)
+
+        # The window moves: a decoder still inside keeps its frequency, one
+        # left outside goes to the nearest edge.
+        n = len(c.events)
+        c.must("rig.set", centerRfHz=centre + 2000)
+        c.pump(1.0)
+        now = listed()
+        check(abs(now[d1]["rfHz"] - (centre + 2000 - 4500)) < 1,
+              "the window moved up 2 kHz: decoder %d, now below it, is at its lower edge (%.1f)" % (d1, now[d1]["rfHz"]))
+        check(abs(now[0]["rfHz"] - after[0]["rfHz"]) < 1, "decoder 0, still inside, kept its frequency")
+        check("trx" not in fake.commands, "nothing here asked the radio to transmit")
+    finally:
+        eng.stop()
+        fake.stop()
+
+
 def test_iq():
     sd = load_client_module()
     centre = 14071000
@@ -6102,10 +6186,10 @@ def main():
     ap.add_argument("--decoder-tests", dest="decoder_tests", default="", help="tests/image_check.py, for the test card")
     ap.add_argument("--wav8k", default="", help="the wav8k test helper (txmodes, Hell)")
     ap.add_argument("--shard", default="1/1", help="txmodes: K/N runs modes K, K+N, K+2N, ... of the list")
-    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard", "tx_stage2", "robustness"])
+    ap.add_argument("test", choices=["protocol", "wav", "tci", "image", "flow", "v2", "tx", "watchdog", "safety", "txmodes", "iq", "iq_decoders", "decoders", "txpicture", "search", "import", "soundcard", "nbems", "spots", "extras", "jtty", "safety_queue", "soundcard_ptt", "nbems_guard", "tx_stage2", "robustness"])
     A = ap.parse_args()
     {"protocol": test_protocol, "wav": test_wav, "tci": test_tci, "image": test_image, "flow": test_flow, "v2": test_v2,
-     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "decoders": test_decoders,
+     "tx": test_tx, "watchdog": test_watchdog, "safety": test_safety, "txmodes": test_txmodes, "iq": test_iq, "iq_decoders": test_iq_decoders, "decoders": test_decoders,
      "txpicture": test_txpicture, "search": test_search, "import": test_import, "soundcard": test_soundcard, "nbems": test_nbems, "spots": lambda: (test_spots(), test_spots_browser()), "extras": test_extras, "jtty": test_jtty,
      "safety_queue": test_safety_queue, "soundcard_ptt": test_soundcard_ptt, "nbems_guard": test_nbems_guard, "tx_stage2": test_tx_stage2, "robustness": test_robustness}[A.test]()
     log("PASS")

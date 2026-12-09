@@ -192,7 +192,7 @@ private:
 	void tx_poll();                     // a start waiting for the radio's VFO: begin it, or give up
 	bool tx_place(unsigned tx_id, double rf_hz, Err &err);   // work out the VFO and the tone; ask for the VFO
 	bool tx_fits_filter(unsigned tx_id, double tone, Err &err);   // the signal at tone inside the radio's transmit filter
-	void iq_block(Chunk &c);
+	void iq_block(Chunk &c, float gain);   // gain: the input gain, for the decoders' own channels
 	void apply_levels();                // the gain and level of the source in use, into force            // the window's spectrum, and the decoder's channel as 8 kHz audio
 	void record_stop(const char *why);  // close the recording and say why
 

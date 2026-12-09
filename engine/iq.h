@@ -120,13 +120,27 @@ public:
 	// The audio frequency a in the output is the RF frequency centre + offset + a.
 	void set_offset(double hz) { offset = hz; }
 	double get_offset() const { return offset; }
+	// The passband, in the channel's audio: centre_hz +- width_hz / 2, kept
+	// within 0 to AUDIO_HZ (code review 2026-12-07, IQ#6: a width to suit the
+	// mode). What lies outside is filtered out before the audio is made, so a
+	// strong station there never reaches the decoder. The default, (2000,
+	// 4000), is the whole channel. The filter is the whole channel's low-pass
+	// moved to the passband (complex taps), so a new centre or width swaps
+	// one filter for another that passes a signal inside both the same way:
+	// its audio does not jump.
+	void set_band(double centre_hz, double width_hz);
+	double band_centre() const { return centre; }
+	double band_width() const { return width; }
 	// n complex samples at RATE in, n / 2 real samples at AUDIO_RATE appended to out.
 	void process(const float *iq, size_t n, std::vector<float> &out);
 	void reset();
 private:
 	double offset = 0;
-	double ph_in = 0, ph_out = 0;   // the two mixers' phases, in cycles
-	std::vector<float> taps;
+	double ph_in = 0;    // the mixer's phase, in cycles
+	int ph_out = 0;      // the quarter turn the audio is moved up by, 0 to 3
+	double centre = AUDIO_HZ / 2.0, width = AUDIO_HZ;
+	std::vector<float> taps;    // the whole channel's low-pass (real)
+	std::vector<float> ctaps;   // the passband's, re and im interleaved; empty: the whole channel
 	std::vector<float> hist;
 	size_t at = 0;
 	int odd = 0;

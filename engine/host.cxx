@@ -185,15 +185,78 @@ struct Dec : simpledigi::EventSink {
 	double last_timeout[4] = { -1, -1, -1, -1 };
 	bool last_dim[4] = { false, false, false, false };
 	Utf8 utf[3];
+	// The spectrum this decoder's modem asks about. A modem keeps the pointer
+	// it was made with, so this stays put and forwards to the spectrum of
+	// what the decoder hears now: the host's (o.spectrum) or its own channel's.
+	struct SpectrumRef : simpledigi::Spectrum {
+		const simpledigi::Spectrum *to;
+		explicit SpectrumRef(const simpledigi::Spectrum *s) : to(s) {}
+		int    span_hz() const override { return to->span_hz(); }
+		double power(int hz) const override { return to->power(hz); }
+		double power_density(double c, double bw) const override { return to->power_density(c, bw); }
+		double peak(double c, int nb, const int (*b)[2]) const override { return to->peak(c, nb, b); }
+		bool   usb() const override { return to->usb(); }
+		double dial_hz() const override { return to->dial_hz(); }
+		double noise_density() const override { return to->noise_density(); }
+		bool   band_snr(double c, double bw, double span, double &snr, double &sigma) const override { return to->band_snr(c, bw, span, snr, sigma); }
+		bool   measures_noise() const override { return to->measures_noise(); }
+		long   measurements() const override { return to->measurements(); }
+	} sref;
+	// With an IQ source every decoder but 0 has a channel of its own (code
+	// review 2026-12-07, IQ#6): anywhere in the window, with a passband that
+	// suits its mode around its carrier. Decoder 0 hears the host's channel
+	// (Impl::chan), as do the waterfall, the monitor, the recording, RSID and
+	// SigID. None with an audio source, or before the window's centre is known.
+	struct Own {
+		iq::IqChannel chan;
+		simpledigi::AudioSpectrum spec;     // of this channel's audio
+		// Its lift: the noise from across the window (a narrow channel holds
+		// too little to measure), the cap on the loudest 8 ms from its own
+		// audio, so a strong station outside its passband does not turn it down.
+		simpledigi::LevelLift lift;
+		double dial = 0;                    // RF frequency of the channel's 0 Hz
+		std::vector<float> audio;           // made from the window, not yet fed (input gain applied)
+	};
+	std::unique_ptr<Own> own;
+	// The RF frequency of an audio frequency of this decoder, 0 when not known.
+	double rf_of(double audio_hz) const { return own ? own->dial + audio_hz : o.rf_of(audio_hz); }
+	// The passband: the mode's bandwidth and MARGIN_HZ each side, around where
+	// the modem is tracking now; the whole 4 kHz when the mode is wider.
+	static constexpr double MARGIN_HZ = 250;
+	static double band_width(double bw) { return bw > 0 && bw + 2 * MARGIN_HZ < iq::AUDIO_HZ ? bw + 2 * MARGIN_HZ : iq::AUDIO_HZ; }
+	// The middle of the signal: the carrier, but for a mode whose carrier is
+	// not its middle (JTTY's is its lowest tone).
+	double signal_middle() const { return freq + (cur ? (rx.reverse ? -cur->centre_hz : cur->centre_hz) : 0.0); }
+	// Olivia and Contestia keep the whole channel. Their receivers search for
+	// the signal by their own setting (modem.oliviasmargin: half tone steps
+	// either side, 8 by default, up to 128); a passband that holds that
+	// search copies as the whole channel does at every S/N, and on a
+	// noise-free signal it lost text (tests/sweep/iq6.md).
+	bool searches_wide() const
+	{
+		return cur && cur->adif_mode && (!strcmp(cur->adif_mode, "OLIVIA") || !strcmp(cur->adif_mode, "CONTESTI"));
+	}
+	void fit_band()
+	{
+		if (!own) return;
+		const double w = searches_wide() ? (double)iq::AUDIO_HZ : band_width(modem ? modem->get_bandwidth() : 0);
+		own->chan.set_band(w >= iq::AUDIO_HZ ? iq::AUDIO_HZ / 2.0 : signal_middle(), w);
+	}
+	// AFC or a search moved the modem: the passband follows it once it has
+	// gone a quarter of the margin from the middle.
+	void follow_band()
+	{
+		if (own && own->chan.band_width() < iq::AUDIO_HZ && fabs(signal_middle() - own->chan.band_centre()) > MARGIN_HZ / 4) fit_band();
+	}
 	std::string raw;                    // received bytes not yet in an event (utf[0] holds the start of a character)
 	std::bitset<128> scan_text;         // scanner channels that have shown text since their last clear
 	Spotter spotter;                    // callsigns in the receive text (engine/spotter.h)
 
-	Dec(Shared &s, int n) : o(s), number(n)
+	Dec(Shared &s, int n) : o(s), number(n), sref(&s.spectrum)
 	{
 		ctx.settings = &settings::modem();
 		ctx.rx = &rx;
-		ctx.spectrum = &o.spectrum;
+		ctx.spectrum = &sref;
 		ctx.events = this;
 		ctx.clock = &o;
 	}
@@ -230,6 +293,7 @@ struct Dec : simpledigi::EventSink {
 		scan_text.reset();
 		spotter.reset();
 		freq = modem->get_freq();
+		fit_band();
 		for (int i = 0; i < 4; i++) { last_status[i].clear(); last_timeout[i] = -1; }
 		if (modem_src) { src_delete(modem_src); modem_src = 0; }
 		const int rate = modem->get_samplerate();
@@ -284,7 +348,7 @@ struct Dec : simpledigi::EventSink {
 			Event e(Event::FREQUENCY);
 			e.x = sent_freq = f;
 			e.y = sent_bw = bw;
-			e.rf = o.rf_of(f);
+			e.rf = rf_of(f);
 			add(std::move(e));
 		}
 	}
@@ -315,7 +379,7 @@ struct Dec : simpledigi::EventSink {
 		Event e(Event::TEXT);
 		e.a = channel; e.b = style; e.s = out;
 		if (channel == TEXT_RX) { e.bytes.assign(raw.begin(), raw.end()); raw.clear(); }
-		e.x = freq; e.rf = o.rf_of(freq);
+		e.x = freq; e.rf = rf_of(freq);
 		e.n = text_next[channel];
 		add(std::move(e));
 		const unsigned long long at = text_next[channel];
@@ -421,7 +485,7 @@ struct Dec : simpledigi::EventSink {
 		}
 		Event e(Event::CHANNEL_TEXT);
 		e.a = channel; e.x = f;
-		if (f > 0) e.rf = o.rf_of(f);
+		if (f > 0) e.rf = rf_of(f);
 		Utf8::latin1(e.s, (unsigned char)c);
 		add(std::move(e));
 	}
@@ -558,7 +622,7 @@ struct Dec : simpledigi::EventSink {
 		j["audioHz"] = freq;
 		j["endOfTransmission"] = eot;
 		j["switchRequested"] = switch_requested;   // fldigi would change mode here; the engine only reports
-		if (o.rf_of(freq) > 0) j["rfHz"] = o.rf_of(freq);
+		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
 		add(Event::state("rx.rsid", j));
 	}
 	void setting_changed(const char *name) override
@@ -578,7 +642,7 @@ struct Dec : simpledigi::EventSink {
 		j["label"] = label ? label : "";
 		j["audioHz"] = freq;
 		j["confidence"] = confidence;
-		if (o.rf_of(freq) > 0) j["rfHz"] = o.rf_of(freq);
+		if (rf_of(freq) > 0) j["rfHz"] = rf_of(freq);
 		add(Event::state("rx.sigid", j));
 	}
 
@@ -629,7 +693,7 @@ struct Dec : simpledigi::EventSink {
 			else if (!strcmp(key, "_line")) line = val;
 		}
 		j["audioHz"] = audio;
-		if (o.rf_of(audio) > 0) j["rfHz"] = o.rf_of(audio);
+		if (rf_of(audio) > 0) j["rfHz"] = rf_of(audio);
 		if (slot_start >= 0 && period > 0) j["slot"] = slot_json(slot_start, period);
 		std::string t;
 		for (const char *p = text ? text : ""; *p; p++) Utf8::latin1(t, (unsigned char)*p);
@@ -1078,9 +1142,45 @@ struct Host::Impl : Shared {
 				chan_dial = rf - a;
 			}
 			chan.set_offset(chan_dial - center);
+			for (auto &kv : decs) if (kv.second != main) place(kv.second);
 		}
 		update_ref();
 		h.emit_rx_all();
+	}
+	// IQ#6: decoder dc (not 0) on its own channel. A new one starts on
+	// decoder 0's dial, so a carrierHz means what it does for decoder 0; one
+	// already placed keeps its frequency on the air while that is in the
+	// window, and otherwise goes to the window's nearest edge. dial: put the
+	// channel's 0 Hz there instead.
+	void place(Dec *dc, double dial = 0)
+	{
+		if (!iq || center <= 0 || chan_dial == 0) return;
+		const bool fresh = !dc->own;
+		if (fresh) {
+			dc->own.reset(new Dec::Own);
+			dc->own->spec.set_usb(true);
+			dc->sref.to = &dc->own->spec;
+		}
+		if (dial == 0) {
+			if (fresh) dial = chan_dial;
+			else {
+				double rf = dc->own->dial + dc->freq;
+				if (rf < center - iq::HALF_SPAN_HZ) rf = center - iq::HALF_SPAN_HZ;
+				if (rf > center + iq::HALF_SPAN_HZ) rf = center + iq::HALF_SPAN_HZ;
+				dial = rf - dc->freq;
+			}
+		}
+		dc->own->dial = dial;
+		dc->own->chan.set_offset(dial - center);
+		dc->own->spec.set_dial((double)(long long)dial);
+		dc->fit_band();
+	}
+	// Back to hearing decoder 0's audio (an audio source, or a new IQ source
+	// whose centre is not known yet).
+	void unplace(Dec *dc)
+	{
+		dc->sref.to = &spectrum;
+		dc->own.reset();
 	}
 
 	explicit Impl(Host &host)
@@ -1111,6 +1211,7 @@ struct Host::Impl : Shared {
 	}
 	// ---- transmit (docs/INTERFACE.md section 4) ---------------------------
 	bool tuning = false;
+	bool tail = false;                  // the quiet noise after a recording is being fed (Host::process)
 	bool stop_seen = false;
 	bool tx_opening = false;            // the first step has yet to send the IDs and start the modem
 	bool tx_wrote = false;              // the last tx_process() call produced audio
@@ -1785,6 +1886,7 @@ void Host::process(Chunk &c)
 		d->win_noise.reset();
 		d->win_noise_audio = 0;
 		d->chan.reset();
+		for (auto &kv : d->decs) if (kv.second->own) { kv.second->own->chan.reset(); kv.second->own->audio.clear(); kv.second->own->spec.clear(); kv.second->own->lift.reset(); }
 		for (auto &w : d->wide) { w->chan.reset(); w->det.reset(); }
 		d->wide_sigid.clear();
 		for (auto &w : d->scans) w->restart_rx();
@@ -1818,6 +1920,7 @@ void Host::process(Chunk &c)
 		double q[BLOCK];
 		d->noise_seed = 12345;
 		d->lift.hold(true);   // this noise is not the source's: the lift stays as the recording left it
+		d->tail = true;       // decoders on their own channels hear it too
 		for (long k = 0; k < (long)(tail * BASE_RATE / BLOCK); k++) {
 			for (int i = 0; i < BLOCK; i++) {
 				d->noise_seed = d->noise_seed * 1664525u + 1013904223u;
@@ -1826,6 +1929,7 @@ void Host::process(Chunk &c)
 			block(q, BLOCK);
 		}
 		d->lift.hold(false);
+		d->tail = false;
 		report_tracking(true);
 		push_batch();
 		std::string detail;
@@ -1834,8 +1938,8 @@ void Host::process(Chunk &c)
 		return;
 	}
 
-	if (c.iq) iq_block(c);   // from here on it is 8 kHz audio like any other
 	double g = pow(10.0, gain_db / 20.0);
+	if (c.iq) iq_block(c, (float)g);   // from here on it is 8 kHz audio like any other
 	if (d->iq) d->win_noise_audio = d->win_noise.audio_ms_per_hz() * g * g;
 	measure(c.s, c.rate, g);
 
@@ -1869,7 +1973,7 @@ void Host::process(Chunk &c)
 
 // A block of the IQ window: its spectrum (stream 1) for clients that want
 // it, and the decoder's channel of it, which becomes the chunk's audio.
-void Host::iq_block(Chunk &c)
+void Host::iq_block(Chunk &c, float gain)
 {
 	const size_t n = c.s.size() / 2;
 	if (wideband_wanted) {
@@ -1925,6 +2029,14 @@ void Host::iq_block(Chunk &c)
 	} else if (!d->wide_sigid.empty()) d->wide_sigid.clear();
 	d->scan_window(c.s.data(), n);
 	d->win_noise.feed(c.s.data(), n);
+	// the other decoders' own channels (IQ#6), with the input gain
+	for (auto &kv : d->decs) {
+		Dec::Own *w = kv.second->own.get();
+		if (!w) continue;
+		const size_t from = w->audio.size();
+		w->chan.process(c.s.data(), n, w->audio);
+		for (size_t i = from; i < w->audio.size(); i++) w->audio[i] *= gain;
+	}
 	d->chan_audio.clear();
 	d->chan.process(c.s.data(), n, d->chan_audio);
 	c.s.swap(d->chan_audio);
@@ -1982,8 +2094,32 @@ void Host::block(double *buf, int n)
 		d->spectrum.set_noise(d->iq ? d->win_noise_audio * lg * lg : 0.0);
 	}
 	for (auto &kv : d->decs) {
-		if (kv.first == 0) kv.second->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
-		else kv.second->feed(buf, n, [](const double *, int) {});
+		Dec *dc = kv.second;
+		if (kv.first == 0) dc->feed(buf, n, [this](const double *b, int k) { listen(b, k); });
+		else if (!dc->own) dc->feed(buf, n, [](const double *, int) {});
+		else {
+			// Its own channel, with its own lift. A channel made since decoder
+			// 0's last block may be a sample short: it waits for the next block.
+			// After a recording it hears the same quiet noise as decoder 0.
+			Dec::Own &w = *dc->own;
+			double b[BLOCK];
+			int k = 0;
+			if (d->tail) { k = n; for (int i = 0; i < n; i++) b[i] = d->raw[(size_t)i]; }
+			else if (w.audio.size() >= (size_t)n || n < BLOCK) {
+				k = (int)std::min<size_t>((size_t)n, w.audio.size());
+				for (int i = 0; i < k; i++) b[i] = w.audio[(size_t)i];
+				w.audio.erase(w.audio.begin(), w.audio.begin() + k);
+			}
+			if (k == 0) continue;
+			w.lift.hold(d->tail);
+			w.lift.set_noise(d->win_noise_audio * iq::AUDIO_HZ);
+			w.lift.apply(b, k);
+			const double lift_g = pow(10.0, w.lift.gain_db() / 20.0);
+			w.spec.set_noise(d->win_noise_audio * lift_g * lift_g);
+			dc->feed(b, k, [](const double *, int) {});
+			w.spec.feed(b, k);
+			dc->follow_band();
+		}
 	}
 	d->spectrum.feed(buf, n);
 	if (d->rec) {
@@ -2094,7 +2230,7 @@ Json Host::rx_json(int n)
 	j["reverse"] = dc->rx.reverse;
 	// The RF frequency of the carrier, when the dial is known; with an IQ
 	// source, where in the window the decoder is tuned.
-	if (d->rig_hz > 0) j["rfHz"] = d->rf_of(dc->carrier);
+	if (dc->rf_of(dc->carrier) > 0) j["rfHz"] = dc->rf_of(dc->carrier);
 	return j;
 }
 
@@ -2132,13 +2268,12 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	if (f.has("rfHz") && !f["rfHz"].is_num()) { err = { "bad_request", "rfHz must be a number" }; return false; }
 	// Decoder 0's modem is the one that transmits; the others only listen.
 	if (is_main && (d->tx_active || d->pending) && (f.has("carrierHz") || f.has("reverse") || f.has("rfHz"))) { err = { "busy", "carrier and reverse cannot change while transmitting" }; return false; }
-	// rfHz: tune the decoder by its frequency on the air. Decoder 0 with an IQ
-	// source: anywhere in the window (the channel moves, the carrier stays).
-	// Otherwise where the dial of the audio puts it, as a carrier of 0 to
-	// 4000 Hz: the radio's dial for an audio source, decoder 0's channel for
-	// another decoder on an IQ source.
+	// rfHz: tune the decoder by its frequency on the air. With an IQ source
+	// anywhere in the window: the decoder's channel moves, its carrier stays
+	// (every decoder has a channel of its own, IQ#6). With an audio source
+	// where the radio's dial puts it, as a carrier of 0 to 4000 Hz.
 	double rf = 0, rf_carrier = -1;
-	const bool move_channel = is_main && d->iq;
+	const bool move_channel = d->iq;
 	if (f.has("rfHz")) {
 		rf = f["rfHz"].num();
 		if (move_channel) {
@@ -2169,6 +2304,7 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 			engine_setting_changed("reverse");
 		}
 		if (dc->modem) dc->modem->set_reverse(dc->rx.reverse);
+		dc->fit_band();
 	}
 	// The carrier in whole hertz, as carrierHz always is; the modem is given
 	// the frequency as asked.
@@ -2182,6 +2318,7 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 			dc->modem->set_freq(hz);
 			dc->freq = dc->modem->get_freq();
 		}
+		dc->fit_band();
 	};
 	if (rf_carrier >= 0) tune(rf_carrier);
 	if (f.has("carrierHz")) tune((int)lround(f["carrierHz"].num()));
@@ -2190,16 +2327,21 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	if (f.has("snap") && f["snap"].boolean() && dc->modem) dc->modem->snap_to_signal();
 	if (rf > 0 && move_channel) {
 		// The channel moves so that the carrier (as set, AFC starting again
-		// from it) is at rf. The other decoders hear the same channel: they
-		// keep their carriers, and are somewhere else on the air now.
+		// from it) is at rf. The other decoders have channels of their own:
+		// they stay where they are on the air.
 		if (dc->modem) {
 			dc->modem->set_freq(dc->carrier);
 			dc->freq = dc->modem->get_freq();
 		}
-		d->chan_dial = rf - dc->freq;
-		d->chan.set_offset(d->chan_dial - d->center);
-		d->update_ref();
-		emit_rx_all();
+		if (is_main) {
+			d->chan_dial = rf - dc->freq;
+			d->chan.set_offset(d->chan_dial - d->center);
+			d->update_ref();
+			emit_rx_all();
+		} else {
+			d->place(dc, rf - dc->freq);
+			emit_rx(n);
+		}
 	} else emit_rx(n);
 	dc->report(true);
 	return true;
@@ -2214,27 +2356,40 @@ bool Host::decoder_create(const std::string &name, const Json &f, int &number, E
 	if (f.has("fromTimeMs") || f.has("toTimeMs")) { err = { "not_implemented", "the engine keeps no audio to start a decoder in the past yet" }; return false; }
 	const bool hc = f.has("carrierHz"), hr = f.has("rfHz");
 	if (hc == hr || !f[hc ? "carrierHz" : "rfHz"].is_num()) { err = { "bad_request", "give carrierHz or rfHz, a number" }; return false; }
-	double carrier = 0;
+	double carrier = 0, rf = 0;
 	if (hc) {
 		carrier = f["carrierHz"].num();
 		if (carrier < 0 || carrier > 4000) { err = { "out_of_range", "carrierHz must be a number from 0 to 4000" }; return false; }
 	} else {
 		if (d->rig_hz <= 0) { err = { "no_radio", d->iq ? "the IQ window's centre is not known yet" : "rfHz needs a radio that reports its frequency (or an IQ source)" }; return false; }
-		carrier = d->usb ? f["rfHz"].num() - d->rig_hz : d->rig_hz - f["rfHz"].num();
-		if (carrier < 0 || carrier > 4000) { err = { "out_of_range", d->iq ? "rfHz is not within 0 to 4000 Hz of decoder 0's channel" : "rfHz is not within 0 to 4000 Hz of the radio's dial" }; return false; }
+		rf = f["rfHz"].num();
+		carrier = d->usb ? rf - d->rig_hz : d->rig_hz - rf;
+		if (d->iq) {
+			// Anywhere in the window, on a channel of its own (IQ#6). Inside
+			// decoder 0's channel the carrier is where decoder 0 would hear
+			// it; elsewhere in the middle of its channel.
+			if (fabs(rf - d->center) > iq::HALF_SPAN_HZ) {
+				char b[160];
+				snprintf(b, sizeof b, "rfHz must be inside the window, %.0f to %.0f", d->center - iq::HALF_SPAN_HZ, d->center + iq::HALF_SPAN_HZ);
+				err = { "out_of_range", b }; return false;
+			}
+			if (carrier < 0 || carrier > 4000) carrier = iq::AUDIO_HZ / 2;
+		} else if (carrier < 0 || carrier > 4000) { err = { "out_of_range", "rfHz is not within 0 to 4000 Hz of the radio's dial" }; return false; }
 	}
 	if ((int)d->decs.size() >= Impl::MAX_DECODERS) { err = { "busy", "this engine runs " + std::to_string((int)Impl::MAX_DECODERS) + " decoders at most" }; return false; }
 
 	Dec *dc = new Dec(*d, d->next_number++);
 	dc->rx = d->main->rx;   // starts with decoder 0's receive controls; rx.set changes its own
 	dc->carrier = (int)lround(carrier);
+	dc->freq = dc->carrier;
 	d->decs[dc->number] = dc;
 	number = dc->number;
+	if (rf > 0) d->place(dc, rf - dc->carrier); else d->place(dc);
 	// decoder.created comes before any event of the decoder
 	Json j = Json::object();
 	j["mode"] = mi->name;
 	j["audioHz"] = dc->carrier;
-	if (d->rig_hz > 0) j["rfHz"] = d->rf_of(dc->carrier);
+	if (dc->rf_of(dc->carrier) > 0) j["rfHz"] = dc->rf_of(dc->carrier);
 	j["origin"] = "client";
 	Event e = Event::state("decoder.created", j);
 	e.decoder = number;
@@ -2275,7 +2430,7 @@ Json Host::decoder_list()
 		j["mode"] = dc->cur ? dc->cur->name : "";
 		j["carrierHz"] = dc->carrier;
 		j["audioHz"] = round(dc->freq * 10) / 10;
-		if (d->rig_hz > 0) j["rfHz"] = d->rf_of(dc->freq);
+		if (dc->rf_of(dc->freq) > 0) j["rfHz"] = dc->rf_of(dc->freq);
 		j["origin"] = dc->number == 0 ? "engine" : "client";
 		out.push(j);
 	}
@@ -2329,6 +2484,7 @@ void Host::set_source_kind(bool iq_source, bool sound)
 	d->chan_dial = 0;
 	d->spec.reset();
 	d->chan.reset();
+	for (auto &kv : d->decs) d->unplace(kv.second);
 	d->update_ref();
 	emit_rx_all();
 }
@@ -2388,6 +2544,8 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 			if (key == "modem.VIEWER_psksquelch" || key == "modem.VIEWER_rttysquelch" || key == "modem.VIEWER_cwsquelch") continue;
 			dc->modem->restart();
 			dc->modem->set_freq(dc->carrier);
+			dc->freq = dc->modem->get_freq();
+			dc->fit_band();   // its bandwidth may have changed (RTTY's shift)
 		}
 		for (auto &w : d->scans) w->modem->settings_changed();
 		// The browser's scanners across an IQ window set themselves up when
@@ -2697,6 +2855,7 @@ void Host::tx_finish(const char *why)
 		Dec *dc = kv.second;
 		if (dc != d->main && dc->modem) dc->modem->rx_init();
 		if (dc->modem_src) src_reset(dc->modem_src);
+		if (dc->own) { dc->own->audio.clear(); dc->own->spec.clear(); }
 	}
 	for (auto &w : d->scans) w->restart_rx();
 	report_tracking(true);

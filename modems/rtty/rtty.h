@@ -38,6 +38,7 @@
 #include "fftfilt.h"
 #include "view_rtty.h"
 #include "rtty_settings.h"
+#include "rtty_framer.h"
 
 #define	RTTY_SampleRate	8000
 //#define RTTY_SampleRate 11025
@@ -192,6 +193,10 @@ private:
 		bool run(bool bit, int symbollen, int nbits);
 	};
 	Framer frame_as_is, frame_inverted;
+	// The whole-frame receiver (cfg.rtty_framing)
+	RttyFramer framer;
+	cmplx prev_zmark, prev_zspace;
+	bool show_char();
 	bool signal_inverted = false;
 	void check_inverted(bool bit);
 

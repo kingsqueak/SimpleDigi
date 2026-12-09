@@ -52,6 +52,13 @@ add_test(NAME cw_narrow
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/cw_narrow)
 set_tests_properties(cw_narrow PROPERTIES TIMEOUT 120)
 
+# The RTTY receiver that finds whole characters (code review 2026-12-07,
+# stage 9 item 4, IQ#9).
+add_test(NAME rtty_framing
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rtty_framing_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/rtty_framing)
+set_tests_properties(rtty_framing PROPERTIES TIMEOUT 120)
+
 # The MFSK decoder's search for the station's tones (code review 2026-12-07,
 # stage 9 item 4, IQ#13).
 add_test(NAME mfsk_search
@@ -202,6 +209,7 @@ add_executable(modern_alone modern_alone.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/pskvaricode.cxx
   ${PROJECT_SOURCE_DIR}/modems/psk/viewpsk.cxx
   ${PROJECT_SOURCE_DIR}/modems/rtty/rtty.cxx
+  ${PROJECT_SOURCE_DIR}/modems/rtty/rtty_framer.cxx
   ${PROJECT_SOURCE_DIR}/modems/rtty/view_rtty.cxx
   ${PROJECT_SOURCE_DIR}/modems/scamp/scamp.cxx
   ${PROJECT_SOURCE_DIR}/modems/scamp/scamp_protocol.cxx

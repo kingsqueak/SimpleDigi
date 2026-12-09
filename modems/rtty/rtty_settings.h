@@ -21,6 +21,7 @@ struct RttySettings {
 	int    rtty_bits = 0;               // index into rtty::BITS
 	int    rtty_parity = 0;             // rtty::RTTY_PARITY
 	int    rtty_stop = 1;               // 0: 1, 1: 1.5, 2: 2 stop bits
+	bool   rtty_framing = true;         // whole-frame receiver (rtty_framer.h); off: fldigi's
 	int    rtty_cwi = 0;                // 0: both tones, 1: mark only, 2: space only
 	int    rtty_afcspeed = 1;           // 0: slow, 1: normal, 2: fast
 	bool   rtty_crcrlf = false;
@@ -76,6 +77,7 @@ static const simpledigi::SettingDecl rtty_setting_decls[] = {
 	SD_SETTING(RttySettings, rtty_bits, "Bits per character: 0: 5 (baudot); 1: 7 (ascii); 2: 8 (ascii)"),
 	SD_SETTING(RttySettings, rtty_parity, "Parity: 0: none; 1: even; 2: odd; 3: zero; 4: one"),
 	SD_SETTING(RttySettings, rtty_stop, "Stop bits: 0: 1; 1: 1.5; 2: 2"),
+	SD_SETTING(RttySettings, rtty_framing, "Find whole characters"),
 	SD_SETTING(RttySettings, rtty_cwi, "Selective decoding of mark/space tones: 0 both, 1 mark only, 2 space only"),
 	SD_SETTING(RttySettings, rtty_afcspeed, "AFC tracking speed: 0: slow; 1: normal; 2: fast"),
 	SD_SETTING(RttySettings, rtty_crcrlf, "Use \"CR CR LF\" for \"CR LF\""),

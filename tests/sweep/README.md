@@ -152,6 +152,7 @@ is not. `--iq 48000 --level -80` measures the lift, and adding
 | `iq6.md` | stage 9 item 2 step 1 (IQ#6): decoders 1 and up on channels of their own with a passband to suit the mode, against the whole 4 kHz channel; clean, a station 40 dB up 1 kHz away, drift |
 | `iq7.md` | stage 9 item 3 (IQ#7, IQ#17): the noise blanker on the IQ stream (plain noise, clicks, bursts, a keyed station) and the deeper IQ stopbands (a station 90 dB up just past each filter's edge) |
 | `cw-narrow.md`, `cw-narrow.json` | stage 9 item 4 (IQ#11): the CW decoder's narrow filter that finds the station and follows its speed, at 12 to 35 WPM, tuned off, drifting, fading, beside another station or a carrier, quiet and IQ; why three quarters of a dot and the search's following (the JSON: 18 WPM, prometheus) |
+| `rtty-framing.md`, `rtty-framing.json` | stage 9 item 4 (IQ#9): the RTTY receiver that finds whole characters, against fldigi's: white noise, fading, drift, tuned off, a neighbour, IQ, quiet 16-bit, 75 baud; false text and the gate left out; the S/N meter's floor (the JSON: before and after, prometheus) |
 
 Measured on macOS arm64. The JSON keeps each mode's whole curve (mean copy
 and false characters at each S/N) as well as the figures. Compare a new

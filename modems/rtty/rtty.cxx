@@ -109,6 +109,8 @@ void rtty::rx_init()
 {
 	frame_as_is.reset();
 	frame_inverted.reset();
+	framer.reset();
+	prev_zmark = prev_zspace = cmplx(0, 0);
 	if (signal_inverted) { signal_inverted = false; if (ctx.events) ctx.events->inverted(false); }
 	rxstate = RTTY_RX_STATE_IDLE;
 	rxmode = LETTERS;
@@ -238,6 +240,8 @@ void rtty::restart()
 	else if (rtty_stop == 1) stl = 1.5;
 	else stl = 2.0;
 	stoplen = (int) (stl * samplerate / rtty_baud + 0.5);
+	framer.setup(samplerate, rtty_baud,
+		nbits + (rtty_parity != RTTY_PARITY_NONE ? 1 : 0), stl);
 	freqerr = 0.0;
 	pipeptr = 0;
 
@@ -511,7 +515,6 @@ bool rtty::rx(bool bit) // original modified for probability test
 	check_inverted(bit);
 
 	bool flag = false;
-	unsigned char c = 0;
 	int correction;
 
 	for (int i = 1; i < symbollen; i++) bit_buf[i-1] = bit_buf[i];
@@ -546,23 +549,7 @@ bool rtty::rx(bool bit) // original modified for probability test
 		break;
 	case RTTY_RX_STATE_STOP:
 		if (--counter == 0) {
-			if (is_mark()) {
-				if ((metric >= ModemBase::rx().squelch_level && ModemBase::rx().squelch) || !ModemBase::rx().squelch) {
-					c = decode_char();
-					// fldigi fed the text to its SYNOP decoder here when
-					// SynopAdifDecoding or SynopKmlDecoding was set.
-					if ( c != 0 ) {
-// supress <CR><CR> and <LF><LF> sequences
-// these were observed during the RTTY contest 2/9/2013
-						if (c == '\r' && lastchar == '\r');
-						else if (c == '\n' && lastchar == '\n');
-						else
-							put_rx_char(cfg.rx_lowercase ? tolower(c) : c);
-						lastchar = c;
-					}
-					flag = true;
-				}
-			}
+			if (is_mark()) flag = show_char();
 			rxstate = RTTY_RX_STATE_IDLE;
 		}
 		break;
@@ -570,6 +557,27 @@ bool rtty::rx(bool bit) // original modified for probability test
 	}
 
 	return flag;
+}
+
+// The character in rxdata, if the squelch is open: true when it was let
+// through (shown or not: a shift, a doubled line end)
+bool rtty::show_char()
+{
+	if (ModemBase::rx().squelch && metric < ModemBase::rx().squelch_level)
+		return false;
+	unsigned char c = decode_char();
+	// fldigi fed the text to its SYNOP decoder here when
+	// SynopAdifDecoding or SynopKmlDecoding was set.
+	if ( c != 0 ) {
+// supress <CR><CR> and <LF><LF> sequences
+// these were observed during the RTTY contest 2/9/2013
+		if (c == '\r' && lastchar == '\r');
+		else if (c == '\n' && lastchar == '\n');
+		else
+			put_rx_char(cfg.rx_lowercase ? tolower(c) : c);
+		lastchar = c;
+	}
+	return true;
 }
 
 void rtty::Metric()
@@ -580,13 +588,17 @@ void rtty::Metric()
 	if (!ctx.spectrum) { metric = 100; return; }
 	char snrmsg[80];
 	double delta = rtty_baud/8.0;
-	double np = ctx.spectrum->power_density(frequency, delta) * 3000 / delta + 1e-8;
+	// fldigi added 1e-8 and took noise under 1e-6 for an empty spectrum:
+	// that is noise at about -50 dBFS, and quieter input (an IQ radio's
+	// channel, a low sound card) read 5.3 whatever it held, over the
+	// default squelch of 5, so noise printed text. Now only true silence.
+	double np = ctx.spectrum->power_density(frequency, delta) * 3000 / delta + 1e-30;
 	double sp =
 		ctx.spectrum->power_density(frequency - shift/2, delta) +
-		ctx.spectrum->power_density(frequency + shift/2, delta) + 1e-8;
+		ctx.spectrum->power_density(frequency + shift/2, delta) + 1e-30;
 	double snr = 0;
 
-	if (np < 1e-6) np = sp * 100;
+	if (np < 1e-25) np = sp * 100;
 
 	sigpwr = decayavg( sigpwr, sp, sp > sigpwr ? 2 : 8);
 	noisepwr = decayavg( noisepwr, np, 16 );
@@ -873,25 +885,58 @@ if (mnum < 2 * filter_length)
 // detect TTY signal transitions
 // rx(...) returns true if valid TTY bit stream detected
 // either character or idle signal
-			if ( rx( reverse ? !bit : bit ) ) {
+			bool got, afc_ok = true;
+			cmplx afcm, afcs;
+			if (cfg.rtty_framing) {
+				// the whole-frame receiver (rtty_framer.h): the soft level,
+				// mark positive, and each tone's phase change for the AFC
+				check_inverted(reverse ? !bit : bit);
+				got = framer.push(reverse ? -v3 : v3,
+					conj(zp_mark[i]) * prev_zmark, conj(zp_space[i]) * prev_zspace);
+				prev_zmark = zp_mark[i];
+				prev_zspace = zp_space[i];
+				if (got) {
+					rxdata = (int)framer.data();
+					got = show_char();
+					afcm = framer.afc_mark();
+					afcs = framer.afc_space();
+					// The AFC moves only on a stop bit plainly in its own
+					// tone (twice the other's power; |afcm| is the mark's
+					// power summed): the frames the search finds in the
+					// noise after a station ends would walk it away.
+					afc_ok = reverse ? abs(afcs) >= 2 * abs(afcm)
+					                 : abs(afcm) >= 2 * abs(afcs);
+				}
+			} else {
+				got = rx( reverse ? !bit : bit );
+				if (got) {
+					int mp0 = inp_ptr - 2;
+					int mp1 = mp0 + 1;
+					if (mp0 < 0) mp0 += MAXPIPE;
+					if (mp1 < 0) mp1 += MAXPIPE;
+					afcm = conj(mark_history[mp1]) * mark_history[mp0];
+					afcs = conj(space_history[mp1]) * space_history[mp0];
+				}
+			}
+			if ( got ) {
 				dspcnt = symbollen * (nbits + 2);
 				if (!cfg.high_speed) Update_syncscope();
 				clear_zdata = true;
 				bitcount = 5 * nbits * symbollen;
 				if (sigsearch) sigsearch--;
-					int mp0 = inp_ptr - 2;
-				int mp1 = mp0 + 1;
-				if (mp0 < 0) mp0 += MAXPIPE;
-				if (mp1 < 0) mp1 += MAXPIPE;
 				double ferr = (TWOPI * samplerate / rtty_baud) *
-						(!reverse ?
-							arg(conj(mark_history[mp1]) * mark_history[mp0]) :
-							arg(conj(space_history[mp1]) * space_history[mp0]));
-				if (fabs(ferr) > rtty_baud / 2) ferr = 0;
-				freqerr = decayavg ( freqerr, ferr / 8,
-					cfg.rtty_afcspeed == 0 ? 8 :
-					cfg.rtty_afcspeed == 1 ? 4 : 1 );
-				if (ModemBase::rx().afc &&
+						(!reverse ? arg(afcm) : arg(afcs));
+				// fldigi drops a reading past half the baud (about 26 Hz
+				// off at 45.45 baud). The whole-frame receiver reads the
+				// middle of the stop bit, which is right that far off:
+				// taken at the limit, the AFC still pulls in.
+				if (fabs(ferr) > rtty_baud / 2)
+					ferr = cfg.rtty_framing ? copysign(rtty_baud / 2, ferr) : 0;
+				if (afc_ok)
+					freqerr = decayavg ( freqerr, ferr / 8,
+						cfg.rtty_afcspeed == 0 ? 8 :
+						cfg.rtty_afcspeed == 1 ? 4 : 1 );
+				if (afc_ok && ModemBase::rx().afc &&
 					(metric > ModemBase::rx().squelch_level || !ModemBase::rx().squelch))
 					set_freq(frequency - freqerr);
 			} else

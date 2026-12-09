@@ -157,6 +157,7 @@ add_library(simpledigi_modems OBJECT
   modems/rtty/register.cxx
   modems/rsid/rsid.cxx
   modems/rtty/rtty.cxx
+  modems/rtty/rtty_framer.cxx
   modems/rtty/view_rtty.cxx
   modems/scamp/register.cxx
   modems/scamp/scamp.cxx

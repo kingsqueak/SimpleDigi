@@ -83,6 +83,7 @@ All off for the baseline; any can be combined.
 | `--level DB` | the mix's RMS in dBFS: −40, −60, −80 for the low-level tests |
 | `--int16` | the mix rounded to 16 bits, as a sound card delivers it |
 | `--iq RATE` | see below |
+| `--browser` | score the signal browser's row instead of the decoder's text: the scanner's rows (`modem_decode -scanclear`, its `scan` lines), the one within 30 Hz of the signal (and of where it drifted to) that copies most; every other row's characters count as false. No first-character time. For modes with a scanner (PSK, RTTY, CW) |
 | `--args '...'` | more `modem_decode rx` options, e.g. `'-sql 30'`, `'-noafc'` or `'-nolift'` (with `--iq`) |
 | `--tx-args '...'` | more `modem_decode tx` options, e.g. `'-set DOMINOEX_FEC=1'` (give the same `-set` in `--args`) |
 

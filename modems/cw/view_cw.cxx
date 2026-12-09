@@ -61,6 +61,43 @@ const int    SHOW_GOOD = 5;
 // S and H).
 const double SHOW_ELEMENTS = 1.7;
 
+// A channel's narrow filter: the Hann window's output averaged over this
+// share of a dot at the station's speed; its smoothing a share of a dot as
+// well. As the main decoder's (cw.cxx): a whole dot measured 0.8 dB better
+// in white noise but ran away on an off-air recording there. Taking the
+// window's own 32 ms off the average measured 1 dB worse.
+const double NARROW_DOTS = 0.75;
+const double SMOOTH_DOTS = 1.0 / 3;
+// Until a channel knows its station's speed: that of 30 WPM, so a fast
+// station is not smeared out of reach.
+const double START_UNIT = 0.04 * FPS;
+// How much longer a key-down reads per frame of filter length (and a key-up
+// shorter): the edges cross the key's thresholds that much later.
+const double STRETCH = 0.4;
+// How far a channel may follow its station from where it was found, or
+// where it last read a character, Hz.
+const double LEASH_HZ = 25.0;
+// A signal's peak this far over its noise (its key-up level) is keyed.
+const double KEYED = 4.0;
+// A channel with no row restarts on a signal this much over its recent peak.
+const double RISE = 4.0;
+// A channel's own squelch is the setting less CH_SQ_LESS, dB over its
+// narrow filter's noise, and no less than CH_SQ_MIN: the narrow filter's
+// noise varies less than one bin's, so a channel can key nearer to it than
+// the spectrum can find a signal. A key-down counts only if it stood the
+// setting less MARK_LESS over the noise at its height: noise alone crosses
+// the key's threshold now and then (tests/sweep/cw-browser.md).
+const double CH_SQ_LESS = 5.0;
+const double MARK_LESS = 4.0;
+const double CH_SQ_MIN = 5.0;
+// A new signal this much stronger than a channel without a row beside it
+// takes that channel over.
+const double STEAL = 4.0;
+// A channel with no row that has followed this far starts again there.
+const double RESTART_HZ = 8.0;
+// Two channels this close are one station.
+const double SAME_HZ = 15.0;
+
 }   // namespace
 
 view_cw::view_cw(const CwSettings &cw_settings, const simpledigi::BaseSettings &base_settings,
@@ -78,7 +115,22 @@ view_cw::view_cw(const CwSettings &cw_settings, const simpledigi::BaseSettings &
 		for (int b = 1, v = i; b < NFFT; b <<= 1, v >>= 1) r = (r << 1) | (v & 1);
 		rev[i] = r;
 	}
-	history.assign((size_t)HISTORY * NBIN, 0.0f);
+	// The Hann window's outputs a few frames apart share samples, so their
+	// noise is correlated: the narrow filter's noise power, against one output's.
+	double rho[NFFT / HOP], w2 = 0;
+	for (int i = 0; i < NFFT; i++) w2 += (double)window[i] * window[i];
+	for (int d = 0; d < NFFT / HOP; d++) {
+		double a = 0;
+		for (int i = 0; i + d * HOP < NFFT; i++) a += (double)window[i] * window[i + d * HOP];
+		rho[d] = a / w2;
+	}
+	ngain[0] = 1;
+	for (int L = 1; L <= ZH; L++) {
+		double g = 1;
+		for (int d = 1; d < L && d < NFFT / HOP; d++) g += 2.0 * (1.0 - (double)d / L) * rho[d];
+		ngain[L] = g / L;
+	}
+	aud.assign(AUD, 0.0f);
 	restart();
 }
 
@@ -88,14 +140,27 @@ void view_cw::restart()
 	memset(ring, 0, sizeof ring);
 	ring_at = hop_fill = 0;
 	frame = 0;
+	nsamp = 0;
+	std::fill(aud.begin(), aud.end(), 0.0f);
 	for (int k = 0; k < NBIN; k++) { power[k] = peak[k] = noise[k] = warm[k] = logq[k] = 0; masked[k] = false; }
 	floor_ = 0;
-	std::fill(history.begin(), history.end(), 0.0f);
 }
 
 double view_cw::squelch() const
 {
 	return pow(10.0, std::max(3.0, std::min(cfg.VIEWER_cwsquelch, 40.0)) / 10.0);
+}
+
+double view_cw::channel_squelch() const
+{
+	const double db = std::max(3.0, std::min(cfg.VIEWER_cwsquelch, 40.0)) - CH_SQ_LESS;
+	return pow(10.0, std::max(CH_SQ_MIN, db) / 10.0);
+}
+
+double view_cw::mark_squelch() const
+{
+	const double db = std::max(3.0, std::min(cfg.VIEWER_cwsquelch, 40.0)) - MARK_LESS;
+	return pow(10.0, std::max(CH_SQ_MIN, db) / 10.0);
 }
 
 double view_cw::get_wpm(int ch) const
@@ -115,13 +180,15 @@ int view_cw::rx_process(const double *buf, int len)
 	for (int i = 0; i < len; i++) {
 		ring[ring_at] = (float)buf[i];
 		ring_at = (ring_at + 1) & (NFFT - 1);
+		aud[(size_t)(nsamp & (AUD - 1))] = (float)buf[i];
+		nsamp++;
 		if (++hop_fill < HOP) continue;
 		hop_fill = 0;
 		spectrum();
 		levels();
 		if (frame > WARM) {
 			for (int ch = 0; ch < CHANNELS; ch++)
-				if (chan[ch].used) run_channel(ch, power[chan[ch].bin]);
+				if (chan[ch].used) receive(ch, nsamp);
 			if (frame % (FPS / 10) == 0) find_signals();
 		}
 		frame++;
@@ -167,8 +234,6 @@ void view_cw::levels()
 		noise[k] = exp(logq[k]) / Q_BIAS;
 		peak[k] = std::max(power[k], peak[k] * PEAK_DECAY);
 	}
-	float *h = &history[(size_t)(frame % HISTORY) * NBIN];
-	for (int k = 0; k < NBIN; k++) h[k] = (float)power[k];
 }
 
 // Ten times a second: channels for the signals that have come up, and the
@@ -182,12 +247,13 @@ void view_cw::find_signals()
 	floor_ = top * DYNAMIC_RANGE;
 	// Keying puts clicks beside a signal: d bins away they are about
 	// 20 log d + 8 dB under it in this filter (4 ms edges). What is not
-	// well over that beside a stronger signal is taken for its clicks.
+	// well over that beside a stronger keyed signal is taken for its clicks.
+	// A steady carrier has none (its noise, its key-up level, is its peak).
 	for (int k = lo_bin; k <= hi_bin; k++) {
 		masked[k] = false;
 		for (int j = lo_bin; j <= hi_bin && !masked[k]; j++) {
 			const int d = abs(j - k);
-			if (d >= 2 && peak[j] > peak[k] * d * d) masked[k] = true;
+			if (d >= 2 && peak[j] > peak[k] * d * d && keyed(j)) masked[k] = true;
 		}
 	}
 	const double sq = squelch();
@@ -196,33 +262,54 @@ void view_cw::find_signals()
 	for (int ch = 0; ch < CHANNELS; ch++) {
 		Channel &c = chan[ch];
 		if (!c.used) continue;
+		if (c.again && !c.shown) {
+			// all it has heard, as far back as the audio goes
+			start_channel(ch, std::max(lo_bin, std::min(c.bin, hi_bin)), c.again_hz, frame - c.born);
+			continue;
+		}
+		c.again = false;
 		if (c.shown ? frame - c.last_text > text_hold : frame - std::max(c.last_mark, c.born) > 10 * FPS) {
 			release(ch);
 			continue;
 		}
-		// a signal first seen on its skirt, or one that has moved a little:
-		// the strongest of its first bin and the two beside it, and no
-		// further, or noise would walk a channel off its signal
-		int to = c.bin;
-		for (int k = std::max(lo_bin, c.home - 1); k <= std::min(hi_bin, c.home + 1); k++)
-			if (peak[k] > 1.5 * peak[to]) to = k;
-		if (to != c.bin && !c.key) {
-			bool taken = false;
-			for (int o = 0; o < CHANNELS; o++)
-				if (o != ch && chan[o].used && abs(chan[o].bin - to) <= 1) taken = true;
-			if (!taken) { c.bin = to; c.freq = bin_freq(to); }
+		// two channels that have followed onto one station: the one with a
+		// row keeps it, or else the elder
+		for (int o = 0; o < ch; o++) {
+			Channel &b = chan[o];
+			if (!b.used || fabs(b.freq - c.freq) > SAME_HZ) continue;
+			const bool drop_c = b.shown || (!c.shown && b.born <= c.born);
+			release(drop_c ? ch : o);
+			break;
 		}
 	}
 
 	for (int k = lo_bin; k <= hi_bin; k++) {
 		if (peak[k] < sq * std::max(noise[k], floor_)) continue;
-		if (peak[k] < peak[k - 1] || peak[k] < peak[k + 1]) continue;
-		bool skip = false;
-		for (int ch = 0; ch < CHANNELS && !skip; ch++)
-			if (chan[ch].used && abs(chan[ch].bin - k) <= 2) skip = true;
-		if (skip || masked[k]) continue;
-
+		// the top of its signal (a steady carrier beside it is no signal)
+		if ((peak[k] < peak[k - 1] && keyed(k - 1)) || (peak[k] < peak[k + 1] && keyed(k + 1))) continue;
+		if (masked[k]) continue;
+		// a channel already near: this is its signal, unless that channel
+		// has no row and this is far stronger than what it hears (it may be
+		// on noise beside the station, and would keep the station out)
+		bool skip = false, near = false;
+		for (int o = 0; o < CHANNELS && !skip; o++) {
+			const Channel &b = chan[o];
+			if (!b.used || abs(b.bin - k) > 2) continue;
+			near = true;
+			if (b.shown || b.bin == k || peak[k] < STEAL * peak[b.bin]) skip = true;
+		}
+		if (skip) continue;
 		int ch = -1;
+		if (near)
+			for (int o = 0; o < CHANNELS; o++)
+				if (chan[o].used && abs(chan[o].bin - k) <= 2) {
+					release(o);
+					if (ch < 0) ch = o;
+				}
+		if (ch >= 0) {
+			start_channel(ch, k, 0, HISTORY - 1);
+			continue;
+		}
 		for (int i = 0; i < CHANNELS && ch < 0; i++) if (!chan[i].used) ch = i;
 		if (ch < 0) {
 			// none free: the one that has waited longest without a row, or
@@ -238,23 +325,183 @@ void view_cw::find_signals()
 			if (ch < 0) return;
 			release(ch);
 		}
+		start_channel(ch, k, 0, HISTORY - 1);
+	}
+}
+
+// A new channel for the signal whose peak is in bin k: from what it missed
+// while its signal was coming up, from the first dot. When the turn of its
+// phase there says it is some hertz off the signal, it starts again there.
+void view_cw::start_channel(int ch, int k, double hz, long long back)
+{
+	if (hz <= 0) hz = bin_freq(k);
+	const long long born = chan[ch].used && chan[ch].again ? chan[ch].born : frame;
+	double at = hz, top = 0;
+	for (int pass = 0; pass < 2; pass++) {
+		chan[ch] = Channel();
 		Channel &c = chan[ch];
 		c.used = true;
-		c.bin = c.home = k;
-		c.freq = bin_freq(k);
-		c.born = c.last_mark = c.last_text = frame;
-		// what it missed while its signal was coming up: from the first dot
-		const long long back = std::min<long long>(HISTORY - 1, frame - WARM);
-		for (long long f = frame - back; f <= frame; f++)
-			run_channel(ch, history[(size_t)(f % HISTORY) * NBIN + k]);
+		c.home = hz;
+		c.born = born;
+		c.last_mark = c.last_text = frame;
+		c.cpeak = top;
+		c.trial = pass == 0;   // the first pass only measures: no row
+		tune(c, at);
+		c.start_hz = c.freq;
+		set_filters(c, 1, 1);
+		fit_filters(c);
+		replay_audio(ch, back);
+		follow(c, true);
+		at = c.freq;
+		top = c.top;
 	}
+	chan[ch].start_hz = chan[ch].freq;
+	chan[ch].again = false;
+}
+
+void view_cw::replay_audio(int ch, long long back)
+{
+	Channel &c = chan[ch];
+	back = std::min(back, std::min<long long>((AUD - NFFT) / HOP - 2, frame - WARM));
+	const long long first = nsamp - (long long)HOP * back;   // the end of the first frame's window
+	for (long long s = first - NFFT; s < first - HOP; s++) {
+		const float x = aud[(size_t)(s & (AUD - 1))];
+		c.mix[s & (NFFT - 1)] = std::complex<float>((float)(x * c.rot.real()), (float)(x * c.rot.imag()));
+		c.rot *= c.step;
+	}
+	for (long long e = first; e <= nsamp; e += HOP) receive(ch, e);
+}
+
+// The channel's mixer to hz, within its leash of where it was found.
+void view_cw::tune(Channel &c, double hz)
+{
+	hz = std::max(c.home - LEASH_HZ, std::min(hz, c.home + LEASH_HZ));
+	c.freq = hz;
+	c.step = std::polar(1.0, -2 * M_PI * hz / RATE);
+	c.bin = std::max(1, std::min(NBIN - 2, (int)lround(hz / BIN_HZ)));
+}
+
+// One frame of a channel's receiver: the window ending at sample end.
+void view_cw::receive(int ch, long long end)
+{
+	Channel &c = chan[ch];
+	for (long long s = end - HOP; s < end; s++) {
+		const float x = aud[(size_t)(s & (AUD - 1))];
+		c.mix[s & (NFFT - 1)] = std::complex<float>((float)(x * c.rot.real()), (float)(x * c.rot.imag()));
+		c.rot *= c.step;
+	}
+	c.rot /= std::abs(c.rot);
+	cplx z = 0;
+	for (int i = 0; i < NFFT; i++) {
+		const std::complex<float> &m = c.mix[(end - NFFT + i) & (NFFT - 1)];
+		z += cplx((double)window[i] * m.real(), (double)window[i] * m.imag());
+	}
+	c.nsum += z - c.zh[(c.zpos - c.nlen + ZH) % ZH];
+	c.zh[c.zpos] = z;
+	c.zpos = (c.zpos + 1) % ZH;
+	const double a = std::abs(c.nsum) / c.nlen;
+	c.asum += a - c.ah[(c.apos - c.slen + AH) % AH];
+	c.ah[c.apos] = a;
+	c.apos = (c.apos + 1) % AH;
+	if (++c.fresh >= 4096) set_filters(c, c.nlen, c.slen);
+	const double p = c.asum > 0 ? (c.asum / c.slen) * (c.asum / c.slen) : 0;
+	// a channel with no row yet that hears a signal far stronger than what it
+	// has heard so far starts again on it: what it holds is likely noise
+	if (!c.shown && c.zcount > 2 * FPS && p > RISE * c.cpeak && !c.again) { c.again = true; c.again_hz = 0; }
+	c.cpeak = std::max(p, c.cpeak * PEAK_DECAY);
+	c.top = std::max(c.top, p);
+
+	// the turn of the phase while the key is down, from outputs as old as
+	// the filters make the key's decision
+	const int d = std::min((c.nlen + c.slen) / 2, ZH - LAG - 2);
+	if (c.key && c.zcount > d + LAG) {
+		const cplx &now = c.zh[(c.zpos - 1 - d + 2 * ZH) % ZH];
+		const cplx &then = c.zh[(c.zpos - 1 - d - LAG + 2 * ZH) % ZH];
+		c.turn += now * std::conj(then);
+		c.turns++;
+	}
+	c.zcount++;
+
+	run_channel(ch, p);
+	if (c.used && ++c.tick >= FPS / 2) {
+		c.tick = 0;
+		follow(c, false);
+	}
+}
+
+void view_cw::set_filters(Channel &c, int nlen, int slen)
+{
+	c.nlen = std::max(1, std::min(nlen, ZH - LAG - 2));
+	c.slen = std::max(1, std::min(slen, AH - 1));
+	c.nsum = 0;
+	for (int i = 1; i <= c.nlen; i++) c.nsum += c.zh[(c.zpos - i + ZH) % ZH];
+	c.asum = 0;
+	for (int i = 1; i <= c.slen; i++) c.asum += c.ah[(c.apos - i + AH) % AH];
+	c.fresh = 0;
+}
+
+// The narrow filter and the smoothing for the speed the channel reads at.
+void view_cw::fit_filters(Channel &c)
+{
+	double u = START_UNIT;
+	if (c.dot > 0) u = unit(c);
+	else if (c.hint_dot > 0) u = std::min(u, std::max(0.5 * (c.hint_dash - c.hint_dot), 0.5 * c.hint_dot));
+	const int nl = std::max(1, (int)lround(NARROW_DOTS * u));
+	const int sl = std::max(1, (int)lround(SMOOTH_DOTS * u));
+	if (abs(nl - c.nlen) * 10 <= c.nlen && abs(sl - c.slen) * 10 <= c.slen) return;
+	// what has been measured through the old filters, as the new would read it
+	const double grow = STRETCH * ((nl - c.nlen) + (sl - c.slen));
+	if (c.dot > 0) {
+		c.dot = std::max(1.0, c.dot + grow);
+		c.dash = std::max(c.dot + 1, c.dash + grow);
+	} else if (c.hint_dot > 0) {
+		c.hint_dot = std::max(1.0, c.hint_dot + grow);
+		c.hint_dash = std::max(c.hint_dot + 1, c.hint_dash + grow);
+	}
+	set_filters(c, nl, sl);
+}
+
+// Toward the station, by the turn of its phase while the key was down: a
+// part of the way each half second; jump: all of it, at once.
+void view_cw::follow(Channel &c, bool jump)
+{
+	if (c.turns < (jump ? 20 : 30)) return;
+	const double hz = std::arg(c.turn) / (2 * M_PI * LAG * HOP / RATE);
+	c.turn = 0;
+	c.turns = 0;
+	// (a channel with no row yet goes faster: it has nothing to lose)
+	const double most = c.shown ? 3.0 : 10.0;
+	tune(c, c.freq + (jump ? hz : std::max(-most, std::min(0.5 * hz, most))));
+	// one with no row yet that has moved far onto a signal: it starts again
+	// there, from as far back as the audio goes, and the leash with it
+	if (!jump && !c.shown && !c.again && fabs(c.freq - c.start_hz) > RESTART_HZ) {
+		c.again = true;
+		c.again_hz = c.freq;
+	}
+}
+
+// Is the signal in bin k keyed? A steady carrier's key-up level, its noise
+// here, is its peak.
+bool view_cw::keyed(int k) const
+{
+	return peak[k] > KEYED * noise[k];
+}
+
+// Is bin j a steady carrier beside the signal in bin k: not keyed, and its
+// level far over k's noise?
+bool view_cw::steady(int j, int k) const
+{
+	return !keyed(j) && noise[j] > KEYED * noise[k];
 }
 
 // The frequency of the signal whose peak is in bin k, from that bin and
 // the two beside it.
 double view_cw::bin_freq(int k) const
 {
-	const double la = log(std::max(peak[k - 1], 1e-30)), lb = log(std::max(peak[k], 1e-30)), lc = log(std::max(peak[k + 1], 1e-30));
+	// (a steady carrier beside it is not part of it)
+	const double a = steady(k - 1, k) ? std::min(peak[k - 1], peak[k]) : peak[k - 1];
+	const double c = steady(k + 1, k) ? std::min(peak[k + 1], peak[k]) : peak[k + 1];
+	const double la = log(std::max(a, 1e-30)), lb = log(std::max(peak[k], 1e-30)), lc = log(std::max(c, 1e-30));
 	const double curve = la - 2 * lb + lc;
 	const double d = curve < 0 ? 0.5 * (la - lc) / curve : 0;
 	return (k + std::max(-0.5, std::min(d, 0.5))) * BIN_HZ;
@@ -264,9 +511,12 @@ double view_cw::bin_freq(int k) const
 void view_cw::run_channel(int ch, double p)
 {
 	Channel &c = chan[ch];
-	const double n = std::max(noise[c.bin], floor_);
-	const double sq = squelch();
-	const double pk = peak[c.bin];
+	// the noise around it: of the bins beside it the quietest (a steady
+	// carrier is its bin's noise)
+	const double nb = std::min(noise[c.bin], std::min(noise[c.bin - 1], noise[c.bin + 1]));
+	const double n = std::max(nb, floor_) * ngain[c.nlen];
+	const double sq = channel_squelch();
+	const double pk = c.cpeak;
 	// Key-down is 9 dB under the recent peak or more: off the air the first
 	// dash after a pause is often some dB weaker than the rest, and signals
 	// fade. That low, the filter's skirts make every key-down a little longer
@@ -275,6 +525,7 @@ void view_cw::run_channel(int ch, double p)
 	const bool now = c.key ? p > 0.5 * on : (pk >= sq * n && !masked[c.bin] && p > on);
 
 	c.run++;
+	if (c.key || now) c.mmax = std::max(c.mmax, p);
 	if (now != c.key) {
 		if (++c.flip >= DEBOUNCE) {
 			const int len = c.run - DEBOUNCE;
@@ -282,7 +533,12 @@ void view_cw::run_channel(int ch, double p)
 			c.flip = 0;
 			if (c.key) {
 				c.key = false;
-				mark_ended(c, ch, len);
+				// a key-down counts only if it stood high enough over the
+				// noise: the narrow filter's noise crosses the key's
+				// threshold now and then, most of all as the recent peak of
+				// a station that has stopped falls away
+				mark_ended(c, ch, len, c.mmax < mark_squelch() * n);
+				c.mmax = 0;
 			} else {
 				c.key = true;
 				c.last_mark = frame;
@@ -291,13 +547,16 @@ void view_cw::run_channel(int ch, double p)
 				else if (!c.held.empty()) c.held.push_back(c.last_gap);
 			}
 		}
-	} else c.flip = 0;
+	} else {
+		c.flip = 0;
+		if (!c.key) c.mmax = 0;
+	}
 	if (!c.key) gap(c, ch, c.gap_base + c.run);
 }
 
-void view_cw::mark_ended(Channel &c, int ch, int len)
+void view_cw::mark_ended(Channel &c, int ch, int len, bool weak)
 {
-	if (len < MIN_MARK || (c.dot > 0 && len < 0.4 * c.dot)) {
+	if (weak || len < MIN_MARK || (c.dot > 0 && len < 0.4 * c.dot)) {
 		// a click: the key-up time goes on as if it had not been
 		if (c.dot == 0 && !c.held.empty()) c.held.pop_back();
 		c.gap_base = c.last_gap + len;
@@ -338,11 +597,16 @@ void view_cw::gap(Channel &c, int ch, int len)
 		if (c.dot == 0) return;
 	}
 	decode_gap(c, ch, len);
+	// in a word space the filters follow the speed: there a new length
+	// cannot break a character (in the main decoder, between the elements of
+	// one, it did: tests/sweep/cw-narrow.md)
+	if (c.dot > 0 && c.rep.empty() && c.space_sent && len == (int)lround(6 * unit(c))) fit_filters(c);
 	if (c.dot > 0 && c.rep.empty() && len > std::max((double)MIN_PAUSE, std::min(PAUSE_DOTS * unit(c), (double)MAX_PAUSE))) {
 		c.hint_dot = c.dot;
 		c.hint_dash = c.dash;
 		c.dot = c.dash = 0;
 		c.held.clear();
+		fit_filters(c);
 	}
 }
 
@@ -352,10 +616,21 @@ void view_cw::gap(Channel &c, int ch, int len)
 // key-downs will do, if they are clearly of two lengths.
 bool view_cw::lock(Channel &c, bool few)
 {
-	std::vector<int> m;
-	for (size_t i = 0; i < c.held.size(); i += 2) m.push_back(c.held[i]);
-	if ((int)m.size() < (few ? 4 : LOCK_MARKS)) return false;
-	if (m.size() > 24) m.erase(m.begin(), m.end() - 24);
+	std::vector<int> all;
+	for (size_t i = 0; i < c.held.size(); i += 2) all.push_back(c.held[i]);
+	const size_t need = few ? 4 : LOCK_MARKS;
+	// the first few may be noise from before the station: without them
+	for (size_t st = 0; st + need <= all.size(); st++) {
+		std::vector<int> m(all.begin() + std::max(st, all.size() > 24 ? all.size() - 24 : 0), all.end());
+		if (m.size() < need || !lock_marks(c, m, few)) continue;
+		if (st > 0) c.held.erase(c.held.begin(), c.held.begin() + 2 * st);   // it still starts with a mark
+		return true;
+	}
+	return false;
+}
+
+bool view_cw::lock_marks(Channel &c, std::vector<int> &m, bool few)
+{
 	std::sort(m.begin(), m.end());
 	const size_t n = m.size();
 	size_t split = 0;
@@ -481,6 +756,7 @@ void view_cw::put_char(Channel &c, int ch)
 	}
 	c.good++;
 	c.elements += elements;
+	c.home = c.freq;   // on a station: the leash goes with it as it drifts
 	if (mixed) c.mixed++;
 	if (c.recent_bad > 0) c.recent_bad--;
 	if (c.space_sent && elements == 1) {
@@ -502,8 +778,9 @@ void view_cw::out(Channel &c, int ch, const std::string &s)
 	c.last_text = frame;
 	if (!c.shown) {
 		if (!(s == " " && c.pending.empty())) c.pending += s;
-		if (c.good >= SHOW_GOOD && 4 * c.bad <= c.good && c.elements >= SHOW_ELEMENTS * c.good && c.mixed >= 2) {
+		if (!c.trial && c.good >= SHOW_GOOD && 4 * c.bad <= c.good && c.elements >= SHOW_ELEMENTS * c.good && c.mixed >= 2) {
 			c.shown = true;
+			c.home = c.freq;   // the leash from where its station is
 			if (events) for (char ch_ : c.pending) events->channel_char(ch, (int)(c.freq + 0.5), ch_);
 			c.pending.clear();
 		} else if (c.good + c.bad >= 16) {

@@ -10,12 +10,16 @@ scanner showed. Checked:
   the first character, whatever its speed (12 to 40 words a minute);
 - with more noise the stronger stations still are, and nothing is listed
   where there is no station;
-- noise alone lists nothing, and neither does a steady carrier.
+- noise alone lists nothing, and neither does a steady carrier;
+- a weak station, 5 dB under the noise while its key is down (about 8.5 dB
+  under on average), is listed with most of its text: the channels' narrow
+  filters (the scanner before them listed nothing this weak).
 
 Levels: a station's "dB" is its key-down power against the noise in 2500 Hz.
 """
 import argparse
 import array
+import difflib
 import math
 import os
 import random
@@ -35,6 +39,7 @@ STATIONS = [
     (2300, 40, "TEST PY2AA PY2AA TEST PY2AA", 5.0, 0),
     (2600, 25, "R R TU 73 DE OH8X OH8X SK", 6.0, -15),
 ]
+WEAK_TEXT = "CQ CQ CQ DE W1AW W1AW W1AW PSE K"
 failures = 0
 
 
@@ -105,6 +110,16 @@ def main():
                 check(len(mine) <= 1, "noise %d dB down: the weak station at %d Hz has at most one row (%r)" % (snr, f, mine))
         stray = [r for r in rows if not any(abs(r[0] - f) <= 15 for f, *_ in STATIONS)]
         check(not stray, "noise %d dB down: nothing is listed where no station is (%r)" % (snr, stray))
+
+    weak = transmit(A.decoder, A.workdir, 9, 1000, 18, WEAK_TEXT)
+    for seed in (1, 2, 3):
+        rows = scan(A.decoder, A.workdir, "weak%d.wav" % seed, mix([(weak, 2.0, 0)], 40, -5, seed=seed))
+        mine = [t for hz, t in rows if abs(hz - 1000) <= 15]
+        got = max((sum(b.size for b in difflib.SequenceMatcher(None, t, WEAK_TEXT, autojunk=False).get_matching_blocks())
+                   for t in mine), default=0) / len(WEAK_TEXT)
+        check(len(mine) == 1 and got >= 0.8, "a station 5 dB under the noise (noise seed %d): one row, %.0f %% of its text (%r)" % (seed, 100 * got, mine))
+        stray = [r for r in rows if abs(r[0] - 1000) > 15]
+        check(not stray, "beside the weak station (noise seed %d): nothing else is listed (%r)" % (seed, stray))
 
     rows = scan(A.decoder, A.workdir, "noise.wav", mix([], 120, 10))
     check(not rows, "two minutes of noise alone: nothing is listed (%r)" % rows)

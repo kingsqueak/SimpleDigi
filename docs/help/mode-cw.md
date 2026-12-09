@@ -93,8 +93,14 @@ neighbours out of the audio altogether.
 - A steady carrier gets no line, and neither does noise. If lines of
   nonsense do appear, slide the browser's **Squelch** to the right; slide
   it left to list weaker stations.
-- It reads what the main decoder reads: clean, steady Morse. Weak signals
-  and uneven hand sending come out with gaps.
+- Each line listens to its station through a narrow filter of its own,
+  matched to that station's speed, and follows the station as it drifts,
+  as the decoder does once you click a station. So it reads weak stations
+  as well as the decoder tuned to them: one sending at 18 WPM 9 dB under
+  the noise (measured in 2500 Hz) gets a line with nine tenths of its
+  text, one 12 dB under about half. Fast stations need a dB or two more.
+- A steady carrier beside a station does not hide it.
+- Uneven hand sending comes out with gaps.
 
 With **Wideband IQ** on it covers the whole 9 kHz window: on a busy band
 that is every station of a pile-up or a contest at a glance.

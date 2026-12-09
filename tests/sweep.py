@@ -41,6 +41,11 @@ Channel options (all off by default; any of them can be combined):
                      milliseconds with hard edges (a strong station, for the
                      filters' stopbands and the noise blanker)
     --iq-nb DB       with --iq: the engine's noise blanker on, at DB (-iqnb)
+    --browser        score the signal browser's rows (the scanner's "scan" lines,
+                     modem_decode -scanclear) instead of the decoder's text: the
+                     row within 30 Hz of the signal (and of where it drifted)
+                     that copies most; every other
+                     row's characters count as false. No first-character time.
 
     sweep.py --decoder build/modem_decode [--modes A,B] [--trials 16]
              [--out results.json] [--table results.md] [--compare base.json]
@@ -308,6 +313,8 @@ def run_decoder(args, mode, path):
         cmd += ["-iq", str(args.iq_dial), "-iqshift", str(args.iq_shift)]
         if args.iq_nb is not None:
             cmd += ["-iqnb", str(args.iq_nb)]
+    if args.browser:
+        cmd.append("-scanclear")
     cmd += args.extra
     r = subprocess.run(cmd, capture_output=True, timeout=900)
     if r.returncode != 0:
@@ -317,7 +324,27 @@ def run_decoder(args, mode, path):
         if line.startswith("time "):
             _, s, k = line.split()
             times.append((float(s), int(k)))
+    if args.browser:
+        rows = []
+        for line in r.stderr.decode("latin-1").splitlines():
+            if line.startswith("scan "):
+                hz, _, text = line[5:].partition(" Hz: ")
+                rows.append((int(hz), text))
+        return rows, None
     return r.stdout.decode("latin-1"), times
+
+
+def score_browser(mode, rows, signal_hz, within=30):
+    """The signal browser: the row near the signal that copies most; the rest is false."""
+    ref = TEXT.upper() if mode in UPPER else TEXT
+    best, total = 0, 0
+    for hz, text in rows:
+        t = text.upper() if mode in UPPER else text
+        total += len(t)
+        if abs(hz - signal_hz) <= within:
+            blocks = difflib.SequenceMatcher(None, t, ref, autojunk=False).get_matching_blocks()
+            best = max(best, sum(b.size for b in blocks))
+    return {"copy": best / len(ref), "false": max(0, total - best), "ttf": None}
 
 
 def score(mode, out, times):
@@ -363,7 +390,10 @@ class Runner:
             os.unlink(path)
         with self.lock:
             self.runs += 1
-        r = score(mode, out, times)
+        if a.browser:   # (a drifting signal's row is where the signal got to)
+            r = score_browser(mode, out, a.carrier_hz + a.offset, 30 + abs(a.drift) * len(x) / rate / 60)
+        else:
+            r = score(mode, out, times)
         r["seconds"] = len(x) / rate
         return r
 
@@ -551,6 +581,7 @@ def main():
     ap.add_argument("--iq-shift", type=float, default=0.0, help="the window's centre, Hz from the stream's centre")
     ap.add_argument("--iq-tone", type=tone_arg, help="HZ:DB[:MS] a carrier in the stream, keyed every MS ms")
     ap.add_argument("--iq-nb", type=float, help="the engine's noise blanker at DB (modem_decode -iqnb)")
+    ap.add_argument("--browser", action="store_true", help="score the signal browser's rows, not the decoder's text")
     ap.add_argument("--args", default="", help="extra modem_decode rx options, e.g. '-sql 30'")
     ap.add_argument("--tx-args", default="", help="extra modem_decode tx options, e.g. '-set DOMINOEX_FEC=1'")
     ap.add_argument("--workdir", help="for the temporary recordings (default: the system's)")
@@ -575,6 +606,8 @@ def main():
 
     channel = {k: getattr(a, k) for k in ("carrier_hz", "offset", "drift", "fading", "carrier", "qrm",
                                           "impulses", "level", "int16", "iq", "iq_dial", "iq_shift", "args")}
+    if a.browser:
+        channel["browser"] = True
     if a.impulses and a.impulse_us != 500.0:
         channel["impulse_us"] = a.impulse_us
     for k in ("iq_tone", "iq_nb"):

@@ -228,6 +228,14 @@ how RTTY switches between its two tones, and are not listed. A weak station
 right beside a much stronger one can be missed. In RTTY the slider makes no
 difference below about -3; raise it to list only the stronger stations.
 
+CW starts at 12. A station sending at 18 WPM 9 dB under the noise (in
+2500 Hz) gets a line with nine tenths of its text, one 12 dB under about
+half: as much as the decoder reads when tuned to it, and a little more at 12 WPM;
+at 35 WPM about 2 dB more is needed. A station that drifts is followed, and
+a steady carrier beside a station does not hide it. Below 11 the browser
+starts to list noise as lines of E, T, I and A; leave it at 12 unless you
+want only the stronger stations.
+
 ### Reporting to PSK Reporter
 
 Tick **Report these to PSK Reporter**, above the list, and the calls read

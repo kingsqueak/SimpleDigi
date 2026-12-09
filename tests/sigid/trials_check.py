@@ -4,9 +4,12 @@
 Sends each mode below with `modem_decode tx` at 1500 Hz, puts it in white
 noise at the S/N given (in 2500 Hz, as tests/sweep.py), and runs
 `sigid_scan --trials` over it. These are signals SigID alone leaves as
-"X or Y"; the test passes when the trials name each one rightly. It fails
-on any wrong verdict. Then it tries look-alike groups at 1500 Hz on plain
-noise (`--trial-at`) and fails if any of them names a winner.
+"X or Y"; the test passes when the trials name each one rightly and the
+winner goes on decoding after its verdict (a "kept" line with more text).
+It fails on any wrong verdict. Then it tries look-alike groups at 1500 Hz on
+plain noise (`--trial-at`) and fails if any of them names a winner. First,
+`sigid_scan --judge` on texts whose verdict is known: real text in English
+and German, a weak station's garbled text, and decoders' junk.
 
     trials_check.py --scan build/sigid_scan --decoder build/modem_decode --workdir DIR
 """
@@ -18,6 +21,18 @@ TEXT = ("CQ CQ de KC2RGW KC2RGW pse k. The quick brown fox jumps over the lazy d
 # mode, S/N (dB in 2500 Hz, None: no noise), seconds of signal
 CASES = [("MFSK16", 0, 60), ("OLIVIA-8/125", 0, 75), ("THORM", None, 80)]
 NOISE_GROUPS = ["MFSK16,Cont-16/250", "OLIVIA-8/125,Cont-8/125", "THOR4,DOMEX4"]
+# Texts and whether a decoder printing them may win (sigid/trials.cxx, judged).
+JUDGE = [
+    ("CQ CQ de KC2RGW KC2RGW pse k", True),
+    ("+(NACKC2RGW PSE K. THE QUICK BROWN FOX KC2RGW", True),            # weak, garbled
+    ("Guten Abend lieber Freund, hier ist Peter aus Wien, das Wetter ist kalt", True),
+    ("QRZ? DE JA1XYZ JA1XYZ. TNX FER CALL OM. UR RST 559 559", True),
+    ("ZA\x0c5E\rWaY]^S\x1152G\x10 ZA EE", False),                     # Olivia on noise
+    ("S iu wor iathiozu\xba\nfbdnos  3 / yg aidn", False),               # MFSK128 on noise
+    ("et h t idfiqare oict see agn de", False),
+    ("x G\xa4'thn s, oGm1o\xbcez hweohozvOaPAk\xf4vta tSt\xdb 2esZH\xfao", False),
+    ("K9TO ae V8UV de itn", False),                                      # calls seen once
+]
 
 
 def read_wav(path):
@@ -52,7 +67,7 @@ def scan(a, path, extra):
     if out.returncode != 0:
         print(out.stderr)
         raise SystemExit("sigid_scan failed on %s" % path)
-    return [json.loads(l) for l in out.stdout.splitlines() if '"trial"' in l]
+    return [json.loads(l) for l in out.stdout.splitlines() if l.startswith("{")]
 
 
 def main():
@@ -63,6 +78,13 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.workdir, exist_ok=True)
     bad = 0
+    for text, want in JUDGE:
+        out = subprocess.run([a.scan, "--judge", text], capture_output=True, text=True, timeout=60)
+        j = json.loads(out.stdout)
+        ok = j["readsAsText"] == want
+        print("judge %-5s %s: share %.2f evidence %.1f %r" % (want, "ok" if ok else "FAIL",
+              j["share"], j["evidence"], text[:50]))
+        bad += not ok
     for i, (mode, snr, secs) in enumerate(CASES):
         tx = os.path.join(a.workdir, "tx-%s.wav" % mode.replace("/", "_"))
         subprocess.run([a.decoder, "tx", mode, "1500", tx, TEXT * 3, "-maxtx", "900"],
@@ -70,20 +92,25 @@ def main():
         sig = read_wav(tx)[: secs * RATE]
         path = os.path.join(a.workdir, "%s.wav" % mode.replace("/", "_"))
         write_wav(path, mix(sig, snr, 11 + i))
-        trials = scan(a, path, ["--trials"])
-        judged = [t for t in trials if not t["stopped"]]
+        lines = scan(a, path, ["--trials"])
+        judged = [t for t in lines if "trial" in t and not t["stopped"]]
         winners = [t["winner"] for t in judged if t["winner"]]
         wrong = [w for w in winners if w.upper() != mode.upper()]
-        ok = winners and not wrong
-        print("%-14s S/N %-4s %s: %s" % (mode, "-" if snr is None else snr,
-              "ok" if ok else "FAIL",
+        # The winner keeps decoding: at the end of the file it is still
+        # running, with more text than it had at its verdict.
+        kept = [k for k in lines if "kept" in k and k["mode"].upper() == mode.upper()]
+        won_text = max((len(t["text"]) for t in judged if t["winner"]), default=0)
+        goes_on = any(len(k["text"]) > won_text for k in kept)
+        ok = winners and not wrong and goes_on
+        print("%-14s S/N %-4s %s%s: %s" % (mode, "-" if snr is None else snr,
+              "ok" if ok else "FAIL", "" if goes_on else " (winner not kept decoding)",
               "; ".join("%s after %.0f s (%s)" % (t["winner"] or "no winner", t["seconds"], t["detail"]) for t in judged)
               or "no trial judged"))
         bad += not ok
     noise = os.path.join(a.workdir, "noise.wav")
     write_wav(noise, mix([0.0] * (60 * RATE), 0, 99))
     for g in NOISE_GROUPS:
-        trials = scan(a, noise, ["--trial-at", "1500:" + g])
+        trials = [t for t in scan(a, noise, ["--trial-at", "1500:" + g]) if "trial" in t]
         winners = [t["winner"] for t in trials if t["winner"]]
         print("noise %-26s %s: %s" % (g, "FAIL" if winners else "ok",
               "; ".join("%s (%s)" % (t["winner"] or "no winner", t["detail"]) for t in trials)))

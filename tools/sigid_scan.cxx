@@ -213,7 +213,8 @@ static void usage()
 		"--trials runs the trial decoders on look-alikes SigID leaves undecided;\n"
 		"--trial-at HZ:MODE,MODE,... tries those modes at HZ from the start\n"
 		"(names as in --signatures); --trial-squelch L runs them with the squelch\n"
-		"on at level L.\n");
+		"on at level L.\n"
+		"--judge TEXT prints how the trials judge TEXT.\n");
 }
 
 int main(int argc, char **argv)
@@ -226,6 +227,18 @@ int main(int argc, char **argv)
 	double trial_at = 0, trial_sql = -1;
 	std::vector<trx_mode> trial_modes;
 	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--judge") && i + 1 < argc) {
+			double share = 0, ev = 0;
+			int chars = 0;
+			bool wins = SigIdTrials::judge(argv[++i], &share, &ev, &chars);
+			printf("{\"judge\":");
+			json_text(argv[i]);
+			printf(",\"share\":%.3f,\"evidence\":%.1f,\"chars\":%d,\"readsAsText\":%s}\n",
+			       share, ev, chars, wins ? "true" : "false");
+			if (i + 1 == argc)
+				return 0;
+			continue;
+		}
 		if (!strcmp(argv[i], "--trials")) {
 			trials = true;
 			continue;
@@ -330,6 +343,16 @@ int main(int argc, char **argv)
 		if (trials) {
 			tr.update(sigid);
 			tr.judge_all(sigid);
+			// The winners still decoding at the end, and their text.
+			std::vector<SigIdTrials::station> kept;
+			tr.stations(kept);
+			for (size_t k = 0; k < kept.size(); k++) {
+				printf("{\"file\":\"%s\",\"kept\":%d,\"mode\":\"%s\",\"freq\":%.1f,\"seconds\":%.1f,\"text\":",
+				       files[n], kept[k].id, kept[k].name, kept[k].freq, kept[k].seconds);
+				const std::string &t = kept[k].text;
+				json_text(t.size() > 400 ? t.substr(t.size() - 400) : t);
+				printf("}\n");
+			}
 		}
 		if (show_candidates)
 			print_candidates(files[n], (double)audio.size() / rate, sigid);

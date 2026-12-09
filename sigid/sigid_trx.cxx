@@ -102,10 +102,15 @@ struct SigIdReceiver::impl {
 	static void trial_outcome(const SigIdTrials::outcome &o, void *arg)
 	{
 		impl *me = static_cast<impl *>(arg);
-		if (!me->lc.events || *o.stopped)
+		if (!me->lc.events)
 			return;
 		char line[512];
-		if (o.winner != NUM_MODES)
+		if (!strcmp(o.stopped, "ended"))
+			snprintf(line, sizeof(line), "SigID: stopped decoding %s at %.0f Hz: the signal is gone (%.0f s)",
+				o.winner_name, o.freq, o.seconds);
+		else if (*o.stopped)
+			return;
+		else if (o.winner != NUM_MODES)
 			snprintf(line, sizeof(line), "SigID: decoding shows the signal at %.0f Hz is %s (%.0f s; %s)",
 				o.freq, o.winner_name, o.seconds, o.detail.c_str());
 		else
@@ -282,7 +287,7 @@ void SigIdReceiver::receive(const float *buf, size_t len, int samplerate)
 		if (p->trials) {
 			if (p->cfg.get_bool("sigid_trials"))
 				p->trials->update(*p->sigid);
-			else if (p->trials->running())
+			else if (p->trials->running() || p->trials->kept_running())
 				p->trials->reset();
 		}
 		sigid_candidate c[32];

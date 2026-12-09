@@ -32,8 +32,11 @@
 // in the whole program; a signal whose trials find nothing is tried again
 // later.
 //
-// Code review 2026-12-07, stage 9 item 2 (IQ#6) step 2. How the text is
-// judged (judge_text) is a first cut: step 3 is to do it better.
+// The decoder that wins keeps running on the signal, as long as SigID
+// keeps it (stations()), so its text can be shown.
+//
+// Code review 2026-12-07, stage 9 item 2 (IQ#6) steps 2 and 3. How the
+// text is judged is set out in trials.cxx (judged).
 
 #ifndef SIGID_TRIALS_H
 #define SIGID_TRIALS_H
@@ -48,6 +51,7 @@
 #include "globals.h"
 
 class SigId;
+struct sigid_candidate;
 namespace simpledigi { class Modem; struct ModemContext; class SettingsSource; }
 
 class SigIdTrials {
@@ -62,7 +66,8 @@ public:
 		trx_mode winner;        // NUM_MODES: none was clearly right
 		const char *winner_name;   // "" for none
 		// "" when judged; else why the trials stopped unjudged ("gone",
-		// "moved", "settled by SigID").
+		// "moved", "settled by SigID"), or "ended" when a winner kept
+		// running stops (its signal gone): winner and text are then its.
 		const char *stopped;
 		double seconds;         // of audio heard, from the oldest given to the decoders
 		int tried;              // how many decoders ran
@@ -90,9 +95,29 @@ public:
 	// The audio has ended (a test tool's file): judge every trial now.
 	void judge_all(SigId &sid);
 
-	// Decoders running now, here and in the whole program.
+	// Trial decoders running now, here and in the whole program (winners
+	// kept running aside).
 	int running() const;
 	static int running_everywhere();
+
+	// The winners kept running: one decoder each on a signal decoding has
+	// named, decoding it for as long as SigID keeps the signal.
+	struct station {
+		int id;                 // SigID's candidate (it may renumber the track)
+		double freq;            // where the decoder listens, Hz of SigID's audio
+		trx_mode mode;
+		const char *name;
+		double seconds;         // of audio it has heard
+		std::string text;       // its text (the last few thousand characters)
+	};
+	void stations(std::vector<station> &out) const;
+	int kept_running() const { return (int)keep.size(); }
+	static int kept_everywhere();
+
+	// How a text is judged (trials.cxx), for a test tool: the share of it in
+	// words, its evidence points, its characters, and whether a decoder with
+	// it may win (when no other decoder comes close).
+	static bool judge(const std::string &text, double *share, double *evidence, int *chars);
 
 	// For a test tool: try these modes at freq (Hz of SigID's audio) from
 	// now on, whatever SigID makes of the audio. id is the caller's; the
@@ -115,6 +140,8 @@ private:
 	double squelch_level = 5.0;
 	unsigned long long last_seen = 0;
 	std::vector<std::unique_ptr<trial_set> > sets;
+	struct kept;
+	std::vector<std::unique_ptr<kept> > keep;
 	std::map<int, double> retry_at;   // candidate id -> when it may be tried again
 	// Candidate id -> its look-alikes at the last call, and for how many calls.
 	struct held { std::string key; int calls = 0; };
@@ -124,6 +151,10 @@ private:
 	           bool forced, SigId &sid);
 	// stopped: why the trials end unjudged, or 0 to judge them.
 	void finish(size_t i, const char *stopped, SigId &sid);
+	// Feed the kept decoders, follow their signals, stop those gone.
+	void follow(const float *fresh, size_t n, double step_s, const sigid_candidate *c,
+	            size_t nc, SigId &sid);
+	void end_kept(size_t i);
 
 	SigIdTrials(const SigIdTrials &);
 	SigIdTrials &operator=(const SigIdTrials &);

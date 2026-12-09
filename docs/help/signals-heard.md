@@ -101,8 +101,10 @@ size, MFSK16 and Contestia 16/250, MFSK64 and MFSK64L, Thor and DominoEX at
 the same speed. SigID first tags such a signal with both names ("MFSK16 or
 Cont-16/250"). When it cannot tell them apart by itself, it decodes the
 signal briefly as each of them, out of sight, and keeps the one that gives
-readable text; the signal is then tagged again with that one name. This
-takes 10 to 20 seconds for most of these modes and up to a minute and a half
+readable text: callsigns, CQ, a signal report, common words, or plain
+sentences in any language. The signal is then tagged again with that one
+name. This
+takes 10 to 40 seconds for most of these modes and up to two minutes
 for the slowest (Olivia 64/500, Thor Micro). On a weak signal it may not
 decide; the tag then keeps both names, and it tries again two minutes later.
 

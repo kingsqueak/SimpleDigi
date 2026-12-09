@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -466,7 +467,40 @@ public sealed partial class MainViewModel
         }
         finally { _applying = was; }
     }
-    partial void OnModeNameChanged(string value) { ShowBrowserSquelch(); RttyInverted = false; }
+    partial void OnModeNameChanged(string value) { ShowBrowserSquelch(); RttyInverted = false; HideIdleText(); }
+
+    // ---- idle text: DominoEX's and THOR's secondary text ----
+    // It arrives alongside what the station types; mixed into the received
+    // text it would break that up, so it has a line of its own under it,
+    // shown while it arrives and hidden after a while without any.
+
+    private readonly IdleLine _idle = new();
+    private DispatcherTimer? _idleTimer;
+    /// <summary>How long the idle line stays after its last character.</summary>
+    public static readonly TimeSpan IdleTextHold = TimeSpan.FromSeconds(30);
+
+    [ObservableProperty] private string _idleText = "";
+    [ObservableProperty] private bool _idleTextShown;
+    [ObservableProperty] private string _idleTextLabel = "Idle text";
+
+    private void ShowIdleText(string s)
+    {
+        _idle.Add(s, OnAir);
+        IdleText = _idle.Text;
+        IdleTextLabel = _idle.Ours ? "Your idle text" : "Idle text";
+        IdleTextShown = IdleText.Trim().Length > 0;
+        _idleTimer ??= new DispatcherTimer(IdleTextHold, DispatcherPriority.Background, (_, _) => HideIdleText());
+        _idleTimer.Stop();
+        _idleTimer.Start();
+    }
+
+    private void HideIdleText()
+    {
+        _idleTimer?.Stop();
+        _idle.Clear();
+        IdleText = "";
+        IdleTextShown = false;
+    }
 
     /// <summary>RTTY: the signal tuned in is upside down (the engine's
     /// rx.inverted): the scope says so, since it looks tuned either way.</summary>

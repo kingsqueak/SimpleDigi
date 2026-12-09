@@ -462,7 +462,24 @@
         <TabItem Name="ReceiveTab" Header="Receive" ToolTip.Tip="The text decoded from the signal you are tuned to">
           <Grid>
             <Border Name="RxPane" Background="{StaticResource PanelBg}" CornerRadius="6">
-              <c:TextLog Name="RxLog" />
+              <DockPanel>
+                <!-- DominoEX's and THOR's idle text, kept out of the received text -->
+                <Border Name="IdleBar" DockPanel.Dock="Bottom" IsVisible="{Binding IdleTextShown}"
+                        Background="#26808080" BorderBrush="#40808080" BorderThickness="0,1,0,0"
+                        CornerRadius="0,0,6,6" Padding="8,3"
+                        ToolTip.Tip="What the station sends in the background while its operator is not typing (DominoEX, Thor). It is kept out of the received text above, and goes away after half a minute without any.">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <TextBlock Name="IdleLabel" Text="{Binding IdleTextLabel}" Classes="muted"
+                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <!-- one line that keeps its newest characters in view at the right -->
+                    <ScrollViewer Name="IdleScroll" Grid.Column="1" VerticalAlignment="Center"
+                                  HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                      <TextBlock Name="IdleLine" Text="{Binding IdleText}" TextWrapping="NoWrap" />
+                    </ScrollViewer>
+                  </Grid>
+                </Border>
+                <c:TextLog Name="RxLog" />
+              </DockPanel>
             </Border>
           </Grid>
         </TabItem>

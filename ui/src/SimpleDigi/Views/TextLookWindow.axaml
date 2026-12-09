@@ -62,9 +62,9 @@
               <TextBlock Grid.Row="3" Text="Control characters" />
               <ColorPicker Grid.Row="3" Grid.Column="1" Color="{Binding RxControl}"
                            ToolTip.Tip="Characters that are not letters, shown by name, and skipped text (TCIdigi's CTRL and SKIP)" />
-              <TextBlock Grid.Row="4" Text="Second channel" />
+              <TextBlock Grid.Row="4" Text="Idle text" />
               <ColorPicker Grid.Row="4" Grid.Column="1" Color="{Binding RxSecondary}"
-                           ToolTip.Tip="The secondary text some modes send beside the main text, such as DominoEX and THOR" />
+                           ToolTip.Tip="The idle text DominoEX and THOR send beside the main text, on its own line under the received text" />
               <TextBlock Grid.Row="5" Text="SimpleDigi's notes" />
               <ColorPicker Grid.Row="5" Grid.Column="1" Color="{Binding RxNote}"
                            ToolTip.Tip="What SimpleDigi adds in brackets: an RxID heard, text that was lost" />
@@ -97,7 +97,9 @@
                 <LineBreak />
                 <Run Text="W1XYZ" Foreground="{Binding RxTextBrush}" Background="{Binding RxAlertBrush}" FontWeight="SemiBold" /><Run Text=" de K1ABC " Foreground="{Binding RxTextBrush}" /><Run Text="&lt;CR&gt;&lt;LF&gt;" Foreground="{Binding RxControlBrush}" />
                 <LineBreak />
-                <Run Text="tnx fer call " Foreground="{Binding RxSecondaryBrush}" /><Run Text="[RxID: BPSK31 at 1500 Hz]" Foreground="{Binding RxNoteBrush}" FontStyle="Italic" />
+                <Run Text="[RxID: BPSK31 at 1500 Hz]" Foreground="{Binding RxNoteBrush}" FontStyle="Italic" />
+                <LineBreak />
+                <Run Text="Idle text  " Foreground="{Binding RxControlBrush}" /><Run Text="K1ABC Bob FN42 SimpleDigi" Foreground="{Binding RxSecondaryBrush}" />
               </SelectableTextBlock>
             </Border>
           </StackPanel>

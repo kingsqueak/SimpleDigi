@@ -23,6 +23,12 @@ public partial class MainWindow : Window
         // Calls in capitals as they are typed (rewriting the text afterwards would move the caret).
         CallBox.AddHandler(TextInputEvent, (_, e) => { if (e.Text is { } t) e.Text = t.ToUpperInvariant(); }, RoutingStrategies.Tunnel);
         Picture.CaptionChanged += () => PictureCaption.Text = Picture.Caption;
+        // The idle line follows its newest characters, as a ticker does.
+        IdleScroll.ScrollChanged += (_, e) =>
+        {
+            if (e.ExtentDelta.X != 0 || e.ViewportDelta.X != 0)
+                IdleScroll.Offset = new Avalonia.Vector(Math.Max(0, IdleScroll.Extent.Width - IdleScroll.Viewport.Width), 0);
+        };
     }
 
     private MainViewModel? Vm => DataContext as MainViewModel;
@@ -79,6 +85,9 @@ public partial class MainWindow : Window
         static Avalonia.Media.SolidColorBrush B(Avalonia.Media.Color c, byte a = 255) => new(Avalonia.Media.Color.FromArgb(a, c.R, c.G, c.B));
         RxPane.Background = B(C(look.RxBackground));
         RxLog.ApplyLook(look);
+        IdleLine.Foreground = B(C(look.RxSecondary));
+        IdleLine.FontFamily = new Avalonia.Media.FontFamily(look.RxFont.Length > 0 ? look.RxFont + ", " + TextLook.DefaultFont : TextLook.DefaultFont);
+        IdleLine.FontSize = look.RxSize;
         // The transmit box is Fluent's TextBox: its colours in each state come
         // from these resources, so they are set on the box itself.
         var bg = C(look.TxBackground);

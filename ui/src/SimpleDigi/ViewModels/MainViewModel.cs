@@ -504,6 +504,8 @@ public sealed partial class MainViewModel : ObservableObject
         int dec = e["decoder"]?.GetValue<int>() ?? 0;
         var ch = e["channel"]?.GetValue<string>() ?? "rx";
         var add = _text.Add(dec, ch, e["offset"]?.GetValue<long>() ?? 0, e["text"]?.GetValue<string>() ?? "");
+        // DominoEX's and THOR's idle text: on its own line, not in the received text
+        if (ch == "secondary") { if (add.Text.Length > 0) ShowIdleText(add.Text); return; }
         if (add.Missed > 0) TextArrived?.Invoke($" […{add.Missed} lost…] ", TextKind.Gap);
         if (add.Text.Length == 0) return;
         var kind = ch switch
@@ -526,6 +528,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void OnRxCleared(JsonObject e)
     {
         _text.Cleared(e["decoder"]?.GetValue<int>() ?? 0, e["channel"]?.GetValue<string>() ?? "rx", e["offset"]?.GetValue<long>() ?? 0);
+        HideIdleText();
         TextCleared?.Invoke();
     }
 

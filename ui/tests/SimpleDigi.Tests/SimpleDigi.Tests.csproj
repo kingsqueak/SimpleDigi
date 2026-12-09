@@ -19,6 +19,8 @@
   <ItemGroup>
     <!-- The UI's text colours and fonts: plain settings, no Avalonia in them. -->
     <Compile Include="../../src/SimpleDigi/TextLook.cs" Link="Linked/TextLook.cs" />
+    <!-- DominoEX's and THOR's idle text, on its own line -->
+    <Compile Include="../../src/SimpleDigi/IdleLine.cs" Link="Linked/IdleLine.cs" />
     <Compile Include="../../src/SimpleDigi/UiSettings.cs" Link="Linked/UiSettings.cs" />
     <Compile Include="../../src/SimpleDigi/Cw/CwWordFormer.cs" Link="Linked/CwWordFormer.cs" />
     <!-- The Heard list's rules (SigID and RSID lines, a station's text) -->

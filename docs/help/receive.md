@@ -12,10 +12,23 @@ arrives.
 | White | Text received from the station you are tuned to |
 | Red | Your own transmission, as it goes out |
 | Light blue, underlined | A callsign SimpleDigi recognised in the text. Click it to put it in **Call**. |
-| Pale blue | Secondary text: what some modes (DominoEX, Thor) send in the background while the operator is not typing |
 | Grey | Control characters the station sent |
 | Amber, slanted, in brackets | A gap: "[…40 lost…]" means text was received but not shown, for example while this window was not connected to the engine |
 | Dark yellow background | Something an [alert](alerts.md) was waiting for: your call, a station you watch for, or a word |
+
+## Idle text
+
+DominoEX and Thor carry a second, slower text beside what the operator
+types: the *idle text*, which the other station sets up and which goes
+out in the background while they are not typing (often their call,
+name and program). It is not shown in the received text, where it would
+break up the words the station types. A line of its own, in pale blue,
+opens under the received text while it arrives, with the newest
+characters at the right, and closes after half a minute without any.
+
+While you transmit, the line shows your own idle text as it goes out,
+marked **Your idle text**. You set yours in **Settings** (see
+[Settings](settings.md)).
 
 These are the colours SimpleDigi comes with. **Colours…** above the text
 changes them, and the font and its size: see

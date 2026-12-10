@@ -80,6 +80,7 @@ viewpsk::viewpsk(pskeval* eval, trx_mode pskmode, const PskSettings &psk_setting
 		channel[i].symbolpair[0] = channel[i].symbolpair[1] = 0;
 		channel[i].fecmet = channel[i].fecmet2 = 0;
 		channel[i].bits = 0;
+		channel[i].afcbits = 0;
 		channel[i].waitcount = 0;
 	}
 
@@ -137,6 +138,8 @@ void viewpsk::init()
 		channel[i].qsoft[0] = channel[i].qsoft[1] = 128;
 		channel[i].h1 = channel[i].h2 = 0;
 		channel[i].synd = 0.0;
+		channel[i].coh.reset();
+		channel[i].tune.reset();
 	}
 	for (int i = 0; i < nchannels; i++)
 		viewclearchannel(i);
@@ -446,7 +449,7 @@ void viewpsk::afc(int ch)
 		if (lower_bound < bandwidth) lower_bound = bandwidth;
 		double upper_bound = lowfreq + (ch+1)*100 + bandwidth;
 
-		error = (channel[ch].phase - channel[ch].bits * M_PI / 2);
+		error = (channel[ch].phase - channel[ch].afcbits * M_PI / 2);
 		if (error < M_PI / 2.0) error += 2 * M_PI;
 		if (error > M_PI / 2.0) error -= 2 * M_PI;
 		// SimpleDigi: fldigi's browser moved a 16th of the error every
@@ -715,6 +718,8 @@ void viewpsk::findsignals()
 						channel[i].quality = cmplx(0.0, 0.0);
 						channel[i].h1 = channel[i].h2 = 0;
 						channel[i].synd = 0.0;
+						channel[i].coh.reset();
+						channel[i].tune.reset();
 					}
 				}
 			}
@@ -733,6 +738,16 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 
 	const cmplx dsym = conj(channel[ch].prevsymbol) * symbol;
 	channel[ch].phase = arg ( dsym );
+	// SimpleDigi: BPSK and PSK-R read against the carrier, as the decoder
+	// (psk::rx_symbol). The channel's own tuning steps (the AFC, a move to
+	// the station's middle) turn the reference too.
+	const bool coherent = cfg.PSKcoherent && !_qpsk;
+	double cphase = 0.0;
+	if (coherent) {
+		channel[ch].tune.push(channel[ch].frequency);
+		cphase = channel[ch].coh.phase(symbol, channel[ch].prevsymbol,
+			channel[ch].tune.late(symbollen, FIRLEN), (double)symbollen / VPSKSAMPLERATE);
+	}
 	channel[ch].prevsymbol = symbol;
 
 	if (channel[ch].phase < 0)
@@ -742,8 +757,13 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		n = 4;
 		channel[ch].bits = ((int) (channel[ch].phase / M_PI_2 + 0.5)) & (n-1);
 		qpsk_softsymbols(ch, dsym);
+		channel[ch].afcbits = channel[ch].bits;
 	} else {
-		channel[ch].bits = (((int) (channel[ch].phase / M_PI + 0.5)) & (n-1)) << 1;
+		// The AFC and the DCD's quality keep the symbol-to-symbol phase; the
+		// bits and soft bits take the coherent one.
+		const double rphase = coherent ? cphase : channel[ch].phase;
+		channel[ch].afcbits = (((int) (channel[ch].phase / M_PI + 0.5)) & (n-1)) << 1;
+		channel[ch].bits = (((int) (rphase / M_PI + 0.5)) & (n-1)) << 1;
 
 	// hard decode if needed
 	// softbit = (bits & 2) ? 0 : 255;  
@@ -762,7 +782,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 		} else {
 			softamp = 2; // arbritary number (50% impact)
 		}
-		double alpha = channel[ch].phase / M_PI;
+		double alpha = rphase / M_PI;
 		if (alpha > 1.0) alpha = 2.0 - alpha;
 		softangle = 127.0 - 255.0 * alpha;
 		softbit = (unsigned char) ((softangle / ( 1.0 + softamp / 2.0)) + 128);

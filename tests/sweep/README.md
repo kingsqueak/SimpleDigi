@@ -154,6 +154,7 @@ is not. `--iq 48000 --level -80` measures the lift, and adding
 | `cw-narrow.md`, `cw-narrow.json` | stage 9 item 4 (IQ#11): the CW decoder's narrow filter that finds the station and follows its speed, at 12 to 35 WPM, tuned off, drifting, fading, beside another station or a carrier, quiet and IQ; why three quarters of a dot and the search's following (the JSON: 18 WPM, prometheus) |
 | `rtty-framing.md`, `rtty-framing.json` | stage 9 item 4 (IQ#9): the RTTY receiver that finds whole characters, against fldigi's: white noise, fading, drift, tuned off, a neighbour, IQ, quiet 16-bit, 75 baud; false text and the gate left out; the S/N meter's floor (the JSON: before and after, prometheus) |
 | `coherent-bpsk.md`, `coherent-bpsk.json` | stage 9 item 4 (IQ#8): BPSK and PSK-R read against the station's carrier, against fldigi's symbol-to-symbol reading: white noise, fading, drift, tuned off, IQ; what was tried and left out (the JSON: before, after and setting off, prometheus) |
+| `coherent-browser.json` | the same receiver in the PSK signal browser (`coherent-bpsk.md`, "The signal browser"): `sweep.py --browser`, BPSK and PSK-R, against `PSKcoherent=0`, prometheus |
 
 Measured on macOS arm64. The JSON keeps each mode's whole curve (mean copy
 and false characters at each S/N) as well as the figures. Compare a new

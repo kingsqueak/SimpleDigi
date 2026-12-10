@@ -29,6 +29,7 @@
 #include "globals.h"
 #include "psk_settings.h"
 #include "viterbi.h"
+#include "psk_coherent.h"
 #include "filters.h"
 #include "pskcoeff.h"
 #include "pskvaricode.h"
@@ -99,18 +100,10 @@ private:
 	double 			separation;
 	double			phaseacc[MAX_CARRIERS];
 	cmplx			prevsymbol[MAX_CARRIERS];
-	// Coherent BPSK (cfg.PSKcoherent, code review 2026-12-07, IQ#8): for each
-	// carrier, what the last symbol would have been without noise (a running
-	// average of the decided symbols).
-	cmplx			cref[MAX_CARRIERS];
-	double			crot[MAX_CARRIERS];		// its turn per symbol (radians)
-	cmplx			crotz[MAX_CARRIERS];	// its turn per symbol, doubled, as a phasor
-	double			cspow[MAX_CARRIERS];	// the mean power of the symbols
-	double			cdmag[MAX_CARRIERS];	// the mean size of the symbol-to-symbol phasor
-	int				cnsym[MAX_CARRIERS];	// symbols since it started
-	double			cfreq[MAX_CARRIERS];	// the tuning its last symbol saw
-	double			cfreq_hist[16];			// the tuning at the last 16 symbols
-	unsigned		cfreq_n = 0;
+	// Coherent BPSK (cfg.PSKcoherent, code review 2026-12-07, IQ#8): each
+	// carrier's reference, and the tuning the symbols saw (psk_coherent.h).
+	psk_coherent		coh[MAX_CARRIERS];
+	psk_tuning_history	tune;
 	double			coherent_phase(cmplx symbol, int car);
 	int				afcbits = 0;	// phaseafc(): bits from the symbol-to-symbol phase
 	unsigned int		shreg;

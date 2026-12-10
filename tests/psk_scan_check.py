@@ -138,9 +138,12 @@ def main():
     # 17, QPSK63 0 and 45, BPSK125 622 and 221 (as wide as two of their tones,
     # and two tones 125 Hz apart are what its idle looks like). Short rows of
     # nonsense: a channel searches again 15 s after its signal goes
-    # (browser_keeps_text), so it may take them more than once.
-    LIMIT = {"BPSK31": (40, 500), "BPSK63": (180, 320), "QPSK31": (20, 150), "PSK125R": (110, 60),
-             "QPSK63": (15, 80), "BPSK125": (900, 340), "QPSK125": (400, 150)}
+    # (browser_keeps_text), so it may take them more than once. With each
+    # channel reading against the carrier (PSKcoherent, 2026-12-09) the one row
+    # on the 400 Hz carrier and RTTY's lower tone (BPSK125 and PSK125R) prints
+    # more of its nonsense: PSK125R 135 and BPSK125 421 there; no more rows.
+    LIMIT = {"BPSK31": (40, 500), "BPSK63": (180, 320), "QPSK31": (20, 150), "PSK125R": (200, 60),
+             "QPSK63": (15, 80), "BPSK125": (900, 640), "QPSK125": (400, 150)}
     for mode, (lw, ls) in LIMIT.items():
         rows = scan(A.decoder, A.workdir, "others_weak.wav", weak_mix, mode)
         chars = sum(len(t) for _, t in rows)

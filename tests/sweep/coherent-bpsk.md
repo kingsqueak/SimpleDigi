@@ -140,3 +140,50 @@ same. CPU: a few dozen operations a symbol.
   now asks for the snap again each second within its 5 s. The snap measure
   itself (pskeval's peak over the band's quietest stretch, over the bandwidth)
   is weak for a clearly audible station; not changed here.
+
+## The signal browser (2026-12-09)
+
+The receiver moved to `modems/psk/psk_coherent.h` (`psk_coherent`, one
+carrier's reference; `psk_tuning_history`, the tuning the symbols saw), and
+each channel of the PSK signal browser (`viewpsk::rx_symbol`) now uses it
+too, for BPSK and PSK-R, under the same setting. The decoder's text is
+byte for byte what it was (old and new builds on BPSK31, BPSK125, BPSK1000,
+BPSK63F, PSK125R, PSK500C2, PSK250RC2, QPSK31 and PSK125C12 at -12, -6 and
+0 dB). A channel's reference and tuning start again when it takes a new
+station; its own tuning steps (the AFC, a move to the station's middle) turn
+the reference as the decoder's do. Its AFC and DCD keep the symbol-to-symbol
+phase.
+
+`tests/sweep.py --browser`, prometheus, seed 1, 16 trials; before is the
+same build with `PSKcoherent=0` (fldigi's reading). Figures in
+`coherent-browser.json`.
+
+| Mode | Before 50 % / 90 % | After 50 % / 90 % | Gain 50 % / 90 % |
+|---|---|---|---|
+| BPSK31 | −13.9 / −12.0 | −14.1 / −12.2 | 0.1 / 0.2 |
+| BPSK63 | −11.4 / −7.8 | −11.7 / −7.9 | 0.2 / 0.0 |
+| BPSK125 | −8.2 / −2.2 | −8.8 / −2.2 | 0.5 / 0.0 |
+| BPSK250 | −5.3 / −1.4 | −6.0 / −1.4 | 0.6 / 0.1 |
+| BPSK500 | −2.0 / +0.4 | −2.5 / +0.2 | 0.5 / 0.2 |
+| BPSK63F | −14.1 / −12.7 | −14.1 / −12.5 | 0.0 / −0.2 |
+| PSK125R | −11.1 / −9.9 | −11.1 / −9.7 | 0.0 / −0.2 |
+| PSK250R | −8.2 / −7.1 | −8.0 / −7.0 | −0.1 / −0.1 |
+| PSK500R | −5.1 / −4.0 | −5.2 / −4.0 | 0.0 / 0.0 |
+
+Clean 100 % and no false text from noise in every mode, before and after.
+The gain at 50 % is far less than the decoder's: what the browser loses is
+mostly not wrong characters. A row starts 10 to 20 characters into a weak
+station's text while the channel finds it, and near the noise the DCD drops
+for a stretch of text. Inside the row the characters are clearly better
+(BPSK31 at -13 dB, three seeds: fewer wrong characters in two rows of
+the three, and one row exact from where it starts, against none). Feeding the DCD's quality the coherent phase instead was tried: within
+0.1 dB in every mode, so the DCD keeps the symbol-to-symbol phase. The
+browser's late start and its DCD drop-outs are where its next gains are.
+
+Other modes (`tests/psk_scan_check.py`, six other modes and a carrier): BPSK31
+and BPSK63 read fewer nonsense characters than before (Mac: 127 and 45
+against 203 and 71 at 10 dB over the noise). The one row BPSK125 and PSK125R
+make of the 400 Hz carrier and RTTY's lower tone (about 115 Hz apart, much
+like BPSK125's idle) prints more: on Linux BPSK125 421 characters against
+221, PSK125R 135 against 69 at 5 dB under; no more rows. The test's limits
+for those two moved to 640 and 200.

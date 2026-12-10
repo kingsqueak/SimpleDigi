@@ -34,6 +34,7 @@
 #include "viterbi.h"
 #include "mfskvaricode.h"
 #include "interleave.h"
+#include "psk_coherent.h"
 
 //=====================================================================
 #define	VPSKSAMPLERATE	(8000)
@@ -111,6 +112,12 @@ struct CHANNEL {
 	unsigned		h1, h2;
 	double			synd;
 	double			averageamp;
+	// SimpleDigi: BPSK and PSK-R read against the station's carrier, as the
+	// decoder (cfg.PSKcoherent; psk_coherent.h). The AFC keeps the bits of
+	// the symbol-to-symbol phase (afcbits).
+	psk_coherent	coh;
+	psk_tuning_history tune;
+	int				afcbits;
 
 	C_FIR_filter	*fir1;
 	C_FIR_filter	*fir2;

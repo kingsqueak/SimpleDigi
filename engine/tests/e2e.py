@@ -1927,12 +1927,19 @@ def test_search():
         c.must("rx.set", carrierHz=1520)
         time.sleep(2)
         stay = audio_hz()
+        # The snap looks for a few blocks only, and fldigi's reading of this
+        # station (18 dB in its 60 Hz) crosses its 9 dB threshold for only part
+        # of the transmission: a fifth of a second earlier or later decided it.
+        # Ask again each second, as an operator clicks again.
         c.must("rx.set", carrierHz=1520, snap=True)
-        end, got = time.time() + 5, None
+        end, got, asked = time.time() + 5, None, time.time()
         while time.time() < end:
             got = audio_hz()
             if abs(got - 1500) <= 3:
                 break
+            if time.time() - asked >= 1.0:
+                c.must("rx.set", carrierHz=1520, snap=True)
+                asked = time.time()
             time.sleep(0.2)
         log("tuned to 1520 Hz, AFC off: %s Hz without snap, %s Hz with" % (stay, got))
         check(abs(stay - 1520) <= 1 and abs(got - 1500) <= 3,

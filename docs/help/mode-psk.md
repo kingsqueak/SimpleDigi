@@ -110,6 +110,7 @@ them.
 |---|---|---|
 | **Snap-to-signal search width** | 50 Hz | How far either side of your click the decoder looks for a signal. Narrow it to 25 Hz on a crowded band, when clicks keep landing on the wrong neighbour. |
 | **Snap-to-signal threshold** | 9 dB | How strong a signal must be before the decoder snaps to it. Lower it to 6 dB to catch weak signals with a click; raise it if clicks snap onto noise. |
+| **Lock onto the station's carrier (BPSK)** | On | Reads each symbol against the station's steady carrier rather than against the symbol before it. Weak BPSK signals print about 1 dB better. Turn off only to compare with the older receiver. |
 | **Fade in the start of a PSK transmission** | Off | Raises your signal smoothly when a transmission starts. Turn on if your amplifier or the radio's ALC kicks at the start. |
 | **Pilot tone in 8PSK and OFDM modes** | Off | Sends a faint steady tone beside an 8PSK signal that the other receiver uses to follow drift. Turn on for 8PSK contacts with drifting radios; both stations benefit. |
 | **Pilot tone level** | -30 dB | How strong the pilot is. Raise it only if the other station cannot lock on. |

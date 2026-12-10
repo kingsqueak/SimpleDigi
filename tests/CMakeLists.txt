@@ -59,6 +59,13 @@ add_test(NAME rtty_framing
   --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/rtty_framing)
 set_tests_properties(rtty_framing PROPERTIES TIMEOUT 120)
 
+# Coherent BPSK: bits read against the station's carrier (code review
+# 2026-12-07, stage 9 item 4, IQ#8).
+add_test(NAME psk_coherent
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/psk_coherent_check.py
+  --decoder $<TARGET_FILE:modem_decode> --workdir ${CMAKE_CURRENT_BINARY_DIR}/psk_coherent)
+set_tests_properties(psk_coherent PROPERTIES TIMEOUT 120)
+
 # The MFSK decoder's search for the station's tones (code review 2026-12-07,
 # stage 9 item 4, IQ#13).
 add_test(NAME mfsk_search

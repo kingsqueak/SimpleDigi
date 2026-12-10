@@ -243,7 +243,15 @@ void psk::rx_init()
 	for (int car = 0; car < numcarriers; car++) {
 		phaseacc[car] = 0;
 		prevsymbol[car] = cmplx (1.0, 0.0);
+		cref[car] = cmplx (0.0, 0.0);
+		crotz[car] = cmplx (0.0, 0.0);
+		cdmag[car] = 0.0;
+		cspow[car] = 0.0;
+		crot[car] = 0.0;
+		cnsym[car] = 0;
+		cfreq[car] = 0.0;
 	}
+	cfreq_n = 0;
 	quality		= cmplx (0.0, 0.0);
 	if (_pskr || _xpsk || _8psk || _16psk) {
 		// MFSK varicode instead of psk
@@ -1505,7 +1513,7 @@ void psk::phaseafc()
 		mode == MODE_PSK500 ||
 		mode == MODE_QPSK500 || numcarriers > 1) return;
 
-	error = (phase - bits * M_PI / 2.0);
+	error = (phase - afcbits * M_PI / 2.0);
 	if (error < -M_PI / 2.0 || error > M_PI / 2.0) return;
 	error *= samplerate / (TWOPI * symbollen);
 	if (fabs(error) < sc_bw ) {
@@ -1532,6 +1540,111 @@ void psk::afc()
 		phaseafc();
 }
 
+// Coherent BPSK (code review 2026-12-07, IQ#8; tests/sweep/coherent-bpsk.md).
+// fldigi read each bit from the turn between two received symbols, so the
+// noise of both is in every decision. Here each symbol is read against a
+// reference: what the last symbol would have been without noise, the decided
+// symbols averaged over about 0.08 s (at most 8 symbols; each turned back by
+// its decided 0 or 180 degrees) and carried forward by the carrier's turn per
+// symbol. With a near noise-free reference a decision has about one symbol's
+// noise, as a coherent receiver's does: 0.7 to 1 dB better at 50 % copy. A
+// wrong decision flips the reference, so errors come in pairs, as with coherent
+// detection of a differential code. Returns the symbol's phase from the
+// predicted last symbol, 0 to 2 pi, in place of the symbol-to-symbol phase.
+//
+// Longer averages gained nothing in white noise (the reference's own noise is
+// small by 8 symbols) and lost in fading and at the higher bauds, where the
+// carrier's turn must then be known ever more finely.
+static const double COHERENT_TAU = 0.08;	// seconds
+static const double COHERENT_NMAX = 8.0;	// symbols
+
+double psk::coherent_phase(cmplx symbol, int car)
+{
+	double T = (double)symbollen / samplerate;
+	double g = std::min(0.5, std::max(1.0 - exp(-T / COHERENT_TAU), 1.0 / COHERENT_NMAX));
+
+	// The receiver's own tuning (the AFC, a search, a click) reaches the
+	// symbols through the two filters, FIRLEN/2 samples each: about 2 symbols
+	// late at PSK31, 8 at PSK1000. A step in the tuning that far back turns
+	// the carrier that much more each symbol from now. A step of more than a
+	// quarter of the baud is a new station: start again.
+	if (car == 0) {
+		cfreq_hist[cfreq_n++ & 15] = frequency;
+		if (cfreq_n == 1)
+			for (int i = 1; i < 16; i++) cfreq_hist[i] = frequency;
+	}
+	int late = (int)(FIRLEN / 2.0 / symbollen + FIRLEN / 2.0 / std::min(symbollen, 16) + 0.5);
+	double f = cfreq_hist[(cfreq_n - 1 - std::min(late, 15)) & 15];
+	double dfreq = f - cfreq[car];
+	cfreq[car] = f;
+	if (fabs(dfreq) > 0.25 / T) cref[car] = cmplx(0.0, 0.0);
+	double turn = TWOPI * dfreq * T;
+
+	// The symbol-to-symbol phasor, squared to take away the 0 or 180 degrees
+	// sent, and kept at the size of a phasor: its average is a turn per symbol
+	// that needs no decisions.
+	cmplx d = symbol * conj(prevsymbol[car]);
+	cmplx d2 = d * d / (abs(d) + 1e-300);
+	double ph = arg(d);
+
+	// A station starting, or coming back from a deep fade, makes symbols far
+	// bigger than a reference built from what came before (on noise its size
+	// is about sqrt(g/2) of a symbol's): start that again too. The turn is
+	// kept.
+	cspow[car] += std::min(0.5, 4.0 * g) * (norm(symbol) - cspow[car]);
+	bool start = norm(cref[car]) == 0.0;
+	if (start || (cnsym[car] > 4 && cspow[car] > 9.0 * norm(cref[car]))) {
+		cref[car] = symbol;
+		cspow[car] = norm(symbol);
+		cnsym[car] = 1;
+		if (start) {
+			crotz[car] = d2;
+			cdmag[car] = abs(d);
+			crot[car] = 0.0;
+		}
+		return ph < 0 ? ph + TWOPI : ph;	// fldigi's reading
+	}
+
+	// From a new start the averages take the symbols so far equally, until
+	// there are as many as they hold. The decision-free turn is averaged four
+	// times longer than the reference.
+	int k = ++cnsym[car];
+	double gc = std::max(g, 1.0 / k);
+	double gf = std::max(g / 4.0, 1.0 / k);
+	crotz[car] *= cmplx(cos(2 * turn), sin(2 * turn));
+	crotz[car] = (1.0 - gf) * crotz[car] + gf * d2;
+	cdmag[car] = (1.0 - gf) * cdmag[car] + gf * abs(d);
+	double rot = arg(crotz[car]) / 2.0;
+	// How steady that turn is: near 1 on a clear station, near 0 on noise.
+	double steady = cdmag[car] > 0 ? abs(crotz[car]) / cdmag[car] : 0.0;
+
+	// The turn used is a loop's: the reference's phase error moves it by g^2
+	// of it each symbol (far less noisy than the decision-free turn, which
+	// would need longer than a fade lasts to be as fine), and it is pulled
+	// toward the decision-free turn by g times steady^2: on noise hardly at
+	// all, on a station enough to bring it in from a wrong start, which the
+	// loop alone would take far too long to leave. A clear station turning
+	// further off than the loop can hold (2g) is taken at its turn at once.
+	crot[car] += turn;
+	double w = rot - crot[car];
+	while (w > M_PI_2) w -= M_PI;
+	while (w < -M_PI_2) w += M_PI;
+	if (k > 8 && fabs(w) > 2.0 * g && steady > 3.0 / sqrt(std::min((double)k, 2.0 / gf)))
+		crot[car] = rot;
+	else
+		crot[car] += g * steady * steady * w;
+
+	cmplx pred = cref[car] * cmplx(cos(crot[car]), sin(crot[car]));
+	cmplx z = symbol * conj(pred);
+	bool flip = z.real() < 0;
+	cmplx sa = flip ? -symbol : symbol;	// the symbol with what was sent taken away
+	crot[car] = CLAMP(crot[car] + g * g * arg(sa * conj(pred)), -M_PI_2, M_PI_2);
+	cmplx c = (1.0 - gc) * pred + gc * sa;
+	cref[car] = flip ? -c : c;
+	ph = arg(z);
+	return ph < 0 ? ph + TWOPI : ph;
+}
+
 void psk::rx_symbol(cmplx symbol, int car)
 {
 	int n;
@@ -1542,6 +1655,12 @@ void psk::rx_symbol(cmplx symbol, int car)
 
 	cmplx dsym = conj(prevsymbol[car]) * symbol;
 	phase = arg ( dsym );
+	// BPSK (one or two carriers) and PSK-R (one) read against the carrier,
+	// not QPSK, xPSK, 8PSK, 16PSK. More carriers gained nothing or lost (12
+	// lost 1.3 dB); PSK-R on two was level to 0.4 dB worse.
+	bool coherent = cfg.PSKcoherent && !_qpsk && !_xpsk && !_8psk && !_16psk &&
+		(numcarriers == 1 || (numcarriers == 2 && !_pskr));
+	double cphase = coherent ? coherent_phase(symbol, car) : 0.0;
 	prevsymbol[car] = symbol;
 
 	/// align the RX constellation to the TX constellation, for Non-FEC modes
@@ -1564,6 +1683,10 @@ void psk::rx_symbol(cmplx symbol, int car)
 		bits = ((int) (phase / (M_PI/8.0) + 0.5)) & (n-1);
 	} else { // bpsk and pskr
 		n = 2;
+		// The AFC (phaseafc()), the quality metric and the scope keep the
+		// symbol-to-symbol phase; the bits and soft bits take the coherent one.
+		double dphase = phase;
+		if (coherent) phase = cphase;
 		bits = (((int) (phase / M_PI + 0.5)) & (n-1) ) << 1;
 		// hard decode if needed
 		// softbit = (bits & 2) ? 0 : 255;
@@ -1588,7 +1711,10 @@ void psk::rx_symbol(cmplx symbol, int car)
 		// running mean size, gained 0.1 to 0.4 dB but lost the last
 		// characters of a short PSK1000RC2 transmission whenever the level
 		// moved during it (tests/sweep/stage8.md).
+		if (coherent) phase = dphase;
+		afcbits = (((int) (dphase / M_PI + 0.5)) & 1) << 1;
 	}
+	if (n != 2) afcbits = bits;
 
 
 	// Only update phase_quality once every dcdbits/4 function-calls

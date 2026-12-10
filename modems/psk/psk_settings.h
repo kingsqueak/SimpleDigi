@@ -20,6 +20,10 @@ struct PskSettings {
 	bool   pskpilot = false;
 	double pilot_power = -30.0;
 	double ACQsn = 9.0;
+	// BPSK and PSK-R bits read against a reference averaged over the last
+	// symbols, locked to the carrier, instead of against the last symbol
+	// alone (code review 2026-12-07, IQ#8). Off: fldigi's receiver.
+	bool   PSKcoherent = true;
 	int    VIEWERchannels = 30;
 	int    VIEWERtimeout = 300;
 	// The scanner's squelch in dB (fldigi: progStatus.VIEWER_psksquelch, the
@@ -71,6 +75,7 @@ static const simpledigi::SettingDecl psk_setting_decls[] = {
 	SD_SETTING(PskSettings, pskpilot, "Vestigial pilot tone on = 1, off = 0"),
 	SD_SETTING(PskSettings, pilot_power, "Pilot tone relative power level"),
 	SD_SETTING(PskSettings, ACQsn, "PSK signal acquisition S/N (dB)"),
+	SD_SETTING(PskSettings, PSKcoherent, "BPSK read against the carrier, not the last symbol"),
 	SD_SETTING(PskSettings, VIEWERchannels, "Number of Signal Viewer Channels"),
 	SD_SETTING(PskSettings, VIEWERtimeout, "Signal Viewer inactivity timeout (to clear text)"),
 	SD_SETTING(PskSettings, VIEWER_psksquelch, "Signal Viewer squelch (dB)"),

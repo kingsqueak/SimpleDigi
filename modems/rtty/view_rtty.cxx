@@ -102,6 +102,7 @@ void view_rtty::rx_init()
 		channel[ch].held_once = false;
 		channel[ch].opened_at = NULLFREQ;
 		key_reset(ch);
+		framer_reset(ch);
 
 		for (int i = 0; i < VIEW_MAXPIPE; i++)
 			channel[ch].mark_history[i] =
@@ -169,9 +170,18 @@ void view_rtty::restart(double filter_bw)
 	if (bp_filt_lo < 0) bp_filt_lo = 0;
 	bp_filt_hi = (shift/2.0 + rtty_BW/2.0) / samplerate;
 
+// stop length = 1, 1.5 or 2 bits
+	rtty_stop = cfg.rtty_stop;
+	if (rtty_stop == 0) stl = 1.0;
+	else if (rtty_stop == 1) stl = 1.5;
+	else stl = 2.0;
+	stoplen = (int) (stl * samplerate / rtty_baud + 0.5);
+
 	for (int ch = 0; ch < MAX_CHANNELS; ch ++) {
 
 		reset_filters(ch);
+		channel[ch].framer.setup(samplerate, rtty_baud,
+			nbits + (rtty_parity != RTTY_PARITY_NONE ? 1 : 0), stl);
 
 		channel[ch].state = IDLE;
 		channel[ch].timeout = 0;
@@ -206,13 +216,6 @@ void view_rtty::restart(double filter_bw)
 		for (int i = 0; i < VIEW_MAXPIPE; i++)
 			channel[ch].mark_history[i] = channel[ch].space_history[i] = cmplx(0,0);
 	}
-
-// stop length = 1, 1.5 or 2 bits
-	rtty_stop = cfg.rtty_stop;
-	if (rtty_stop == 0) stl = 1.0;
-	else if (rtty_stop == 1) stl = 1.5;
-	else stl = 2.0;
-	stoplen = (int) (stl * samplerate / rtty_baud + 0.5);
 
 	rx_init();
 }
@@ -356,10 +359,11 @@ void view_rtty::look(int ch)
 	c.frame_bits++;
 }
 
-bool view_rtty::rx(int ch, bool bit)
+// show: fldigi's receiver prints its characters (false: the whole-frame
+// receiver does, and this one only measures how steady the bits are)
+bool view_rtty::rx(int ch, bool bit, bool show)
 {
 	bool flag = false;
-	unsigned char c = 0;
 
 	int correction = 0;
 
@@ -404,21 +408,7 @@ bool view_rtty::rx(int ch, bool bit)
 			channel[ch].eye = channel[ch].eye * 0.8 + channel[ch].frame_eye / channel[ch].frame_bits;
 			channel[ch].eyes = channel[ch].eyes * 0.8 + 1;
 			if (is_mark(ch)) {
-				if (spectrum && spectrum->measures_noise() ? channel[ch].gate : channel[ch].metric > rtty_squelch) {
-					c = decode_char(ch);
-// print this RTTY_CHANNEL
-					if ( c != 0 ) {
-						// A different station in this slot replaces the text kept
-						// from the last one. The same station keeps its QSO.
-						if (channel[ch].held) {
-							if (fabs(channel[ch].textfreq - channel[ch].frequency) > rtty_baud)
-								viewclearchannel(ch);
-							channel[ch].held = false;
-							channel[ch].textfreq = NULLFREQ;
-						}
-						viewaddchr(ch, (int)channel[ch].frequency, c);
-					}
-				}
+				if (show) show_char(ch);
 				flag = true;
 			}
 			channel[ch].rxstate = RTTY_RX_STATE_IDLE;
@@ -428,6 +418,35 @@ bool view_rtty::rx(int ch, bool bit)
 	}
 
 	return flag;
+}
+
+// The character in rxdata, shown in the channel's row if its station is
+// there (the gate) or, with a host that does not measure the noise, over the
+// squelch. True when shown.
+bool view_rtty::show_char(int ch)
+{
+	if (!(spectrum && spectrum->measures_noise() ? channel[ch].gate : channel[ch].metric > rtty_squelch))
+		return false;
+	unsigned char c = decode_char(ch);
+// print this RTTY_CHANNEL
+	if ( c != 0 ) {
+		// A different station in this slot replaces the text kept
+		// from the last one. The same station keeps its QSO.
+		if (channel[ch].held) {
+			if (fabs(channel[ch].textfreq - channel[ch].frequency) > rtty_baud)
+				viewclearchannel(ch);
+			channel[ch].held = false;
+			channel[ch].textfreq = NULLFREQ;
+		}
+		viewaddchr(ch, (int)channel[ch].frequency, c);
+	}
+	return true;
+}
+
+void view_rtty::framer_reset(int ch)
+{
+	channel[ch].framer.reset();
+	channel[ch].prev_zmark = channel[ch].prev_zspace = cmplx(0, 0);
 }
 
 // SimpleDigi: the S/N of a station centred at f, from the host's measure of
@@ -760,6 +779,7 @@ void view_rtty::find_signals()
 		channel[i].tones = channel[i].hold = channel[i].gate = false;
 		channel[i].held_once = false;
 		key_reset(i);
+		framer_reset(i);
 		channel[i].rxstate = RTTY_RX_STATE_IDLE;
 		channel[i].sigsearch = simpledigi::ModemBase::SIGSEARCH;
 		channel[i].state = SRCHG;
@@ -796,6 +816,7 @@ void view_rtty::fldigi_find_signals()
 				if (i && (channel[i-1].state == SRCHG || channel[i-1].state == RCVNG)) break;
 				if (i > 3 && (channel[i-2].state == SRCHG || channel[i-2].state == RCVNG)) break;
 				channel[i].frequency = chf;
+				framer_reset(i);
 				channel[i].sigsearch = simpledigi::ModemBase::SIGSEARCH;
 				channel[i].state = SRCHG;
 				// Held text keeps its frequency until this one decodes.
@@ -915,26 +936,64 @@ int view_rtty::rx_process(const double *buf, int buflen)
 //				bit = norm(zp_mark[i]) >= norm(zp_space[i]);
 				// SimpleDigi: the decoder's (rtty.cxx), optimal ATC
 				double ne = channel[ch].noise_floor;
-				bit = (mclipped - ne) * (channel[ch].mark_env - ne) -
+				const double v = (mclipped - ne) * (channel[ch].mark_env - ne) -
 					(sclipped - ne) * (channel[ch].space_env - ne) - 0.25 * (
 					(channel[ch].mark_env - ne) * (channel[ch].mark_env - ne) -
-					(channel[ch].space_env - ne) * (channel[ch].space_env - ne)) > 0;
+					(channel[ch].space_env - ne) * (channel[ch].space_env - ne));
+				bit = v > 0;
 
 				channel[ch].mark_history[channel[ch].inp_ptr] = zp_mark[i];
 				channel[ch].space_history[channel[ch].inp_ptr] = zp_space[i];
 				channel[ch].inp_ptr = (channel[ch].inp_ptr + 1) % VIEW_MAXPIPE;
 
-				if (channel[ch].state == RCVNG && rx( ch, reverse ? !bit : bit ) ) {
-					if (channel[ch].sigsearch) channel[ch].sigsearch--;
+				// SimpleDigi: with cfg.rtty_framing the whole-frame
+				// receiver reads the characters, as the decoder's does
+				// (rtty.cxx). It hears the channel from when it opens, so
+				// that it is in step when the channel starts to decode.
+				bool got = false, afc_ok = true;
+				cmplx afcm, afcs;
+				if (cfg.rtty_framing) {
+					RTTY_CHANNEL &c = channel[ch];
+					bool framed = c.framer.push(reverse ? -v : v,
+						conj(zp_mark[i]) * c.prev_zmark, conj(zp_space[i]) * c.prev_zspace);
+					c.prev_zmark = zp_mark[i];
+					c.prev_zspace = zp_space[i];
+					if (c.state == RCVNG) {
+						rx(ch, reverse ? !bit : bit, false);
+						if (framed) {
+							// The AFC follows every character, shown or
+							// not, as with fldigi's receiver here.
+							c.rxdata = (int)c.framer.data();
+							show_char(ch);
+							got = true;
+							afcm = c.framer.afc_mark();
+							afcs = c.framer.afc_space();
+							// only on a stop bit plainly in its own tone: the
+							// frames found in the noise after a station ends
+							// would walk the AFC away
+							afc_ok = reverse ? abs(afcs) >= 2 * abs(afcm)
+							                 : abs(afcm) >= 2 * abs(afcs);
+						}
+					}
+				} else if (channel[ch].state == RCVNG && rx( ch, reverse ? !bit : bit, true )) {
+					got = true;
 					int mp0 = channel[ch].inp_ptr - 2;
 					int mp1 = mp0 + 1;
 					if (mp0 < 0) mp0 += VIEW_MAXPIPE;
 					if (mp1 < 0) mp1 += VIEW_MAXPIPE;
+					afcm = conj(channel[ch].mark_history[mp1]) * channel[ch].mark_history[mp0];
+					afcs = conj(channel[ch].space_history[mp1]) * channel[ch].space_history[mp0];
+				}
+
+				if (got && afc_ok) {
+					if (channel[ch].sigsearch) channel[ch].sigsearch--;
 					double ferr = (TWOPI * samplerate / rtty_baud) *
-						(!reverse ?
-						arg(conj(channel[ch].mark_history[mp1]) * channel[ch].mark_history[mp0]) :
-						arg(conj(channel[ch].space_history[mp1]) * channel[ch].space_history[mp0]));
-					if (fabs(ferr) > rtty_baud / 2) ferr = 0;
+						(!reverse ? arg(afcm) : arg(afcs));
+					// The whole-frame receiver reads the middle of the stop
+					// bit, right that far off: taken at the limit, as the
+					// decoder does. fldigi's reading there is noise.
+					if (fabs(ferr) > rtty_baud / 2)
+						ferr = cfg.rtty_framing ? copysign(rtty_baud / 2, ferr) : 0;
 					if (spectrum && spectrum->measures_noise()) {
 						// SimpleDigi: as the decoder does (rtty.cxx). fldigi's
 						// browser moved by the whole error of each character,

@@ -33,6 +33,7 @@
 #include "filters.h"
 #include "fftfilt.h"
 #include "rtty_settings.h"
+#include "rtty_framer.h"
 
 #define	VIEW_RTTY_SampleRate	8000
 
@@ -204,6 +205,12 @@ struct RTTY_CHANNEL {
 	// frame_eye, frame_bits: the frame being read.
 	double		eye, eyes, frame_eye;
 	int			frame_bits;
+	// SimpleDigi: the decoder's whole-frame receiver (cfg.rtty_framing,
+	// rtty_framer.h) reads the characters; fldigi's (rx) still runs for
+	// how steady the bits are (steady()). prev_zmark, prev_zspace: the
+	// filters' last output, for the AFC.
+	RttyFramer	framer;
+	cmplx		prev_zmark, prev_zspace;
 };
 
 // SimpleDigi: what band_snr() says of an RTTY station centred somewhere.
@@ -264,7 +271,9 @@ struct Tones {
 	unsigned char bitreverse(unsigned char in, int n);
 	int decode_char(int ch);
 	int rttyparity(unsigned int);
-	bool rx(int ch, bool bit);
+	bool rx(int ch, bool bit, bool show);
+	bool show_char(int ch);
+	void framer_reset(int ch);
 
 	int rttyxprocess();
 	char baudot_dec(int ch, unsigned char data);

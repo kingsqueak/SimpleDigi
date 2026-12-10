@@ -93,8 +93,47 @@ All at 8 trials, white noise and moderate fading, 50 %:
 - A gate on each frame's own start and stop levels: 0.3 to 1.9 dB lost for
   little less false text.
 
+## The signal browser (2026-12-09)
+
+Each channel of the RTTY signal browser (`view_rtty::rx_process`) now reads
+its characters with the same receiver, under the same setting. The framer
+hears a channel from when it opens, so it is in step when the channel starts
+to decode, and starts again when the channel takes a new station. fldigi's
+receiver still runs beside it, printing nothing, for how steady the bits are
+(`steady()`, part of the browser's gate); the gate is otherwise unchanged.
+The AFC reads the decided stop bit as the decoder does (taken at half the
+baud past that, moved only when the stop bit is in its own tone), for every
+character found, shown or not, as fldigi's reading was.
+
+`tests/sweep.py --browser`, prometheus, seed 1; before is the same build with
+`rtty_framing=0`. Figures in `rtty-browser.json`.
+
+| Channel | Trials | Before 50 % / 90 % | After 50 % / 90 % | Gain 50 % / 90 % |
+|---|---|---|---|---|
+| White noise | 16 | −10.2 / −6.4 | −11.3 / −7.3 | 1.1 / 0.9 |
+| RTTY +6 dB 250 Hz away | 16 | −10.2 / −6.1 | −11.3 / −7.1 | 1.1 / 1.0 |
+| 75 baud | 8 | about −8.0 / – | about −9.3 / – | 1.3 / – |
+| Moderate fading | 16 | – / – | – / – | see below |
+
+No false text from noise, before or after. 75 baud: the browser's row never
+holds 90 % (it dips at some strong levels, before and after alike), so the
+fit's figures are read off the copy curve instead. Moderate fading: the
+browser's row never reaches 50 % at any level, before or after (it tops
+out at 54 % before, 60 % after, at −5 dB, and settles at 41 to 42 % over
++10 dB); below 0 dB the new receiver copies more at every level (−10 dB:
+27 % to 36 %; −6 dB: 49 % to 57 %). Both receivers settle at the same level, so
+what loses more than half of a strong fading station is elsewhere in the
+browser (its gate or hold, most likely; not looked into).
+
+`tests/rtty_scan_check.py`, Mac, before and after: a lone station 12 dB
+under the noise 40 and 37 % of its text (two seeds) to 51 and 50 %; 9 dB
+under 81 and 73 % to 86 and 84 %; 6 dB under 97 and 94 % to 98 and 95 %.
+Six other modes and a carrier 5 dB under the noise now print one row of
+8 characters near Olivia (was none; the limit is 60): fldigi's receiver
+needed a clean edge the noise-like signal seldom gave.
+
 ## Not done
 
-- The signal browser's RTTY channels (`view_rtty`) still use fldigi's
-  receiver.
+- The browser in fading: its row loses more than half of a strong fading
+  station, whichever receiver (above).
 - On air (Chris's).

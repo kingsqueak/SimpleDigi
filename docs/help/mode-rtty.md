@@ -93,7 +93,7 @@ space comes between the figures.
 | **AFC** (main window) | On | Holds the decoder on a station a little off frequency. Turn it off in a contest pile-up, when it wanders between callers. |
 | **How fast the receiver follows drift** | Normal | **Slow** for weak, noisy signals. **Fast** for a station that drifts quickly, or when tuning quickly across a band. |
 | **SQL** (main window) | Your choice | RTTY prints noise as random letters between overs. Turn it on to hide them. Turn it off to dig out a weak station. |
-| **Find whole characters** | On | The receiver judges each character as a whole (start, letter and stop) and keeps in step with the station from one character to the next. Weak and fading stations copy better; the text comes about half a character later. Turn off only to compare with the older receiver. |
+| **Find whole characters** | On | The receiver judges each character as a whole (start, letter and stop) and keeps in step with the station from one character to the next. Weak and fading stations copy better; the text comes about half a character later. The signal browser reads its lines the same way. Turn off only to compare with the older receiver. |
 | **Tones used for decoding** | Both tones | When one tone fades away, or a carrier sits on it, read from the other: **Mark tone only** or **Space tone only**. Put it back afterwards. |
 | **Show received text in lower case** (**All modes** page) | Off | RTTY is all capitals. Lower case is easier on the eye over a long contest. Only changes what you see. |
 

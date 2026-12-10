@@ -50,7 +50,8 @@ QPSK31, and PSK125R does not read BPSK125.
   itself. **Shift**+click tunes exactly where you clicked.
 - **◀** and **▶** jump to the next PSK signal below or above.
 - The **Signal browser**, at the right, reads every signal of the chosen
-  PSK mode on the waterfall at once. Click a line to tune to it. See
+  PSK mode on the waterfall at once. A new station's line starts with its
+  first words. Click a line to tune to it. See
   [Signals heard](signals-heard.md).
 - Leave **AFC** on. It holds the decoder on a station that drifts.
 - **Watch the scope**, at the right of the waterfall: "Locked on" when the

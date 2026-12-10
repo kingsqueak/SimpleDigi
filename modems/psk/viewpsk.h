@@ -24,6 +24,8 @@
 #define _VIEWPSK_H
 
 #include <ctime>
+#include <complex>
+#include <vector>
 
 #include "complex.h"
 #include "modem_base.h"
@@ -86,6 +88,33 @@
 #define VQSYND 1.42
 #define VQSYNDHOLD 0.5
 #define VENVWARM 16			// symbols before it counts
+// SimpleDigi: a new station's first seconds. The search finds a weak station
+// only when the spectrum, averaged over seconds, shows it: two seconds or so
+// after it started, and its DCD opened a second or so later still. Rows began
+// 7 (BPSK31) to 35 (BPSK500) characters into a weak station's text. A channel
+// that takes a station now runs first over this many seconds of the audio
+// before it (viewpsk::take, start), and what it reads before its DCD opens
+// is held (CHANNEL::pending) and shown when it opens, from where the station
+// began (viewpsk::release).
+#define VPSK_REPLAY_S 4
+// the trial passes that place a channel on the station (viewpsk::take) run
+// over the last this many seconds of it
+#define VPSK_TRIAL_S 1.5
+// the phase steps kept for finding where the station began, in symbols (8 s
+// of BPSK500), and the characters held
+#define VPSK_SYMHIST 4096
+#define VPSK_PENDMAX 512
+// How clearly the phase steps must show a station before they place the
+// channel (viewpsk::take): their average over w symbols, or how much more
+// often than not QPSK's code checks, must stand this many times 1/sqrt(w)
+// (about their spread on noise) over nothing, or over the place tried
+// before; and BPSK's must be this much steadier than there, too.
+#define VPSK_SIG 2.0
+#define VPSK_ALIAS 1.25
+// how clearly the phase steps must split into a run without the station and
+// one with it (viewpsk::release), against their spread: about the highest
+// such a split reaches by chance over a few thousand symbols
+#define VPSK_SPLIT 20.0
 #define VQPSK_SOFT_SCALE 100.0	// as psk.cxx's QPSK_SOFT_SCALE
 //=====================================================================
 
@@ -118,6 +147,35 @@ struct CHANNEL {
 	psk_coherent	coh;
 	psk_tuning_history tune;
 	int				afcbits;
+	// SimpleDigi: the start of a station (VPSK_REPLAY_S). symno counts the
+	// symbols since the channel took it; steps holds each one's phase step,
+	// as e^(i n phase), the last VPSK_SYMHIST of them; pending, the
+	// characters read while the DCD was shut since symbol pend_from, each
+	// with the symbol it came out at.
+	long			symno;
+	std::vector<std::complex<float>> steps;
+	std::vector<signed char> checks;	// QPSK: each symbol's code check, +1 or -1 (VQSYND)
+	struct held_char { long sym; char c; };
+	std::vector<held_char> pending;
+	long			pend_from;
+	// the DCD has opened (at symbol opened) and the station's start is
+	// still being found (release): until symbol decide_by at the latest, the
+	// text is held
+	bool			deciding;
+	long			opened;
+	long			decide_by;
+	// some of the station's text has been shown since the channel took it
+	bool			shown;
+	// characters that come out before this symbol still carry the noise
+	// from before the station (release, declat): not shown
+	long			quiet;
+	// its frequency came from the station's phase steps (take): the search
+	// no longer moves it while it waits for the DCD
+	bool			retuned;
+	// how far it has read the audio, and at what frequency it was then
+	// (take: clock, Hz)
+	long			seen_to;
+	double			seen_f;
 
 	C_FIR_filter	*fir1;
 	C_FIR_filter	*fir2;
@@ -191,6 +249,29 @@ private:
 
 	pskeval*	evalpsk;
 
+	// SimpleDigi: the last VPSK_REPLAY_S seconds of audio (a ring; hist_at is
+	// where the next sample goes, hist_n how many it holds)
+	std::vector<double> hist;
+	int			hist_at;
+	int			hist_n;
+	long		clock;		// samples in so far
+	// how many symbols a character comes out after the symbols that carry
+	// it: the Viterbi decoder's traceback and the interleaver (PSK-R, QPSK)
+	int			declat;
+	// a channel is running over the audio kept (replay_pass): nothing is
+	// shown until it is through
+	bool		replaying;
+
+	void		demod(int ch, const double *buf, int len);
+	void		take(int ch, int f);
+	void		start(int ch, double f, int samples, bool live);
+	void		replay_pass(int ch, int samples);
+	bool		in_slot(int ch, double f) const;
+	void		emit(int ch, int c);
+	bool		release(int ch, bool now);
+	long		began(int ch, long lo, double &stat) const;
+	void		claim(int ch);
+	void		show(int ch, char c);
 	void		rx_symbol(int ch, cmplx symbol);
 	void 		rx_bit(int ch, int bit);
 	void		findsignal(int);

@@ -218,6 +218,12 @@ Other modes' signals, RTTY, MFSK, Olivia and the rest, are told apart by
 their shape and are not listed as PSK; on a busy band a few short lines of
 nonsense can still appear, and raising the slider a little removes them.
 
+A new PSK station's line starts with its first words, even when it is weak.
+Finding a station takes a second or two, so when the browser finds one it
+goes back over the last few seconds of audio and reads them first: the call
+at the start of a CQ is not lost. A word or two of nonsense, usually `e` and
+spaces, can come before the text while the station sends its opening tone.
+
 RTTY starts at the bottom of the slider too. A 45-baud station 9 dB under
 the noise (in 2500 Hz) gets a line with about three quarters of its text,
 one 12 dB under about a third: nearly as much as the decoder reads when

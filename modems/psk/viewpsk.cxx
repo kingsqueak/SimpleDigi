@@ -32,6 +32,7 @@
 #include <stdio.h>
 
 #include <ctype.h>
+#include <climits>
 
 #include "viewpsk.h"
 #include "pskeval.h"
@@ -82,7 +83,22 @@ viewpsk::viewpsk(pskeval* eval, trx_mode pskmode, const PskSettings &psk_setting
 		channel[i].bits = 0;
 		channel[i].afcbits = 0;
 		channel[i].waitcount = 0;
+		channel[i].symno = 0;
+		channel[i].pend_from = 0;
+		channel[i].deciding = false;
+		channel[i].opened = 0;
+		channel[i].shown = false;
+		channel[i].decide_by = 0;
+		channel[i].quiet = 0;
+		channel[i].retuned = false;
+		channel[i].seen_to = LONG_MIN / 2;
+		channel[i].seen_f = NULLFREQ;
 	}
+	clock = 0;
+	hist.assign(VPSK_REPLAY_S * VPSKSAMPLERATE, 0.0);
+	hist_at = hist_n = 0;
+	declat = 0;
+	replaying = false;
 
 	evalpsk = eval;
 	viewmode = MODE_PREV;
@@ -140,9 +156,18 @@ void viewpsk::init()
 		channel[i].synd = 0.0;
 		channel[i].coh.reset();
 		channel[i].tune.reset();
+		channel[i].symno = 0;
+		channel[i].pending.clear();
+		channel[i].pend_from = 0;
+		channel[i].deciding = false;
+		channel[i].shown = false;
+		channel[i].quiet = 0;
+		channel[i].retuned = false;
+		channel[i].seen_to = LONG_MIN / 2;
 	}
 	for (int i = 0; i < nchannels; i++)
 		viewclearchannel(i);
+	hist_at = hist_n = 0;
 
 	evalpsk->clear();
 	reset_all = false;
@@ -286,6 +311,19 @@ void viewpsk::restart(trx_mode pskmode)
 
 	bandwidth = VPSKSAMPLERATE / symbollen;
 
+	// SimpleDigi: where a character comes out (release). QPSK: one decode a
+	// symbol, the traceback (K * 12) and a chunk of 8. PSK-R: each of its two
+	// decoders decodes every other symbol (traceback PSKR_K * 12, chunks of
+	// 4), after its deinterleaver, which holds a pair (size - 1) * size *
+	// depth calls.
+	if (_qpsk)
+		declat = K * 12 + 8;
+	else if (_pskr)
+		declat = 2 * (PSKR_K * 12 + 4) +
+			(viewmode == MODE_PSK63F ? 0 : 2 * (isize - 1) * isize * idepth);
+	else
+		declat = 0;
+
 	init();
 }
 
@@ -305,6 +343,117 @@ bool viewpsk::is_valid_char(int &c)
 	return true;
 }
 
+// SimpleDigi: a character read. With the DCD open it is shown; shut, it is
+// held until it opens (release), or until the channel lets the station go.
+void viewpsk::emit(int ch, int c)
+{
+	if (!is_valid_char(c)) return;
+	CHANNEL &chn = channel[ch];
+	if (chn.dcd && !chn.deciding) {
+		if (chn.symno >= chn.quiet)
+			show(ch, c);
+		return;
+	}
+	if (chn.pending.size() >= VPSK_PENDMAX)
+		chn.pending.erase(chn.pending.begin());
+	chn.pending.push_back({chn.symno, (char)c});
+}
+
+void viewpsk::show(int ch, char c)
+{
+	channel[ch].shown = true;
+	viewaddchr(ch, (int)channel[ch].frequency, c);
+}
+
+// SimpleDigi: where a station began in channel ch's phase steps from symbol
+// lo to now, or 0 if that is not clear (release, below); stat: how clearly,
+// against VPSK_SPLIT.
+long viewpsk::began(int ch, long lo, double &stat) const
+{
+	const CHANNEL &chn = channel[ch];
+	stat = 0;
+	const long n = chn.symno - lo + 1;
+	if (n < 2 || chn.steps.empty()) return 0;
+	const long w = std::min((long)sqldecay(), n);
+	std::complex<double> q(0.0, 0.0);
+	for (long j = chn.symno; j > chn.symno - w; j--)
+		q += std::complex<double>(chn.steps[j % VPSK_SYMHIST]);
+	const std::complex<double> dir = std::abs(q) > 0 ? std::conj(q) / std::abs(q) : 1.0;
+	std::vector<double> cum(n + 1, 0.0);
+	double sq = 0;
+	for (long k = 0; k < n; k++) {
+		const double x = (std::complex<double>(chn.steps[(lo + k) % VPSK_SYMHIST]) * dir).real();
+		cum[k + 1] = cum[k] + x;
+		sq += x * x;
+	}
+	// the split: the most of the steps' spread explained by two means
+	double best = 0;
+	long split = 0;
+	for (long k = 1; k < n; k++) {
+		const double m1 = cum[k] / k, m2 = (cum[n] - cum[k]) / (n - k);
+		if (m2 <= m1) continue;
+		const double d = (double)k * (n - k) / n * (m2 - m1) * (m2 - m1);
+		if (d > best) {
+			best = d;
+			split = k;
+		}
+	}
+	const double mean = cum[n] / n;
+	const double var = std::max(sq / n - mean * mean, 1e-6);
+	stat = best / var;
+	return stat > VPSK_SPLIT ? lo + split : 0;
+}
+
+// SimpleDigi: the DCD has opened. The characters held since the channel took
+// the station (or, once some of its text is shown, since the DCD last shut)
+// are shown from where the station
+// began, once that is clear, or at the latest sqldecay() symbols after the
+// DCD opened (decide_by), or now; until then they, and what comes after
+// them, are held (deciding). True when shown.
+//
+// Each symbol's phase step points one way on a PSK station; on noise it
+// points any way, though filtered noise leans to small steps. Projected on
+// the way the last sqldecay() of them point, the steps' mean is higher from
+// where the station began than before it: the place that best splits them
+// into two runs of different means is where it began, if the split is clear
+// (VPSK_SPLIT) and before the DCD opened. A character then counts from the
+// symbols that carry it, declat before it comes out, and those that come
+// out later still carrying symbols from before are not shown either (quiet).
+// If the split is not clear, as on a signal that was there all along (and
+// on another mode's, which opens the DCD now and then), or some of the
+// station's text is already shown, only what came out from the DCD's
+// opening is shown, as before.
+bool viewpsk::release(int ch, bool now)
+{
+	CHANNEL &chn = channel[ch];
+	if (chn.pending.empty() || chn.steps.empty()) {
+		chn.pending.clear();
+		chn.deciding = false;
+		return true;
+	}
+	const long lo = std::max(chn.pend_from + 1, chn.symno - VPSK_SYMHIST + 1);
+	double stat;
+	const long from = began(ch, lo, stat);
+	const bool clear = from > 0;
+	if (!clear && !now && chn.symno < chn.decide_by)
+		return false;
+	const bool atstart = clear && from <= chn.opened && !chn.shown;
+	if (atstart)
+		chn.quiet = from + declat;
+	// A DCD that shut again before the start was clear: from the decoder's
+	// delay (declat) after it opened. fldigi's browser ran
+	// QPSK's and PSK-R's decoder only while the DCD was open, so a short
+	// opening on another mode's signal printed little; reading it all
+	// printed twice the nonsense from other modes in QPSK31.
+	const long first = atstart ? from + declat : chn.opened + (now && !clear ? declat : 0);
+	for (const CHANNEL::held_char &h : chn.pending)
+		if (h.sym >= first)
+			show(ch, h.c);
+	chn.pending.clear();
+	chn.deciding = false;
+	return true;
+}
+
 void viewpsk::rx_bit(int ch, int bit)
 {
 	int c;
@@ -315,17 +464,14 @@ void viewpsk::rx_bit(int ch, int bit)
 			c = varidec(channel[ch].shreg >> 1);
 			channel[ch].shreg = 1;
 			// Voting at the character level
-			if (channel[ch].fecmet >= channel[ch].fecmet2 && channel[ch].dcd) {
-				if (is_valid_char(c))
-					viewaddchr(ch, (int)channel[ch].frequency, c);
-			}
+			if (channel[ch].fecmet >= channel[ch].fecmet2)
+				emit(ch, c);
 		}
 	} else {
 		if ((channel[ch].shreg & 3) == 0) {
 			c = psk_varicode_decode(channel[ch].shreg >> 2);
 			channel[ch].shreg = 0;
-			if (is_valid_char(c))
-				viewaddchr(ch, (int)channel[ch].frequency, c);
+			emit(ch, c);
 		}
 	}
 }
@@ -339,10 +485,8 @@ void viewpsk::rx_bit2(int ch, int bit)
 	if ((channel[ch].shreg2 & 7) == 1) {
 		c = varidec(channel[ch].shreg2 >> 1);
 		// Voting at the character level
-		if (channel[ch].fecmet < channel[ch].fecmet2 && channel[ch].dcd) {
-			if (is_valid_char(c))
-				viewaddchr(ch, (int)channel[ch].frequency, c);
-		}
+		if (channel[ch].fecmet < channel[ch].fecmet2)
+			emit(ch, c);
 		channel[ch].shreg2 = 1;
 	}
 }
@@ -420,16 +564,19 @@ void viewpsk::rx_qpsk(int ch, int bits)
 
 	// SimpleDigi: the parity check of the code (VQSYND), on every symbol;
 	// the Viterbi decoder runs on every symbol too, as PSK-R's does, and
-	// only the text waits for the DCD.
+	// only the text waits for the DCD (emit).
 	auto parity = [](unsigned v) { v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return (int)(v & 1); };
 	channel[ch].h1 = ((channel[ch].h1 << 1) | (sym[0] > 128)) & 0x1f;
 	channel[ch].h2 = ((channel[ch].h2 << 1) | (sym[1] > 128)) & 0x1f;
 	const int fail = parity(channel[ch].h1 & POLY2) ^ parity(channel[ch].h2 & POLY1);
 	channel[ch].synd = decayavg(channel[ch].synd, fail ? -1.0 : 1.0, sqldecay());
+	if (channel[ch].checks.empty())
+		channel[ch].checks.assign(VPSK_SYMHIST, 0);
+	channel[ch].checks[channel[ch].symno % VPSK_SYMHIST] = fail ? -1 : 1;
 
 	c = channel[ch].dec->decode(sym, NULL);
 
-	if (c != -1 && channel[ch].dcd) {
+	if (c != -1) {
 		rx_bit(ch, c & 0x80);
 		rx_bit(ch, c & 0x40);
 		rx_bit(ch, c & 0x20);
@@ -550,6 +697,8 @@ void viewpsk::drop(int ch, bool keep)
 	channel[ch].dcd = 0;
 	channel[ch].frequency = NULLFREQ;
 	channel[ch].acquire = 0;
+	channel[ch].pending.clear();
+	channel[ch].deciding = false;
 	if (!keep)
 		clear_text(ch);
 }
@@ -701,31 +850,39 @@ void viewpsk::findsignals()
 					if ((i < nchannels - 1) &&
 						(channel[i+1].dcd || channel[i+1].acquire || channel[i+1].timeout) &&
 						fabs(channel[i+1].frequency - ftest) < bandwidth) goto nexti;
-					channel[i].frequency = ftest;
-					channel[i].freqerr = 0.0;
-					channel[i].metric = 0.0;
-					// SimpleDigi: a new station starts its measures afresh.
-					// While the channel takes it, the search finds it again
-					// every block and only moves the frequency: it emptied
-					// them every block, so the envelope test never began and
-					// the quality of a weak station never built up. QPSK's
-					// parity check gets twice as long to show itself.
-					if (!channel[i].acquire) {
-						channel[i].acquire = 2 * 8000 / 512 + sqldecay() * (_qpsk ? 2 : 1);
-						for (int k = 0; k < 16; k++) channel[i].env[k] = 0.0;
-						channel[i].envdepth = 0.0;
-						channel[i].nsym = 0;
-						channel[i].quality = cmplx(0.0, 0.0);
-						channel[i].h1 = channel[i].h2 = 0;
-						channel[i].synd = 0.0;
-						channel[i].coh.reset();
-						channel[i].tune.reset();
+					// SimpleDigi: a new station starts its measures afresh
+					// (take). While the channel takes it, the search finds it
+					// again every block and only moves the frequency: it
+					// emptied them every block, so the envelope test never
+					// began and the quality of a weak station never built up.
+					// Once the station's own phase steps have placed it, the
+					// search leaves it be.
+					if (!channel[i].acquire)
+						take(i, ftest);
+					else if (!channel[i].retuned) {
+						channel[i].frequency = ftest;
+						channel[i].freqerr = 0.0;
+						channel[i].metric = 0.0;
 					}
 				}
 			}
 		}
 nexti: ;
 	}
+}
+
+// SimpleDigi: the DCD is open on a station: a different one in this slot
+// replaces the text kept from the last one. The same station coming back
+// keeps its QSO.
+void viewpsk::claim(int ch)
+{
+	if (!channel[ch].held) return;
+	if (fabs(channel[ch].textfreq - channel[ch].frequency) > bandwidth) {
+		viewclearchannel(ch);
+		viewaddchr(ch, (int)channel[ch].frequency, 0);
+	}
+	channel[ch].held = false;
+	channel[ch].textfreq = NULLFREQ;
 }
 
 void viewpsk::rx_symbol(int ch, cmplx symbol)
@@ -738,6 +895,7 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 
 	const cmplx dsym = conj(channel[ch].prevsymbol) * symbol;
 	channel[ch].phase = arg ( dsym );
+	const bool wasdcd = channel[ch].dcd;
 	// SimpleDigi: BPSK and PSK-R read against the carrier, as the decoder
 	// (psk::rx_symbol). The channel's own tuning steps (the AFC, a move to
 	// the station's middle) turn the reference too.
@@ -753,8 +911,16 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 	if (channel[ch].phase < 0)
 		channel[ch].phase += 2 * M_PI;
 
+	// SimpleDigi: this symbol's phase step, for finding where a station began
+	// (release)
+	if (_qpsk) n = 4;
+	if (channel[ch].steps.empty())
+		channel[ch].steps.assign(VPSK_SYMHIST, std::complex<float>(0.0f, 0.0f));
+	channel[ch].symno++;
+	channel[ch].steps[channel[ch].symno % VPSK_SYMHIST] =
+		std::complex<float>((float)cos(n * channel[ch].phase), (float)sin(n * channel[ch].phase));
+
 	if (_qpsk) {
-		n = 4;
 		channel[ch].bits = ((int) (channel[ch].phase / M_PI_2 + 0.5)) & (n-1);
 		qpsk_softsymbols(ch, dsym);
 		channel[ch].afcbits = channel[ch].bits;
@@ -855,20 +1021,32 @@ void viewpsk::rx_symbol(int ch, cmplx symbol)
 	}
 
 	if (channel[ch].dcd == true) {
-		// A different station in this slot replaces the text kept from the
-		// last one. The same station coming back keeps its QSO.
-		if (channel[ch].held) {
-			if (fabs(channel[ch].textfreq - channel[ch].frequency) > bandwidth) {
-				viewclearchannel(ch);
-				viewaddchr(ch, (int)channel[ch].frequency, 0);
-			}
-			channel[ch].held = false;
-			channel[ch].textfreq = NULLFREQ;
+		if (!replaying)
+			claim(ch);
+		if (!wasdcd) {
+			channel[ch].deciding = !channel[ch].pending.empty();
+			channel[ch].opened = channel[ch].symno;
+			channel[ch].decide_by = channel[ch].symno + sqldecay();
 		}
+		if (channel[ch].deciding && !replaying && (!wasdcd || !(channel[ch].symno & 7)))
+			release(ch, false);
 		hold(ch);
-		if (!_qpsk && !_pskr) rx_bit(ch, !channel[ch].bits);
 		channel[ch].acquire = 0;
+	} else if (wasdcd) {
+		// SimpleDigi: what comes out now is held (release): from here, once
+		// some of the station's text is shown; before, the station is still
+		// being looked for, and what was held stays.
+		if (channel[ch].deciding && !replaying)
+			release(ch, true);
+		channel[ch].deciding = false;
+		if (channel[ch].shown) {
+			channel[ch].pending.clear();
+			channel[ch].pend_from = channel[ch].symno;
+		}
 	}
+	// SimpleDigi: BPSK's characters are read whether or not the DCD is open,
+	// so that the varicode stays in step; emit() holds them while it is shut.
+	if (!_qpsk && !_pskr) rx_bit(ch, !channel[ch].bits);
 	// SimpleDigi: PSK-R's deinterleaver and Viterbi decoder run on every
 	// symbol, as in the decoder; only the text waits for the DCD (rx_bit).
 	// Fed only while the DCD was on, they lost their place at every dropout
@@ -898,23 +1076,250 @@ void viewpsk::qpsk_softsymbols(int ch, cmplx d)
 		channel[ch].qsoft[i] = (unsigned char)CLAMP(128.0 + VQPSK_SOFT_SCALE * (one[i] - zero[i]) / ref, 0.0, 255.0);
 }
 
+// SimpleDigi: a channel takes a station the search found at f Hz
+// (findsignals). It starts on the last VPSK_REPLAY_S seconds of audio, which
+// hold the station's start, as if it had been listening there all along
+// (VPSK_REPLAY_S). Its AFC waits for the DCD there (demod, afc): pulling in
+// at once, as on taking a station, it followed the noise before the station
+// began, off the station, and the DCD opened on noise. But the search places
+// a weak station only to a third of a bandwidth or so, or on one of the two
+// tones of its preamble, half a baud to one side; the station's first
+// characters were lost while the AFC pulled in, or the channel read its side
+// and kept the channel beside from it. So trial passes over the last
+// VPSK_TRIAL_S of the audio, showing nothing, place the station from its
+// phase steps first, and the channel then starts there. A station that is
+// then another channel's goes to that one.
+void viewpsk::take(int ch, int f)
+{
+	CHANNEL &chn = channel[ch];
+	// The same signal again, soon after the channel let it go without its
+	// DCD opening: read only the audio it has not read yet. Reading the rest
+	// again gave another mode's signal one more chance to open the DCD each
+	// time (a QPSK31 channel watches a signal for 10 s before it lets go,
+	// and takes it again a second later), and cost seconds of audio.
+	const long unseen = clock - chn.seen_to;
+	if (unseen < hist_n && fabs(f - chn.seen_f) < bandwidth / 2) {
+		start(ch, f, (int)unseen, true);
+		return;
+	}
+	const CHANNEL fresh = chn;
+	simpledigi::EventSink *sink = events;
+	events = nullptr;
+	// After a pass that starts at fk: the average of the last phase steps,
+	// over as long as PSK31's DCD takes (the same time in every mode), and
+	// how clearly a station is there: the length of that average (BPSK), or
+	// how much more often than not QPSK's code checked (VQSYND).
+	const long win = VDCDDECAY * 256 / symbollen;
+	const int trial = std::min(hist_n, (int)(VPSK_TRIAL_S * VPSKSAMPLERATE));
+	auto score = [&](double fk, std::complex<double> &q) {
+		start(ch, fk, trial, false);
+		const long w = std::min(win, chn.symno);
+		q = 0.0;
+		long c = 0;
+		for (long j = chn.symno; j > chn.symno - w; j--) {
+			q += std::complex<double>(chn.steps[j % VPSK_SYMHIST]);
+			if (_qpsk && !chn.checks.empty()) c += chn.checks[j % VPSK_SYMHIST];
+		}
+		if (w > 0) q /= (double)w;
+		return _qpsk ? (w > 0 ? (double)c / w : 0.0) : std::abs(q);
+	};
+	const int n = _qpsk ? 4 : 2;
+	// The channel's frequency over the station's turns its phase this much
+	// a symbol, n times that in its phase steps (rx_symbol).
+	auto placed = [&](const std::complex<double> &q) {
+		return chn.frequency - std::arg(q) / (n * 2 * M_PI) * bandwidth;
+	};
+	const double sig = VPSK_SIG / sqrt((double)win);
+	std::complex<double> q;
+	double best = score(f, q);
+	double fs = f;
+	bool retuned = false;
+	if (std::abs(q) > sig) {
+		fs = placed(q);
+		best = score(fs, q);
+		retuned = true;
+	}
+	// The steps repeat every 1/n baud, and the search may place a weak
+	// station further out than that: its preamble shows as two tones half a
+	// baud either side of it. The station is where BPSK's steps are clearly
+	// steadier, or where QPSK's code checks clearly more often; there, its
+	// own steps place it.
+	const double f0 = fs;
+	for (int k = -n / 2; k <= n / 2; k++) {
+		if (!k) continue;
+		const double fk = f0 + k * bandwidth / n;
+		std::complex<double> qk;
+		const double m = score(fk, qk);
+		if (m > best + sig && (_qpsk || m > VPSK_ALIAS * best)) {
+			best = m;
+			fs = fk;
+			q = qk;
+			retuned = true;
+		}
+	}
+	if (fs != f0 && std::abs(q) > sig) {
+		score(fs, q);
+		fs = placed(q);
+	}
+	events = sink;
+	{
+		std::vector<std::complex<float>> steps = std::move(chn.steps);
+		chn = fresh;
+		chn.steps = std::move(steps);
+	}
+	if (in_slot(ch, fs)) {
+		start(ch, fs, hist_n, true);
+		chn.retuned = retuned;
+		return;
+	}
+	// Another channel's: this one searches again in a second.
+	chn.frequency = NULLFREQ;
+	chn.acquire = 0;
+	chn.dcd = false;
+	chn.pending.clear();
+	chn.deciding = false;
+	chn.timeout = VPSKSAMPLERATE / VPSK_BLOCKSIZE;
+	const int to = (int)floor((fs - lowfreq - 50) / 100.0 + 0.5);
+	if (to < 0 || to >= nchannels || !in_slot(to, fs)) return;
+	const CHANNEL &dest = channel[to];
+	if (dest.frequency != NULLFREQ || dest.acquire || dest.timeout || dest.dcd) return;
+	for (int k = to - 1; k <= to + 1; k += 2)
+		if (k >= 0 && k < nchannels && k != ch && channel[k].frequency != NULLFREQ &&
+			(channel[k].dcd || channel[k].acquire || channel[k].timeout) &&
+			fabs(channel[k].frequency - fs) < bandwidth)
+			return;
+	start(to, fs, hist_n, true);
+	channel[to].retuned = retuned;
+}
+
+// Whether channel ch may take a station at f Hz (findsignals: from 20 Hz under
+// its spot to 20 over the next, and its lower side inside the band).
+bool viewpsk::in_slot(int ch, double f) const
+{
+	const int nomfreq = lowfreq + 100 * ch;
+	const double edge = std::max(2 * 31.25, 0.6 * bandwidth + 20);
+	return f >= nomfreq - 20 && f < nomfreq + 120 && f >= edge;
+}
+
+// A channel starts on the station at f Hz, over the audio kept (take); then,
+// if its DCD has not opened, it has as long to open it as from taking a
+// station before (QPSK's parity check twice as long, to show itself).
+void viewpsk::start(int ch, double f, int samples, bool live)
+{
+	CHANNEL &chn = channel[ch];
+	chn.frequency = f;
+	chn.freqerr = 0.0;
+	chn.metric = 0.0;
+	for (int k = 0; k < 16; k++) chn.env[k] = 0.0;
+	chn.envdepth = 0.0;
+	chn.nsym = 0;
+	chn.quality = cmplx(0.0, 0.0);
+	chn.h1 = chn.h2 = 0;
+	chn.synd = 0.0;
+	chn.coh.reset();
+	chn.tune.reset();
+	chn.retuned = false;
+	chn.shown = false;
+	replaying = true;
+	replay_pass(ch, samples);
+	replaying = false;
+	if (!live) return;
+	// Through the audio kept: held text is shown if the DCD is open now (or
+	// opens later), from where the station began.
+	if (chn.dcd) {
+		claim(ch);
+		if (chn.deciding)
+			release(ch, false);
+	}
+	if (!chn.dcd)
+		chn.acquire = 2 * 8000 / 512 + sqldecay() * (_qpsk ? 2 : 1);
+}
+
+// The last samples of the audio kept, through channel ch afresh.
+void viewpsk::replay_pass(int ch, int samples)
+{
+	CHANNEL &chn = channel[ch];
+	chn.phaseacc = 0;
+	chn.bitclk = 0;
+	for (int k = 0; k < 16; k++) chn.syncbuf[k] = 0.0;
+	chn.prevsymbol = cmplx(1.0, 0.0);
+	chn.dcdshreg = chn.dcdshreg2 = 0;
+	chn.shreg = chn.shreg2 = _pskr ? 1 : 0;
+	chn.dcd = false;
+	chn.symno = 0;
+	chn.pend_from = 0;
+	chn.pending.clear();
+	chn.deciding = false;
+	chn.quiet = 0;
+	chn.acquire = 0;
+	const int len = (int)hist.size();
+	int n = std::min(samples, hist_n);
+	int at = (hist_at - n + len) % len;
+	while (n > 0) {
+		const int k = std::min(n, len - at);
+		demod(ch, &hist[at], k);
+		at = (at + k) % len;
+		n -= k;
+	}
+}
+
 int viewpsk::rx_process(const double *buf, int len)
+{
+	if (nchannels != cfg.VIEWERchannels || lowfreq != base.LowFreqCutoff)
+		init();
+
+	// SimpleDigi: the audio kept for a channel that takes a station (take)
+	const int hlen = (int)hist.size();
+	for (int i = 0; i < len; i++) {
+		hist[hist_at] = buf[i];
+		if (++hist_at == hlen) hist_at = 0;
+	}
+	hist_n = std::min(hist_n + len, hlen);
+	clock += len;
+
+// process all channels
+	for (int ch = 0; ch < nchannels; ch++) {
+		if (channel[ch].frequency == NULLFREQ) continue;
+		demod(ch, buf, len);
+		channel[ch].seen_to = clock;
+		channel[ch].seen_f = channel[ch].frequency;
+	}
+
+	findsignals();
+
+
+	return 0;
+}
+
+// One channel's demodulator over some audio (rx_process, replay_pass).
+void viewpsk::demod(int ch, const double *buf, int len)
 {
 	double sum;
 	double ampsum;
 	int idx;
 	cmplx z, z2;
 
-	if (nchannels != cfg.VIEWERchannels || lowfreq != base.LowFreqCutoff)
-		init();
-
-// process all channels
-	for (int ch = 0; ch < nchannels; ch++) {
-		if (channel[ch].frequency == NULLFREQ) continue;
+	// SimpleDigi: the NCO as a phasor turned a step every sample, not a cosine
+	// and a sine of the phase: a channel that takes a station now runs over
+	// seconds of audio at once (take), and those two were most of its work in
+	// the slower modes. It is set from the phase at the start, and again
+	// whenever the AFC moves the frequency; the phase is kept as before.
+	double nf = channel[ch].frequency;
+	double step = 2.0 * M_PI * nf / VPSKSAMPLERATE;
+	cmplx turn(cos(step), sin(step));
+	cmplx nco(cos(channel[ch].phaseacc), sin(channel[ch].phaseacc));
+	{
 		for (int ptr = 0; ptr < len; ptr++) {
 // Mix with the internal NCO for each channel
-			z = cmplx ( buf[ptr] * cos(channel[ch].phaseacc), buf[ptr] * sin(channel[ch].phaseacc) );
-			channel[ch].phaseacc += 2.0 * M_PI * channel[ch].frequency / VPSKSAMPLERATE;
+			if (channel[ch].frequency != nf) {
+				nf = channel[ch].frequency;
+				step = 2.0 * M_PI * nf / VPSKSAMPLERATE;
+				turn = cmplx(cos(step), sin(step));
+				nco = cmplx(cos(channel[ch].phaseacc), sin(channel[ch].phaseacc));
+			}
+			z = buf[ptr] * nco;
+			nco *= turn;
+			channel[ch].phaseacc += step;
 // filter & decimate
 			if (channel[ch].fir1->run( z, z )) {
 				channel[ch].fir2->run( z, z2 );
@@ -946,11 +1351,6 @@ int viewpsk::rx_process(const double *buf, int len)
 			}
 		}
 	}
-
-	findsignals();
-
-
-	return 0;
 }
 
 int viewpsk::get_freq(int n) 

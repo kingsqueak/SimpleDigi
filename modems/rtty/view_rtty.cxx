@@ -538,6 +538,8 @@ void view_rtty::key_reset(int ch)
 	RTTY_CHANNEL &c = channel[ch];
 	c.km = c.ks = c.kmm = c.kss = c.kms = 0;
 	c.kn = c.kcnt = 0;
+	c.kem = c.kes = 0;
+	c.ken = 0;
 	c.eye = c.eyes = c.frame_eye = 0;
 	c.frame_bits = 0;
 }
@@ -547,6 +549,17 @@ void view_rtty::key_add(int ch, double m, double s)
 	RTTY_CHANNEL &c = channel[ch];
 	if (++c.kcnt < symbollen / 2) return;
 	c.kcnt = 0;
+	// Each power less its recent mean: a fading station's two tones rise
+	// and fall together over a second or so, and on the raw powers that
+	// took the correlation from about -0.6 to -0.25 at +20 dB (moderate
+	// fading), so the gate stayed shut through half of its text. Keying
+	// alternates the tones every bit or few; the fading is far slower.
+	const int nmean = std::max(2, (int)(VRTTY_KEYMEAN_S * rtty_baud * 2));
+	if (c.ken < nmean) c.ken++;
+	c.kem = decayavg(c.kem, m, c.ken);
+	c.kes = decayavg(c.kes, s, c.ken);
+	m -= c.kem;
+	s -= c.kes;
 	const int most = (int)(VRTTY_HOLD_S * rtty_baud * 2);
 	if (c.kn < most) c.kn++;
 	c.km = decayavg(c.km, m, c.kn);

@@ -132,8 +132,45 @@ Six other modes and a carrier 5 dB under the noise now print one row of
 8 characters near Olivia (was none; the limit is 60): fldigi's receiver
 needed a clean edge the noise-like signal seldom gave.
 
+### The browser in fading (2026-12-09)
+
+What held back a strong fading station was the gate's test that the signal
+is keyed as RTTY is (`keyed()`): the correlation of the mark and the space
+filter's power over the last 2 s, near −1 when one tone or the other is on.
+Fading moves both tones up and down together over a second or so, which
+reads as the two going the same way: at +20 dB in moderate fading the
+correlation wandered from −0.6 to −0.25 against a limit of −0.45, and the
+gate stayed shut through half the text. The station's tones, the hold, the
+steadiness of the bits and the receiver's own levels (ATC) all followed the
+fades; neither a squelch level nor an AGC was at fault.
+
+Now each power is taken less its own mean over the last 0.25 s
+(`VRTTY_KEYMEAN_S`, in `key_add()`) before the correlation: the keying,
+a bit or a few long, stays; the fading, far slower, goes. On a steady
+station the figure is what it was (median −0.50 at 9 dB under the noise,
+−0.31 at 12 dB under, −0.88 at 10 dB over), so the limits stand.
+
+`sweep.py --browser`, prometheus, seed 1, both with `rtty_framing` on;
+before is `36adf93`. Copy of the text by S/N:
+
+| Channel | −9 dB | −3 dB | 0 dB | +10 dB | +30 dB | 50 % |
+|---|---|---|---|---|---|---|
+| Moderate fading, before | 43 % | 57 % | 50 % | 43 % | 42 % | – |
+| Moderate fading, after | 44 % | 72 % | 78 % | 79 % | 78 % | −8.2 dB |
+| Poor fading, before | 44 % | 37 % | 28 % | 18 % | 17 % | – |
+| Poor fading, after | 47 % | 69 % | 70 % | 63 % | 61 % | −8.4 dB |
+
+White noise, the neighbour and 75 baud: the same figures as before to
+0.1 dB; no false text in any. `tests/rtty_scan_check.py`: everything as
+before, and the six other modes at 5 dB under the noise print nothing again
+(8 characters before). Figures in `rtty-browser.json`, the `keyed_` runs.
+
+What a fading station still loses in the browser (the decoder copies 90 %
+at −2 dB in moderate fading): the first two or three seconds while a channel
+finds it, and the gate's tail test (`VRTTY_TAIL`) in the deepest fades;
+in poor fading the copy also falls a little above 0 dB, not looked into.
+
 ## Not done
 
-- The browser in fading: its row loses more than half of a strong fading
-  station, whichever receiver (above).
+- The browser in fading still copies less than the decoder (above).
 - On air (Chris's).

@@ -74,6 +74,10 @@
 #define VRTTY_KEYED 0.45
 #define VRTTY_KEYFLOOR -0.15
 #define VRTTY_KEYMIN 1.0
+// The powers are taken less their own mean over about VRTTY_KEYMEAN_S
+// seconds: fading moves both tones up and down together, which looks like
+// the two going the same way (key_add).
+#define VRTTY_KEYMEAN_S 0.25
 // Steady: the bits, over the middle half of each, agree with their middle
 // by at least 1 - VRTTY_EYE / x (x as in keyed()), between VRTTY_EYEFLOOR
 // and VRTTY_EYECAP, over VRTTY_EYEMIN frames' weight and more (steady()).
@@ -199,6 +203,8 @@ struct RTTY_CHANNEL {
 	// two go opposite ways (keyed).
 	double		km, ks, kmm, kss, kms;
 	int			kn, kcnt;
+	double		kem, kes;		// each power's mean over VRTTY_KEYMEAN_S
+	int			ken;
 	// How steady the bit is over the middle half of each bit of a frame
 	// (start bit to stop bit): the share of it that agrees with the middle,
 	// a frame's mean decaying by 0.8 a frame (eyes: their count, likewise);

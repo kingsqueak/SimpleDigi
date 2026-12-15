@@ -72,6 +72,7 @@ here as well as anywhere else.
 | Word | What it means |
 |---|---|
 | AFC | Automatic frequency control: the decoder follows a signal that drifts. See [Tuning in a signal](tuning.md#afc-follow-the-signal). |
+| HOLD TX | Keeps your transmit frequency still while AFC or a click moves the receiver. See [Tuning in a signal](tuning.md#hold-tx-stay-on-your-own-frequency). |
 | Capture | Adding everything received to a text file as it arrives. See [Received text](receive.md). |
 | Engine | The part of SimpleDigi that decodes, sends and talks to the radio. The window you see starts it and shows what it does. See [What SimpleDigi is](welcome.md#the-two-parts-of-the-program). |
 | Follow | Moving the decoder by itself to each new signal SigID names. See [Signals heard](signals-heard.md#follow). |

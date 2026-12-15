@@ -97,9 +97,16 @@ public sealed partial class MainViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignalPresent))] private bool _squelch;
     [ObservableProperty] private double _squelchLevel;
     [ObservableProperty] private bool _reverse;
+    /// <summary>HOLD TX: the transmit frequency stays where it was when pressed;
+    /// AFC, clicks and searches move only the receiver (the engine's txLock).</summary>
+    [ObservableProperty] private bool _txHold;
+    private double? _txHoldHz, _txHoldRfHz;   // where it is held: the audio carrier; on the air
 
     private void ApplyRx(JsonObject e)
     {
+        TxHold = e["txLock"]?.GetValue<bool>() ?? false;
+        _txHoldHz = e["txCarrierHz"]?.GetValue<double>();
+        _txHoldRfHz = e["txRfHz"]?.GetValue<double>();
         if (e["carrierHz"] is { } c) { CarrierHz = c.GetValue<double>(); CarrierText = CarrierHz.ToString("0", CultureInfo.InvariantCulture); }
         if (e["afc"] is { } a) Afc = a.GetValue<bool>();
         if (e["squelch"] is { } s) Squelch = s.GetValue<bool>();
@@ -117,6 +124,23 @@ public sealed partial class MainViewModel
     partial void OnAfcChanged(bool value) => RxSet("afc", value);
     partial void OnSquelchChanged(bool value) => RxSet("squelch", value);
     partial void OnReverseChanged(bool value) => RxSet("reverse", value);
+    partial void OnTxHoldChanged(bool value)
+    {
+        if (_applying) return;
+        _ = HoldTx(value);
+    }
+
+    private async Task HoldTx(bool on)
+    {
+        var r = await Ask("rx.set", new JsonObject { ["txLock"] = on });
+        if (r is { Ok: true }) return;
+        // Refused (no IQ window yet, an engine without it): the button shows what is in force.
+        Notify(r == null ? "HOLD TX: no answer from the engine" : $"HOLD TX: {r.Message ?? r.Error}", error: true);
+        bool was = _applying;
+        _applying = true;
+        try { TxHold = !on; }
+        finally { _applying = was; }
+    }
 
     private CancellationTokenSource? _sqlDebounce;
     partial void OnSquelchLevelChanged(double value)

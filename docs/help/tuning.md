@@ -18,6 +18,7 @@ Two things are tuned, and they are different:
 | Yellow triangle at the top | The decoder's frequency, the **carrier** |
 | Two yellow lines and a light band between them | How wide the mode's signal is. A signal fits between them when you are tuned. |
 | A green dashed line | Where the modem has actually found the signal, when that differs from the carrier (AFC at work) |
+| A red line marked TX | Where you will transmit, while **HOLD TX** is on (see below) |
 | Coloured tags | Signals SimpleDigi has named. See [Signals heard](signals-heard.md). |
 
 Hold the pointer over the waterfall to see the frequency under it, in
@@ -104,11 +105,30 @@ Turn it off when:
 
 - two signals are very close and AFC keeps sliding onto the wrong one;
 - you are calling CQ on a clear spot and want the decoder to stay put while
-  you wait;
+  you wait (or use **HOLD TX**, below, and leave AFC on);
 - a mode with very narrow tones prints worse with it (rare).
 
 How fast AFC follows in RTTY is a setting on the RTTY page of
 [Settings](settings.md).
+
+## HOLD TX: stay on your own frequency
+
+Normally you transmit where the decoder is, so when AFC follows a station
+your transmit frequency follows too. That is right when you answer
+someone. When **you** called CQ it is not: a station that answers a few
+hertz off (a radio slightly off calibration) would pull you off your own
+frequency, and the next station after them would pull you again.
+
+Press **HOLD TX** next to AFC to keep your transmit frequency where it is
+at that moment. From then on AFC, clicks on the waterfall and the search
+arrows move only the receiver. A red line marked **TX** on the waterfall
+shows where you will transmit. Press it during a transmission and it holds
+the frequency you are sending on.
+
+Press it again to go back to transmitting where you receive. It is let go
+by itself when you change to another audio source, and, with an IQ
+source, when the window moves so far that your held frequency is no longer
+in it.
 
 ## SQL: squelch
 

@@ -36,6 +36,9 @@ public sealed class WaterfallView : Control
         AvaloniaProperty.Register<WaterfallView, double>(nameof(SignalCentreHz));
     public static readonly StyledProperty<double?> TrackedHzProperty =
         AvaloniaProperty.Register<WaterfallView, double?>(nameof(TrackedHz));
+    /// <summary>HOLD TX: where the transmit frequency is held (as CarrierHz); null when it follows the receiver.</summary>
+    public static readonly StyledProperty<double?> TxHzProperty =
+        AvaloniaProperty.Register<WaterfallView, double?>(nameof(TxHz));
     public static readonly StyledProperty<double> LoHzProperty =
         AvaloniaProperty.Register<WaterfallView, double>(nameof(LoHz), 0);
     public static readonly StyledProperty<double> HiHzProperty =
@@ -57,6 +60,7 @@ public sealed class WaterfallView : Control
     public double BandwidthHz { get => GetValue(BandwidthHzProperty); set => SetValue(BandwidthHzProperty, value); }
     public double SignalCentreHz { get => GetValue(SignalCentreHzProperty); set => SetValue(SignalCentreHzProperty, value); }
     public double? TrackedHz { get => GetValue(TrackedHzProperty); set => SetValue(TrackedHzProperty, value); }
+    public double? TxHz { get => GetValue(TxHzProperty); set => SetValue(TxHzProperty, value); }
     public double LoHz { get => GetValue(LoHzProperty); set => SetValue(LoHzProperty, value); }
     public double HiHz { get => GetValue(HiHzProperty); set => SetValue(HiHzProperty, value); }
     public double RangeDb { get => GetValue(RangeDbProperty); set => SetValue(RangeDbProperty, value); }
@@ -81,7 +85,7 @@ public sealed class WaterfallView : Control
 
     static WaterfallView()
     {
-        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, SignalCentreHzProperty, TrackedHzProperty, LoHzProperty, HiHzProperty, TagsProperty,
+        AffectsRender<WaterfallView>(CarrierHzProperty, BandwidthHzProperty, SignalCentreHzProperty, TrackedHzProperty, TxHzProperty, LoHzProperty, HiHzProperty, TagsProperty,
             WindowCenterRfHzProperty, DialHzProperty);
         ClipToBoundsProperty.OverrideDefaultValue<WaterfallView>(true);
         FocusableProperty.OverrideDefaultValue<WaterfallView>(true);
@@ -298,6 +302,15 @@ public sealed class WaterfallView : Control
             double tx = HzToX(th);
             ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromRgb(80, 255, 140)), 1, new DashStyle([3, 3], 0)),
                 new Point(tx, ScaleH), new Point(tx, h));
+        }
+        // HOLD TX: a red line where the next transmission goes out (the signal's middle).
+        if (TxHz is { } held)
+        {
+            var red = new SolidColorBrush(Color.FromRgb(255, 70, 70));
+            double hx = HzToX(held + SignalCentreHz);
+            ctx.DrawLine(new Pen(red, 1.5), new Point(hx, ScaleH), new Point(hx, h));
+            var lbl = Text("TX", 10, red);
+            ctx.DrawText(lbl, new Point(Math.Clamp(hx + 3, 0, Math.Max(0, w - lbl.Width)), ScaleH + 2));
         }
 
         // Tags.

@@ -129,7 +129,7 @@ const FieldSpec FIELDS[] = {
 	{ "decoder.create", "fromTimeMs", F_NUM, false }, { "decoder.create", "toTimeMs", F_NUM, false },
 	{ "rx.set", "carrierHz", F_NUM, false }, { "rx.set", "afc", F_BOOL, false }, { "rx.set", "squelch", F_BOOL, false },
 	{ "rx.set", "squelchLevel", F_NUM, false }, { "rx.set", "reverse", F_BOOL, false }, { "rx.set", "rfHz", F_NUM, false },
-	{ "rx.set", "snap", F_BOOL, false },
+	{ "rx.set", "snap", F_BOOL, false }, { "rx.set", "txLock", F_BOOL, false },
 	{ "rx.search", "direction", F_STR, true },
 	{ "settings.list", "prefix", F_STR, false },
 	{ "settings.get", "key", F_STR, true },

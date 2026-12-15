@@ -1350,6 +1350,16 @@ struct Host::Impl : Shared {
 	std::function<void(bool, const Err &)> pend_done;
 	double pend_set_freq = 0, pend_tone = 0;   // the modem carrier to set, and the tone that gives
 	double rx_freq_before = -1;         // the receive carrier before a placed transmission set its tone; < 0: none
+	double tx_rf = 0;                   // IQ: where the transmission starting or under way goes out
+	// The transmit frequency held while the receiver moves (rx.set txLock):
+	// the operator called, and AFC follows a station that answers off
+	// frequency. With an IQ source a frequency on the air; with an audio
+	// source the modem's carrier (it stays when the radio's dial moves, as
+	// the receive carrier does).
+	bool tx_lock = false;
+	double tx_lock_carrier = 0, tx_lock_rf = 0;
+	// The carrier a transmission of decoder 0's mode uses with an audio source.
+	double tx_carrier() const { return tx_lock && !iq ? tx_lock_carrier : (double)mm()->get_freq(); }
 
 	// The dial of what the decoder hears changed (another source, the radio
 	// moved, the channel moved): everything that names an RF frequency follows.
@@ -1386,6 +1396,9 @@ struct Host::Impl : Shared {
 			chan.set_offset(chan_dial - center);
 			for (auto &kv : decs) if (kv.second != main) place(kv.second);
 		}
+		// A held transmit frequency the window has left is let go: the next
+		// transmission goes where the decoder is (rx event below).
+		if (tx_lock && hz > 0 && fabs(tx_lock_rf - hz) > iq::HALF_SPAN_HZ) tx_lock = false;
 		update_ref();
 		// a decoder started for an RSID stays on its station, or stops when
 		// the window has left it
@@ -2495,6 +2508,17 @@ Json Host::rx_json(int n)
 	// The RF frequency of the carrier, when the dial is known; with an IQ
 	// source, where in the window the decoder is tuned.
 	if (dc->rf_of(dc->carrier) > 0) j["rfHz"] = dc->rf_of(dc->carrier);
+	// Decoder 0 transmits: whether its transmit frequency is held, and where.
+	if (n == 0) {
+		j["txLock"] = d->tx_lock;
+		if (d->tx_lock && d->iq) {
+			j["txRfHz"] = d->tx_lock_rf;
+			if (d->chan_dial > 0) j["txCarrierHz"] = d->tx_lock_rf - d->chan_dial;
+		} else if (d->tx_lock) {
+			j["txCarrierHz"] = d->tx_lock_carrier;
+			if (dc->rf_of(d->tx_lock_carrier) > 0) j["txRfHz"] = dc->rf_of(d->tx_lock_carrier);
+		}
+	}
 	return j;
 }
 
@@ -2530,6 +2554,11 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	for (const char *k : { "afc", "squelch", "reverse", "snap" })
 		if (f.has(k) && !f[k].is_bool()) { err = { "bad_request", std::string(k) + " must be true or false" }; return false; }
 	if (f.has("rfHz") && !f["rfHz"].is_num()) { err = { "bad_request", "rfHz must be a number" }; return false; }
+	if (f.has("txLock") && !f["txLock"].is_bool()) { err = { "bad_request", "txLock must be true or false" }; return false; }
+	const bool hold = f.has("txLock") && f["txLock"].boolean() && !d->tx_lock;
+	if (f.has("txLock") && !is_main) { err = { "not_implemented", "only decoder 0 transmits: txLock is decoder 0's" }; return false; }
+	if (hold && !d->mm()) { err = { "failed", "no modem" }; return false; }
+	if (hold && d->iq && !(d->tx_active || d->pending) && (d->center <= 0 || d->chan_dial == 0)) { err = { "no_radio", "the IQ window's centre is not known yet" }; return false; }
 	// Decoder 0's modem is the one that transmits; the others only listen.
 	if (is_main && (d->tx_active || d->pending) && (f.has("carrierHz") || f.has("reverse") || f.has("rfHz"))) { err = { "busy", "carrier and reverse cannot change while transmitting" }; return false; }
 	// rfHz: tune the decoder by its frequency on the air. With an IQ source
@@ -2558,6 +2587,15 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 		}
 	}
 
+	// txLock: the transmit frequency is held where it is now (during a
+	// transmission: where that one goes out), before anything below moves
+	// the receiver. true again while held keeps it where it is.
+	if (hold) {
+		const bool on_air = d->tx_active || d->pending;
+		if (d->iq) d->tx_lock_rf = on_air && d->tx_rf > 0 ? d->tx_rf : (double)llround(d->chan_dial + d->mm()->get_freq());
+		else d->tx_lock_carrier = d->mm()->get_freq();   // during a transmission the modem is at its carrier
+		d->tx_lock = true;
+	} else if (f.has("txLock") && !f["txLock"].boolean()) d->tx_lock = false;
 	if (f.has("afc")) { dc->rx.afc = f["afc"].boolean(); if (is_main) { es.afc = dc->rx.afc; engine_setting_changed("afc"); } }
 	if (f.has("squelch")) { dc->rx.squelch = f["squelch"].boolean(); if (is_main) { es.squelch = dc->rx.squelch; engine_setting_changed("squelch"); } }
 	if (f.has("squelchLevel")) { dc->rx.squelch_level = f["squelchLevel"].num(); if (is_main) { es.squelchLevel = dc->rx.squelch_level; engine_setting_changed("squelchLevel"); } }
@@ -2742,6 +2780,7 @@ void Host::set_rig(const RigInfo &ri)
 void Host::set_source_kind(bool iq_source, bool sound)
 {
 	d->iq = iq_source;
+	d->tx_lock = false;   // what it held (RF or audio) means nothing for another source
 	d->drop_scans();
 	if (d->sound != sound) { d->sound = sound; apply_levels(); }
 	d->center = 0;
@@ -3118,6 +3157,7 @@ void Host::tx_finish(const char *why)
 		d->main->freq = d->mm()->get_freq();
 	}
 	d->rx_freq_before = -1;
+	d->tx_rf = 0;
 	// receive starts clean: nothing from before the transmission is left in the converters
 	d->acc.clear();
 	if (d->in_src) src_reset(d->in_src);
@@ -3161,9 +3201,21 @@ void Host::tx_request(unsigned tx_id, bool tune, double rf_hz, std::function<voi
 			done(false, Err{ "not_implemented", "rfHz on tx.start or tx.tune needs an IQ source" });
 			return;
 		}
+		// A held transmit frequency: the modem goes there for the
+		// transmission, and receive goes on where it was (tx_finish).
+		const bool held = d->mm() && d->tx_lock;
+		if (held) {
+			d->rx_freq_before = d->mm()->get_freq();
+			d->mm()->set_freq(d->tx_lock_carrier);
+		}
+		auto put_back = [&] {
+			if (held && d->rx_freq_before >= 0) d->mm()->set_freq(d->rx_freq_before);
+			if (held) d->rx_freq_before = -1;
+		};
 		if (d->mm() && d->rig_hz > 0) tx.set_rf(tx_id, d->rf_of(d->mm()->get_txfreq_woffset()));
-		if (d->mm() && !tx_fits_filter(tx_id, d->mm()->get_txfreq_woffset(), e)) { done(false, e); return; }
+		if (d->mm() && !tx_fits_filter(tx_id, d->mm()->get_txfreq_woffset(), e)) { put_back(); done(false, e); return; }
 		bool ok = tune ? tx_tune(tx_id, e) : tx_start(tx_id, e);
+		if (!ok) put_back();
 		done(ok, e);
 		return;
 	}
@@ -3198,8 +3250,11 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	if (!d->mm()) return refuse("failed", "failed", "no modem");
 	if (d->center <= 0 || d->chan_dial == 0) return refuse("vfo", "no_radio", "the IQ window's centre is not known yet");
 	if (d->radio.vfo_hz == 0) return refuse("vfo", "no_radio", "the radio has not reported its VFO, so it cannot be placed");
-	const double rf = rf_given > 0 ? rf_given : d->chan_dial + d->mm()->get_freq();
-	if (fabs(rf - d->center) > iq::HALF_SPAN_HZ) return refuse("failed", "out_of_range", "rfHz must be inside the window");
+	// Without rfHz: the held transmit frequency, else where the decoder is.
+	const bool held = rf_given <= 0 && d->tx_lock;
+	const double rf = rf_given > 0 ? rf_given : held ? d->tx_lock_rf : d->chan_dial + d->mm()->get_freq();
+	if (fabs(rf - d->center) > iq::HALF_SPAN_HZ)
+		return refuse("failed", "out_of_range", held ? "the held transmit frequency is outside the window: release it (rx.set txLock false)" : "rfHz must be inside the window");
 	const bool usb = d->radio.usb;
 	double want = settings::engine.txAudioHz;
 	if (want < 200) want = 200;
@@ -3228,6 +3283,7 @@ bool Host::tx_place(unsigned tx_id, double rf_given, Err &err)
 	d->pend_set_freq = goal + S().get_int("TxOffset");
 	d->pend_tone = tone;
 	if (!tx.want_vfo(tx_id, (unsigned long long)vfo, sent)) { err = { "failed", "cancelled before it began" }; return false; }
+	d->tx_rf = rf;
 	return true;
 }
 
@@ -3347,7 +3403,7 @@ bool Host::tx_samples(const std::string &text, unsigned long long &samples, int 
 	std::unique_ptr<simpledigi::Modem> m(mi->make(mi->mode, ctx));
 	if (!m) { err = { "failed", "no modem" }; return false; }
 	m->init();
-	m->set_freq(d->mm()->get_freq());
+	m->set_freq(d->tx_carrier());
 	m->tx_init();
 	rate = m->get_samplerate();
 	const unsigned long long cap = (unsigned long long)rate * TxControl::MAX_SECONDS;
@@ -3543,7 +3599,7 @@ bool Host::tx_wav(const std::string &text, const std::string &file, int rate, bo
 	std::unique_ptr<simpledigi::Modem> m(mi->make(mi->mode, ctx));
 	if (!m) { err = { "failed", "no modem" }; return false; }
 	m->init();
-	m->set_freq(d->mm()->get_freq());
+	m->set_freq(d->tx_carrier());
 	mrate = m->get_samplerate();
 	frate = rate ? rate : mrate;
 	cap = (unsigned long long)frate * TxControl::MAX_SECONDS;

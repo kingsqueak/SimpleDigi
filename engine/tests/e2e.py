@@ -3260,6 +3260,41 @@ def test_tx():
         check(ev["reason"] == "timeout" and at_least(1.2) < time.monotonic() - t0 < at_most(3.5), "engine.txTuneMaxSeconds 2: the carrier stops by itself, reason timeout")
         c.must("tx.set", levelDb=-6)
 
+        # ---- the transmit frequency held while the receiver moves (txLock) ----
+        def tune_tone(what):
+            fake.start_recording()
+            n = len(c.events)
+            c.must("tx.tune", on=True)
+            wait_ptt(fake, True, 3, "PTT on (%s)" % what)
+            time.sleep(1.0)
+            c.must("tx.tune", on=False)
+            wait_tx_end(c, 5, "the end of the tune (%s)" % what, n)
+            wait_ptt(fake, False, 2, "PTT off (%s)" % what)
+            rec = fake.stop_recording()
+            mid = rec[len(rec) // 2 - 12000:len(rec) // 2 + 12000]
+            return sum(1 for a, b in zip(mid, mid[1:]) if (a < 0) != (b < 0)) / 1.0
+        c.must("rx.set", carrierHz=1500)
+        check(c.must("state.get")["state"]["decoders"][0]["rx"].get("txLock") is False, "the transmit frequency is not held at the start")
+        check(err_of(c, "rx.set", txLock="yes") == "bad_request", "rx.set txLock \"yes\" -> bad_request")
+        n = len(c.events)
+        c.must("rx.set", txLock=True)
+        ev = wait_for(c, lambda j: j.get("event") == "rx" and j.get("txLock") is True, 3, "the rx event with txLock", n)
+        check(ev.get("txCarrierHz") == 1500 and abs(ev.get("txRfHz", 0) - (fake.vfo_hz() + 1500)) < 1,
+              "txLock: the rx event holds the transmit carrier 1500 Hz and its rfHz")
+        c.must("rx.set", carrierHz=1800)
+        f = tune_tone("held")
+        st = c.must("state.get")["state"]["decoders"][0]["rx"]
+        check(abs(f - 1500) < 3 and st["carrierHz"] == 1800 and st["txLock"] is True and st["txCarrierHz"] == 1500,
+              "held: the receiver moved to 1800 Hz, the tune went out at %.0f Hz (held 1500), receive is back on 1800" % f)
+        c.must("rx.set", txLock=True)   # again: stays where it is held
+        check(c.must("state.get")["state"]["decoders"][0]["rx"]["txCarrierHz"] == 1500, "txLock true again keeps the held 1500 Hz")
+        c.must("rx.set", txLock=False)
+        f = tune_tone("released")
+        st = c.must("state.get")["state"]["decoders"][0]["rx"]
+        check(abs(f - 1800) < 3 and st["txLock"] is False and "txCarrierHz" not in st,
+              "released: the tune goes out at the receive carrier again (%.0f Hz)" % f)
+        c.must("rx.set", carrierHz=1500)
+
         # ---- tx.lock from another client stops a transmission -----------------
         n = len(c.events)
         c.must("tx.send", text="locked out in the middle of this text " * 5)
@@ -4645,8 +4680,9 @@ def test_iq():
             f = [j for j in c.events[n:] if j.get("event") == "rx.frequency" and "rfHz" in j][-1]
             return f["rfHz"]
 
-        def answer(what, tune=True):
-            """Transmit (a tune, or text); return (RF it went out on, decoder RF, tx event)."""
+        def answer(what, tune=True, held=None):
+            """Transmit (a tune, or text); return (RF it went out on, decoder RF, tx event).
+            held: the transmit frequency is held there (txLock), not on the decoder's."""
             dec = [j for j in c.events if j.get("event") == "rx.frequency" and "rfHz" in j][-1]["rfHz"]
             cmds0, keys0, vfo0 = len(fake.commands), len(fake.key_vfo), fake.vfo_hz()
             n = len(c.events)
@@ -4670,7 +4706,7 @@ def test_iq():
             moved = "vfo" in cmds and cmds.index("vfo") < cmds.index("trx")
             check((moved or vfo0 == vfo) and not ptt_between(cmds, ("vfo", "dds", "modulation")),
                   "%s: %s, and no rig command while keyed" % (what, "the VFO command went to the radio before the key" if moved else "the radio was already at that VFO"))
-            check(fake.dds == centre and began.get("vfoHz") == vfo and abs(began.get("rfHz", 0) - dec) < 0.01,
+            check(fake.dds == centre and began.get("vfoHz") == vfo and abs(began.get("rfHz", 0) - (dec if held is None else held)) < 0.01,
                   "%s: the DDC centre did not move; the tx event names the VFO (%d) and the rfHz (%.2f)" % (what, vfo, began.get("rfHz", 0)))
             return vfo + tone, dec, ev, tone
 
@@ -4686,6 +4722,20 @@ def test_iq():
         c.pump(1.0)
         after = [j for j in c.events if j.get("event") == "rx.frequency" and "rfHz" in j][-1]["rfHz"]
         check(abs(after - dec) < 2, "after the transmission the decoder is where it was (%.2f)" % after)
+
+        # the transmit frequency held (txLock) while the decoder goes elsewhere
+        n = len(c.events)
+        c.must("rx.set", txLock=True)
+        ev = wait_for(c, lambda j: j.get("event") == "rx" and j.get("txLock") is True, 3, "the rx event with txLock (IQ)", n)
+        held = ev["txRfHz"]
+        check(abs(held - after) <= 1.5 and held == round(held), "IQ txLock: held on the air at %d Hz (whole hertz), where the decoder was" % held)
+        c.must("rx.set", rfHz=sig + 400)
+        c.pump(1.0)
+        txrf, dec, ev, tone = answer("tune, held", held=held)
+        check(abs(txrf - held) <= 1 and abs(dec - (sig + 400)) < 50,
+              "IQ held: the decoder moved 400 Hz up (%.2f), the tune went out on %.2f Hz, the held %d" % (dec, txrf, held))
+        c.must("rx.set", txLock=False)
+        dec = hear(sig + 3, "IQ, back on the station after the hold")
 
         # the transmitted signal is drawn in the window while keyed (modem.viewXmtSignal)
         c.keep_wideband = True

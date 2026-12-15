@@ -49,6 +49,7 @@ public sealed partial class MainViewModel
     // What the waterfall is bound to.
     [ObservableProperty] private double _wfCarrierHz = 1000;
     [ObservableProperty] private double? _wfTrackedHz;
+    [ObservableProperty] private double? _wfTxHz;          // the held transmit frequency (HOLD TX); null: not held
     [ObservableProperty] private double _wfLoHz;
     [ObservableProperty] private double _wfHiHz = 3000;
     [ObservableProperty] private double _wfCenterRfHz;
@@ -71,6 +72,7 @@ public sealed partial class MainViewModel
         WfHiHz = IsIq ? IqViewHiHz : ViewHiHz;
         WfCarrierHz = iq && RxRfHz is { } rf ? rf - c : IsIq ? 0 : CarrierHz;
         WfTrackedHz = iq ? (_trackedRfHz is { } t ? t - c : null) : IsIq ? null : TrackedHz;
+        WfTxHz = !TxHold ? null : iq ? (_txHoldRfHz is { } h ? h - c : null) : IsIq ? null : _txHoldHz;
         WfDialHz = iq && RigConnected && RigFrequencyHz > 0 ? RigFrequencyHz - c : null;
         CentreAtStart();
     }

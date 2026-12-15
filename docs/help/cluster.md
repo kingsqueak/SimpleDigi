@@ -18,7 +18,7 @@ window.
 
 The dot turns green and the line beside it says "Connected to …". The
 cluster's greeting scrolls by in the text at the bottom, and the latest
-30 spots fill the list.
+30 spots fill the list, unless you untick **Last 30 spots on connecting**.
 
 The cluster stays connected when you close the window. If the connection
 is lost, SimpleDigi tries again by itself: after 30 seconds, then at
@@ -114,5 +114,7 @@ count.
 | Connected, but the list stays empty | Choose **All digital modes** to see whether spots arrive at all. Few stations spot the keyboard modes on a quiet day. Untick **This band only**. |
 | The cluster asks for a password and none is set | Most need none. Pick another cluster, or register with that one. |
 | "No radio to tune: …" | A spot can only retune a radio SimpleDigi controls: see [Connecting your radio](connect-radio.md) |
+| "Type the call in the Call box first" when you spot | **Spot the contact** spots the station in the contact row: fill in **Call** |
+| "The frequency is not known" when you spot | Connect the radio, or type the frequency under **More ▾** |
 | "Not while transmitting" | Wait until you are back on receive |
 | Tuned, but nothing there | See "Tuning to a spot" above |

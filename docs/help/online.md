@@ -11,8 +11,8 @@ your log:
 To open it, press **Log…** in the main window, then **Online…** in the Log
 window.
 
-> Nothing in this window is kept until you press **Save**. The one
-> exception is the PSK Reporter switch, which works at once.
+> Nothing in this window is kept until you press **Save**. The
+> exceptions are the two PSK Reporter switches, which work at once.
 
 ## Your logins
 

@@ -19,7 +19,7 @@ change anything.
 | The meter beside **Gain** | Green, around the middle | [Setting receive and transmit levels](levels.md) |
 | Under the top bar | No yellow or red line | [The yellow lines](main-window.md#the-yellow-lines) say what each one means |
 
-Then press **Events**, at the top left. It lists what happened, with the
+Then press **Events**, at the top right. It lists what happened, with the
 time, and the problems in red. Very often the reason is already written
 there. See [The Events window](events.md).
 
@@ -68,6 +68,9 @@ topic for the mode.
 | What you see | Try this |
 |---|---|
 | "Transmit is locked" | Press **Unlock TX**. Transmit is locked every time SimpleDigi starts. |
+| "Another window holds transmit" | Another SimpleDigi window has transmit unlocked. Press **Lock** there, or close it. |
+| "… sends pictures only" | You pressed **TX** in WEFAX, which sends nothing but pictures. Use **[Send a picture…](messages-pictures.md#sending-a-picture)** on the **Picture** tab. |
+| "The picture waiting … cannot be sent in …" | You changed the mode after choosing a picture to send. Press **ABORT** to drop the picture, or go back to its mode. |
 | **Unlock TX** cannot be pressed | The window is not connected to the engine (a red dot), or a yellow line says it is monitor-only. See [SimpleDigi itself](#simpledigi-itself). |
 | "Transmit refused" | The reason follows it in the status line. With a recording as the audio source, there is no radio to transmit on. |
 | A yellow line: the carrier is outside the radio's filter | Move the decoder towards the middle of the waterfall |
@@ -85,7 +88,7 @@ More in [Transmitting](transmit.md#when-transmitting-does-not-work).
 | Is power going out? | Look at the radio's power meter while you send. In PSK, about half the tune power is normal. |
 | Is the signal clean? | The radio's ALC meter should barely move. An overdriven signal is wide and decodes worse. See [levels](levels.md#transmit-level). |
 | Is the radio on USB? | On LSB your signal is upside down to everyone else |
-| Are you where the other station listens? | Your signal goes out where the yellow lines are. Tune onto the station you are calling before you answer. |
+| Are you where the other station listens? | Your signal goes out where the yellow lines are: tune onto the station you are calling before you answer. If a red **TX** line stands somewhere else on the waterfall, **HOLD TX** is on and you transmit there: turn it off before you answer a station. See [HOLD TX](tuning.md#hold-tx-stay-on-your-own-frequency). |
 | Are you in the same mode? | Close is not enough: a station in BPSK63 cannot read BPSK31. Sending **RSID** lets the other station's program switch by itself: [Identifying your station](transmit.md#identifying-your-station). |
 | Is anyone there? | Try a busier band or time of day, or look yourself up on PSK Reporter to see who hears you: [Online logs and PSK Reporter](online.md#psk-reporter) |
 

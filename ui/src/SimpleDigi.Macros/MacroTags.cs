@@ -82,7 +82,7 @@ public static class MacroTags
         R("<FILE:", true),
         R("<WPM:", true), R("<RISE:", true), R("<PRE:", true), R("<POST:", true),
         R("<AFC:", true),
-        L("<LOCK:", true, "SimpleDigi always transmits where it receives: there is no separate transmit frequency to lock"),
+        L("<LOCK:", true, "a macro cannot hold the transmit frequency: press HOLD TX in the main window"),
         R("<SQL:", true), R("<SQLCH:", true), R("<REV:", true),
         L("<HS:", true, "the high-speed Hell setting is not in SimpleDigi yet"),
         R("<RXRSID:", true), R("<TXRSID:", true),
@@ -124,7 +124,7 @@ public static class MacroTags
         L("<@FILWID:", true, RigFilter), L("<@QSY+:", true, "stepping the radio's frequency is not in SimpleDigi yet"),
         L("<@RIGHI:", true, RigFilter), L("<@RIGLO:", true, RigFilter),
         R("<@TXRSID:", true),
-        L("<@LOCK:", true, "SimpleDigi always transmits where it receives: there is no separate transmit frequency to lock"),
+        L("<@LOCK:", true, "a macro cannot hold the transmit frequency: press HOLD TX in the main window"),
         R("<@WAIT:", true), R("<@TUNE:", true), R("<@PUSH", true), R("<@POP>", true),
         R("<RX>", true), R("<TX>", true), R("<TX/RX>", true),
         // Not in mtags[]: expandMacro handles them before the table.

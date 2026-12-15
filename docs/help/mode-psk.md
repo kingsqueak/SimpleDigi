@@ -16,7 +16,7 @@ idea at different speeds, with or without error correction.
 | **BPSK63** | About 100 | 62 Hz | Chat with fast typists, contests, and paths with flutter (polar paths, aurora), where it often prints better than BPSK31 |
 | **BPSK125** | About 200 | 125 Hz | Sending prepared text or a file on a good path |
 | **BPSK250** to **BPSK1000** | Faster still | 250 to 1000 Hz | Strong signals only; mostly VHF |
-| **PSK63F** | About 55 | 62 Hz | Chat with error correction: slower than BPSK63, cleaner on a poor path |
+| **BPSK63F** | About 55 | 62 Hz | Chat with error correction: slower than BPSK63, cleaner on a poor path |
 | **PSK125R**, **PSK250R**, **PSK500R**, **PSK1000R** | About 110, 220, 440, 880 | 125 to 1000 Hz | Messages and files, with error correction and protection against fading. Much used with [NBEMS](nbems.md). |
 | **QPSK31** to **QPSK500** | As BPSK | As BPSK | Error correction at the same speed and width as BPSK. Little used: see below. |
 | **8PSK125** to **8PSK1200F** | Very fast | 125 to 1230 Hz | Fast file transfer on a strong, clean path |
@@ -85,8 +85,9 @@ window:
 | **S/N** | How far the signal is above the noise, in dB | 10 dB or more prints almost perfectly; below about 5 dB errors appear |
 | **IMD** | How clean the transmitter is, in dB. More negative is cleaner. | **-24 dB or better** (such as -28) is clean. **-20 dB or worse** (such as -15) means the station is overdriving. |
 
-IMD is only measured on a steady, idle signal well above the noise, in the
-BPSK and QPSK modes. A weak signal gives a poor IMD reading whatever the
+IMD is measured only in **BPSK31**, on a steady, idle signal well above the
+noise. In the other PSK modes the second reading is **Phase**: how cleanly
+the signal arrives, in per cent. Higher is better. A weak signal gives a poor IMD reading whatever the
 transmitter is doing, so do not report a bad IMD to a station you can
 hardly read.
 
@@ -111,7 +112,7 @@ them.
 |---|---|---|
 | **Snap-to-signal search width** | 50 Hz | How far either side of your click the decoder looks for a signal. Narrow it to 25 Hz on a crowded band, when clicks keep landing on the wrong neighbour. |
 | **Snap-to-signal threshold** | 9 dB | How strong a signal must be before the decoder snaps to it. Lower it to 6 dB to catch weak signals with a click; raise it if clicks snap onto noise. |
-| **Lock onto the station's carrier (BPSK)** | On | Reads each symbol against the station's steady carrier rather than against the symbol before it. Weak BPSK signals print about 1 dB better. The signal browser reads its lines the same way. Turn off only to compare with the older receiver. |
+| **Lock onto the station's carrier (BPSK)** | On | Reads each symbol against the station's steady carrier rather than against the symbol before it. Weak BPSK signals print up to about 1 dB better, and the PSK-R modes a little better. QPSK and 8PSK do not use it. The signal browser reads its lines the same way. Turn off only to compare with the older receiver. |
 | **Fade in the start of a PSK transmission** | Off | Raises your signal smoothly when a transmission starts. Turn on if your amplifier or the radio's ALC kicks at the start. |
 | **Pilot tone in 8PSK and OFDM modes** | Off | Sends a faint steady tone beside an 8PSK signal that the other receiver uses to follow drift. Turn on for 8PSK contacts with drifting radios; both stations benefit. |
 | **Pilot tone level** | -30 dB | How strong the pilot is. Raise it only if the other station cannot lock on. |
@@ -140,6 +141,6 @@ short:
 | The decoder jumps to a stronger neighbour | Turn **AFC** off, **Shift**+click the station you want, and narrow the radio's filter if it has one |
 | Clicking never lands on the signal | Use **Zoom**, or lower **Snap-to-signal threshold** |
 | You are told your signal is wide, or your IMD is poor | Turn the transmit level down until ALC shows nothing. See [levels](levels.md). |
-| The report reads "IMD ---", or none is shown | The station is typing, too weak, or not in a BPSK or QPSK mode. Wait for it to idle. |
+| The report reads "IMD ---", or none is shown | The station is typing, too weak, or not in BPSK31, the only mode that measures it. Wait for it to idle. |
 
 More help: [Troubleshooting](troubleshooting.md).

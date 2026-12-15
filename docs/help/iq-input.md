@@ -33,7 +33,8 @@ gain, so those two no longer matter. The level meter reads far lower than with
 audio: around -100 dBFS on a quiet band is usual. Nothing needs turning up:
 SimpleDigi raises the quiet IQ channel to the level the decoders need
 before they hear it, so the receive gain can stay at 0. The meter and the waterfall still
-show the level as it comes from the radio.
+show the level as it comes from the radio, so the bar beside **Gain** can
+be empty while all is well: go by the number beside it and the waterfall.
 
 ## What changes in the window
 
@@ -56,6 +57,10 @@ These are two different things, and it helps to keep them apart.
   programs using the same radio are not disturbed.
 - **Dial** is the radio's own frequency (its VFO). On the waterfall it is a
   dashed line.
+
+Each time SimpleDigi starts with IQ, it puts the window and the decoder on
+the radio's dial and shows the whole 9 kHz. A small purple notch on the
+scale marks the centre.
 
 To move the window: drag the waterfall's scale left or right, or type a
 frequency in **Centre** and press Enter.

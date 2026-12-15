@@ -26,8 +26,8 @@ tune, type the frequency in the box at the top and press Enter.
 | 15 m | 21.070 | Daytime, when the band is open |
 | 10 m | 28.120 | Daytime, when the band is open |
 
-Then choose the mode: pick **BPSK31** from the mode list at the top of the
-window. The modes you used last are also there as buttons beside the list,
+Then choose the mode: click the mode button at the top of the window, then
+**BPSK**, then **BPSK31**. The modes you used last are also there as buttons beside it,
 when the window is wide enough to show them.
 
 ## 2. Find a station and read it
@@ -98,8 +98,8 @@ that is ordinary.
 ## 6. Have the contact
 
 When they answer you, they send their name, location and your report. Fill
-in what you learn: double-click a word, or right-click it and choose the
-field it belongs in. Put the report they gave you in **Rcvd**.
+in what you learn: right-click a word and choose the field it belongs in. A
+call or a locator can simply be double-clicked. Put the report they gave you in **Rcvd**.
 
 Then it is your turn. Three macros, clicked one after another, make a
 complete over:
@@ -121,8 +121,12 @@ on a Mac): it is sent and the radio returns to receive.
 
 ## 7. Finish and log
 
-When the contact is ending, click **73**. It thanks them, signs off with
-`sk`, and returns to receive.
+When the contact is ending, click **QSO**, then **73**. QSO starts
+transmitting; 73 thanks them, signs off with `sk`, and returns to receive.
+
+> **73** does not start the transmitter by itself. Clicked while you
+> receive, it only puts its text in the text box: press **Ctrl+Enter**
+> (**⌘+Enter** on a Mac) to send it.
 
 Then click **Log contact**. The call, time, frequency, mode and reports go
 into your log, and the fields are cleared for the next station. If no radio

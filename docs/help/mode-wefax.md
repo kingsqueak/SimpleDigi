@@ -5,7 +5,8 @@ that meteorological services broadcast to ships on shortwave. SimpleDigi
 draws them line by line as they arrive. A chart takes eight to twenty
 minutes.
 
-It is for **receiving**. The broadcasts are free to listen to; all you
+It is mostly for **receiving**, though you can also
+[send a picture as a fax](#sending-a-fax). The broadcasts are free to listen to; all you
 need is the station's frequency and timetable.
 
 ## Which one
@@ -99,7 +100,7 @@ suit nearly every station.
 | **Lines per minute (IOC 288)** | 60 | The speed of WEFAX288 pictures. Check the station's timetable. |
 | **Centre frequency** | 1900 Hz | Where the signal sits on the waterfall. Change it only if you set the dial differently. |
 | **Black to white shift** | 800 Hz | Almost every station uses 800. A few use 850. |
-| **Receive filter** | Narrow | **Narrow** for noisy signals; **Wide** gives sharper lines on a strong, clean one |
+| **Receive filter** | Narrow | **Narrow** for noisy signals; **Wide** gives sharper lines on a strong, clean one; **Medium** is between the two |
 | **Longest picture (lines)** | 4000 | Ends a picture after this many lines if the stop tone is missed. Raise it if long charts are cut in two. |
 | **Picture detection threshold** | 0.05 | Lower it (0.03) if charts end early in a fade. Raise it (0.07) if noise is drawn as a picture after a chart ends. |
 | **Lines used for picture detection** | 15 | Raise it (25) for fewer false starts and stops; it then reacts more slowly |
@@ -109,8 +110,9 @@ suit nearly every station.
 
 You can send a picture as a fax: see
 [Sending a picture](messages-pictures.md#sending-a-picture). It goes out
-in grey at 120 lines a minute, with the start tone, phasing lines and stop
-tone a receiver expects.
+in grey at the **Lines per minute** set for the mode (120 for WEFAX576 and
+60 for WEFAX288, unless you changed them), with the start tone, phasing
+lines and stop tone a receiver expects.
 
 ## When it does not work
 

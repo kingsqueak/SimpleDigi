@@ -57,6 +57,9 @@ The two tones can arrive swapped, when the other station uses the other
 sideband or has its tones reversed. A swapped signal is tuned perfectly
 and prints rubbish.
 
+The tuning scope tells you when it sees this: **Upside down: press REV**,
+in amber.
+
 Press **REV**. If the rubbish turns into text, leave it on for that
 station, and turn it off afterwards.
 
@@ -95,6 +98,7 @@ space comes between the figures.
 | **SQL** (main window) | Your choice | RTTY prints noise as random letters between overs. Turn it on to hide them. Turn it off to dig out a weak station. |
 | **Find whole characters** | On | The receiver judges each character as a whole (start, letter and stop) and keeps in step with the station from one character to the next. Weak and fading stations copy better; the text comes about half a character later. The signal browser reads its lines the same way. Turn off only to compare with the older receiver. |
 | **Tones used for decoding** | Both tones | When one tone fades away, or a carrier sits on it, read from the other: **Mark tone only** or **Space tone only**. Put it back afterwards. |
+| **Show the real mark and space on the scope** | On | The tuning scope draws the tones as they arrive, so a tuning or shift error shows. Off draws a tidier picture that only shows which tone is on. |
 | **Show received text in lower case** (**All modes** page) | Off | RTTY is all capitals. Lower case is easier on the eye over a long contest. Only changes what you see. |
 
 ## Sending

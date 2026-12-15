@@ -48,7 +48,7 @@ The box works as in fldigi:
   correct it; if you stop typing for a second and a half it is sent as it
   is. With nothing to send, the transmitter idles.
 - **Ctrl+R**, or **RX**, sends what is left and returns to receive.
-- **Ctrl+Enter** (**⌘+Enter** on a Mac) does both for one short message:
+- **Ctrl+Enter** (**⌘+Enter** on a Mac), pressed in the text box, does both for one short message:
   it sends the box and returns to receive by itself.
 
 What you type stays in the box for the whole transmission: the part
@@ -82,11 +82,19 @@ says what transmit is doing:
 |---|---|
 | Locked | Transmit is locked. After a transmission it also says how the last one ended. |
 | receiving · this window holds transmit | Unlocked and ready |
+| starting | The radio is being keyed. With wideband IQ, its dial is moved first. |
 | TRANSMITTING | On the air, with the frequency when it is known |
 | TUNE CARRIER | The **Tune** carrier is on |
 | finishing | The modem is sending its ending, and the radio is about to unkey |
 | … bytes queued | Text still waiting to be sent |
+| picture … waiting | A picture waiting to go out |
 | last start refused | The engine would not key, and why: the radio's filter, or a frequency the radio did not take |
+
+## Sending a picture
+
+Press **Send a picture…** on the **Picture** tab, or under **Macros ▾**. It
+works in some MFSK and Thor modes, IFKP, FSQ and WEFAX: see
+[Sending a picture](messages-pictures.md#sending-a-picture).
 
 ## Safeguards
 
@@ -96,7 +104,7 @@ set:
 - **A time limit.** A transmission that runs longer than 5 minutes is
   stopped, in case something got stuck. Raise **Longest transmission** on
   the **Engine** page of [Settings](settings.md) for long picture or fax
-  sends.
+  sends; the **Send a picture** window offers to do it for you.
 - **The tune limit.** The tune carrier stops after 30 seconds (**Longest
   tune carrier**, at most 2 minutes).
 - **The radio's filter.** When the radio reports its filters, as a TCI
@@ -123,13 +131,40 @@ want to be easier to find:
 | **Send RSID at the start of each transmission** | A short burst that tells other programs your mode. See [Signals heard](signals-heard.md). |
 
 The macro tags `<CWID>` and `<ID>` do the first two for one transmission
-only.
+only. **Morse ID speed** sets how fast the Morse goes: 18 WPM to begin with,
+easy to copy by ear.
+
+**Write a text in the waterfall** draws words of your own, typed in
+**Waterfall text**, in the same way as the mode's name. These set how such text looks:
+
+| Setting | Usual | When to change it |
+|---|---|---|
+| **Small font for waterfall text** | On | Off for larger letters, with lower case. They take about twice as long to send. |
+| **Characters per line in waterfall text** | 1 | More letters side by side: quicker to send, but wider |
+| **Keep waterfall text within 500 Hz** | On | Leave it on, so the text does not spread over other stations |
+| **Keep waterfall text within the mode's width** | On | Off if you want several letters on a line in a narrow mode such as BPSK31. Check that the frequencies beside you are free. |
+
+## Starting and ending cleanly
+
+Also on the **All modes** page:
+
+| Setting | Usual | When to change it |
+|---|---|---|
+| **Steady tone before transmitting** | 0 s | Sends a plain tone before your signal. Try 0.5 to 1 second if your amplifier or VOX is slow and stations miss your first letters. |
+| **Fade-in and fade-out time** | 100 ms | How gently your signal starts and stops, in the modes where the fade is turned on (such as **Fade in the start of a PSK transmission**). Raise it to 200 if you are told of clicks. |
+| **Transmit offset** | 0 Hz | Only for a radio that transmits off the frequency it receives on: 10 sends 10 Hz lower, -10 sends 10 Hz higher. Not used with wideband IQ. To stay put while AFC follows a station, use **HOLD TX** instead. |
 
 ## Where your signal goes
 
 You transmit where you receive: on the carrier, the yellow triangle on the
 waterfall. To call someone, tune to them; to call CQ, **Shift**+click a
 clear spot first.
+
+The exception is **HOLD TX**, beside **AFC**. While it is on you transmit at
+the red line marked TX, wherever the decoder goes. Use it when you call CQ,
+so that you stay put while AFC follows a station that answers a little off
+frequency, and turn it off before you answer someone else. See
+[Tuning in a signal](tuning.md#hold-tx-stay-on-your-own-frequency).
 
 With [wideband IQ](iq-input.md) the radio's dial moves before a
 transmission so the signal goes out on the decoder's frequency; the line

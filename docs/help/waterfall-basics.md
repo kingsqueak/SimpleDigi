@@ -12,7 +12,9 @@ of guessing.
   frequency on the air. With [wideband IQ](iq-input.md) the scale is in MHz
   throughout.
 - **Top to bottom is time.** The newest line is at the top and it scrolls
-  down. The picture holds a little over half a minute.
+  down. At its usual height the picture shows about the last ten seconds.
+  Drag the line under the waterfall down for a taller picture that shows
+  more, up to a little over half a minute.
 - **Colour is strength.** Black and dark blue are the noise of the band.
   Stronger signals go through light blue and yellow to red, and the very
   strongest are white.
@@ -30,6 +32,7 @@ ends, and the gap scrolls down after it.
 | Yellow triangle on the scale | Where the decoder is tuned. |
 | Yellow lines with a tint between them | The width of the mode you have chosen. A signal you want to read should fit between them. |
 | Green dashed line | Where the decoder has followed a drifting signal to (with **AFC** on). |
+| Red line marked TX | Where you will transmit, while [HOLD TX](tuning.md#hold-tx-stay-on-your-own-frequency) is on. |
 | Small labels | Signals SimpleDigi has named for you. Click one to switch to that mode and tune there. See [Signals heard](signals-heard.md). |
 
 Move the pointer over the waterfall and it shows the frequency under it.
@@ -54,8 +57,8 @@ Under the waterfall, at the right:
 - **View**: how much of the audio to show. **300–2700** is what a normal
   radio filter passes and suits most operating. **0–3000** and **0–4000**
   show more when your radio's filter is wide.
-- **Zoom**: 500 Hz around where you are tuned, for lining up on a narrow
-  signal.
+- **Zoom**: 2 kHz around where you are tuned. Press it again for 1 kHz, and
+  again for 500 Hz, to line up on a narrow signal.
 - **Contrast**: how strong a signal must be to stand out. It changes only
   the picture, not what is decoded. If everything is dark, move it until
   the noise is dark blue and signals stand out clearly. If the whole
@@ -89,8 +92,7 @@ side in the same 3 kHz, are FT8. SimpleDigi does not decode FT8.
 
 You do not have to recognise modes by eye.
 
-- **SigID**, a button above the list at the right of the main window, looks
-  at the signals and labels them with its best guess of the mode.
+- **SigID**, a button at the top of the window, at the right, looks at the signals and labels them with its best guess of the mode.
 - Many stations send a short burst called **RSID** before they start, which
   names their mode exactly. When one is heard, SimpleDigi offers to switch
   and tune for you. Turn on **Listen for RSID** in **Settings**.

@@ -35,7 +35,7 @@ unless you changed them in the message programs.
 [Transmitting](transmit.md). The message programs transmit through
 SimpleDigi and under its rules. While transmit is locked, what they give
 to send is thrown away, and a red notice says so. It is not sent later.
-**Stop** in SimpleDigi also throws away what a message program still had
+**RX** or **ABORT** in SimpleDigi also throws away what a message program still had
 waiting to send, so the radio does not key again by itself.
 
 Then work in the message program as its own help describes. In flmsg:

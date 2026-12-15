@@ -55,8 +55,14 @@ On the second line:
   name beside it. Type a frequency and press Enter to tune the radio.
   With wideband IQ there is a second box, **Centre**. It reads
   "no radio" when SimpleDigi cannot reach the radio's controls.
-- **The mode list**: pick the mode here. Beside it, buttons for the modes
-  you used last, as many as fit.
+- **The mode button**: click it, choose the family (BPSK, RTTY, Olivia…),
+  then the mode. Beside it, buttons for the modes you used last, as many as
+  fit.
+- At the right end, five switches. **Scope** shows the
+  [tuning scope](tuning.md), in the modes that have one. **RxID** listens
+  for RSID and **TxID** sends it, **SigID** names the signals on the
+  waterfall, and **Follow** moves the decoder to each new one: see
+  [Signals heard](signals-heard.md).
 
 ## The yellow lines
 
@@ -153,7 +159,7 @@ engine's version at the right. Notices fade after a while; the
 | **Escape** | Stops transmitting at once, from anywhere in the window |
 | **Ctrl+T** | Starts transmitting the text box and what you type next |
 | **Ctrl+R** | Sends what is left and returns to receive |
-| **Ctrl+Enter** (**⌘+Enter** on a Mac) | Sends the text box and returns to receive |
+| **Ctrl+Enter** (**⌘+Enter** on a Mac), in the text box | Sends the text box and returns to receive |
 | **F1** to **F12** | Run the twelve macros of the bank shown |
 
 Each macro button shows its key, and the buttons are shaded in groups of

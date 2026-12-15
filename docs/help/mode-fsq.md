@@ -148,6 +148,7 @@ On the **FSQ** page of [Settings](settings.md).
 | **Tone smoothing (blocks)** | 4 | Raise to 5 or 6 on a noisy band when stations send slowly. Lower to 3 if fast stations print with missing letters. |
 | **Tone confirmations needed** | 3 | Raise to 4 or 5 if noise prints stray letters. Lower again if fast stations lose letters. |
 | **Add date and time to saved messages** | On | Puts the time of arrival above a message left with `#` |
+| **Add saved messages to the end of the file** | On | Leave it. SimpleDigi lists these messages in the **Messages** tab and writes no file, so it only changes how a message is marked. |
 
 ## SQL
 

@@ -1,6 +1,6 @@
 # Settings
 
-The **Settings** button, at the top left of the main window, opens every
+The **Settings** button, at the top right of the main window, opens every
 setting SimpleDigi has: the engine's, each mode's, and this program's own.
 Most stations change a handful and leave the rest. This topic shows how to
 find a setting, what the window tells you about it, and which ones are
@@ -31,6 +31,8 @@ the engine starts with (the mode, the carrier, the audio source), and a
 line at the top of the page says so.
 
 ## Finding a setting
+
+The window opens on the page of the mode you are using.
 
 Type in **Search all settings**, at the top left. Every setting whose name
 or description has all the words you typed is shown, from every page, with
@@ -76,6 +78,36 @@ effect when you press Enter or click elsewhere.
 | **Longest transmission** | Engine | Raise it from 5 minutes for long picture or fax sends |
 | **Show received text in lower case** | All modes | RTTY in lower case is easier to read |
 | **Idle text** | DominoEX, Thor | What the other station sees while you are not typing |
+
+## Settings to leave alone, and when not to
+
+Most stations never need these. They are here so that you know what they
+are for.
+
+On the **All modes** page:
+
+| Setting | Usual | When to change it |
+|---|---|---|
+| **Keep signal reports for** | 15 s | How long a report such as S/N or IMD stays after it was measured. 0 keeps it until the next one. |
+| **Dim old signal reports instead of clearing** | On | Off to have old reports disappear rather than turn grey |
+| **Resampling quality** | Fast | Leave it unless you are asked to change it |
+
+On the **Engine** page:
+
+| Setting | Usual | When to change it |
+|---|---|---|
+| **Mode at start**, **Audio frequency at start**, **Audio source at start** | | Nothing to do: they follow what you used last |
+| **TCI receiver** | 0 | 1 to use the radio's second receiver |
+| **Input clock correction** and **Output clock correction** | 0 | Sound cards only. Change the input one if the fax and Hell pictures you receive slant, the output one if other stations see yours slanted. |
+| **Network port** | 52701 | Only if another program on the computer already uses it. Takes effect at the next start. |
+| **Who can connect** | This computer only | **Local network** lets a SimpleDigi window on another computer use this engine, with the engine's token. On a network you share with others, leave it. Takes effect at the next start. |
+| **Web pages allowed to connect** | Empty | Only if you use a web page that controls SimpleDigi |
+| **ARQ port for flarq and flamp** and **XML-RPC port for flmsg and flamp** | 7322 and 7362 | Only if you changed the ports in those programs. See [NBEMS](nbems.md). |
+| **PSK Reporter server** | `report.pskreporter.info:4739` | Leave it |
+| **Radios with swapped I/Q** | | Kept by the **I/Q swap** button; nothing to edit. See [I/Q swap](iq-input.md#i-q-swap). |
+
+The rest of the **Engine** page is what the audio button, **Gain**, **AFC**
+and **REV** in the main window set. It is easier to change them there.
 
 ## Bringing settings over from fldigi or TCIdigi
 

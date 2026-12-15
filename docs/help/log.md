@@ -6,7 +6,7 @@ it: there is nothing to save.
 
 ## The contact row
 
-Under the received text is the row for the contact you are making:
+Between the waterfall and the received text is the row for the contact you are making:
 
 | Field | What goes in it |
 |---|---|
@@ -186,4 +186,4 @@ selected:
 | Contacts are logged with no band | No radio is connected: type the frequency in **More ▾** |
 | No distance or bearing | Set **My locator** in the Log window |
 | The country is wrong or missing | Press **Update** in the Log window. Calls signing /MM or /AM have no country. |
-| "The log … could not be read" | The file is in use or cannot be opened. Until SimpleDigi is restarted, contacts go to the file `simpledigi-unsaved.adi` in the system's temporary folder. Put the cause right, restart, then **Merge…** that file into your log. |
+| "The log … could not be read" | The file is in use or cannot be opened. Nothing can be logged until it can: **Log contact** answers "Not logged" and leaves the contact in its row. Put the cause right (close another program that has the file open, for example) and press **Log contact** again: the file is tried again each time. |

@@ -1,6 +1,6 @@
 # The Events window
 
-**Events**, at the top left of the main window, opens a list of what has
+**Events**, at the top right of the main window, opens a list of what has
 happened since SimpleDigi started, with the time of each:
 
 - connecting to the engine, and losing it;
@@ -40,10 +40,16 @@ After each transmission a line says "Back to receive", and why:
 | the radio stopped taking audio or went away | The radio or the connection to it failed during the transmission |
 | the radio did not take the dial it needed | With wideband IQ, the radio would not move its dial for the transmission |
 | the signal would fall outside the radio's filter | Move the decoder towards the middle of the waterfall |
+| transmit was locked | **Lock** was pressed while you were transmitting |
+| the engine stopped | The engine closed during the transmission |
 | the window that held transmit went away | The SimpleDigi window that unlocked transmit closed or lost the engine |
 | it could not begin | Something stopped it before it started; the line before it usually says what |
 
 The reasons that point to a problem are in red.
+
+A red line "The connection to the radio was lost while it was keyed" means
+SimpleDigi could not tell the radio to stop. **Look at the radio at once**,
+and switch it back to receive by hand if it is still transmitting.
 
 ## Reporting a problem
 

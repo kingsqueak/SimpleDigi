@@ -35,8 +35,8 @@ Speeds are rough.
 ## Capitals only
 
 Contestia has capitals, figures and the common signs. What you type in
-lower case is sent in capitals. A character it does not have goes out as
-`?`.
+lower case is sent in capitals. A sign it does not have goes out as `?`,
+and an accented letter as a full stop.
 
 If you would sooner read lower case, turn on **Show received text in lower
 case**, on the **All modes** page of [Settings](settings.md). It changes
@@ -74,7 +74,7 @@ On the **Contestia** page of [Settings](settings.md).
 | What happens | Try this |
 |---|---|
 | Nothing prints | Wait a few seconds. Then **REV**. Then check the mode: it may be Olivia, or other numbers. |
-| A `?` where a letter should be | The other station typed a character Contestia does not have |
+| A `?` or a full stop where a letter should be | The other station typed a character Contestia does not have |
 | Everything is in capitals | That is Contestia. See "Capitals only" above. |
 | It locks onto the wrong station | Lower **Tuning search range**, and click exactly on the one you want |
 | Too many errors on a very weak signal | Agree more tones, or go to [Olivia](mode-olivia.md) |

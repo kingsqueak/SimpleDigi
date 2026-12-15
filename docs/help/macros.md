@@ -54,7 +54,8 @@ The details they fill in come from two places:
 - the other station's: the contact row (**Call**, **Name**, **Sent** and
   the rest);
 - yours: **Macros ▾**, then **Station details for macros…**. Fill these in
-  once: callsign, name, QTH, locator, antenna, power, state and county.
+  once: callsign, name, QTH, locator, antenna, power, state and county. The contest
+  **Counter** is there too.
 
 ## How a macro sends its text
 
@@ -144,6 +145,7 @@ All under **Macros ▾**:
 | **Add a macro** | Puts a new macro in the first unused slot of the bank shown, for you to edit. When the bank is full it says so. |
 | **Station details for macros…** | Your call, name, QTH and the rest, which the tags send |
 | **Contest counter back to its start** | Puts the serial number back to where your contest starts. See [Contests](contest.md). |
+| **Send a picture…** | Not a macro; see [Sending a picture](messages-pictures.md#sending-a-picture) |
 | **Send the text box to a WAV file…** | Not a macro; see [Recording and playing audio](recording.md) |
 
 fldigi's files are in the `macros` folder of its settings folder (`.fldigi`

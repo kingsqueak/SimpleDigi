@@ -215,11 +215,11 @@ Not yet:
 | `<AFTER:>`, `<REPEAT>`, `<UNTIL:>` | Other ways of repeating a macro: use `<TIMER:>` |
 | `<QSY+:>`, `<QSYTO>`, `<QSYFM>`, `<QRG:>` | Stepping, storing or writing the radio's frequency: use `<QSY:>` |
 | `<FILWID:>`, `<RIGHI:>`, `<RIGLO:>` | Set the radio's filter |
-| `<LOCK:>` | Lock a separate transmit frequency: SimpleDigi always transmits where it receives |
+| `<LOCK:>` | Hold the transmit frequency: press **HOLD TX** in the main window instead. See [Tuning in a signal](tuning.md#hold-tx-stay-on-your-own-frequency). |
 | `<MODEM>` without a name | The contest form: use `<MODEM:name>` |
 | `<PAUSE>`, `<BUFFERED>` | Pause a transmission; send a macro a piece at a time |
 | `<TEXT>`, `<VIDEO:>` | Waterfall text: the setting **Write a text in the waterfall** does it for every transmission |
-| `<IMAGE:>`, `<AVATAR>` | Send a picture |
+| `<IMAGE:>`, `<AVATAR>` | Send a picture: use **[Send a picture…](messages-pictures.md#sending-a-picture)** instead |
 | `<INFO1>`, `<INFO2>` | Send the modem's signal report |
 | `<NRSID:>`, `<HS:>` | Send several RSIDs; high-speed Hell |
 | `<SAVE>`, `<MACROS:>` | Save or load a macro file |

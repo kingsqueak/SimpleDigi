@@ -76,9 +76,12 @@ here as well as anywhere else.
 | Capture | Adding everything received to a text file as it arrives. See [Received text](receive.md). |
 | Engine | The part of SimpleDigi that decodes, sends and talks to the radio. The window you see starts it and shows what it does. See [What SimpleDigi is](welcome.md#the-two-parts-of-the-program). |
 | Follow | Moving the decoder by itself to each new signal SigID names. See [Signals heard](signals-heard.md#follow). |
-| Heard | The list of signals named by RSID and SigID, at the right of the main window |
+| Heard | The list of signals named by RSID and SigID, at the right of the main window, with the text read from them |
 | Lock, Unlock TX | Transmit is locked when SimpleDigi starts, so nothing keys the radio by accident. See [Transmitting](transmit.md#transmit-starts-locked). |
 | Macro | A button that sends text you have prepared: a CQ call, your name and place. See [Macros](macros.md). |
+| Monitor only | A window that can watch what the engine does, but not change anything or transmit |
+| NB, noise blanker | Takes clicks and crackle out of an IQ stream before it is decoded. See [Wideband IQ input](iq-input.md#noise-blanker). |
+| Phase (PSK) | How cleanly a PSK signal arrives, in per cent. Higher is better. See [PSK](mode-psk.md). |
 | Tag | A word in angle brackets inside a macro, such as `<MYCALL>`, that is filled in or carried out when the macro runs. See [Macro tags](macro-tags.md). |
 | REV | Reverse: swaps the high and low tones, for a station that is upside down. See [Tuning in a signal](tuning.md#rev-reverse). |
 | RSID | A short burst at the start of a transmission that names its mode, so the other station's program can switch to it. See [Signals heard](signals-heard.md#rsid). |

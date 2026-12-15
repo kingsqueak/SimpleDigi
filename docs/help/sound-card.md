@@ -37,7 +37,7 @@ card · running**, and the waterfall starts to move.
 | Choice | When to use it |
 |---|---|
 | **VOX** | The radio keys itself when it hears audio. Nothing else to connect: turn on VOX (or "data VOX") on the radio. The simplest choice. |
-| **rigctld** | You run hamlib's rigctld for the radio. SimpleDigi tells it to key. |
+| **rigctld** | You run hamlib's rigctld for the radio. SimpleDigi tells it to key, at `127.0.0.1:4532`. If yours listens elsewhere, tick **Radio's dial through rigctld** and type its address. |
 | **Serial port RTS** or **DTR** | Your interface keys the radio from a line of a serial port. Type the port in **Port**, such as `/dev/cu.usbserial-1420` on a Mac, `/dev/ttyUSB0` on Linux or `COM3` on Windows. If one line does not key the radio, try the other. |
 
 With VOX the very start of a transmission can be cut off while the radio

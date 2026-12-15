@@ -20,7 +20,7 @@ what you want to do, and what the numbers in a mode's name mean.
 | Send files fast on a good path | A PSK-R mode such as **PSK250R** or **PSK500R** | Fast with error correction. See [PSK](mode-psk.md). |
 | Chat on a low band at night, with a drifting radio | **DOMEX8** or **THOR8** | They forgive poor tuning and drift |
 | Leave the station listening and be called by callsign | **FSQ** | Made for it: stations call each other by callsign. See [FSQ](mode-fsq.md). |
-| Receive weather charts | **WEFAX576** | Receive only on the amateur side. See [WEFAX](mode-wefax.md). |
+| Receive weather charts | **WEFAX576** | Weather services broadcast them. You can also send a picture as a fax. See [WEFAX](mode-wefax.md). |
 | Receive maritime safety bulletins | **NAVTEX** | Receive. See [Navtex and SITOR-B](mode-navtex.md). |
 
 If you do not know which to start with: **BPSK31**. The
@@ -51,7 +51,7 @@ Two rules of thumb follow:
 |---|---|
 | **BPSK31**, **BPSK63**, **BPSK125** | The number is the speed, and also roughly the width in hertz. Doubling it doubles both. |
 | **QPSK31**, **8PSK250** | Q and 8: more information on the same signal. See [PSK](mode-psk.md). |
-| **PSK125R**, **PSK63F**, **8PSK250F** | R and F: with error correction |
+| **PSK125R**, **BPSK63F**, **8PSK250F** | R and F: with error correction |
 | **PSK250RC6** | C6: six signals side by side, six times the speed and more than six times the width |
 | **OLIVIA-8/250**, **Cont-4/500** | Tones / width in hertz. More tones is slower and gets through better. |
 | **MFSK16**, **THOR16**, **DOMX16** | The speed. Lower numbers are slower and get through better. |

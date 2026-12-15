@@ -42,7 +42,7 @@ them apart at a glance:
 | **Received text** | What was decoded from the station you are tuned to |
 | **What you sent** | Your own transmission, shown as it goes out. TCIdigi calls it XMIT. |
 | **Control characters** | Characters that are not letters, shown by name, such as `<CR>`. TCIdigi calls them CTRL. |
-| **Second channel** | The secondary text DominoEX and Thor send in the background |
+| **Idle text** | What a DominoEX or Thor station sends in the background while its operator is not typing. It has its own line under the received text. |
 | **SimpleDigi's notes** | What SimpleDigi adds in brackets, such as an RxID heard or text that was lost |
 | **Calls** | Calls sent after DE, CQ or QRZ. They are underlined; a click puts one in **Call**. |
 | **Alert background** | Behind what an [alert](alerts.md) found |

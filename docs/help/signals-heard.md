@@ -29,7 +29,10 @@ on the waterfall: pink for RSID, light blue for SigID.
 mode and tunes to that signal.
 
 A signal is listed once: a new report near the same frequency replaces the
-old line. The list keeps the latest 40.
+old line. The list keeps the latest 40, and a line goes two
+minutes after its signal was last named or read. SigID names a signal that
+stays put again only after a few minutes (**Tag the same signal again
+after**), so its line can go and come back.
 
 ## RSID
 
@@ -37,7 +40,8 @@ RSID (Reed-Solomon identifier) is a burst of about a second that a station
 sends at the start of a transmission. It names the mode exactly. Many
 programs send it for the less common modes, so it is worth listening for.
 
-Two buttons above the Heard list turn it on and off: **RxID** listens for
+Two buttons at the top of the window, at the right end of the line with
+the mode, turn it on and off: **RxID** listens for
 RSIDs, **TxID** sends one at the start of each of your transmissions. They
 are the settings **Listen for RSID** and **Send RSID at the start of each
 transmission** in [Settings](settings.md).
@@ -94,7 +98,15 @@ Useful settings on the **RSID** page:
 | **Only tag RSIDs, do not offer to switch** | On when the offers become a nuisance on a busy band |
 | **Keep my frequency when switching for an RSID** | On to change only the mode |
 | **Decode stations that send an RSID** | Off on a slow computer: RSIDs are then only listed and offered, not read |
-| **Send RSID at the start of each transmission** | On to announce your own mode to others. It is not sent in CW, BPSK31 or RTTY, which everyone recognises. |
+| **RSID errors allowed** | **Tolerant** to catch weak or fading RSIDs, with a false one now and then. **Strict** if you are offered modes nobody sent. Normal suits most stations. |
+| **Also send RSID at the end** | On so that a station that tuned in late can still switch to your mode. Needs **TxID** on. |
+| **Stop listening for RSID after one is heard** | On to catch one RSID and then be left alone. Press **RxID** to listen again. |
+| **Report end-of-transmission RSIDs** | On to be shown the special RSID some programs send when they finish. Few do. |
+| **Report RSIDs only when offering a switch** | Leave it off. Together with **Only tag RSIDs, do not offer to switch** it hides every RSID. |
+
+**Send RSID at the start of each transmission** (the **TxID** button) is on
+the **All modes** page. Turn it on to announce your own mode to others. It
+is not sent in CW, BPSK31 or RTTY, which everyone recognises.
 
 A macro can turn RSID on and off: `<RXRSID:on>`, `<TXRSID:off>`. See
 [Macro tags](macro-tags.md).
@@ -107,7 +119,8 @@ that send no RSID. It is a guess: the percentage says how sure it is
 compared with the next best mode, not a probability, and two modes that
 look alike (Thor and DominoEX, say) can be confused at first.
 
-Turn it on with the **SigID** button above the Heard list, or on the
+Turn it on with the **SigID** button at the top of the window, beside
+**RxID** and **TxID**, or on the
 **Signal identification (SigID)** page of [Settings](settings.md). It is
 not on at start, because it uses more of the computer's power.
 
@@ -225,9 +238,9 @@ at the start of a CQ is not lost. A word or two of nonsense, usually `e` and
 spaces, can come before the text while the station sends its opening tone.
 
 RTTY starts at the bottom of the slider too. A 45-baud station 9 dB under
-the noise (in 2500 Hz) gets a line with about three quarters of its text,
-one 12 dB under about a third: nearly as much as the decoder reads when
-tuned to it. Several stations side by side are listed each on its own line.
+the noise (in 2500 Hz) gets a line with most of its text, one 12 dB
+under about half: nearly as much as the decoder reads when tuned to it. A
+strong station that fades up and down prints most of its text too. Several stations side by side are listed each on its own line.
 A line starts about two seconds after its station does. Signals of other
 modes, and FSK at another speed (75-baud RTTY, NAVTEX), are told apart by
 how RTTY switches between its two tones, and are not listed. A weak station
@@ -255,8 +268,8 @@ on that is every station of the chosen mode across 9 kHz.
 - The browser's copy is rougher than the main decoder's. When the band is
   noisy and the lines fill with nonsense, **untick it**, so that no wrong
   call reaches the map. Raising the **Squelch** helps too.
-- It can be ticked only while reporting is on: **Online…**, **Report the
-  stations I hear to PSK Reporter**. It starts unticked, and works at
+- It can be ticked only while reporting is on: press **Log…**, then
+  **Online…**, and tick **Report the stations I hear to PSK Reporter**. It starts unticked, and works at
   once. The Online window has the same switch.
 - In CW a line whose words run together (`CQDEK2ABC`) reports nothing:
   the call must stand as a word of its own.
@@ -265,10 +278,12 @@ On the **All modes** page of [Settings](settings.md):
 
 | Setting | What it does |
 |---|---|
-| **Signal browser squelch (PSK)**, **(RTTY)**, **(CW)** | The same as the Squelch slider above the list. |
 | **Scanner channels** | PSK and RTTY: how many 100 Hz slots one scanner watches, from the lowest audio frequency up. 30, the most, covers 3000 Hz: the whole of an ordinary waterfall. With **Wideband IQ** on, several scanners work side by side and cover the whole 9 kHz window, so there is no need for more: leave it at 30. CW does not use it: it watches everything between the lowest and highest audio frequency. |
 | **Clear scanner text after** | How long a quiet signal's line stays |
 | **Lowest audio frequency for a signal** | Where the browser starts |
+
+The **PSK**, **RTTY** and **CW** pages each have a **Signal browser
+squelch**: the same as the Squelch slider above the list.
 
 ## When it does not work
 

@@ -136,6 +136,10 @@ The keys can be changed in **Keys for prosigns**. With **Show received
 prosigns as their keys** on, received prosigns are shown the same way, `=`
 for `<BT>`.
 
+**AA has the same code as the German letter Ä**, which is on to begin with.
+Until you turn off **Send and decode Ä** (and **Send and decode Æ**, if you
+turned that on), `~` sends nothing and a received AA shows as Ä.
+
 ### Timing and spacing
 
 | Setting | Usual | What it does, and when to change it |
@@ -153,6 +157,7 @@ for `<BT>`.
 | **Keying edge shape** | Raised cosine | Leave it |
 | **Pause before the first character** | 4 ms | Time for the radio or an amplifier relay to switch to transmit. Raise it if the first dot is cut off. |
 | **Silence at the end** | 4 ms | Raise it if the last dot or dash is cut off |
+| **Shortest pause at start and end** | 4 ms | The two above are never shorter than this. Leave it low. |
 
 The remaining settings on the page turn single punctuation marks and
 accented letters (Ä, Ö, Ñ and others) on and off, for reading and sending

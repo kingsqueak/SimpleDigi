@@ -15,8 +15,8 @@ The number is the speed. Lower is slower and reads weaker signals.
 
 | Mode | Speed | Width | Use it for |
 |---|---|---|---|
-| **THOR16** | About 58 words a minute | 280 Hz | Everyday chat on a difficult band. Start here. |
-| **THOR11** | About 40 | 195 Hz | A step slower and narrower |
+| **THOR16** | About 58 words a minute | 280 Hz | Everyday chat on a difficult band; pictures. Start here. |
+| **THOR11** | About 40 | 195 Hz | A step slower and narrower; pictures |
 | **THOR8** | About 28 | 280 Hz | Low bands at night: weak signals, static, drift |
 | **THOR4**, **THOR5** | About 14 and 18 | 140 and 195 Hz | The weakest signals. Text arrives several seconds late. |
 | **THOR22** | About 78 | 390 Hz | Fast chat on a fair path; pictures |
@@ -54,9 +54,12 @@ weak stations.
 
 When a Thor operator stops typing but stays on transmit, the station
 sends a short **idle text** in the background, over and over: usually a
-call and a locator. SimpleDigi prints it in the Receive tab in **pale
-blue**, apart from the main text in colour only. It tells you who is
-there before they have typed a word.
+call and a locator. SimpleDigi shows it on a line of its
+own at the bottom of the Receive pane, marked **Idle text**, so it never
+breaks up what the operator types. The line goes away half a minute after
+the last character. While you transmit it shows your own, marked **Your
+idle text**. It tells you who
+is there before they have typed a word.
 
 Yours is **Idle text (sent while you are not typing)**, on the **Thor**
 page of [Settings](settings.md). Put your call and locator there. Left
@@ -64,7 +67,8 @@ empty, the program's name is sent.
 
 ## Pictures
 
-Thor can carry a picture between text. The station's text shows a short
+**THOR11**, **THOR16**, **THOR22**, **THOR25**, **THOR32**, **THOR44** and
+**THOR56** can carry a picture between text; the other Thor modes cannot. The station's text shows a short
 marker such as `pic%S`, and the picture is drawn line by line in the
 **Picture** tab, in colour or grey, from 59 by 74 dots (the small
 "avatar" some stations send with their call) up to 640 by 480. Press
@@ -110,7 +114,7 @@ changing.
 | Nothing prints | **REV**. Then the mode: it may be DominoEX, or another Thor speed. Use RSID or SigID. |
 | Text breaks up, `err` is high | The signal is too weak for this speed: agree a slower Thor |
 | Random letters between transmissions | Turn **SQL** on |
-| Pale blue text you did not expect | That is the other station's idle text |
+| A line marked **Idle text** under the received text | That is the other station's idle text, sent while its operator is not typing |
 | A strong neighbour spoils the copy | Lower **Receive filter width**, and narrow the radio's filter |
 | A picture is shifted sideways | See the note under "Pictures" |
 

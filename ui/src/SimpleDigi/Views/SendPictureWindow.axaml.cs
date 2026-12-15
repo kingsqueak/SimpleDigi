@@ -64,8 +64,8 @@ public partial class SendPictureWindow : Window
             PicturePlan.Kind.Mfsk => "MFSK sends any size; the picture is kept whole, scaled down to fit. The text box goes out after it.",
             PicturePlan.Kind.Thor => "THOR sends these sizes only: the picture is cropped from the middle to the size's shape. The text box goes out after it. Some receivers show a THOR picture shifted sideways.",
             PicturePlan.Kind.Ifkp => "IFKP sends a picture at 160 × 120, or a 59 × 74 portrait as your avatar, which other stations keep beside your call. The text box goes out after it.",
-            PicturePlan.Kind.Fsq => "FSQ sends a picture as a message after a short header: colour at 160 × 120, grey at 120 × 150. Set your call in Settings, and the receiving station needs directed mode on.",
-            PicturePlan.Kind.Wefax => "A weather fax: in grey, one line for each row of the picture, 120 lines a minute. The picture keeps its shape, so a tall one takes long.",
+            PicturePlan.Kind.Fsq => "FSQ sends a picture as a message after a short header: colour at 160 × 120, grey at 120 × 150. Set your call in Settings, and the receiving station needs directed calling (FSQCALL) on.",
+            PicturePlan.Kind.Wefax => "A weather fax: in grey, one line for each row of the picture, at the Lines per minute set for the mode. The picture keeps its shape, so a tall one takes long.",
             _ => "Pictures go in MFSK16, MFSK32, MFSK64, MFSK128, THOR (11 to 56), IFKP, FSQ and WEFAX. Choose one of those modes in the main window; this window follows it.",
         };
         GreyBox.IsVisible = _plan.GreyChoice;

@@ -50,8 +50,11 @@ weak stations.
 
 When a DominoEX operator stops typing but stays on transmit, the station
 sends a short **idle text** in the background, over and over: usually a
-call and a locator. SimpleDigi prints it in the Receive tab in **pale
-blue**, apart from the main text in colour only.
+call and a locator. SimpleDigi shows it on a line of its
+own at the bottom of the Receive pane, marked **Idle text**, so it never
+breaks up what the operator types. The line goes away half a minute after
+the last character. While you transmit it shows your own, marked **Your
+idle text**.
 
 Yours is **Idle text (sent while you are not typing)**, on the
 **DominoEX** page of [Settings](settings.md). Put your call and locator
@@ -98,7 +101,7 @@ On the **DominoEX** page of [Settings](settings.md).
 | Nothing prints, or rubbish | **REV**. Then the mode: it may be Thor, or another speed. Then **Error correction**: it must match the other station's. |
 | Wrong letters now and then | Normal on a weak signal. Agree a slower DominoEX, or move to Thor. |
 | Random letters between transmissions | Turn **SQL** on |
-| Pale blue text you did not expect | That is the other station's idle text |
+| A line marked **Idle text** under the received text | That is the other station's idle text, sent while its operator is not typing |
 | A strong neighbour spoils the copy | Lower **Receive filter width**, and narrow the radio's filter |
 
 More help: [Troubleshooting](troubleshooting.md).

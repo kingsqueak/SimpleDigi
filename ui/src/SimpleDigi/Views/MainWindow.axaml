@@ -510,6 +510,8 @@
               <TextBlock Name="PictureCaption" Text="No picture yet" Classes="muted" VerticalAlignment="Center" />
               <Button Content="Save as PNG…" Click="OnSavePicture" Classes="chip"
                       ToolTip.Tip="Save the picture shown to a file. The next picture replaces it, so save the ones you want to keep." />
+              <Button Content="Send a picture…" Click="OnSendPicture" Classes="chip"
+                      ToolTip.Tip="Choose a picture file and send it in MFSK, THOR, IFKP, FSQ or WEFAX: you see its size and how long it takes before anything is sent." />
             </StackPanel>
             <c:PictureView Grid.Row="1" Name="Picture" />
           </Grid>
@@ -569,6 +571,8 @@
               <MenuItem Header="Contest counter back to its start" Command="{Binding ResetCounterCommand}"
                         ToolTip.Tip="Puts the contest's serial number back to where your contest starts" />
               <Separator />
+              <MenuItem Header="Send a picture…" Click="OnSendPicture"
+                        ToolTip.Tip="Choose a picture file and send it in MFSK, THOR, IFKP, FSQ or WEFAX" />
               <MenuItem Header="Send the text box to a WAV file…" Click="OnTxToWav" IsEnabled="{Binding CanTxWav}"
                         ToolTip.Tip="Makes the sound of sending the text box, in the mode and at the carrier in use, into a WAV file instead of the radio. Nothing is transmitted. For testing a decoder, or a sample to share." />
             </MenuFlyout>

@@ -105,6 +105,13 @@ suit nearly every station.
 | **Lines used for picture detection** | 15 | Raise it (25) for fewer false starts and stops; it then reacts more slowly |
 | **Log each received fax** | Off | Adds a second row to the Messages tab for each chart, with the frequency and time |
 
+## Sending a fax
+
+You can send a picture as a fax: see
+[Sending a picture](messages-pictures.md#sending-a-picture). It goes out
+in grey at 120 lines a minute, with the start tone, phasing lines and stop
+tone a receiver expects.
+
 ## When it does not work
 
 | What happens | Try this |

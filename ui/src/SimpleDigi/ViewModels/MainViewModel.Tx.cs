@@ -20,6 +20,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(TxLine), nameof(CanTune), nameof(IsLive))] private string _txState = "rx";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(PttLost), nameof(TxLine))] private string _ptt = "off";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private long _txQueued;
+    /// <summary>The picture waiting to be sent ("160 × 120 grey"); empty: none.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private string _txPicture = "";
     [ObservableProperty] private double _txLevelDb = -6;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private string _txReason = "";
     /// <summary>The RF frequency the transmission goes out on, and the dial it moves the radio to (IQ sources).</summary>
@@ -59,6 +61,7 @@ public sealed partial class MainViewModel
                 _ => TxState,
             };
             var q = TxQueued > 0 ? $" · {TxQueued} bytes queued" : "";
+            if (TxPicture.Length > 0) q += $" · picture {TxPicture} waiting";
             var on = TxState != "rx" && TxRfHz is { } rf ? $" on {SimpleDigi.Protocol.Rf.Mhz(rf)} MHz" : "";
             if (TxState == "starting" && TxVfoHz is { } vfo) on += $", dial to {SimpleDigi.Protocol.Rf.Mhz(vfo)}";
             var why = TxState == "rx" && TxReason is "vfo" or "tx_filter" ? $" · last start refused: {TxReason switch
@@ -92,6 +95,10 @@ public sealed partial class MainViewModel
         if (e["state"] is { } s) TxState = s.GetValue<string>();
         if (e["ptt"] is { } p) Ptt = p.GetValue<string>();
         if (e["queued"] is { } q) TxQueued = q.GetValue<long>();
+        if (e.ContainsKey("picture"))
+            TxPicture = e["picture"] is JsonObject pic
+                ? $"{pic["width"]} × {pic["height"]}{(pic["grey"]?.GetValue<bool>() == true ? " grey" : "")}"
+                : "";
         if (e["levelDb"] is { } lv) TxLevelDb = lv.GetValue<double>();
         TxReason = e["reason"]?.GetValue<string>() ?? "";
         TxRfHz = e["rfHz"]?.GetValue<double>();
@@ -383,7 +390,9 @@ public sealed partial class MainViewModel
         InOrder("tx.stop", new JsonObject { ["afterQueue"] = true });
     }
 
-    private bool Transmit(string text, bool stopWhenEmpty = true)
+    /// <param name="first">A step that goes before the text, in the same
+    /// chain (a picture); refused, nothing else goes.</param>
+    private bool Transmit(string text, bool stopWhenEmpty = true, Func<EngineConnection, Task<Reply>>? first = null)
     {
         if (!IsHolder)
         {
@@ -404,6 +413,15 @@ public sealed partial class MainViewModel
                 {
                     Ui(() => { TakeBack(text); if (start) TxIsSending = false; });
                     return false;
+                }
+                if (first != null)
+                {
+                    var f = await first(c);
+                    if (!f.Ok)
+                    {
+                        Ui(() => { TakeBack(text); if (start) TxIsSending = false; Notify($"Not sent: {f.Message ?? f.Error}", error: true); });
+                        return false;
+                    }
                 }
                 if (text.Length > 0)
                 {
@@ -479,4 +497,90 @@ public sealed partial class MainViewModel
     }
 
     public void SaveMacros() => _settings.Save();
+
+    // ---- sending a picture (the Send a picture window) -----------------------
+
+    /// <summary>A grey picture goes as one byte a pixel (its red, which is its grey): a third of the message.</summary>
+    private static JsonObject PictureFields(int w, int h, byte[] rgb, bool grey)
+    {
+        byte[] data = rgb;
+        if (grey)
+        {
+            data = new byte[rgb.Length / 3];
+            for (int i = 0; i < data.Length; i++) data[i] = rgb[3 * i];
+        }
+        return new()
+        {
+            ["width"] = w, ["height"] = h, ["format"] = grey ? "gray8" : "rgb8", ["grey"] = grey, ["data"] = Convert.ToBase64String(data),
+        };
+    }
+
+    /// <summary>How long the picture takes to send in the mode in use, alone
+    /// (the engine times it; nothing is kept or keyed, transmit may be locked).</summary>
+    public async Task<(double? Seconds, string? Error)> EstimatePicture(int w, int h, byte[] rgb, bool grey)
+    {
+        var f = PictureFields(w, h, rgb, grey);
+        f["estimate"] = true;
+        var r = await Ask("tx.picture", f);
+        if (r == null) return (null, "no answer from the engine");
+        return r.Ok ? (r.Json["seconds"]?.GetValue<double>(), null) : (null, r.Message ?? r.Error);
+    }
+
+    /// <summary>The longest transmission the engine allows (engine.txMaxSeconds).</summary>
+    public async Task<int?> TxMaxSeconds()
+    {
+        var r = await Ask("settings.get", new JsonObject { ["key"] = "engine.txMaxSeconds" });
+        return r is { Ok: true } && r.Json["value"] is JsonValue v && v.TryGetValue<double>(out var d) ? (int)d : null;
+    }
+
+    public async Task<bool> SetTxMaxSeconds(int seconds)
+    {
+        var r = await Ask("settings.set", new JsonObject { ["key"] = "engine.txMaxSeconds", ["value"] = seconds });
+        if (r is { Ok: true }) return true;
+        Notify($"The time limit was not changed: {r?.Message ?? r?.Error ?? "no answer"}", error: true);
+        return false;
+    }
+
+    /// <summary>Send a picture: received, it is in the queue first, then (FSQ)
+    /// its header, then, in MFSK, THOR and IFKP, the text box. Receiving: a
+    /// transmission starts and ends when all of it is sent. Transmitting: the
+    /// picture goes at the modem's next chance.</summary>
+    public bool SendPicture(int w, int h, byte[] rgb, bool grey, SimpleDigi.Protocol.PicturePlan plan, string fsqTo)
+    {
+        OperatorTookOver();
+        if (!IsHolder)
+        {
+            Notify(TxLocked ? "Transmit is locked: press Unlock TX first" : "Another window holds transmit", error: true);
+            return false;
+        }
+        var fields = PictureFields(w, h, rgb, grey);
+        string? header = plan.Family == SimpleDigi.Protocol.PicturePlan.Kind.Fsq ? SimpleDigi.Protocol.PicturePlan.FsqHeader(fsqTo, grey) : null;
+        async Task<Reply> First(EngineConnection c)
+        {
+            var r = await c.SendAsync("tx.picture", fields);
+            if (!r.Ok || header == null) return r;
+            return await c.SendAsync("tx.send", new JsonObject { ["text"] = header });
+        }
+        if (TxState == "rx")
+        {
+            ReleaseStale();
+            return Transmit(plan.TextFollows ? Tail : "", stopWhenEmpty: true, first: First);
+        }
+        var conn = _conn;
+        if (conn == null) { Notify("Not connected to the engine", error: true); return false; }
+        bool live = IsLive;
+        _ = InTxOrder(async () =>
+        {
+            try
+            {
+                var r = await First(conn);
+                Ui(() => Notify(!r.Ok ? $"Picture not sent: {r.Message ?? r.Error}"
+                    : live ? "The picture goes out at the next chance in this transmission"
+                    : "The picture waits for the next transmission", error: !r.Ok));
+                return r.Ok;
+            }
+            catch (ReplyLostException e) { Ui(() => Notify("Picture: " + e.Message, error: true)); return false; }
+        });
+        return true;
+    }
 }

@@ -3772,6 +3772,11 @@ def test_txpicture():
         mon = make_client(sd, tx_eng.url, monitor=True)
         check(err_of(mon, "tx.picture", **picture_fields(40, 30, card)) == "not_authorized", "tx.picture from a monitor: not_authorized")
         mon.ws.close()
+        # estimate: timed, not kept, and allowed while transmit is locked
+        a.must("mode.set", mode="MFSK16")
+        r = a.must("tx.picture", estimate=True, **picture_fields(40, 30, card))
+        check(3.6 < r.get("seconds", 0) < 40 and a.must("state.get")["state"]["tx"]["picture"] is None,
+              "tx.picture estimate while locked: %.1f s for 40 x 30 colour in MFSK16, and nothing waits" % r.get("seconds", 0))
         a.must("tx.unlock")
         a.must("rx.set", carrierHz=1500)
 
@@ -3845,7 +3850,7 @@ def test_txpicture():
             a.must("rx.set", carrierHz=carrier)
             fake.start_recording()
             n = len(a.events)
-            a.must("tx.picture", **picture_fields(w, h, src, fmt=fmt))
+            est = a.must("tx.picture", **picture_fields(w, h, src, fmt=fmt)).get("seconds", -1)
             if text:
                 a.must("tx.send", text=text)
             r = a.must("tx.start")
@@ -3875,6 +3880,10 @@ def test_txpicture():
                 check(d < 40, "%s: the picture received is the one sent (mean difference %.1f of 255)" % (mode, d))
             if text and mode != "FSQ":
                 check(TX_WANT in norm(got_text).upper(), "%s: all of the text came after the picture: %r" % (mode, norm(got_text)[:120]))
+            if text and mode != "FSQ":
+                check(0 < est < secs, "%s: tx.picture said %.1f s for the picture, less than the %.1f s with the text" % (mode, est, secs))
+            else:
+                check(abs(est - secs) < max(1.5, 0.03 * secs), "%s: tx.picture said %.1f s, it took %.1f s on the air" % (mode, est, secs))
             log("ok: %-7s %5.1f s on the air, %d x %d picture received, difference %.1f" % (mode, secs, w, h, d))
 
         # WEFAX: grey, open ended, 1809 pixels a line; bands of ramps that turn
@@ -3885,7 +3894,7 @@ def test_txpicture():
         a.must("rx.set", carrierHz=1900)
         fake.start_recording()
         n = len(a.events)
-        a.must("tx.picture", **picture_fields(fw, fh, fax))
+        est = a.must("tx.picture", **picture_fields(fw, fh, fax)).get("seconds", -1)
         a.must("tx.start")
         ev = wait_tx_end(a, 600, "WEFAX576 to send its fax", n)
         keyed += 1
@@ -3908,6 +3917,7 @@ def test_txpicture():
         rising = [sum(bytes(r["data"])[1100:1300]) > sum(bytes(r["data"])[500:700]) for r in last]
         right, first = max((sum(rising[k + y] == bool((y // 10) % 2) for y in range(fh) if k + y < len(rising)), k) for k in range(0, 12))
         check(right >= 0.9 * fh, "WEFAX576: the ramps run the way they were sent in %d of %d lines (the picture from line %d)" % (right, fh, first))
+        check(abs(est - secs) < max(1.5, 0.03 * secs), "WEFAX576: tx.picture said %.1f s, it took %.1f s on the air" % (est, secs))
         log("ok: WEFAX576 %5.1f s on the air, %d lines received" % (secs, len(last)))
         check([e[1] for e in fake.ptt_log] == [True, False] * keyed, "PTT went on and off exactly once per transmission (%d)" % keyed)
     finally:

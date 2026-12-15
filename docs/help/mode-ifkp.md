@@ -61,7 +61,7 @@ to keep it; the next picture replaces it.
 The picture is sent as plain sound, with no protection, so it shows the
 noise and fading of the path. A strong, steady signal gives a clean one.
 
-Sending pictures is not in the main window yet.
+To send one, see [Sending a picture](messages-pictures.md#sending-a-picture).
 
 ## Settings
 

@@ -298,6 +298,19 @@ public partial class MainWindow : Window
 
     private LogWindow? _logWindow;
 
+    private SendPictureWindow? _sendPictureWindow;
+
+    /// <summary>One Send a picture window; it follows the mode in use.</summary>
+    private void OnSendPicture(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_sendPictureWindow is { } open) { open.Activate(); return; }
+        var w = new SendPictureWindow { DataContext = vm };
+        _sendPictureWindow = w;
+        w.Closed += (_, _) => _sendPictureWindow = null;
+        w.Show(this);
+    }
+
     /// <summary>One log window; a second click brings it to the front.</summary>
     private AlertsWindow? _alertsWindow;
 

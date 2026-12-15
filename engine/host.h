@@ -134,13 +134,16 @@ public:
 	// The samples a transmission of text takes in decoder 0's mode, counted
 	// by running a spare modem of that mode with no radio: fldigi's
 	// number_of_samples(), for flamp's timing questions (engine/nbems.h).
-	// The modem's own audio only: no IDs, no RSID.
-	bool tx_samples(const std::string &text, unsigned long long &samples, int &rate, Err &err);
+	// The modem's own audio only: no IDs, no RSID. pic: a picture handed to
+	// the modem first, as a transmission hands the one waiting.
+	bool tx_samples(const std::string &text, unsigned long long &samples, int &rate, Err &err, const TxControl::Picture *pic = nullptr);
 	// The transmit level of the source in use (engine.soundTxLevelDb with a sound card, else engine.txLevelDb).
 	bool set_tx_level(double db, Err &err);
 	// tx.picture: the picture waits in tx for the transmission, once decoder
 	// 0's modem has said it takes a picture of that size in this mode.
-	bool tx_picture(TxControl::Picture &&p, Err &err);
+	// The picture waits for the next transmission (keep false: only checked
+	// and timed). seconds: how long the modem takes to send it, alone.
+	bool tx_picture(TxControl::Picture &&p, Err &err, double *seconds = nullptr, bool keep = true);
 	// ---- receive and transmit extras (S5h) ----------------------------------
 	// audio.record: the 8 kHz audio decoder 0 hears (after the gain; with an
 	// IQ source, its channel) into a 16-bit WAV file, until on is false. The

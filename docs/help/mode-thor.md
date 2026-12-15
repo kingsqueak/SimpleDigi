@@ -77,7 +77,7 @@ correction: noise shows as speckles.
 > somewhere in the middle. The picture is whole; only the start of each
 > line is in the wrong place.
 
-Sending pictures is not in the main window yet.
+To send one, see [Sending a picture](messages-pictures.md#sending-a-picture).
 
 ## Sending
 

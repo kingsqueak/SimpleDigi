@@ -130,8 +130,8 @@ steps up or down, and stays there until you next change a setting.
 
 A picture sent to you or to all stations is drawn in the **Picture** tab
 as it arrives. FSQ pictures are sent as plain sound, with no protection:
-expect noise and streaks on anything but a strong signal. Sending
-pictures is not in the main window yet.
+expect noise and streaks on anything but a strong signal. To send one,
+see [Sending a picture](messages-pictures.md#sending-a-picture).
 
 ## Settings
 

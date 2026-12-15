@@ -325,6 +325,7 @@ A command that is refused changes nothing.
 | | `format` | string | | `rgb8` (default) or `gray8` |
 | | `data` | string | yes | base64 (standard alphabet, padded, no spaces or line breaks) of `width` x `height` pixels, rows top to bottom: 3 bytes a pixel (R, G, B) for `rgb8`, 1 for `gray8` |
 | | `grey` | boolean | | send it in grey; default true for `gray8`, false for `rgb8` |
+| | `estimate` | boolean | | only time it: see "Sending a picture" |
 | `spot.report` | `call` | string | yes | looks like a callsign |
 | | `rfHz` | number | yes | 10,000 to 25,000,000,000 (`out_of_range` past it; under 10,000: `not_reported`) |
 | | `mode` | string | yes | a name from `mode.list`, or an ADIF mode name |
@@ -763,9 +764,9 @@ since been replaced.
 | `tx.tune` | `on`, `rfHz` | `txId` | A steady carrier at the audio carrier frequency (with an IQ source: on the decoder's frequency on the air, or `rfHz`), for tuning. Ends with `on: false`, `tx.abort`, or by itself after `engine.txTuneMaxSeconds`. |
 | `tx.set` | `levelDb` | | Level of the transmit audio. Kept in the settings file (`engine.txLevelDb`; with a sound card `engine.soundTxLevelDb`). Event `tx`. |
 | `tx.wav` | `text`, `path`, `sampleRate`, `overwrite`, `modeId`, `cwId` | `path`, `sampleRate`, `samples`, `seconds` | Writes `text` as decoder 0's mode would transmit it into a 16-bit WAV file at `path` on the engine's machine, **instead of the radio**: the transmit level in force, the soft start, the IDs and RSID as the settings say (and `modeId`, `cwId` as for `tx.start`). Made faster than real time; the reply comes when the file is written, and receive pauses meanwhile (a long Olivia or MT63 text takes a few seconds). Nothing is keyed, so neither the lock nor a radio is needed (it is a `control` command all the same). `sampleRate` 8000 to 192000; left out: the modem's own (8000 for most modes). `path` as for `audio.record`. `busy` while a transmission is starting or running; `not_implemented` in WEFAX (pictures only); `out_of_range` past 16,000 bytes of text or 1800 seconds of audio. Capability `tx.wav` (S5h). |
-| `tx.picture` | `width`, `height`, `format`, `data`, `grey` | | A picture for the modem to send, waiting like the text queue: at the start of the next transmission, or during one at the modem's next chance. See "Sending a picture". Event `tx` (`picture`). |
+| `tx.picture` | `width`, `height`, `format`, `data`, `grey`, `estimate` | `seconds` | A picture for the modem to send, waiting like the text queue: at the start of the next transmission, or during one at the modem's next chance. See "Sending a picture". Event `tx` (`picture`). |
 
-`tx.send`, `tx.picture`, `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
+`tx.send`, `tx.picture` (but not with `estimate`), `tx.start`, `tx.stop`, `tx.tune` and `tx.set` are obeyed only
 from the holder: `tx_locked` while the engine is locked, `not_holder` from
 any other client. `tx.start` and `tx.tune` also answer `no_radio` when no
 TCI server is connected and `busy` when a transmission or tune is starting
@@ -897,10 +898,22 @@ is waiting (null when nothing is).
   640x480 colour picture is about 1.2 MB. A message from a client with the
   token may be up to 16 MiB ("Limits"), which is why a picture has
   4,000,000 pixels at most.
+- The reply has `seconds`: how long the modem takes to send the picture
+  alone in the current mode, with its settings, worked out by sending it
+  into nothing (no identifications, no RSID, no text after it; FSQ's
+  header included). The engine does not work it out during a
+  transmission: there the reply has no `seconds`. A picture that would
+  take longer than the longest transmission (1,800 s) is refused,
+  `out_of_range`.
+- `estimate: true` only times the picture: the reply has `seconds` and
+  nothing is kept (a picture waiting stays). It needs neither the lock
+  open nor the holder, as it keys nothing; it is a `control` command all
+  the same. `busy` during a transmission. A client compares `seconds`
+  with `engine.txMaxSeconds` before it sends.
 
 ```
 -> {"cmd":"tx.picture","id":7,"width":160,"height":120,"format":"rgb8","data":"/9j4..."}
-<- {"reply":"tx.picture","id":7,"ok":true}
+<- {"reply":"tx.picture","id":7,"ok":true,"seconds":58.9}
 <- {"event":"tx", ..., "picture":{"width":160,"height":120,"grey":false}, ...}
 -> {"cmd":"tx.start","id":8}
 ```
@@ -2020,3 +2033,5 @@ version 2 client relied on changed)
   the `rx` event of decoder 0 gains `txLock`, `txCarrierHz` and `txRfHz`.
   No capability: a client knows the engine has it when the `rx` event
   carries `txLock`.
+- Timing a picture (2026-12-15, new): `tx.picture` answers `seconds`,
+  and takes `estimate` to time a picture without keeping it.

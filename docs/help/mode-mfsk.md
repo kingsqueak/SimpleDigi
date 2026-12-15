@@ -89,7 +89,7 @@ text, so noise shows as speckles and fading as light and dark bands.
 - A slanted picture means the two sound cards' clocks differ. See
   [Messages and pictures](messages-pictures.md).
 
-Sending pictures is not in the main window yet.
+To send one, see [Sending a picture](messages-pictures.md#sending-a-picture).
 
 ## Sending
 

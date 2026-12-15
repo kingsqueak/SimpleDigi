@@ -57,7 +57,36 @@ starts.
 > signal falls in the receiver. The picture itself is fine; the start of
 > each line is just in the wrong place.
 
-Sending pictures is not in the main window yet.
+## Sending a picture
+
+Press **Send a picture…** on the **Picture** tab (it is also in the menu
+beside the macros). The window follows the mode chosen in the main window:
+choose the mode first.
+
+1. **Choose a picture…**: a PNG, JPEG, BMP, GIF or WebP file.
+2. Choose its **Size**, and **Grey** where the mode offers it. The preview
+   shows exactly what will be sent, and the line under it how long it
+   takes. Grey takes a third of the time of colour in MFSK and THOR.
+3. Press **Send**. Transmit must be unlocked (**Unlock TX**). If you are
+   already transmitting, the picture goes out at the next chance.
+
+| Mode | What is sent |
+|---|---|
+| MFSK16 to MFSK128 | Any size: the picture is kept whole, scaled down to fit. Then the text box. |
+| THOR | Only its own sizes: the picture is cropped from the middle to the shape of the size. Then the text box. |
+| IFKP | 160 x 120, or a 59 x 74 portrait that goes out as your **avatar**, which other stations show beside your call. Then the text box. |
+| FSQ | 160 x 120 in colour or 120 x 150 in grey, as a message **To** a call or to `allcall` (everyone). Your call must be set, and the other station needs directed mode on. |
+| WEFAX | In grey, one fax line for each row, 120 lines a minute. The picture keeps its shape, so a tall one takes long. |
+
+Pictures take a while: a 320 x 240 colour picture in MFSK16 is about four
+minutes. If a picture would take longer than the **Longest transmission**
+allowed (5 minutes unless you changed it), the window says so and offers
+to allow longer; otherwise the transmitter would stop part-way. Choose a
+smaller size if you can: a long transmission is more likely to be spoiled
+by fading, and it keeps the frequency busy.
+
+A picture is sent as plain sound, not error corrected like the text:
+noise on the way shows as speckles, whatever you send.
 
 ## When it does not work
 

@@ -3018,7 +3018,7 @@ bool Host::tx_picture_ok(unsigned tx_id, Err &err)
 	return true;
 }
 
-bool Host::tx_picture(TxControl::Picture &&p, Err &err)
+bool Host::tx_picture(TxControl::Picture &&p, Err &err, double *seconds, bool keep)
 {
 	simpledigi::Modem *m = d->mm();
 	if (!m) { err = { "failed", "no modem" }; return false; }
@@ -3037,7 +3037,31 @@ bool Host::tx_picture(TxControl::Picture &&p, Err &err)
 			" does not take a picture of that size") };
 		return false;
 	}
-	tx.set_picture(std::move(p));
+	// How long it takes: the modem sends it, with no text after it, into a
+	// counter. FSQ sends a picture only after its header, so that is the text.
+	// Not while transmitting: the count runs on this thread, which would leave
+	// the transmission without audio meanwhile (seconds -1: not counted).
+	const bool on_air = d->tx_active || d->pending;
+	if (seconds && on_air && !keep) { err = { "busy", "a picture is not timed while transmitting" }; return false; }
+	if (seconds && on_air) *seconds = -1;
+	else if (seconds) {
+		const trx_mode md = m->get_mode();
+		const std::string text = md == MODE_FSQ ? (p.grey ? "allcall% m" : "allcall% S") : "";
+		unsigned long long n = 0;
+		int rate = 0;
+		Err e;
+		if (!tx_samples(text, n, rate, e, &p)) {
+			if (e.code == "out_of_range") {
+				char b[200];
+				snprintf(b, sizeof b, "in %s this picture would take more than %d minutes, the longest transmission: make it smaller",
+					d->main->cur->name, TxControl::MAX_SECONDS / 60);
+				err = { "out_of_range", b };
+			} else err = e;
+			return false;
+		}
+		*seconds = rate > 0 ? (double)n / rate : 0;
+	}
+	if (keep) tx.set_picture(std::move(p));
 	return true;
 }
 
@@ -3371,7 +3395,7 @@ std::vector<std::string> Host::mode_names()
 	return out;
 }
 
-bool Host::tx_samples(const std::string &text, unsigned long long &samples, int &rate, Err &err)
+bool Host::tx_samples(const std::string &text, unsigned long long &samples, int &rate, Err &err, const TxControl::Picture *pic)
 {
 	const simpledigi::mode_entry *mi = d->main->cur;
 	if (!mi || !d->mm()) { err = { "failed", "no modem" }; return false; }
@@ -3405,6 +3429,7 @@ bool Host::tx_samples(const std::string &text, unsigned long long &samples, int 
 	m->init();
 	m->set_freq(d->tx_carrier());
 	m->tx_init();
+	if (pic && !m->send_picture(pic->rgb.data(), pic->width, pic->height, pic->grey)) { err = { "failed", std::string(mi->name) + " did not take the picture" }; return false; }
 	rate = m->get_samplerate();
 	const unsigned long long cap = (unsigned long long)rate * TxControl::MAX_SECONDS;
 	int still = 0;

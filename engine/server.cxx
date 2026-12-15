@@ -148,7 +148,7 @@ const FieldSpec FIELDS[] = {
 	{ "tx.set", "levelDb", F_NUM, true },
 	{ "tx.picture", "width", F_INT, true }, { "tx.picture", "height", F_INT, true },
 	{ "tx.picture", "format", F_STR, false }, { "tx.picture", "data", F_STR, true },
-	{ "tx.picture", "grey", F_BOOL, false },
+	{ "tx.picture", "grey", F_BOOL, false }, { "tx.picture", "estimate", F_BOOL, false },
 	{ "spot.report", "call", F_STR, true }, { "spot.report", "rfHz", F_NUM, true }, { "spot.report", "mode", F_STR, true },
 	{ "spot.report", "locator", F_STR, false }, { "spot.report", "timeMs", F_NUM, false }, { "spot.report", "source", F_STR, false },
 	{ "spot.report", "snrDb", F_NUM, false },
@@ -1745,8 +1745,11 @@ private:
 			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "tx.send" || cmd == "tx.start" || cmd == "tx.stop" || cmd == "tx.tune" || cmd == "tx.set" || cmd == "tx.picture") {
 			TxControl &t = host.tx;
-			if (t.locked) { send_json(c, reply_fail(cmd, id, "tx_locked", "transmit is locked: tx.unlock first")); return; }
-			if (t.holder != c.id) { send_json(c, reply_fail(cmd, id, "not_holder", "another client holds transmit")); return; }
+			// tx.picture with estimate only times a picture: it keys nothing and
+			// keeps nothing, so it needs neither the lock open nor the holder.
+			const bool estimate = cmd == "tx.picture" && j["estimate"].boolean(false);
+			if (t.locked && !estimate) { send_json(c, reply_fail(cmd, id, "tx_locked", "transmit is locked: tx.unlock first")); return; }
+			if (t.holder != c.id && !estimate) { send_json(c, reply_fail(cmd, id, "not_holder", "another client holds transmit")); return; }
 			if (cmd == "tx.send") {
 				if (!j["text"].is_str() || j["text"].str().empty() || j["text"].str().find('\0') != std::string::npos) {
 					send_json(c, reply_fail(cmd, id, "bad_request", "text must be a string of at least one character, without NUL")); return;
@@ -1788,10 +1791,13 @@ private:
 				pic->width = (int)w;
 				pic->height = (int)hgt;
 				pic->grey = j["grey"].boolean(fmt == "gray8");
-				post([h, cid, cmd, id, pic] {
+				post([h, cid, cmd, id, pic, estimate] {
 					Err e;
-					bool ok = h->tx_picture(std::move(*pic), e);
-					h->emit(Event::reply(cid, ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+					double secs = 0;
+					const bool ok = h->tx_picture(std::move(*pic), e, &secs, !estimate);
+					Json r = ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message);
+					if (ok && secs >= 0) r["seconds"] = std::round(secs * 10) / 10;
+					h->emit(Event::reply(cid, r));
 				});
 			} else if (cmd == "tx.stop") {
 				t.request_stop(j["afterQueue"].boolean(false));   // also cancels a tx.start that has not begun yet

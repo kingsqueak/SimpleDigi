@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDigi.ViewModels"
+        x:Class="SimpleDigi.Views.SendPictureWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="avares://SimpleDigi/Assets/icon.png"
+        Title="SimpleDigi · Send a picture" Width="560" Height="600" MinWidth="460" MinHeight="480">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="10" RowSpacing="8">
+    <!-- The mode, and what it does with a picture -->
+    <StackPanel Spacing="4">
+      <TextBlock Name="ModeLine" FontWeight="SemiBold" TextWrapping="Wrap" />
+      <TextBlock Name="ModeHint" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <!-- The picture, its size, colour or grey -->
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+      <Button Name="ChooseButton" Content="Choose a picture…" Click="OnChoose"
+              ToolTip.Tip="A PNG, JPEG, BMP, GIF or WebP file. It is scaled to the size you choose below; the file itself is not changed." />
+      <TextBlock Grid.Column="1" Name="FileLine" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="No picture chosen" />
+      <TextBlock Grid.Row="1" Text="Size" Classes="label" VerticalAlignment="Center" />
+      <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="10">
+        <ComboBox Name="SizeBox" MinWidth="240" SelectionChanged="OnSizeChanged"
+                  ToolTip.Tip="Bigger pictures take longer to send, and a long transmission is more likely to be hit by fading or interference." />
+        <CheckBox Name="GreyBox" Content="Grey" IsCheckedChanged="OnGreyChanged"
+                  ToolTip.Tip="Send in shades of grey: a third of the time of colour in MFSK and THOR." />
+      </StackPanel>
+      <TextBlock Grid.Row="2" Name="ToLabel" Text="To" Classes="label" VerticalAlignment="Center" />
+      <TextBox Grid.Row="2" Grid.Column="1" Name="ToBox" Text="allcall" Width="160" HorizontalAlignment="Left"
+               ToolTip.Tip="FSQ sends a picture as a message: to one station's call, or allcall for everyone listening." />
+    </Grid>
+
+    <!-- What will go out -->
+    <Border Grid.Row="2" Classes="panel" Padding="4" ClipToBounds="True">
+      <Image Name="Preview" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
+    </Border>
+
+    <StackPanel Grid.Row="3" Spacing="4">
+      <TextBlock Name="InfoLine" TextWrapping="Wrap" />
+      <StackPanel Orientation="Horizontal" Spacing="8" Name="LimitRow" IsVisible="False">
+        <TextBlock Name="LimitLine" Classes="error" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="360" />
+        <Button Name="RaiseButton" Click="OnRaiseLimit"
+                ToolTip.Tip="Changes the setting Longest transmission (engine.txMaxSeconds) for this and later transmissions. You can set it back in Settings." />
+      </StackPanel>
+    </StackPanel>
+
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Name="SendHint" Classes="muted" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="tx" Name="SendButton" Content="Send" Click="OnSend" IsEnabled="False"
+              ToolTip.Tip="Keys the radio and sends the picture (and, in MFSK, THOR and IFKP, the text box after it). While you are already transmitting it goes out at the next chance." />
+      <Button Grid.Column="2" Content="?" Classes="help" Click="OnHelp" ToolTip.Tip="Help for this window (F1)" />
+      <Button Grid.Column="3" Content="Close" Click="OnClose" ToolTip.Tip="Close this window. Nothing is sent." />
+    </Grid>
+  </Grid>
+</Window>

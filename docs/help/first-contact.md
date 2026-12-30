@@ -130,7 +130,7 @@ transmitting; 73 thanks them, signs off with `sk`, and returns to receive.
 
 Then click **Log contact**. The call, time, frequency, mode and reports go
 into your log, and the fields are cleared for the next station. If no radio
-frequency is known (a sound card without rigctld), type it first under
+frequency is known (a sound card without CAT rig control), type it first under
 **More ▾**. The **Log…** button in the top bar shows your contacts. See [The log](log.md).
 
 ## Calling CQ yourself

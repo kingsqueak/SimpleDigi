@@ -16,6 +16,7 @@ At the left, the pages; at the right, the settings of the page chosen.
 | Page | What is on it |
 |---|---|
 | **This program** | Which engine to connect to, and whether to start and stop it. These take effect the next time SimpleDigi starts. |
+| **Rig Control** | CAT radio control (Hamlib, rigctld or flrig) and PTT for sound card operating, with live status and **Reconnect**. See [Using a sound card](sound-card.md). |
 | **Engine** | The radio, the sound card, transmit limits and level, your locator and antenna, PSK Reporter, flmsg, flamp and flarq, listening |
 | **All modes** | Settings several modes share: your callsign, identification, the lowest and highest audio frequency, the signal browser |
 | A page for each mode | **PSK**, **RTTY**, **CW** and the rest: that mode's own settings |
@@ -72,6 +73,7 @@ effect when you press Enter or click elsewhere.
 | **Your locator** | Engine | For PSK Reporter, the log and distances |
 | **Send my call in Morse after each transmission** | All modes | If your licence asks you to identify in every transmission |
 | **Lowest audio frequency for a signal** and **Highest audio frequency for a signal** | All modes | Set them to your radio's filter, such as 200 and 2800 Hz, so you never tune or transmit where the radio cuts the audio off |
+| **Sweet spot** | All modes | Audio frequency that the sound-card **QSY** button and `<GOHOME>` tune to (1500 Hz by default) |
 | **Listen for RSID** | RSID | To be told the mode of stations that announce it |
 | **Report stations to PSK Reporter** | Engine | To let stations see where they are heard. Needs your callsign and locator. |
 | **Report the signal browser's stations too** | Engine | To report every station the signal browser reads. Turn it off when the band is noisy. |

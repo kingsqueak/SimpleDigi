@@ -112,7 +112,7 @@ with a **Cancel** button. See [Macros](macros.md).
 |---|---|
 | `<MODEM:BPSK63>` | Changes the mode. `<MODEM:BPSK63:1500>` also tunes to 1500 Hz. |
 | `<GOFREQ:1500>` | Tunes the decoder to 1500 Hz audio |
-| `<GOHOME>` | Tunes the decoder to 1000 Hz |
+| `<GOHOME>` | Tunes the decoder to your **Sweet spot** audio frequency (1500 Hz by default, on the **All modes** page of [Settings](settings.md)) |
 | `<SRCHUP>`, `<SRCHDN>` | Finds the next signal above or below, as **▶** and **◀** do |
 | `<QSY:14070>` | Tunes the radio to 14070 kHz. `<QSY:14070:1500>` also sets the decoder to 1500 Hz. Given a list (`14070;7070`), only the first is used. |
 | `<RIGMODE:DIGU>` | Sets the radio's mode, in a name the radio knows |
@@ -230,7 +230,7 @@ Left out on purpose:
 | Tag | Why |
 |---|---|
 | `<EXEC>`, `</EXEC>` | Running programs from a macro is a security risk |
-| `<RIGCAT:>`, `<FLRIG:>` | SimpleDigi talks to the radio over TCI or rigctld |
+| `<RIGCAT:>`, `<FLRIG:>` | SimpleDigi talks to the radio over TCI, Hamlib/rigctld or flrig |
 | `<CPS_…>`, `<WAV_…>`, `<GEN_…>` | Speed tests and fldigi's WAV writing; use **Send the text box to a WAV file…** |
 | `<ALERT:>` | Use **Alerts…** |
 | `<SKED:>` with `<LOCAL>` | `<SKED:>` times are always UTC |

@@ -32,7 +32,7 @@ A black waterfall means no audio is arriving.
 | Is a source open? | The audio button must read **running**. Click it and connect to the radio, or open the sound card. |
 | TCI: the button reads **connecting** or **error** | The radio program is not running, its TCI server is off, or the address or port is wrong. See [Connecting your radio over TCI](connect-radio.md#if-it-does-not-work). |
 | TCI: **running**, but black | The radio is off in the radio program, or **Receiver** names a receiver that is not in use |
-| Sound card: black | Wrong **Input**, or the radio's audio output is at zero. See [Using a sound card](sound-card.md#if-it-does-not-work). |
+| Sound card: black | Wrong **Input**, the radio's audio output is at zero, or macOS blocked Microphone access. See [Using a sound card](sound-card.md#if-it-does-not-work). |
 | Wideband IQ: black | The radio program is not sending IQ over TCI. Look for that setting in it. See [Wideband IQ input](iq-input.md). |
 | The meter beside **Gain** shows a bar, but the waterfall is dark | Audio is arriving and the picture is too dim. Move **Contrast**, under the waterfall. Do not raise the gain for this. |
 | Signals in only part of the width | The radio's filter is narrower than the view. Widen the filter on the radio. |
@@ -74,7 +74,7 @@ topic for the mode.
 | **Unlock TX** cannot be pressed | The window is not connected to the engine (a red dot), or a yellow line says it is monitor-only. See [SimpleDigi itself](#simpledigi-itself). |
 | "Transmit refused" | The reason follows it in the status line. With a recording as the audio source, there is no radio to transmit on. |
 | A yellow line: the carrier is outside the radio's filter | Move the decoder towards the middle of the waterfall |
-| **ON AIR** lights, but the radio does not key (sound card) | Check **PTT** under the audio button, and VOX on the radio if you chose VOX. See [Using a sound card](sound-card.md#ptt-switching-to-transmit). |
+| **ON AIR** lights, but the radio does not key (sound card) | Check **PTT** in **Settings → Rig Control**, and VOX on the radio if you chose VOX. See [Using a sound card](sound-card.md#ptt-switching-to-transmit). |
 | The radio keys, but shows no power | The transmit **Level** is too low, or the radio is not taking its audio from the USB or rear socket (a menu setting on the radio) |
 | It stops by itself after some minutes | The time limit, 5 minutes unless you changed it. See [Safeguards](transmit.md#safeguards). |
 | A macro button does nothing | Transmit is locked, or the button is marked ⚠. See [Macros](macros.md#when-a-macro-does-not-work). |
@@ -96,7 +96,7 @@ More in [Transmitting](transmit.md#when-transmitting-does-not-work).
 
 | What you see | Try this |
 |---|---|
-| The frequency box is grey and reads **no radio** | The radio program has not said what radio it is yet. Wait a few seconds, or connect again. With a sound card, the dial is read through rigctld: [The radio's frequency](sound-card.md#the-radio-s-frequency). |
+| The frequency box is grey and reads **no radio** | The radio program has not said what radio it is yet. Wait a few seconds, or connect again. With a sound card, CAT is set up in **Settings → Rig Control** (Hamlib, rigctld or flrig): [The radio's frequency](sound-card.md#the-radio-s-frequency). |
 | "The radio did not move to …" | The radio's tuning is locked. Unlock it on the radio and tune again. |
 | The decoder will not go past a certain audio frequency | The lowest and highest are set on the **All modes** page of [Settings](settings.md) |
 | The log shows the wrong frequency | SimpleDigi logs what the radio reports. With no radio connected, type it under **More ▾** before you log. |

@@ -60,6 +60,7 @@ here as well as anywhere else.
 | IQ | A wider stream some radio programs can send: SimpleDigi then sees 9 kHz of the band at once and tunes inside it. See [Wideband IQ input](iq-input.md). |
 | PTT | "Push to talk": switching the radio from receive to transmit |
 | rigctld | A small free program (part of Hamlib) that lets other programs read and set a radio's frequency and key it. Used with a sound card. |
+| flrig | A free transceiver control program; SimpleDigi can read and set the radio's frequency and key it through flrig's XML-RPC server with a sound card. See [Using a sound card](sound-card.md). |
 | RX, TX | Receive, transmit |
 | Sound card | Any audio device the computer knows: often one built into the radio and reached over its USB socket. See [Using a sound card](sound-card.md). |
 | TCI | A network connection some radio programs offer (SimpleHPSDR, ExpertSDR3 and others). It carries the audio both ways, the frequency and the keying over one link. See [Connecting your radio over TCI](connect-radio.md). |
@@ -73,6 +74,8 @@ here as well as anywhere else.
 |---|---|
 | AFC | Automatic frequency control: the decoder follows a signal that drifts. See [Tuning in a signal](tuning.md#afc-follow-the-signal). |
 | HOLD TX | Keeps your transmit frequency still while AFC or a click moves the receiver. See [Tuning in a signal](tuning.md#hold-tx-stay-on-your-own-frequency). |
+| QSY | In sound card mode with CAT connected, shifts the radio's dial to move the tuned signal to your sweet spot (right-click to return). See [Tuning in a signal](tuning.md#qsy-move-a-signal-to-the-sweet-spot-sound-card). |
+| Sweet spot | The audio frequency that the sound-card **QSY** button and `<GOHOME>` move a signal to (1500 Hz by default). See [Settings](settings.md). |
 | Capture | Adding everything received to a text file as it arrives. See [Received text](receive.md). |
 | Engine | The part of SimpleDigi that decodes, sends and talks to the radio. The window you see starts it and shows what it does. See [What SimpleDigi is](welcome.md#the-two-parts-of-the-program). |
 | Follow | Moving the decoder by itself to each new signal SigID names. See [Signals heard](signals-heard.md#follow). |

@@ -28,6 +28,33 @@ public partial class MainViewModel
     [ObservableProperty] private string _rigctldAddress = "127.0.0.1:4532";
     public bool PttNeedsPort => PttMethodIndex >= 2;
     private const string DefaultDevice = "(system default)";
+    private bool _micCheckedForSoundCard;
+
+    private void OnSoundCardAudioState(bool running)
+    {
+        if (!running)
+        {
+            _micCheckedForSoundCard = false;
+            return;
+        }
+        if (!OperatingSystem.IsMacOS() || _micCheckedForSoundCard) return;
+        _micCheckedForSoundCard = true;
+        _ = CheckMacMicForRunningSoundCardAsync();
+    }
+
+    private async Task CheckMacMicForRunningSoundCardAsync()
+    {
+        var status = MacAudioPermission.GetStatus();
+        if (status == MacMicStatus.Authorized) return;
+        if (status == MacMicStatus.NotDetermined && await MacAudioPermission.EnsureAccessAsync())
+        {
+            // Reopen the sound card so the engine replaces the previously-muted CoreAudio stream.
+            if (AudioSource == "soundcard")
+                Ui(() => Send("audio.open", new JsonObject { ["source"] = "soundcard" }));
+            return;
+        }
+        Ui(() => Notify("macOS blocked audio input for SimpleDigi. Allow it in System Settings → Privacy & Security → Microphone, then reopen the sound card.", error: true));
+    }
 
     /// <summary>The devices the engine sees, and the sound card settings it has.</summary>
     [RelayCommand]
@@ -106,6 +133,11 @@ public partial class MainViewModel
                 Notify(r == null ? "Not connected to the engine" : $"{key}: {r.Message ?? r.Error}", error: true);
                 return;
             }
+        }
+        if (OperatingSystem.IsMacOS() && !await MacAudioPermission.EnsureAccessAsync())
+        {
+            Notify("macOS blocked audio input for SimpleDigi. Allow it in System Settings → Privacy & Security → Microphone, then open the sound card again.", error: true);
+            return;
         }
         Send("audio.open", new JsonObject
         {

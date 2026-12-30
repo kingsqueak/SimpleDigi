@@ -11,6 +11,7 @@
 set -euo pipefail
 app="$1"
 min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist" >/dev/null
 checked=0 bad=0
 while IFS= read -r f; do
   file -b "$f" | grep -q 'Mach-O' || continue

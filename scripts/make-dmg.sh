@@ -56,6 +56,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>SimpleDigi talks to your radio's TCI server over the local network.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>SimpleDigi needs audio input access to receive signals from your radio's sound card.</string>
 </dict>
 </plist>
 PLIST

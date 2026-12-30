@@ -284,6 +284,7 @@ public sealed partial class MainViewModel
         };
         AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
         LogAudio(AudioSource, AudioState, detail);
+        OnSoundCardAudioState(AudioSource == "soundcard" && AudioState == "running");
         if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
         ApplyIqAudio(e);
         TryPendingSpot();

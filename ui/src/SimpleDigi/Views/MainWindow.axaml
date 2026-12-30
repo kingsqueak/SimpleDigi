@@ -62,7 +62,7 @@
             <Border Classes="div" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,6,2">
-          <Button Width="160" HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding AudioText}">
+          <Button Width="160" HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding AudioTooltip}">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="{Binding AudioText}" TextTrimming="CharacterEllipsis" />
               <TextBlock Grid.Column="1" Text="▾" Margin="6,0,0,0" Opacity="0.7" />
@@ -90,30 +90,23 @@
                   </CheckBox>
                   <Separator />
                   <TextBlock Text="Sound card (a radio without TCI)" FontWeight="SemiBold" />
-                  <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto,6,Auto,6,Auto">
+                  <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto">
                     <TextBlock Grid.Row="0" Text="Input" VerticalAlignment="Center" Classes="muted" />
                     <ComboBox Grid.Row="0" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding SoundInputs}" SelectedItem="{Binding SoundInput}"
                               ToolTip.Tip="Where the radio's receive audio comes in: often USB Audio CODEC for a radio with a built-in sound card." />
                     <TextBlock Grid.Row="2" Text="Output" VerticalAlignment="Center" Classes="muted" />
                     <ComboBox Grid.Row="2" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding SoundOutputs}" SelectedItem="{Binding SoundOutput}"
                               ToolTip.Tip="Where the transmit audio goes to the radio. Set its level so the radio's ALC barely moves." />
-                    <TextBlock Grid.Row="4" Text="PTT" VerticalAlignment="Center" Classes="muted" />
-                    <ComboBox Grid.Row="4" Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding PttMethodNames}" SelectedIndex="{Binding PttMethodIndex}"
-                              ToolTip.Tip="How SimpleDigi switches the radio to transmit. VOX: the radio keys itself on the audio. rigctld: through hamlib's rigctld and the radio's CAT port. RTS or DTR: a line of a serial port, as many interfaces use." />
-                    <TextBlock Grid.Row="6" Text="Port" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding PttNeedsPort}" />
-                    <TextBox Grid.Row="6" Grid.Column="2" Text="{Binding PttPort}" PlaceholderText="/dev/cu.usbserial-… or COM3" IsVisible="{Binding PttNeedsPort}"
-                             ToolTip.Tip="The serial port whose RTS or DTR line keys the radio." />
                   </Grid>
-                  <CheckBox IsChecked="{Binding UseRigctld}"
-                            ToolTip.Tip="Reads and sets the radio's frequency and mode through hamlib's rigctld, so the dial and the log show real frequencies. Start rigctld first.">
-                    <TextBlock TextWrapping="Wrap" Text="Radio's dial through rigctld" />
-                  </CheckBox>
-                  <TextBox Text="{Binding RigctldAddress}" PlaceholderText="127.0.0.1:4532" IsVisible="{Binding UseRigctld}"
-                           ToolTip.Tip="Where rigctld listens: host:port, 127.0.0.1:4532 unless you started it otherwise." />
+                  <Grid ColumnDefinitions="*,8,Auto">
+                    <TextBlock Text="{Binding SoundRigSummary}" Classes="muted" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Content="Rig Control…" Click="OnOpenRigSettings"
+                            ToolTip.Tip="Open Settings → Rig Control to configure Hamlib, rigctld, flrig, and PTT." />
+                  </Grid>
                   <TextBlock Classes="muted" TextWrapping="Wrap" FontSize="11"
                              Text="The waterfall shows what the radio's filter passes, about 3 kHz. Set the transmit level so the radio's ALC barely moves." />
                   <Button Content="Open the sound card" Command="{Binding OpenSoundCardCommand}"
-                          ToolTip.Tip="Start receiving from the Input above. Transmit audio goes to the Output, and the radio is keyed the way PTT says." />
+                          ToolTip.Tip="Start receiving from the Input above. Transmit audio goes to the Output, using the PTT configured in Settings → Rig Control." />
                   <Separator />
                   <TextBlock Text="A recording (WAV)" FontWeight="SemiBold" />
                   <StackPanel Orientation="Horizontal" Spacing="12">

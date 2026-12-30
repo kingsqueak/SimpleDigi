@@ -254,6 +254,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _audioSource = "none";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(AudioRunning))] private string _audioState = "closed";
     [ObservableProperty] private string _audioText = "No audio";
+    [ObservableProperty] private string _audioTooltip = "No audio";
     [ObservableProperty] private double _gainDb;
     [ObservableProperty] private double _levelDb = -120;       // post-gain peak, what the modem gets
     [ObservableProperty] private double _rmsDb = -120;
@@ -283,10 +284,12 @@ public sealed partial class MainViewModel
             _ => "No audio",
         };
         AudioText = AudioSource == "none" ? "No audio" : $"{what} · {AudioState}";
+        AudioTooltip = AudioSource == "none" ? "No audio" : (detail.Length > 0 ? $"{AudioText} — {detail}" : AudioText);
         LogAudio(AudioSource, AudioState, detail);
         OnSoundCardAudioState(AudioSource == "soundcard" && AudioState == "running");
         if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
         ApplyIqAudio(e);
+        PushRigRuntime();
         TryPendingSpot();
     }
 
@@ -350,6 +353,9 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _rigFrequencyText = "";
     [ObservableProperty] private string _rigModulation = "";
     [ObservableProperty] private string _rigText = "No radio";
+    [ObservableProperty] private string _rigProtocol = "";
+    [ObservableProperty] private string _rigState = "off";
+    [ObservableProperty] private string _rigDevice = "";
     [ObservableProperty] private bool _rigTransmitting;
     [ObservableProperty] private string _filterWarning = "";
     /// <summary>The radio did not follow the last rig.set (its VFO may be locked).</summary>
@@ -386,22 +392,31 @@ public sealed partial class MainViewModel
         TxFilterWarning = w;
     }
 
+    private void PushRigRuntime() =>
+        _settingsVm?.UpdateRigRuntime(AudioSource, AudioState, RigConnected, RigProtocol, RigState, RigDevice,
+            RigFrequencyHz, RigModulation, RigTransmitting, RigWarning);
+
     private void ApplyRig(JsonObject e)
     {
         RigConnected = e["connected"]?.GetValue<bool>() ?? false;
         RigFrequencyHz = e["frequencyHz"]?.GetValue<double>() ?? 0;
         RigModulation = e["modulation"]?.GetValue<string>() ?? "";
         RigTransmitting = e["transmitting"]?.GetValue<bool>() ?? false;
+        RigProtocol = e["protocol"]?.GetValue<string>() ?? "";
+        RigDevice = e["device"]?.GetValue<string>() ?? "";
+        RigState = e["state"]?.GetValue<string>() ?? (RigConnected ? "connected" : "off");
         // The receive filter the engine asked the radio for, and the radio kept narrower.
         FilterWarning = RigConnected ? e["filterWarning"]?.GetValue<string>() ?? "" : "";
-        RigWarning = RigConnected ? e["rigWarning"]?.GetValue<string>() ?? "" : "";
+        // Show rig warnings even when disconnected (e.g. rigctld or flrig not answering).
+        RigWarning = e["rigWarning"]?.GetValue<string>() ?? "";
         int rl = e["filterLoHz"]?.GetValue<int>() ?? 0, rh = e["filterHiHz"]?.GetValue<int>() ?? 0;
         _rxFilter = rl != 0 || rh != 0 ? (rl, rh) : null;
         _txFilter = e["txFilterLoHz"] is { } tl && e["txFilterHiHz"] is { } th ? (tl.GetValue<int>(), th.GetValue<int>()) : null;
         RefreshTxFilterWarning();
         RigFrequencyText = RigConnected && RigFrequencyHz > 0 ? (RigFrequencyHz / 1e6).ToString("0.000000", CultureInfo.InvariantCulture) : "";
-        RigText = RigConnected ? (e["device"]?.GetValue<string>() ?? "radio") : "No radio";
+        RigText = RigConnected ? (RigDevice.Length > 0 ? RigDevice : "radio") : "No radio";
         LogRig(RigConnected, RigText);
+        PushRigRuntime();
         RefreshWaterfall();
     }
 

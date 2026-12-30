@@ -24,14 +24,22 @@ class EventQueue;
 class SoundCard {
 public:
 	struct Config {
-		std::string input, output;   // device names; empty: the system's default
-		std::string ptt = "vox";     // vox, rigctld, rts, dtr
-		std::string ptt_port;        // the serial port for rts and dtr
-		bool rigctld = false;        // read and set the VFO and mode through rigctld (also done with ptt rigctld)
+		std::string input, output;      // device names; empty: the system's default
+		std::string ptt = "vox";        // vox, rigctld (CAT through rig control), rts, dtr
+		std::string ptt_port;           // the serial port for rts and dtr
+		std::string rig_control = "none"; // none, hamlib, rigctld, flrig
+		int rig_hamlib_model = 0;       // Hamlib rig number (rigctld -l); 0: none chosen
+		std::string rig_serial_port;    // serial port for managed rigctld
+		int rig_baud = 115200;          // baud rate for managed rigctld
+		std::string rig_hamlib_conf;    // extra -C options for managed rigctld
+		std::string rigctld_path;       // custom path to rigctld; empty: auto-find
+		std::string pid_file;           // rigctld.pid sibling to settings file
 		std::string rig_host = "127.0.0.1";
 		int rig_port = 4532;
-		int rx_ppm = 0, tx_ppm = 0;  // sample-rate correction
-		int ptt_delay_ms = 50;       // from PTT on to the first audio
+		std::string flrig_host = "127.0.0.1";
+		int flrig_port = 12345;
+		int rx_ppm = 0, tx_ppm = 0;     // sample-rate correction
+		int ptt_delay_ms = 50;          // from PTT on to the first audio
 	};
 
 	SoundCard(Host &host, EventQueue &events);
@@ -42,9 +50,12 @@ public:
 	bool open(const Config &cfg, std::string &code, std::string &message);
 	void close();
 	bool is_open() const { return ctl_thread.joinable(); }
-	// Ask the radio, through rigctld, for a frequency (hz > 0) and/or a mode
+	// Apply updated rig control / PTT settings live without dropping audio.
+	// Applied on the control thread once not keyed and in RX. Any thread.
+	void reconfigure_rig(const Config &cfg, bool immediate = false);
+	// Ask the radio, through rig control, for a frequency (hz > 0) and/or a mode
 	// (TCI's names, digu and the like, or hamlib's). False with a message
-	// when there is no rigctld or too many requests wait. Any thread.
+	// when there is no rig control or too many requests wait. Any thread.
 	bool set_rig(unsigned long long hz, const std::string &modulation, std::string &message);
 	// Sample-rate correction, from the next block on. Any thread.
 	void set_ppm(int rx, int tx) { rx_ppm = rx; tx_ppm = tx; }
@@ -65,9 +76,15 @@ private:
 	std::thread rx_thread, ctl_thread;
 	std::atomic<bool> quit{false};
 	std::atomic<int> rx_ppm{0}, tx_ppm{0};
+	std::atomic<bool> has_rig_control{false};
 	struct Dev;
 	Dev *dev = 0;
 	unsigned source = 0;
+
+	std::mutex reconfig_m;
+	bool reconfig_pending = false;
+	bool reconfig_immediate = false;
+	Config reconfig_cfg;
 
 	std::mutex req_m;
 	struct Request { unsigned long long hz; std::string mode; };

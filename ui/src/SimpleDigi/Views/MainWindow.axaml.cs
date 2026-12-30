@@ -284,15 +284,24 @@ public partial class MainWindow : Window
     private SettingsWindow? _settingsWindow;
 
     /// <summary>One settings window; a second click brings it to the front.</summary>
-    private void OnSettings(object? sender, RoutedEventArgs e)
+    private void OnSettings(object? sender, RoutedEventArgs e) => OpenSettings();
+
+    private void OnOpenRigSettings(object? sender, RoutedEventArgs e) => OpenSettings(SettingsViewModel.RigPage);
+
+    private void OpenSettings(string? pageId = null)
     {
         if (Vm is not { } vm) return;
-        if (_settingsWindow is { } open) { open.Activate(); return; }
+        if (_settingsWindow is { } open)
+        {
+            if (pageId != null) vm.SettingsVm.Want(pageId);
+            open.Activate();
+            return;
+        }
         var w = new SettingsWindow { DataContext = vm.SettingsVm };
         _settingsWindow = w;
         vm.SettingsOpen = true;
         w.Closed += (_, _) => { _settingsWindow = null; vm.SettingsOpen = false; };
-        _ = vm.LoadSettings();
+        _ = vm.LoadSettings(pageId);
         w.Show(this);
     }
 

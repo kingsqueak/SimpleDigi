@@ -88,8 +88,163 @@
       </Grid>
     </Border>
 
+    <!-- Rig Control: dedicated page modeled on SimpleHPSDR's Rig tab. -->
+    <ScrollViewer Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" IsVisible="{Binding ShowRigPage}">
+      <StackPanel Spacing="10" Margin="0,0,4,0">
+
+        <Border Classes="warn" IsVisible="{Binding HasRigError}">
+          <TextBlock Text="{Binding RigError}" Foreground="{StaticResource WarnText}" TextWrapping="Wrap" />
+        </Border>
+
+        <!-- Card 1: CAT / Radio Control -->
+        <Border Classes="panel" IsEnabled="{Binding RigCanEdit}">
+          <StackPanel Spacing="8">
+            <TextBlock Text="CAT / Radio control" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+              <TextBlock Grid.Row="0" Text="Kind" Classes="label" />
+              <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding RigControlKindNames}" SelectedIndex="{Binding RigKindIndex}"
+                        Width="340" HorizontalAlignment="Left"
+                        ToolTip.Tip="Choose how SimpleDigi reads and sets your radio's frequency and mode. Hamlib starts rigctld automatically; rigctld connects to one you already run; flrig connects to flrig's XML-RPC server." />
+
+              <TextBlock Grid.Row="1" Text="Rig model" Classes="label" IsVisible="{Binding RigIsHamlib}" />
+              <AutoCompleteBox Grid.Row="1" Grid.Column="1" Width="340" HorizontalAlignment="Left" IsVisible="{Binding RigIsHamlib}"
+                               ItemsSource="{Binding RigHamlibModelNames}" Text="{Binding RigHamlibModelText}"
+                               FilterMode="Contains" MinimumPrefixLength="1" MaxDropDownHeight="320"
+                               PlaceholderText="type the rig's name: IC-7300, FTDX10, TS-590SG…"
+                               LostFocus="OnRigFieldLostFocus" KeyDown="OnRigFieldKeyDown"
+                               ToolTip.Tip="Hamlib's list of rigs (rigctld -l). Pick a line from the list, or enter Hamlib's model number in brackets." />
+
+              <TextBlock Grid.Row="2" Text="Serial port" Classes="label" IsVisible="{Binding RigIsHamlib}" />
+              <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding RigIsHamlib}">
+                <ComboBox ItemsSource="{Binding RigPorts}" SelectedItem="{Binding RigSerialPort}" Width="340"
+                          PlaceholderText="pick the rig's serial port"
+                          ToolTip.Tip="The serial port connected to your radio's CAT interface, such as /dev/cu.SLAB_USBtoUART, /dev/ttyUSB0 or COM3." />
+                <Button Content="Refresh" Command="{Binding RefreshRigPortsCommand}"
+                        ToolTip.Tip="Read the list of serial ports again after plugging in the radio's USB cable." />
+              </StackPanel>
+
+              <TextBlock Grid.Row="3" Text="Speed" Classes="label" IsVisible="{Binding RigIsHamlib}" />
+              <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding RigIsHamlib}">
+                <ComboBox ItemsSource="{Binding RigBaudRates}" SelectedItem="{Binding RigBaud}" Width="140"
+                          ToolTip.Tip="The baud rate of your radio's CAT serial port. Must match the radio's menu setting." />
+                <TextBlock Text="baud, matching the radio's CAT menu setting" Classes="muted" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="4" Text="Options" Classes="label" IsVisible="{Binding RigIsHamlib}" />
+              <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding RigHamlibConf}" Width="340" HorizontalAlignment="Left"
+                       IsVisible="{Binding RigIsHamlib}" PlaceholderText="none needed for most rigs"
+                       LostFocus="OnRigFieldLostFocus" KeyDown="OnRigFieldKeyDown"
+                       ToolTip.Tip="Extra rigctld -C name=value options separated by commas (for example civaddr=0x94). DTR is always held low, and dtr, rts, ptt and dcd options are refused." />
+
+              <TextBlock Grid.Row="5" Text="rigctld path" Classes="label" IsVisible="{Binding RigIsHamlib}" />
+              <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding RigctldPath}" Width="340" HorizontalAlignment="Left"
+                       IsVisible="{Binding RigIsHamlib}" PlaceholderText="found automatically"
+                       LostFocus="OnRigFieldLostFocus" KeyDown="OnRigFieldKeyDown"
+                       ToolTip.Tip="Full path to rigctld, only needed if SimpleDigi does not find it in PATH or the usual install folders." />
+
+              <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding RigIsHamlib}">
+                <TextBlock Text="{Binding RigHamlibText}" Classes="muted" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="440"
+                           Foreground="{StaticResource WarnText}" IsVisible="{Binding RigHamlibMissing}" />
+                <TextBlock Text="{Binding RigHamlibText}" Classes="muted" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="440"
+                           IsVisible="{Binding !RigHamlibMissing}" />
+                <Button Content="Look again" Command="{Binding RefreshHamlibCommand}" VerticalAlignment="Center"
+                        ToolTip.Tip="Search for rigctld again and refresh Hamlib's rig model list." />
+              </StackPanel>
+
+              <!-- External rigctld -->
+              <TextBlock Grid.Row="1" Text="rigctld address" Classes="label" IsVisible="{Binding RigIsRigctld}" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding RigctldHost}" Width="300" HorizontalAlignment="Left"
+                       IsVisible="{Binding RigIsRigctld}" PlaceholderText="127.0.0.1"
+                       LostFocus="OnRigFieldLostFocus" KeyDown="OnRigFieldKeyDown"
+                       ToolTip.Tip="The computer running rigctld; 127.0.0.1 when it runs on this computer." />
+              <TextBlock Grid.Row="2" Text="Port" Classes="label" IsVisible="{Binding RigIsRigctld}" />
+              <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding RigIsRigctld}">
+                <NumericUpDown Value="{Binding RigctldPort}" Minimum="1" Maximum="65535" Increment="1" FormatString="0" Width="140"
+                               ToolTip.Tip="The port rigctld listens on (-t); 4532 by default." />
+                <TextBlock Text="rigctld's port (4532 unless changed)" Classes="muted" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <!-- flrig XML-RPC -->
+              <TextBlock Grid.Row="1" Text="flrig address" Classes="label" IsVisible="{Binding RigIsFlrig}" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding FlrigHost}" Width="300" HorizontalAlignment="Left"
+                       IsVisible="{Binding RigIsFlrig}" PlaceholderText="127.0.0.1"
+                       LostFocus="OnRigFieldLostFocus" KeyDown="OnRigFieldKeyDown"
+                       ToolTip.Tip="The computer running flrig; 127.0.0.1 when it runs on this computer." />
+              <TextBlock Grid.Row="2" Text="Port" Classes="label" IsVisible="{Binding RigIsFlrig}" />
+              <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding RigIsFlrig}">
+                <NumericUpDown Value="{Binding FlrigPort}" Minimum="1" Maximum="65535" Increment="1" FormatString="0" Width="140"
+                               ToolTip.Tip="flrig's XML-RPC port (Config > Setup > Server); 12345 by default." />
+                <TextBlock Text="flrig's XML-RPC port (12345 as delivered)" Classes="muted" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBlock Grid.Row="3" Grid.Column="1" Classes="muted" FontSize="11.5" TextWrapping="Wrap" IsVisible="{Binding RigIsFlrig}"
+                         Text="flrig keeps the radio's serial port and SimpleDigi talks to flrig over XML-RPC. Transmit keying uses flrig's own PTT setting." />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Card 2: PTT -->
+        <Border Classes="panel" IsEnabled="{Binding RigCanEdit}">
+          <StackPanel Spacing="8">
+            <TextBlock Text="PTT (switching to transmit)" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+              <TextBlock Grid.Row="0" Text="Method" Classes="label" />
+              <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding RigPttMethodNames}" SelectedIndex="{Binding RigPttMethodIndex}"
+                        Width="340" HorizontalAlignment="Left"
+                        ToolTip.Tip="How SimpleDigi keys the radio in sound card mode. VOX lets the radio key itself on audio; CAT keys through rig control; RTS or DTR asserts a serial line." />
+
+              <TextBlock Grid.Row="1" Text="Serial port" Classes="label" IsVisible="{Binding PttNeedsPort}" />
+              <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding PttNeedsPort}">
+                <ComboBox ItemsSource="{Binding RigPorts}" SelectedItem="{Binding RigPttPort}" Width="340"
+                          PlaceholderText="pick the PTT serial port"
+                          ToolTip.Tip="The serial port whose RTS or DTR line keys the radio." />
+                <Button Content="Refresh" Command="{Binding RefreshRigPortsCommand}"
+                        ToolTip.Tip="Read the list of serial ports again." />
+              </StackPanel>
+
+              <TextBlock Grid.Row="2" Text="Delay before audio" Classes="label" />
+              <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <NumericUpDown Value="{Binding RigPttDelayMs}" Minimum="0" Maximum="1000" Increment="10" FormatString="0" Width="140"
+                               ToolTip.Tip="How long to wait after keying the radio before sending audio, so relays settle and the start of a transmission is not clipped." />
+                <TextBlock Text="ms after keying before audio starts" Classes="muted" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="3" Grid.Column="1" Foreground="{StaticResource WarnText}" FontSize="11.5" TextWrapping="Wrap"
+                         IsVisible="{Binding ShowCatPttFallbackNote}"
+                         Text="With Kind set to None, CAT PTT falls back to an external rigctld at the configured rigctld address (default 127.0.0.1:4532)." />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Card 3: Live Status -->
+        <Border Classes="panel">
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Panel Width="10" Height="10" VerticalAlignment="Center">
+                  <Ellipse Fill="#30A46C" IsVisible="{Binding RigStateOk}" />
+                  <Ellipse Fill="{StaticResource WarnText}" IsVisible="{Binding RigStateWarn}" />
+                  <Ellipse Fill="#8A93A3" IsVisible="{Binding RigStateOff}" />
+                </Panel>
+                <TextBlock Text="{Binding RigStateText}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Border Background="{StaticResource TxRed}" CornerRadius="4" Padding="6,1" IsVisible="{Binding RigTransmittingNow}" VerticalAlignment="Center">
+                  <TextBlock Text="TX" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+                </Border>
+              </StackPanel>
+              <Button Grid.Column="1" Content="Reconnect" Command="{Binding ReconnectRigCommand}" IsEnabled="{Binding RigCanEdit}"
+                      ToolTip.Tip="Reconnect rig control now (only while receiving)." />
+            </Grid>
+            <TextBlock Text="{Binding RigDetailText}" Classes="muted" FontSize="12" TextWrapping="Wrap" Margin="18,0,0,0"
+                       IsVisible="{Binding RigDetailText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </Border>
+
+        <TextBlock Classes="muted" FontSize="11.5" TextWrapping="Wrap" Margin="2,0"
+                   Text="When SimpleDigi starts rigctld for you, it stops when the sound card is closed or SimpleDigi quits. DTR is always held low on serial ports opened for rigctld because DTR can key a radio's CW or FSK line. Transmit stays locked until you unlock it in the main window." />
+      </StackPanel>
+    </ScrollViewer>
+
     <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Background="{StaticResource PanelBg}" CornerRadius="6"
-            IsVisible="{Binding !ImportOpen}">
+            IsVisible="{Binding ShowSettingsList}">
       <ScrollViewer>
         <ItemsControl ItemsSource="{Binding Shown}">
           <ItemsControl.ItemTemplate>

@@ -31,6 +31,20 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnRigFieldLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm) vm.CommitRigTextCommand.Execute(null);
+    }
+
+    private void OnRigFieldKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && DataContext is SettingsViewModel vm)
+        {
+            vm.CommitRigTextCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
     private void OnTextLook(object? sender, RoutedEventArgs e) => (Owner as MainWindow)?.OpenTextLook();
 
     private void OnHelp(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => HelpWindow.Open(SimpleDigi.Help.HelpContext.Settings);

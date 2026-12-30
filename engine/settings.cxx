@@ -12,6 +12,7 @@
 
 #include "settings.h"
 #include "settings_store.h"
+#include "rig_control.h"
 
 namespace {
 
@@ -175,7 +176,13 @@ std::string refuse(const EngEntry &e, const Json &v)
 		}
 		return std::string("engine.") + e.name + " is one of " + all;
 	}
-	if (!v.is_num()) return "";
+	if (!v.is_num()) {
+		if (strcmp(e.name, "rigHamlibConf") == 0 && !rig_control::is_valid_hamlib_conf(v.str()))
+			return "engine.rigHamlibConf takes comma-separated name=value options (no spaces, max 200 chars); dtr, rts, ptt and dcd options are refused";
+		if (strcmp(e.name, "rigctldPath") == 0 && !rig_control::is_valid_rigctld_path(v.str()))
+			return "engine.rigctldPath must be empty or point to rigctld";
+		return "";
+	}
 	double x = v.num();
 	if ((!std::isnan(e.min) && x < e.min) || (!std::isnan(e.max) && x > e.max)) {
 		char b[160];
@@ -228,14 +235,21 @@ const std::vector<EngEntry> &engine_table()
 		E("soundOutput", "Sound card output", "The sound device that carries your transmit audio to the radio. Set its level so the radio's ALC barely moves: too much makes a wide, distorted signal. Empty uses the computer's default output.", K_STRING, &e.soundOutput, &d.soundOutput),
 		L(E("rxPpm", "Input clock correction", "Corrects a sound card whose clock runs a little fast or slow, in parts per million. It does not move signals on the waterfall noticeably, but it straightens slanted fax and Hell pictures. Leave it at 0 unless received pictures slant. Sound cards only.", K_INT, &e.rxPpm, &d.rxPpm), -50000, 50000, -500, 500, "ppm"),
 		L(E("txPpm", "Output clock correction", "The same for the transmit side, which may be a different card with its own clock. Adjust it if other stations see your pictures slanted. Sound cards only.", K_INT, &e.txPpm, &d.txPpm), -50000, 50000, -500, 500, "ppm"),
-		C(E("pttMethod", "How to key the radio", "With a sound card, how SimpleDigi switches the radio to transmit. VOX: the radio keys itself when it hears audio. rigctld: through hamlib's rigctld, which talks to the radio's CAT port. RTS or DTR: a line of a serial port, as used by many interfaces.", K_STRING, &e.pttMethod, &d.pttMethod), "vox=VOX (the radio keys on the audio)|rigctld=rigctld (hamlib CAT)|rts=Serial port RTS|dtr=Serial port DTR"),
+		C(E("pttMethod", "How to key the radio", "With a sound card, how SimpleDigi switches the radio to transmit. VOX: the radio keys itself when it hears audio. CAT: through the configured rig control (Hamlib, rigctld, or flrig). RTS or DTR: a line of a serial port, as used by many interfaces.", K_STRING, &e.pttMethod, &d.pttMethod), "vox=VOX (the radio keys on the audio)|rigctld=CAT (through rig control)|rts=Serial port RTS|dtr=Serial port DTR"),
 		E("pttPort", "PTT serial port", "The serial port whose RTS or DTR line keys the radio, such as /dev/cu.usbserial-1420 on a Mac, /dev/ttyUSB0 on Linux or COM3 on Windows.", K_STRING, &e.pttPort, &d.pttPort),
 		L(E("soundGainDb", "Sound card receive gain", "The receive gain while a sound card is the source, kept apart from the one for TCI radios. Adjust it so the level meter sits in the middle and never shows clipping.", K_DOUBLE, &e.soundGainDb, &d.soundGainDb), -60, 60, -20, 20, "dB"),
 		L(E("soundTxLevelDb", "Sound card transmit level", "How loud the audio sent to the radio through a sound card is, kept apart from the TCI level because a radio's USB input is often very sensitive. Lower it until the radio's ALC barely moves; -30 dB suits a TS-590SG.", K_DOUBLE, &e.soundTxLevelDb, &d.soundTxLevelDb), -60, 0, -50, -10, "dB"),
 		L(E("pttDelayMs", "Delay before audio", "How long to wait after keying the radio before sending audio, so its relays have switched and the start of a transmission is not cut off.", K_INT, &e.pttDelayMs, &d.pttDelayMs), 0, 1000, 20, 200, "ms"),
-		C(E("rigControl", "Radio control with a sound card", "Lets SimpleDigi read and set the radio's frequency and mode through hamlib's rigctld, so the waterfall and log show real frequencies. Without it, SimpleDigi knows only the audio frequency.", K_STRING, &e.rigControl, &d.rigControl), "none=None|rigctld=rigctld (hamlib)"),
+		C(E("rigControl", "Radio control with a sound card", "Lets SimpleDigi read and set the radio's frequency and mode (and optionally key PTT) so the waterfall and log show real frequencies. Choose Hamlib to have SimpleDigi start rigctld for you, rigctld for one you already run, or flrig for flrig's XML-RPC server.", K_STRING, &e.rigControl, &d.rigControl), "none=None|hamlib=Hamlib (rigctld started here)|rigctld=rigctld already running|flrig=flrig (XML-RPC)"),
+		L(E("rigHamlibModel", "Hamlib rig model", "Hamlib's model number for your radio (from rigctld -l), such as 2037 for a Kenwood TS-590SG. 0 means none chosen.", K_INT, &e.rigHamlibModel, &d.rigHamlibModel), 0, 99999, NAN, NAN, ""),
+		E("rigSerialPort", "Rig serial port", "The serial port connected to your radio's CAT interface when SimpleDigi starts rigctld for you, such as /dev/cu.SLAB_USBtoUART on a Mac, /dev/ttyUSB0 on Linux or COM3 on Windows.", K_STRING, &e.rigSerialPort, &d.rigSerialPort),
+		C(E("rigBaud", "Rig serial speed", "The baud rate of your radio's CAT serial port when SimpleDigi starts rigctld. Must match the radio's menu setting.", K_INT, &e.rigBaud, &d.rigBaud), "1200=1200|2400=2400|4800=4800|9600=9600|19200=19200|38400=38400|57600=57600|115200=115200"),
+		E("rigHamlibConf", "Hamlib extra options", "Extra -C name=value options for rigctld, separated by commas (for example civaddr=0x94). DTR is always held low, and dtr, rts, ptt and dcd options are refused.", K_STRING, &e.rigHamlibConf, &d.rigHamlibConf),
+		E("rigctldPath", "rigctld path", "Full path to rigctld if SimpleDigi cannot find it automatically. Leave empty to search PATH and standard install folders.", K_STRING, &e.rigctldPath, &d.rigctldPath),
 		E("rigctldHost", "rigctld address", "The computer running rigctld. Use 127.0.0.1 when it runs on this computer.", K_STRING, &e.rigctldHost, &d.rigctldHost),
 		L(E("rigctldPort", "rigctld port", "The port rigctld listens on; 4532 unless you started it with another.", K_INT, &e.rigctldPort, &d.rigctldPort), 1, 65535, 1024, 65535, ""),
+		E("flrigHost", "flrig address", "The computer running flrig. Use 127.0.0.1 when it runs on this computer.", K_STRING, &e.flrigHost, &d.flrigHost),
+		L(E("flrigPort", "flrig port", "flrig's XML-RPC port; 12345 unless you changed it in flrig (Config > Setup > Server).", K_INT, &e.flrigPort, &d.flrigPort), 1, 65535, 1024, 65535, ""),
 		L(E("txMaxSeconds", "Longest transmission", "The engine stops transmitting after this long, in case a transmission gets stuck. Raise it for long picture or fax sends. Read at the start of each transmission; never more than 1800.", K_INT, &e.txMaxSeconds, &d.txMaxSeconds), 1, 1800, 60, 900, "s"),
 		L(E("txTuneMaxSeconds", "Longest tune carrier", "The tune carrier stops by itself after this long, to protect the radio and amplifier. 10 to 30 seconds is enough for most antenna tuners. Read at the start of each tune; never more than 120.", K_INT, &e.txTuneMaxSeconds, &d.txTuneMaxSeconds), 1, 120, 5, 30, "s"),
 		L(E("txLevelDb", "Transmit audio level", "How loud the audio sent to the radio is. Lower it until the radio's ALC barely moves: too much makes a wide, distorted signal that splatters over other stations. A sound card has its own (Sound card transmit level).", K_DOUBLE, &e.txLevelDb, &d.txLevelDb), -60, 0, -40, -3, "dB"),

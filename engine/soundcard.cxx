@@ -30,6 +30,7 @@
 // silence without it). Without the variable there is no such device.
 #include "net.h"
 #include "soundcard.h"
+#include "rig_control.h"
 #include "host.h"
 #include "events.h"
 #include "tx.h"
@@ -61,14 +62,23 @@ using clk = std::chrono::steady_clock;
 
 enum {
 	RIG_POLL_MS = 500,       // VFO and mode read this often while not keyed
-	RIG_RETRY_MS = 3000,     // a lost rigctld is tried again after this long
-	RIG_REPLY_MS = 1000,     // rigctld has this long to answer a command
+	RIG_RETRY_MS = 3000,     // a lost rigctld/flrig is tried again after this long
+	RIG_REPLY_MS = 6000,     // rigctld has this long to answer a command (Hamlib retries come first)
 	PTT_REPLY_MS = 1000,     // ... and to confirm a PTT command
+	HAMLIB_START_WAIT_MS = 8000, // managed rigctld has this long to start listening
 	PLAY_OUT_SLACK_MS = 500, // the end of a transmission: this long more than the card should need to play what it holds
 	PLAY_OUT_MAX_MS = 3000,  // ... and never more than this
 	OUT_BLOCK = 480,         // frames taken from the ring at a time (10 ms at 48 kHz)
 	TEST_OUT_BUFFER_MS = 100 // what the test device holds before it plays
 };
+
+std::string effective_rig_kind(const SoundCard::Config &c)
+{
+	if (c.rig_control == "hamlib") return "hamlib";
+	if (c.rig_control == "flrig") return "flrig";
+	if (c.rig_control == "rigctld" || c.ptt == "rigctld") return "rigctld";
+	return "none";
+}
 
 // ---- the emergency unkey (signal-safe) ---------------------------------
 // The rigctld socket and the serial port of the open sound card, and
@@ -489,6 +499,8 @@ bool SoundCard::open(const Config &c, std::string &code, std::string &message)
 	pl.unlock();
 	dev = d;
 	quit = false;
+	has_rig_control = effective_rig_kind(c) != "none";
+	{ std::lock_guard<std::mutex> l(reconfig_m); reconfig_pending = false; }
 	{ std::lock_guard<std::mutex> l(req_m); requests.clear(); }
 	source = host.audio_begin();
 	host.tx.radio_rate = (int)dev->out_rate;
@@ -502,6 +514,7 @@ void SoundCard::close()
 {
 	if (!ctl_thread.joinable() && !rx_thread.joinable() && !dev) return;
 	quit = true;
+	has_rig_control = false;
 	if (ctl_thread.joinable()) ctl_thread.join();   // unkeys on its way out
 	if (rx_thread.joinable()) rx_thread.join();
 	delete dev;
@@ -509,10 +522,19 @@ void SoundCard::close()
 	host.audio_status("soundcard", "closed", "", 0);
 }
 
+void SoundCard::reconfigure_rig(const Config &nc, bool immediate)
+{
+	has_rig_control = effective_rig_kind(nc) != "none";
+	std::lock_guard<std::mutex> l(reconfig_m);
+	reconfig_cfg = nc;
+	reconfig_pending = true;
+	reconfig_immediate = immediate;
+}
+
 bool SoundCard::set_rig(unsigned long long hz, const std::string &modulation, std::string &message)
 {
 	if (!is_open()) { message = "no sound card is open"; return false; }
-	if (!cfg.rigctld && cfg.ptt != "rigctld") { message = "no rig control: set engine.rigControl to rigctld (hamlib's rigctld must run)"; return false; }
+	if (!has_rig_control.load()) { message = "no rig control: configure it in Settings \xe2\x86\x92 Rig Control"; return false; }
 	if (!modulation.empty()) {
 		for (char ch : modulation) if (!isalnum((unsigned char)ch) && ch != '-' && ch != '_') { message = "modulation: letters, digits, - and _"; return false; }
 	}
@@ -583,8 +605,10 @@ struct SoundCard::Ctl {
 	SRC_STATE *txsrc = 0;
 	int txsrc_ppm = 0;
 	std::string warning;              // for the rig event
+	std::string rig_state = "off";    // "off", "opening", "connected", "notAnswering", "error"
+	bool rig_online = false;          // true once f/m succeeded without an RPRT error
 
-	// rigctld
+	// rigctld (external or managed by runner)
 	sock_t rig = SOCK_NONE;
 	std::string rbuf;
 	clk::time_point rig_next_try, rig_next_poll;
@@ -592,32 +616,68 @@ struct SoundCard::Ctl {
 	std::string mode;
 	bool rig_reported = false;
 
-	~Ctl() { if (txsrc) src_delete(txsrc); rig_close(); }
+	// managed rigctld (kind "hamlib")
+	rig_control::RigctldProcess runner;
+	int managed_port = 0;
+	clk::time_point hamlib_connect_deadline;
+	std::string model_name;
+	std::string last_cfg_warn;
 
-	bool needs_rig() const { return c.cfg.ptt == "rigctld" || c.cfg.rigctld; }
+	// flrig (kind "flrig")
+	bool flrig_connected = false;
+	std::string flrig_model;
+	std::vector<std::string> flrig_modes;
 
-	// ---- rigctld ----------------------------------------------------------
+	// serial PTT state (tracks failed live reopen)
+	bool serial_ok = true;
+
+	// live reconfiguration debounce
+	bool pending_reconfig = false;
+	clk::time_point reconfig_due;
+	Config pending_cfg;
+
+	~Ctl() { if (txsrc) src_delete(txsrc); rig_close(); runner.stop(); }
+
+	std::string eff_kind() const { return effective_rig_kind(c.cfg); }
+	bool needs_rig() const { return eff_kind() != "none"; }
+
+	// ---- rigctld / flrig --------------------------------------------------
 	void rig_close()
 	{
 		if (rig != SOCK_NONE) { em_rig = -1; net::close(rig); rig = SOCK_NONE; }
 		rbuf.clear();
+		flrig_connected = false;
+		rig_online = false;
+	}
+	void stop_managed()
+	{
+		runner.stop();
+		managed_port = 0;
 	}
 	void rig_lost(const std::string &why)
 	{
-		if (rig == SOCK_NONE) return;
-		fprintf(stderr, "simpledigi-engine: rigctld at %s:%d: %s\n", c.cfg.rig_host.c_str(), c.cfg.rig_port, why.c_str());
+		const std::string eff = eff_kind();
+		if (eff == "flrig") {
+			if (!flrig_connected && warning == "flrig: " + why) return;
+		} else {
+			if (rig == SOCK_NONE) return;
+		}
+		fprintf(stderr, "simpledigi-engine: %s: %s\n", eff == "flrig" ? "flrig" : "rigctld", why.c_str());
 		if (c.cfg.ptt == "rigctld") {
-			// The radio may be keyed: one more "T 0" on the link before it goes
-			// (rigctld may yet act on it), and the radio session ends here, so
-			// that no start is accepted until a new link has confirmed PTT off.
-			if (keyed || unkey_pending || em_keyed) {
+			if (eff != "flrig" && (keyed || unkey_pending || em_keyed)) {
 				static const char off[] = "T 0\n";
 				net::send_all(rig, off, sizeof off - 1, 100);
 			}
 			if (gen != 0) { gen = 0; t.radio_lost(); }
 		}
 		rig_close();
-		warning = "rigctld: " + why;
+		std::string words;
+		if (eff == "hamlib") {
+			words = runner.last_words();
+			stop_managed();
+		}
+		warning = (eff == "flrig" ? "flrig: " : "rigctld: ") + why + (words.empty() ? "" : " (" + words + ")");
+		rig_state = "notAnswering";
 		rig_next_try = clk::now() + std::chrono::milliseconds(RIG_RETRY_MS);
 		push_rig();
 	}
@@ -658,29 +718,186 @@ struct SoundCard::Ctl {
 		}
 		return true;
 	}
+	static std::string hamlib_error_text(int code, const std::string &raw)
+	{
+		switch (-code) {
+		case 20: return "the rig is switched off";
+		case 5:  return "the rig did not answer (check power, baud rate, and that no other app holds the serial port)";
+		case 6:  return "input/output error talking to the rig (check the cable and that no other app holds the serial port)";
+		case 8:
+		case 10: return "the rig's answers make no sense (wrong rig model or baud rate?)";
+		case 13:
+		case 14: return "the rig's bus is busy or failing";
+		default: return raw;
+		}
+	}
 	static int rprt(const std::vector<std::string> &lines)   // the RPRT code; 1 when there is none
 	{
 		if (lines.empty() || lines[0].rfind("RPRT", 0) != 0) return 1;
 		return atoi(lines[0].c_str() + 4);
 	}
+	void rig_service_flrig(clk::time_point now)
+	{
+		if (keyed) return;
+		if (unkey_pending) {
+			if (now < unkey_retry) return;
+			confirm_unkey();
+			if (unkey_pending) { unkey_retry = now + std::chrono::milliseconds(RIG_RETRY_MS); return; }
+		}
+		if (!flrig_connected) {
+			if (now < rig_next_try) return;
+			std::string xcvr, err;
+			if (!rig_control::FlrigClient::get_xcvr(c.cfg.flrig_host, c.cfg.flrig_port, xcvr, err)) {
+				rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+				std::string w = "flrig at " + c.cfg.flrig_host + ":" + std::to_string(c.cfg.flrig_port) + " is not answering (" + err + ")";
+				rig_state = "notAnswering";
+				if (w != warning || !rig_reported) { warning = w; push_rig(); }
+				return;
+			}
+			if (xcvr.empty()) {
+				rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+				std::string w = "flrig at " + c.cfg.flrig_host + ":" + std::to_string(c.cfg.flrig_port) + " has no rig connected. Start its connection in flrig (Config > Setup > Transceiver, Init).";
+				rig_state = "notAnswering";
+				if (w != warning || !rig_reported) { warning = w; push_rig(); }
+				return;
+			}
+			flrig_model = xcvr;
+			rig_control::FlrigClient::get_modes(c.cfg.flrig_host, c.cfg.flrig_port, flrig_modes, err);
+			flrig_connected = true;
+			rig_state = "connected";
+			warning.clear();
+			rig_next_poll = now;
+			fprintf(stderr, "simpledigi-engine: flrig at %s:%d connected (%s)\n", c.cfg.flrig_host.c_str(), c.cfg.flrig_port, flrig_model.c_str());
+		}
+		if (t.state == TxControl::RX) {
+			std::deque<Request> todo;
+			{ std::lock_guard<std::mutex> l(c.req_m); todo.swap(c.requests); }
+			for (const Request &r : todo) {
+				std::string err;
+				if (r.hz) {
+					if (!rig_control::FlrigClient::set_vfo(c.cfg.flrig_host, c.cfg.flrig_port, r.hz, err)) { rig_lost(err); return; }
+				}
+				if (!r.mode.empty()) {
+					std::string picked = rig_control::flrig_pick_mode(r.mode, flrig_modes);
+					if (picked.empty()) {
+						warning = "flrig has no matching mode for " + r.mode;
+						push_rig();
+					} else if (!rig_control::FlrigClient::set_mode(c.cfg.flrig_host, c.cfg.flrig_port, picked, err)) {
+						rig_lost(err);
+						return;
+					}
+				}
+				rig_next_poll = now;
+			}
+		}
+		if (now < rig_next_poll) return;
+		rig_next_poll = now + std::chrono::milliseconds(RIG_POLL_MS);
+		std::string err, m, xcvr_after;
+		unsigned long long f = 0;
+		if (!rig_control::FlrigClient::get_vfo(c.cfg.flrig_host, c.cfg.flrig_port, f, err)) { rig_lost(err); return; }
+		if (!rig_control::FlrigClient::get_mode(c.cfg.flrig_host, c.cfg.flrig_port, m, err)) { rig_lost(err); return; }
+		// Re-check transceiver name so flrig's fake 14070000 with no rig is ignored.
+		if (!rig_control::FlrigClient::get_xcvr(c.cfg.flrig_host, c.cfg.flrig_port, xcvr_after, err)) { rig_lost(err); return; }
+		if (xcvr_after.empty()) {
+			flrig_connected = false;
+			flrig_model.clear();
+			freq = 0;
+			mode.clear();
+			rig_state = "notAnswering";
+			warning = "flrig at " + c.cfg.flrig_host + ":" + std::to_string(c.cfg.flrig_port) + " has no rig connected. Start its connection in flrig (Config > Setup > Transceiver, Init).";
+			rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+			push_rig();
+			return;
+		}
+		bool model_changed = xcvr_after != flrig_model;
+		flrig_model = xcvr_after;
+		if (f != freq || m != mode || model_changed || !rig_reported) { freq = f; mode = m; push_rig(); }
+	}
 	void rig_service(clk::time_point now)
 	{
-		if (!needs_rig()) return;
+		const std::string eff = eff_kind();
+		if (eff == "none") return;
+		if (eff == "flrig") { rig_service_flrig(now); return; }
 		if (rig == SOCK_NONE) {
 			if (keyed) return;   // a connect can hold this thread up for a second: never while keyed
 			if (now < rig_next_try) return;
-			std::string err;
-			rig = net::connect_tcp(c.cfg.rig_host, c.cfg.rig_port, 1000, err);
-			if (rig == SOCK_NONE) {
-				rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
-				std::string w = "rigctld at " + c.cfg.rig_host + ":" + std::to_string(c.cfg.rig_port) + " is not answering (" + err + "); start it, or choose another PTT";
-				if (w != warning) { warning = w; push_rig(); }
-				return;
+			if (eff == "hamlib") {
+				if (c.cfg.rig_hamlib_model <= 0 || (c.cfg.rig_hamlib_model != 1 && c.cfg.rig_serial_port.empty())) {
+					rig_state = "off";
+					std::string w = "Choose a rig model and serial port in Settings \xe2\x86\x92 Rig Control";
+					if (w != warning || !rig_reported) { warning = w; last_cfg_warn = w; push_rig(); }
+					rig_next_try = now + std::chrono::milliseconds(500);
+					return;
+				}
+				if (managed_port == 0) {
+					rig_control::RigctldProcess::Options opt;
+					opt.model = c.cfg.rig_hamlib_model;
+					opt.serial_port = c.cfg.rig_serial_port;
+					opt.baud = c.cfg.rig_baud;
+					opt.conf = c.cfg.rig_hamlib_conf;
+					opt.rigctld_path = c.cfg.rigctld_path;
+					opt.pid_file = c.cfg.pid_file;
+					std::string err;
+					int p = 0;
+					if (!runner.start(opt, p, err)) {
+						rig_state = "error";
+						warning = err;
+						rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+						push_rig();
+						return;
+					}
+					managed_port = p;
+					hamlib_connect_deadline = now + std::chrono::milliseconds(HAMLIB_START_WAIT_MS);
+					rig_state = "opening";
+					warning.clear();
+					model_name = rig_control::model_label(c.cfg.rig_hamlib_model, c.cfg.rigctld_path);
+					push_rig();
+				}
+				if (!runner.is_running()) {
+					std::string why = runner.why_stopped();
+					stop_managed();
+					rig_state = "error";
+					warning = why;
+					rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+					push_rig();
+					return;
+				}
+				std::string err;
+				rig = net::connect_tcp("127.0.0.1", managed_port, 250, err);
+				if (rig == SOCK_NONE) {
+					if (now >= hamlib_connect_deadline) {
+						std::string words = runner.last_words();
+						stop_managed();
+						rig_state = "error";
+						warning = words.empty() ? "rigctld did not start listening." : "rigctld did not start listening. " + words;
+						rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+						push_rig();
+					} else {
+						rig_next_try = now + std::chrono::milliseconds(200);
+					}
+					return;
+				}
+				em_rig = (long long)rig;
+				rig_state = "connected";
+				warning.clear();
+				rig_next_poll = now;
+				fprintf(stderr, "simpledigi-engine: managed rigctld connected on 127.0.0.1:%d\n", managed_port);
+			} else {
+				std::string err;
+				rig = net::connect_tcp(c.cfg.rig_host, c.cfg.rig_port, 1000, err);
+				if (rig == SOCK_NONE) {
+					rig_next_try = now + std::chrono::milliseconds(RIG_RETRY_MS);
+					std::string w = "rigctld at " + c.cfg.rig_host + ":" + std::to_string(c.cfg.rig_port) + " is not answering (" + err + "); start it, or choose another PTT";
+					rig_state = "notAnswering";
+					if (w != warning || !rig_reported) { warning = w; push_rig(); }
+					return;
+				}
+				em_rig = (long long)rig;
+				rig_state = "connected";
+				warning.clear();
+				rig_next_poll = now;
+				fprintf(stderr, "simpledigi-engine: rigctld at %s:%d connected\n", c.cfg.rig_host.c_str(), c.cfg.rig_port);
 			}
-			em_rig = (long long)rig;
-			warning.clear();
-			rig_next_poll = now;
-			fprintf(stderr, "simpledigi-engine: rigctld at %s:%d connected\n", c.cfg.rig_host.c_str(), c.cfg.rig_port);
 		}
 		if (keyed) return;   // nothing but PTT while keyed
 		// PTT off not confirmed: before anything else, until rigctld confirms it.
@@ -713,23 +930,77 @@ struct SoundCard::Ctl {
 		rig_next_poll = now + std::chrono::milliseconds(RIG_POLL_MS);
 		std::vector<std::string> lines;
 		if (!rig_ask("f\n", lines, 1, RIG_REPLY_MS)) return;
-		unsigned long long f = lines.empty() || rprt(lines) != 1 ? 0 : strtoull(lines[0].c_str(), 0, 10);
+		int fr = rprt(lines);
+		if (fr != 1) {
+			std::string w = "rigctld: " + (lines.empty() ? std::string("error reading frequency") : hamlib_error_text(fr, lines[0]));
+			rig_online = false;
+			rig_state = "notAnswering";
+			rig_next_poll = now + std::chrono::milliseconds(RIG_RETRY_MS);
+			if (w != warning || !rig_reported) { warning = w; push_rig(); }
+			return;
+		}
+		unsigned long long f = lines.empty() ? 0 : strtoull(lines[0].c_str(), 0, 10);
 		if (!rig_ask("m\n", lines, 2, RIG_REPLY_MS)) return;
-		std::string m = lines.empty() || rprt(lines) != 1 ? "" : lines[0];
-		if (f != freq || m != mode || !rig_reported) { freq = f; mode = m; push_rig(); }
+		int mr = rprt(lines);
+		if (mr != 1) {
+			std::string w = "rigctld: " + (lines.empty() ? std::string("error reading mode") : hamlib_error_text(mr, lines[0]));
+			rig_online = false;
+			rig_state = "notAnswering";
+			rig_next_poll = now + std::chrono::milliseconds(RIG_RETRY_MS);
+			if (w != warning || !rig_reported) { warning = w; push_rig(); }
+			return;
+		}
+		std::string m = lines.empty() ? "" : lines[0];
+		bool recovered = !rig_online || !warning.empty();
+		rig_online = true;
+		rig_state = "connected";
+		warning.clear();
+		if (f != freq || m != mode || recovered || !rig_reported) { freq = f; mode = m; push_rig(); }
 	}
 	// The rig event and the host's dial, as the TCI client gives them.
 	void push_rig()
 	{
-		if (!needs_rig()) return;
-		const bool connected = rig != SOCK_NONE;
+		const std::string eff = eff_kind();
+		if (eff == "none") {
+			Json j = Json::object();
+			j["connected"] = false;
+			j["protocol"] = "none";
+			j["state"] = "off";
+			j["device"] = "";
+			j["frequencyHz"] = 0.0;
+			j["modulation"] = "";
+			j["sideband"] = "usb";
+			j["filterLoHz"] = 0;
+			j["filterHiHz"] = 0;
+			j["transmitting"] = keyed;
+			if (!warning.empty()) j["rigWarning"] = warning;
+			c.events.push(Event::state("rig", j));
+			rig_reported = true;
+			Host *h = &c.host;
+			h->post([h] { h->set_rig(Host::RigInfo()); });
+			return;
+		}
+		const bool is_flrig = eff == "flrig";
+		const bool connected = is_flrig ? flrig_connected : (rig != SOCK_NONE && rig_online);
+		const bool lsb = is_flrig ? rig_control::flrig_mode_is_lsb(mode) : hamlib_lsb(mode);
+		std::string dev_label;
+		if (eff == "hamlib") {
+			if (!model_name.empty()) dev_label = model_name;
+			else if (!c.cfg.rig_serial_port.empty()) dev_label = c.cfg.rig_serial_port;
+			else dev_label = "Hamlib #" + std::to_string(c.cfg.rig_hamlib_model);
+		} else if (is_flrig) {
+			dev_label = !flrig_model.empty() ? flrig_model : (c.cfg.flrig_host + ":" + std::to_string(c.cfg.flrig_port));
+		} else {
+			dev_label = c.cfg.rig_host + ":" + std::to_string(c.cfg.rig_port);
+		}
 		Json j = Json::object();
 		j["connected"] = connected;
-		j["protocol"] = "rigctld";
-		j["device"] = c.cfg.rig_host + ":" + std::to_string(c.cfg.rig_port);
+		j["protocol"] = eff;
+		j["state"] = connected ? "connected" : rig_state;
+		j["device"] = dev_label;
 		j["frequencyHz"] = (double)freq;
 		j["modulation"] = mode;
-		j["sideband"] = hamlib_lsb(mode) ? "lsb" : "usb";
+		j["sideband"] = lsb ? "lsb" : "usb";
 		j["filterLoHz"] = 0;
 		j["filterHiHz"] = 0;
 		j["transmitting"] = keyed;
@@ -738,14 +1009,31 @@ struct SoundCard::Ctl {
 		rig_reported = true;
 		Host::RigInfo ri;
 		ri.vfo_hz = connected ? freq : 0;
-		ri.usb = !hamlib_lsb(mode);
+		ri.usb = !lsb;
 		Host *h = &c.host;
 		h->post([h, ri] { h->set_rig(ri); });
 	}
 
-	// "T 0" on the link there is now, for an unkey rigctld did not confirm.
+	// "T 0" / rig.set_ptt(0) for an unkey that was not confirmed.
 	void confirm_unkey()
 	{
+		if (eff_kind() == "flrig") {
+			std::string err;
+			if (!rig_control::FlrigClient::set_ptt(c.cfg.flrig_host, c.cfg.flrig_port, false, err)) {
+				warning = "flrig refused PTT off (" + err + "): the radio may still be transmitting";
+				fprintf(stderr, "simpledigi-engine: %s\n", warning.c_str());
+				push_rig();
+				return;
+			}
+			fprintf(stderr, "simpledigi-engine: flrig confirmed PTT off\n");
+			unkey_pending = false;
+			em_keyed = false;
+			warning.clear();
+			if (gen == 0) gen = t.radio_ready();
+			t.set_ptt(TxControl::PTT_OFF);
+			push_rig();
+			return;
+		}
 		std::vector<std::string> lines;
 		if (!rig_ask("T 0\n", lines, 1, PTT_REPLY_MS)) return;   // the link went again
 		if (rprt(lines) != 0) {
@@ -772,6 +1060,13 @@ struct SoundCard::Ctl {
 			return true;
 		}
 		if (how == "rigctld") {
+			if (eff_kind() == "flrig") {
+				if (!rig_control::FlrigClient::set_ptt(c.cfg.flrig_host, c.cfg.flrig_port, on, err)) {
+					rig_lost(err);
+					return false;
+				}
+				return true;
+			}
 			std::vector<std::string> lines;
 			if (!rig_ask(on ? "T 1\n" : "T 0\n", lines, 1, PTT_REPLY_MS)) { err = "rigctld did not answer"; return false; }
 			if (rprt(lines) != 0) { err = "rigctld refused PTT (" + (lines.empty() ? std::string() : lines[0]) + ")"; return false; }
@@ -887,14 +1182,90 @@ struct SoundCard::Ctl {
 		}
 	}
 
-	// One turn: follow the transmit state, keep the output fed, talk to rigctld.
+	// Live rig / PTT reconfiguration (when not keyed and in RX).
+	void check_reconfig(clk::time_point now)
+	{
+		if (keyed || t.state != TxControl::RX || unkey_pending) return;
+		{
+			std::lock_guard<std::mutex> l(c.reconfig_m);
+			if (c.reconfig_pending) {
+				pending_cfg = c.reconfig_cfg;
+				bool imm = c.reconfig_immediate;
+				c.reconfig_pending = false;
+				c.reconfig_immediate = false;
+				pending_reconfig = true;
+				reconfig_due = imm ? now : (now + std::chrono::milliseconds(150));
+			}
+		}
+		if (!pending_reconfig || now < reconfig_due) return;
+		pending_reconfig = false;
+
+		const Config old = c.cfg;
+		const Config &nc = pending_cfg;
+		const bool ptt_serial_changed = (nc.ptt != old.ptt) || (nc.ptt_port != old.ptt_port);
+
+		rig_close();
+		stop_managed();
+		flrig_model.clear();
+		model_name.clear();
+		freq = 0;
+		mode.clear();
+		warning.clear();
+		last_cfg_warn.clear();
+		rig_state = "off";
+		rig_reported = false;
+		{ std::lock_guard<std::mutex> l(c.req_m); c.requests.clear(); }
+
+		c.cfg.ptt = nc.ptt;
+		c.cfg.ptt_port = nc.ptt_port;
+		c.cfg.ptt_delay_ms = nc.ptt_delay_ms;
+		c.cfg.rig_control = nc.rig_control;
+		c.cfg.rig_hamlib_model = nc.rig_hamlib_model;
+		c.cfg.rig_serial_port = nc.rig_serial_port;
+		c.cfg.rig_baud = nc.rig_baud;
+		c.cfg.rig_hamlib_conf = nc.rig_hamlib_conf;
+		c.cfg.rigctld_path = nc.rigctld_path;
+		c.cfg.pid_file = nc.pid_file;
+		c.cfg.rig_host = nc.rig_host;
+		c.cfg.rig_port = nc.rig_port;
+		c.cfg.flrig_host = nc.flrig_host;
+		c.cfg.flrig_port = nc.flrig_port;
+
+		if (ptt_serial_changed) {
+			d.close_serial();
+			serial_ok = true;
+			if (c.cfg.ptt == "rts" || c.cfg.ptt == "dtr") {
+				if (c.cfg.ptt_port.empty()) {
+					serial_ok = false;
+					warning = "PTT on " + upper(c.cfg.ptt) + " needs a serial port";
+				} else {
+					std::string err;
+					if (!d.open_serial(c.cfg.ptt_port, c.cfg.ptt == "rts" ? 1 : 2, err)) {
+						serial_ok = false;
+						warning = "PTT: " + err;
+					}
+				}
+			}
+		}
+
+		c.has_rig_control = eff_kind() != "none";
+		rig_next_try = now;
+		rig_next_poll = now;
+		push_rig();
+	}
+
+	// One turn: follow the transmit state, keep the output fed, talk to rigctld/flrig.
 	void service()
 	{
 		const auto now = clk::now();
+		check_reconfig(now);
 		const unsigned id = t.tx_id;
-		// The radio session: the output is open; for rigctld PTT, rigctld answers
-		// and has confirmed the last unkey.
-		const bool ready = c.cfg.ptt != "rigctld" || (rig != SOCK_NONE && !unkey_pending);
+		const std::string eff = eff_kind();
+		// The radio session: the output is open; for CAT PTT, the rig backend
+		// answers and has confirmed the last unkey; for serial PTT, the port is open.
+		const bool ready = c.cfg.ptt == "rigctld"
+			? ((eff == "flrig" ? flrig_connected : (rig != SOCK_NONE)) && !unkey_pending)
+			: ((c.cfg.ptt == "rts" || c.cfg.ptt == "dtr") ? serial_ok : true);
 		if (ready && gen == 0) gen = t.radio_ready();
 		else if (!ready && gen != 0) { gen = 0; t.radio_lost(); }
 		const bool want = may_transmit();
@@ -903,7 +1274,7 @@ struct SoundCard::Ctl {
 		if (keyed) {
 			// 2. rigctld gone while keyed (nothing is sent to it then, so
 			// only its closing the link says so): stop the audio at once.
-			if (c.cfg.ptt == "rigctld" && rig != SOCK_NONE && net::wait_readable(rig, 0)) {
+			if (c.cfg.ptt == "rigctld" && eff != "flrig" && rig != SOCK_NONE && net::wait_readable(rig, 0)) {
 				char b[256];
 				const int n = net::recv_some(rig, b, sizeof b);
 				if (n == 0 || n == -1) {
@@ -984,14 +1355,20 @@ void SoundCard::ctl_run()
 	}
 	s.unkey(false);
 	if (s.unkey_pending) {   // one more try on the way out, a connect included
-		if (s.rig == SOCK_NONE) {
-			std::string err;
-			s.rig = net::connect_tcp(cfg.rig_host, cfg.rig_port, 1000, err);
-			if (s.rig != SOCK_NONE) em_rig = (long long)s.rig;
+		if (s.eff_kind() == "flrig") {
+			s.confirm_unkey();
+		} else {
+			if (s.rig == SOCK_NONE && s.eff_kind() == "rigctld") {
+				std::string err;
+				s.rig = net::connect_tcp(cfg.rig_host, cfg.rig_port, 1000, err);
+				if (s.rig != SOCK_NONE) em_rig = (long long)s.rig;
+			}
+			if (s.rig != SOCK_NONE) s.confirm_unkey();
 		}
-		if (s.rig != SOCK_NONE) s.confirm_unkey();
 	}
 	if (s.gen != 0) host.tx.radio_lost();
-	if (s.needs_rig()) { s.rig_close(); s.push_rig(); }
+	s.rig_close();
+	s.stop_managed();
+	if (s.needs_rig()) s.push_rig();
 	else { Host *h = &host; h->post([h] { h->set_rig(Host::RigInfo()); }); }
 }

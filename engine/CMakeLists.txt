@@ -9,6 +9,7 @@ add_executable(simpledigi-engine
   fldigi_import.cxx
   tci.cxx
   soundcard.cxx
+  rig_control.cxx
   monitor.cxx
   iq.cxx
   auth.cxx

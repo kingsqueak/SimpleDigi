@@ -25,6 +25,9 @@
     <Compile Include="../../src/SimpleDigi/Cw/CwWordFormer.cs" Link="Linked/CwWordFormer.cs" />
     <!-- The Heard list's rules (SigID and RSID lines, a station's text) -->
     <Compile Include="../../src/SimpleDigi/ViewModels/Heard.cs" Link="Linked/Heard.cs" />
+    <!-- Settings and Rig Control view model: plain CommunityToolkit.Mvvm, no Avalonia. -->
+    <Compile Include="../../src/SimpleDigi/ViewModels/SettingsViewModel.cs" Link="Linked/SettingsViewModel.cs" />
+    <Compile Include="../../src/SimpleDigi/ViewModels/SettingsViewModel.Rig.cs" Link="Linked/SettingsViewModel.Rig.cs" />
     <EmbeddedResource Include="../../src/SimpleDigi/Cw/cw-words.txt" LogicalName="cw-words.txt" />
   </ItemGroup>
 </Project>

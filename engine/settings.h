@@ -51,10 +51,18 @@ struct EngineSettings {
 	// apart from gainDb and txLevelDb: a radio's USB input is often far hotter.
 	double      soundGainDb = 0.0;
 	double      soundTxLevelDb = -30.0;
-	// The radio's VFO and mode with a sound card: none or rigctld (hamlib).
+	// The radio's VFO and mode with a sound card: none, hamlib (rigctld started
+	// here), rigctld (already running), or flrig (XML-RPC).
 	std::string rigControl = "none";
+	int         rigHamlibModel = 0;
+	std::string rigSerialPort;
+	int         rigBaud = 115200;
+	std::string rigHamlibConf;
+	std::string rigctldPath;
 	std::string rigctldHost = "127.0.0.1";
 	int         rigctldPort = 4532;
+	std::string flrigHost = "127.0.0.1";
+	int         flrigPort = 12345;
 	// Transmit. The two limits are read each time a transmission starts and
 	// are cut to TxControl::MAX_SECONDS / MAX_TUNE_SECONDS (engine/tx.h).
 	int         txMaxSeconds = 300;

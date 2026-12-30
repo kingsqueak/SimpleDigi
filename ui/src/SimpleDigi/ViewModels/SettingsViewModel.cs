@@ -159,37 +159,61 @@ public sealed partial class SettingsPageVm(string id, string title, string note)
 public sealed partial class SettingsViewModel : ObservableObject
 {
     public const string UiPage = "ui";
+    public const string RigPage = "rig";
     private const string ModemNote = "A change is sent to the engine at once, and the running modem starts again with it.";
     private const string EngineNote =
         "What the engine starts with. Mode, carrier and audio source follow what you do in the main window; " +
         "changing them here changes the settings file, not the running engine. Port and bind take effect at the next start.";
     private const string UiNote = "This program's own settings. They take effect the next time SimpleDigi starts.";
+    private const string RigNote =
+        "Read and set your radio's frequency and mode (and optionally key PTT) while using a sound card. " +
+        "Changes apply right away while receiving.";
 
     private readonly UiSettings _ui;
     private readonly Func<string, JsonNode, Task<string?>> _setEngine;
     private readonly Func<bool, IReadOnlyList<string>?, Task<(JsonObject? Reply, string? Error)>>? _import;
+    private readonly Func<Task<IReadOnlyList<string>>>? _getRigPorts;
+    private readonly Func<bool, Task<JsonObject?>>? _getHamlib;
+    private readonly Func<Task<string?>>? _reconnectRig;
     private bool _canEdit;
     private readonly Dictionary<string, SettingItem> _byKey = [];
     private string? _wanted;
+    private SettingsPageVm? _rigPageVm;
 
     public ObservableCollection<SettingsPageVm> Pages { get; } = [];
     public ObservableCollection<SettingItem> Shown { get; } = [];
 
-    [ObservableProperty] private SettingsPageVm? _selectedPage;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRigPage), nameof(ShowSettingsList))]
+    private SettingsPageVm? _selectedPage;
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _heading = "";
     [ObservableProperty] private string _note = "";
     [ObservableProperty] private string _status = "";
-    [ObservableProperty] private bool _searching;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRigPage), nameof(ShowSettingsList))]
+    private bool _searching;
+
+    public bool ShowRigPage => !ImportOpen && !Searching && SelectedPage?.Id == RigPage;
+    public bool ShowSettingsList => !ImportOpen && !ShowRigPage;
 
     /// <param name="setEngine">Sends <c>settings.set</c>; the refusal's text, or null when accepted.</param>
     /// <param name="import">Sends <c>settings.import</c> (apply, keys): the reply, or the refusal's text.</param>
+    /// <param name="getRigPorts">Sends <c>rig.ports</c>.</param>
+    /// <param name="getHamlib">Sends <c>rig.hamlib</c>.</param>
+    /// <param name="reconnectRig">Sends <c>rig.reconnect</c>.</param>
     public SettingsViewModel(UiSettings ui, Func<string, JsonNode, Task<string?>> setEngine,
-        Func<bool, IReadOnlyList<string>?, Task<(JsonObject? Reply, string? Error)>>? import = null)
+        Func<bool, IReadOnlyList<string>?, Task<(JsonObject? Reply, string? Error)>>? import = null,
+        Func<Task<IReadOnlyList<string>>>? getRigPorts = null,
+        Func<bool, Task<JsonObject?>>? getHamlib = null,
+        Func<Task<string?>>? reconnectRig = null)
     {
         _ui = ui;
         _setEngine = setEngine;
         _import = import;
+        _getRigPorts = getRigPorts;
+        _getHamlib = getHamlib;
+        _reconnectRig = reconnectRig;
         Load(null, canEdit: false, "Not connected to the engine: its settings are not shown.");
     }
 
@@ -198,11 +222,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var keep = SelectedPage?.Id ?? _wanted;
         _canEdit = canEdit;
+        OnPropertyChanged(nameof(RigCanEdit));
         CanImport = canEdit && _import != null;
         if (!CanImport) ImportOpen = false;
         Pages.Clear();
         _byKey.Clear();
         Pages.Add(BuildUiPage());
+        _rigPageVm = new SettingsPageVm(RigPage, "Rig Control", RigNote);
+        Pages.Add(_rigPageVm);
         if (list != null)
             foreach (var p in list.Pages)
             {
@@ -210,7 +237,14 @@ public sealed partial class SettingsViewModel : ObservableObject
                 foreach (var s in list.On(p.Id))
                 {
                     var item = new SettingItem(s, p.Title, (i, v) => _setEngine(i.Key, v)) { CanEdit = canEdit };
-                    item.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(SettingItem.IsModified)) page.Count(); };
+                    item.PropertyChanged += (_, e) =>
+                    {
+                        if (e.PropertyName == nameof(SettingItem.IsModified))
+                        {
+                            page.Count();
+                            UpdateRigModifiedCount();
+                        }
+                    };
                     page.Items.Add(item);
                     _byKey[s.Key] = item;
                 }
@@ -218,12 +252,13 @@ public sealed partial class SettingsViewModel : ObservableObject
                 page.Count();
                 Pages.Add(page);
             }
+        LoadRigFromSettings(list);
         Status = status;
         SelectedPage = Pages.FirstOrDefault(p => p.Id == keep) ?? Pages.FirstOrDefault(p => p.Id == SettingsList.General) ?? Pages[0];
         Refresh();
     }
 
-    /// <summary>Open on this page (a modem's) when there is one.</summary>
+    /// <summary>Open on this page (a modem's or <see cref="RigPage"/>) when there is one.</summary>
     public void Want(string? pageId)
     {
         _wanted = pageId;
@@ -234,12 +269,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void OnChanged(string key, JsonNode? value)
     {
         if (_byKey.TryGetValue(key, out var item)) item.Show(value);
+        OnRigSettingEvent(key, value);
     }
 
     partial void OnSelectedPageChanged(SettingsPageVm? value)
     {
         if (value != null && Search.Length > 0) Search = "";
         else Refresh();
+        if (value?.Id == RigPage) OnRigPageShown();
     }
 
     partial void OnSearchChanged(string value) => Refresh();
@@ -273,7 +310,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<string> ImportNotes { get; } = [];
     [ObservableProperty] private bool _canImport;
     /// <summary>The import panel is shown in place of the settings.</summary>
-    [ObservableProperty] private bool _importOpen;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRigPage), nameof(ShowSettingsList))]
+    private bool _importOpen;
     [ObservableProperty] private string _importFrom = "";
     [ObservableProperty] private string _importSummary = "";
     [ObservableProperty] private bool _importBusy;

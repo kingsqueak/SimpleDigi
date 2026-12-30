@@ -6,6 +6,7 @@
 #include "host.h"
 #include "tci.h"
 #include "soundcard.h"
+#include "rig_control.h"
 #include "iq.h"
 #include "settings.h"
 #include "auth.h"
@@ -86,6 +87,7 @@ const CommandInfo COMMANDS[] = {
 	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
 	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true }, { "audio.devices", true },
 	{ "settings.set", true }, { "settings.save", true }, { "settings.import", true }, { "rig.set", true },
+	{ "rig.ports", false }, { "rig.hamlib", false }, { "rig.reconnect", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
 	{ "spot.report", true },
@@ -137,6 +139,7 @@ const FieldSpec FIELDS[] = {
 	{ "settings.import", "path", F_STR, false }, { "settings.import", "apply", F_BOOL, false },
 	{ "settings.import", "keys", F_ANY, false },
 	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false }, { "rig.set", "centerRfHz", F_NUM, false },
+	{ "rig.hamlib", "refresh", F_BOOL, false },
 	{ "tx.send", "text", F_STR, true },
 	{ "audio.record", "on", F_BOOL, true }, { "audio.record", "path", F_STR, false }, { "audio.record", "overwrite", F_BOOL, false },
 	{ "tx.wav", "text", F_STR, true }, { "tx.wav", "path", F_STR, true }, { "tx.wav", "sampleRate", F_INT, false },
@@ -323,6 +326,7 @@ public:
 		pskr.close();   // what is waiting goes now
 		tci.close();
 		sound.close();
+		if (hamlib_worker.joinable()) hamlib_worker.join();
 		host.stop();
 		net::close(lsock);
 		net::close(wake_rd);
@@ -337,6 +341,8 @@ private:
 	std::atomic<bool> &stop;
 	TciClient tci;
 	SoundCard sound;
+	std::thread hamlib_worker;
+	std::atomic<bool> hamlib_running{false};
 	// flmsg, flamp and flarq (engine.nbems): their listeners live in this loop.
 	Nbems nbems;
 	// PSK Reporter (engine.pskReporter): fed by the spotter's messages and spot.report.
@@ -727,7 +733,7 @@ private:
 		h["role"] = c.control ? "control" : "monitor";
 		Json caps = Json::array();
 		// audio.iq: TCI IQ sources, stream 1, rfHz on rx.set and tx.*, rig.set centerRfHz, audio.set iqSwap
-		for (const char *k : { "rx", "tx", "rig", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems", "spots", "pskreporter", "audio.record", "audio.monitor", "tx.wav" }) caps.push(k);
+		for (const char *k : { "rx", "tx", "rig", "rig.control", "spectrum", "scope", "images", "messages", "rsid", "sigid", "audio.tci", "audio.wav", "audio.iq", "audio.soundcard", "settings", "decoders", "tx.picture", "nbems", "spots", "pskreporter", "audio.record", "audio.monitor", "tx.wav" }) caps.push(k);
 		h["capabilities"] = caps;
 		send_json(c, h);
 		send_state(c);
@@ -1203,6 +1209,35 @@ private:
 		host.audio_begin();   // drop audio still waiting
 	}
 
+	static SoundCard::Config build_soundcard_config(const EngineSettings &e, const std::string &settings_path)
+	{
+		SoundCard::Config sc;
+		sc.input = e.soundInput; sc.output = e.soundOutput;
+		sc.ptt = e.pttMethod; sc.ptt_port = e.pttPort; sc.ptt_delay_ms = e.pttDelayMs;
+		sc.rig_control = e.rigControl;
+		sc.rig_hamlib_model = e.rigHamlibModel;
+		sc.rig_serial_port = e.rigSerialPort;
+		sc.rig_baud = e.rigBaud;
+		sc.rig_hamlib_conf = e.rigHamlibConf;
+		sc.rigctld_path = e.rigctldPath;
+		sc.pid_file = rig_control::pid_file_for(settings_path);
+		sc.rig_host = e.rigctldHost; sc.rig_port = e.rigctldPort;
+		sc.flrig_host = e.flrigHost; sc.flrig_port = e.flrigPort;
+		sc.rx_ppm = e.rxPpm; sc.tx_ppm = e.txPpm;
+		return sc;
+	}
+
+	static bool is_rig_setting(const std::string &key)
+	{
+		return key == "engine.rigControl" || key == "engine.rigHamlibModel" ||
+			key == "engine.rigSerialPort" || key == "engine.rigBaud" ||
+			key == "engine.rigHamlibConf" || key == "engine.rigctldPath" ||
+			key == "engine.rigctldHost" || key == "engine.rigctldPort" ||
+			key == "engine.flrigHost" || key == "engine.flrigPort" ||
+			key == "engine.pttMethod" || key == "engine.pttPort" ||
+			key == "engine.pttDelayMs";
+	}
+
 	bool open_source(const Json &j, std::string &code, std::string &message)
 	{
 		std::string source = j["source"].str();
@@ -1239,16 +1274,8 @@ private:
 			// returned, and the task, when it runs, must still have its promise.
 			auto p = std::make_shared<std::promise<SoundCard::Config> >();
 			std::future<SoundCard::Config> fut = p->get_future();
-			post([p] {
-				const EngineSettings &e = settings::engine;
-				SoundCard::Config sc;
-				sc.input = e.soundInput; sc.output = e.soundOutput;
-				sc.ptt = e.pttMethod; sc.ptt_port = e.pttPort; sc.ptt_delay_ms = e.pttDelayMs;
-				sc.rigctld = e.rigControl == "rigctld";
-				sc.rig_host = e.rigctldHost; sc.rig_port = e.rigctldPort;
-				sc.rx_ppm = e.rxPpm; sc.tx_ppm = e.txPpm;
-				p->set_value(sc);
-			});
+			const std::string spath = host.settings_path();
+			post([p, spath] { p->set_value(build_soundcard_config(settings::engine, spath)); });
 			if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) { code = "busy"; message = "the engine is busy: try again"; return false; }
 			SoundCard::Config sc = fut.get();
 			if (!j["input"].is_null()) sc.input = j["input"].str();
@@ -1627,10 +1654,14 @@ private:
 		} else if (cmd == "settings.set") {
 			std::string key = j["key"].str("");
 			Json value = j["value"];
-			post([h, s = &sound, cid, cmd, id, key, value] {
+			const std::string spath = host.settings_path();
+			post([h, s = &sound, cid, cmd, id, key, value, spath] {
 				Err e;
-				h->emit(Event::reply(cid, h->set_setting(key, value, e) ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
+				bool ok = h->set_setting(key, value, e);
+				h->emit(Event::reply(cid, ok ? reply_ok(cmd, id) : reply_fail(cmd, id, e.code, e.message)));
 				s->set_ppm(settings::engine.rxPpm, settings::engine.txPpm);   // the clock corrections apply at once
+				if (ok && s->is_open() && is_rig_setting(key))
+					s->reconfigure_rig(build_soundcard_config(settings::engine, spath), false);
 			});
 		} else if (cmd == "settings.import") {
 			// Only a file named as fldigi names it: the engine may listen on
@@ -1708,6 +1739,65 @@ private:
 			std::string why;
 			if (pskr.add(r, why)) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, "not_reported", why));
+		} else if (cmd == "rig.ports") {
+			Json r = reply_ok(cmd, id);
+			Json ports = Json::array();
+			for (const std::string &p : rig_control::list_serial_ports()) ports.push(p);
+			r["ports"] = ports;
+			send_json(c, r);
+		} else if (cmd == "rig.hamlib") {
+			if (hamlib_running.load()) {
+				send_json(c, reply_fail(cmd, id, "busy", "already reading Hamlib rig list"));
+				return;
+			}
+			if (hamlib_worker.joinable()) hamlib_worker.join();
+			const bool refresh = j["refresh"].boolean(false);
+			auto p = std::make_shared<std::promise<std::string> >();
+			std::future<std::string> fut = p->get_future();
+			post([p] { p->set_value(settings::engine.rigctldPath); });
+			if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+				send_json(c, reply_fail(cmd, id, "busy", "the engine is busy: try again"));
+				return;
+			}
+			const std::string custom_path = fut.get();
+			hamlib_running = true;
+			hamlib_worker = std::thread([this, cid, cmd, id, custom_path, refresh] {
+				rig_control::HamlibInfo info = rig_control::hamlib_info(custom_path, refresh);
+				Json r = reply_ok(cmd, id);
+				r["found"] = info.found;
+				r["path"] = info.path;
+				r["version"] = info.version;
+				r["message"] = info.message;
+				Json models = Json::array();
+				for (const rig_control::HamlibModel &m : info.models) {
+					Json o = Json::object();
+					o["id"] = m.id;
+					o["mfg"] = m.mfg;
+					o["model"] = m.model;
+					o["status"] = m.status;
+					models.push(o);
+				}
+				r["models"] = models;
+				events.push(Event::reply(cid, r));
+				hamlib_running = false;
+			});
+		} else if (cmd == "rig.reconnect") {
+			if (host.tx.state != TxControl::RX) {
+				send_json(c, reply_fail(cmd, id, "busy", "not while transmitting"));
+				return;
+			}
+			if (sound.is_open()) {
+				auto p = std::make_shared<std::promise<SoundCard::Config> >();
+				std::future<SoundCard::Config> fut = p->get_future();
+				const std::string spath = host.settings_path();
+				post([p, spath] { p->set_value(build_soundcard_config(settings::engine, spath)); });
+				if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+					send_json(c, reply_fail(cmd, id, "busy", "the engine is busy: try again"));
+					return;
+				}
+				sound.reconfigure_rig(fut.get(), true);
+			}
+			send_json(c, reply_ok(cmd, id));
 		} else if (cmd == "rig.set") {
 			const Json &f = j["frequencyHz"], &md = j["modulation"], &ce = j["centerRfHz"];
 			if (f.is_null() && md.is_null() && ce.is_null()) { send_json(c, reply_fail(cmd, id, "bad_request", "rig.set needs frequencyHz, modulation or centerRfHz")); return; }

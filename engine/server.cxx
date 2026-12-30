@@ -87,7 +87,7 @@ const CommandInfo COMMANDS[] = {
 	{ "decoder.create", true }, { "decoder.destroy", true }, { "decoder.list", false },
 	{ "audio.open", true }, { "audio.close", true }, { "audio.set", true }, { "audio.devices", true },
 	{ "settings.set", true }, { "settings.save", true }, { "settings.import", true }, { "rig.set", true },
-	{ "rig.ports", false }, { "rig.hamlib", false }, { "rig.reconnect", true },
+	{ "rig.ports", false }, { "rig.hamlib", false }, { "rig.reconnect", true }, { "rig.qsy", true },
 	{ "tx.unlock", true }, { "tx.send", true }, { "tx.start", true }, { "tx.stop", true },
 	{ "tx.tune", true }, { "tx.set", true }, { "tx.picture", true },
 	{ "spot.report", true },
@@ -140,6 +140,7 @@ const FieldSpec FIELDS[] = {
 	{ "settings.import", "keys", F_ANY, false },
 	{ "rig.set", "frequencyHz", F_NUM, false }, { "rig.set", "modulation", F_STR, false }, { "rig.set", "centerRfHz", F_NUM, false },
 	{ "rig.hamlib", "refresh", F_BOOL, false },
+	{ "rig.qsy", "undo", F_BOOL, false },
 	{ "tx.send", "text", F_STR, true },
 	{ "audio.record", "on", F_BOOL, true }, { "audio.record", "path", F_STR, false }, { "audio.record", "overwrite", F_BOOL, false },
 	{ "tx.wav", "text", F_STR, true }, { "tx.wav", "path", F_STR, true }, { "tx.wav", "sampleRate", F_INT, false },
@@ -1824,6 +1825,45 @@ private:
 			}
 			if (sent) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, "failed", "the request could not be sent to the radio"));
+		} else if (cmd == "rig.qsy") {
+			if (host.tx.state != TxControl::RX) { send_json(c, reply_fail(cmd, id, "busy", "not while transmitting")); return; }
+			if (!sound.is_open()) { send_json(c, reply_fail(cmd, id, "bad_request", "QSY is only available in sound card mode")); return; }
+			const bool undo = j["undo"].boolean(false);
+			struct PlanResult { bool ok; Host::QsyPlan plan; Err err; };
+			auto p = std::make_shared<std::promise<PlanResult> >();
+			std::future<PlanResult> fut = p->get_future();
+			Host *h = &host;
+			post([h, undo, p] {
+				PlanResult res;
+				res.ok = h->qsy_plan(undo, res.plan, res.err);
+				p->set_value(res);
+			});
+			if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+				send_json(c, reply_fail(cmd, id, "busy", "the engine is busy: try again"));
+				return;
+			}
+			PlanResult res = fut.get();
+			if (!res.ok) { send_json(c, reply_fail(cmd, id, res.err.code, res.err.message)); return; }
+			if (!res.plan.moved) {
+				Json r = reply_ok(cmd, id);
+				r["moved"] = false;
+				r["frequencyHz"] = (double)res.plan.new_dial;
+				r["carrierHz"] = (int)lround(res.plan.new_carrier);
+				r["canUndo"] = res.plan.can_undo;
+				send_json(c, r);
+				return;
+			}
+			std::string why;
+			if (!sound.set_rig(res.plan.new_dial, "", why)) {
+				send_json(c, reply_fail(cmd, id, "no_radio", why));
+				return;
+			}
+			Host::QsyPlan plan = res.plan;
+			post([h, cid, cmd, id, plan] {
+				Json r = reply_ok(cmd, id);
+				h->qsy_apply(plan, r);
+				h->emit(Event::reply(cid, r));
+			});
 		} else if (cmd == "tx.unlock") {
 			if (host.tx.unlock(c.id)) send_json(c, reply_ok(cmd, id));
 			else send_json(c, reply_fail(cmd, id, "not_holder", "another client holds transmit; tx.lock first"));

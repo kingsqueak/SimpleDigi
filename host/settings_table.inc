@@ -47,6 +47,8 @@ SD_ROW(INT, LowFreqCutoff, 0, "Lowest audio frequency for a signal", "Signals ca
 SD_LIMITS(LowFreqCutoff, 0, 3000, 0, 300, "Hz")
 SD_ROW(INT, HighFreqCutoff, 3000, "Highest audio frequency for a signal", "In every mode, the top edge of your signal is kept below this. Set it to the top of your radio's receive filter, e.g. 2800 Hz, so a click near the edge cannot put a signal where the filter cuts it off.")
 SD_LIMITS(HighFreqCutoff, 1000, 4000, 2500, 3000, "Hz")
+SD_ROW(INT, SweetSpot, 1500, "Sweet spot", "The audio frequency QSY moves a tuned signal to in sound card mode with CAT rig control (and where the <GOHOME> macro tunes). Set it to the centre of your radio's passband filter, usually 1500 Hz.")
+SD_LIMITS(SweetSpot, 200, 3500, 1000, 2000, "Hz")
 SD_ROW(INT, SoftStart, 100, "Fade-in and fade-out time", "Your signal rises and falls smoothly over this time at the start and end of a transmission instead of switching hard, which avoids clicks heard across the band. Applies to the modes where the fade is turned on.")
 SD_LIMITS(SoftStart, 0, 1000, 50, 200, "ms")
 SD_ROW(BOOL, softDOMINOEX, true, "Fade in and out at start and end", "Ramps your signal up and down over a fraction of a second instead of switching it on and off at full strength. This avoids clicks and splatter next to your signal. Leave it on.")

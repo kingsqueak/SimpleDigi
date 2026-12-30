@@ -311,6 +311,7 @@ A command that is refused changes nothing.
 | `rig.set` | `frequencyHz` | number | one of the three | 10,000 to 25,000,000,000 |
 | | `modulation` | string | one of the three | letters, digits, `-`, `_`; 16 at most |
 | | `centerRfHz` | number | one of the three | an open IQ source; from `centerMinHz` to `centerMaxHz` |
+| `rig.qsy` | `undo` | boolean | | default false |
 | `tx.send` | `text` | string | yes | 1 to 16,000 bytes, no NUL |
 | `tx.start` | `stopWhenEmpty` | boolean | | default true |
 | | `rfHz` | number | | 10,000 to 25,000,000,000; IQ source: inside the window |
@@ -744,6 +745,7 @@ setting. Nothing is listed by hand.
 | Command | Fields | Does |
 |---|---|---|
 | `rig.set` | either or both of `frequencyHz` and `modulation` (a name the radio knows, such as `DIGU`) | Tunes the radio and sets its mode, over TCI, on the receiver given to `audio.open`; with a sound card through rigctld (see "Sound card"). The reply says only that the request was accepted; the change arrives as a `rig` event when the radio reports it. A radio that has not reported the frequency or mode 2 s after the engine sent it (ExpertSDR3 with its VFO locked takes the command and does nothing) gets `rigWarning` in `rig`, a sentence for the user that names what was asked and what the radio reports, and for a frequency asks whether the radio's VFO is locked; it goes at the next `rig.set` or when the radio's frequency or mode changes. `no_radio` without a connected TCI server or a sound card with rigctld, `busy` from the moment a `tx.start` or `tx.tune` is accepted until the transmission is over. |
+| `rig.qsy` | optional `undo` (boolean, default false) | Sound card mode only. Shifts the radio's dial via CAT and moves decoder 0's carrier so the tuned signal lands on `modem.SweetSpot` (keeping its RF frequency, respecting USB/LSB), or with `undo: true` returns to the saved pre-QSY dial and carrier. Replies with `moved`, `frequencyHz`, `carrierHz`, `canUndo`, and `txCarrierHz` (when `txLock` is active). While `txLock` is active, the held TX carrier is shifted by the matching offset to stay on the same RF frequency; if it would fall outside the passband (`LowFreqCutoff`..`HighFreqCutoff`), the QSY is refused with `out_of_range`. Refuses with `bad_request` outside sound card mode, `no_radio` without CAT, `busy` while transmitting, `out_of_range` if the dial or held TX is out of range, or `failed` when frequency is locked by mode settings (`ifkp_freqlock`, `mt63_at500`, `mt63_centered`) or when there is nothing to undo / the sideband changed since QSY. |
 
 `rig.set` does not need the transmit lock opened: changing frequency does
 not key the radio. **A rig command never reaches a keyed radio.** One that

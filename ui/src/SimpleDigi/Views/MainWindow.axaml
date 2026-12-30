@@ -326,6 +326,12 @@
           <Button Content="▶" Command="{Binding SearchUpCommand}" Width="26" Padding="0" HorizontalContentAlignment="Center"
                   ToolTip.Tip="Find the next signal above (PSK, RTTY and SCAMP)" />
           <Border Classes="div" />
+          <Button Name="QsyButton" Classes="seg" Content="QSY"
+                  Command="{Binding QsyCommand}"
+                  IsVisible="{Binding IsSoundCard}"
+                  IsEnabled="{Binding CanQsy}"
+                  ToolTip.ShowOnDisabled="True"
+                  ToolTip.Tip="{Binding QsyToolTip}" />
           <ToggleButton Classes="seg" Content="AFC" IsChecked="{Binding Afc}" ToolTip.Tip="AFC keeps the decoder on a signal that drifts. In CW and MFSK it also finds the station near where you click. Leave it on for PSK, RTTY, CW and MFSK. It does nothing in Olivia, MT63, Thor and some other modes." />
           <ToggleButton Classes="seg" Content="HOLD TX" IsChecked="{Binding TxHold}" ToolTip.Tip="Keep your transmit frequency where it is now. AFC, clicks on the waterfall and the search buttons then move only the receiver; a red TX line on the waterfall shows where you will transmit. Use it when you called CQ and the station answering is a little off frequency: you stay put and AFC follows them. Press again to transmit where you receive." />
           <ToggleButton Classes="seg" Content="REV" IsChecked="{Binding Reverse}" ToolTip.Tip="REV swaps the high and low tones. Try it when a well tuned RTTY signal prints rubbish; leave it off otherwise." />

@@ -251,8 +251,8 @@ public sealed partial class MainViewModel
     }
 
     // ---- audio source ----
-    [ObservableProperty] private string _audioSource = "none";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(AudioRunning))] private string _audioState = "closed";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSoundCard), nameof(CanQsy), nameof(QsyToolTip))] private string _audioSource = "none";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(AudioRunning), nameof(IsSoundCard), nameof(CanQsy), nameof(QsyToolTip))] private string _audioState = "closed";
     [ObservableProperty] private string _audioText = "No audio";
     [ObservableProperty] private string _audioTooltip = "No audio";
     [ObservableProperty] private double _gainDb;
@@ -287,6 +287,7 @@ public sealed partial class MainViewModel
         AudioTooltip = AudioSource == "none" ? "No audio" : (detail.Length > 0 ? $"{AudioText} — {detail}" : AudioText);
         LogAudio(AudioSource, AudioState, detail);
         OnSoundCardAudioState(AudioSource == "soundcard" && AudioState == "running");
+        if (AudioSource != "soundcard" || AudioState != "running") QsyUndoSummary = "";
         if (AudioState != "running") { LevelDb = -120; RmsDb = -120; LevelText = ""; Clipping = false; SourceWarning = ""; }
         ApplyIqAudio(e);
         PushRigRuntime();
@@ -348,8 +349,8 @@ public sealed partial class MainViewModel
     [RelayCommand] private void CloseAudio() => Send("audio.close");
 
     // ---- rig ----
-    [ObservableProperty] private bool _rigConnected;
-    [ObservableProperty] private double _rigFrequencyHz;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanQsy), nameof(QsyToolTip))] private bool _rigConnected;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanQsy), nameof(QsyToolTip))] private double _rigFrequencyHz;
     [ObservableProperty] private string _rigFrequencyText = "";
     [ObservableProperty] private string _rigModulation = "";
     [ObservableProperty] private string _rigText = "No radio";
@@ -418,6 +419,44 @@ public sealed partial class MainViewModel
         LogRig(RigConnected, RigText);
         PushRigRuntime();
         RefreshWaterfall();
+    }
+
+    // ---- sound-card QSY ----
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(QsyToolTip))] private int _sweetSpotHz = 1500;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(QsyToolTip))] private string _qsyUndoSummary = "";
+
+    public bool IsSoundCard => SimpleDigi.Protocol.QsyState.IsSoundCard(AudioSource, AudioState);
+    public bool CanQsy => SimpleDigi.Protocol.QsyState.CanQsy(AudioSource, AudioState, RigConnected, RigFrequencyHz, IsControl, OnAir);
+    public string QsyToolTip => SimpleDigi.Protocol.QsyState.ToolTip(IsControl, OnAir, RigConnected, RigFrequencyHz, SweetSpotHz, QsyUndoSummary);
+
+    [RelayCommand] private Task Qsy() => RunQsy(undo: false);
+    [RelayCommand] private Task QsyUndo() => RunQsy(undo: true);
+
+    private async Task RunQsy(bool undo)
+    {
+        if (!CanQsy) return;
+        string prevSummary = $"{SimpleDigi.Protocol.Rf.Mhz(RigFrequencyHz)} MHz / {Math.Round(TrackedHz ?? CarrierHz):0} Hz";
+        OperatorMoved();
+        var r = await Ask("rig.qsy", undo ? new JsonObject { ["undo"] = true } : null);
+        if (r == null) return;
+        if (!r.Ok)
+        {
+            Notify($"QSY: {r.Message ?? r.Error}", error: true);
+            return;
+        }
+        bool moved = r.Json["moved"]?.GetValue<bool>() ?? false;
+        bool canUndo = r.Json["canUndo"]?.GetValue<bool>() ?? false;
+        double freq = r.Json["frequencyHz"]?.GetValue<double>() ?? 0;
+        double car = r.Json["carrierHz"]?.GetValue<double>() ?? SweetSpotHz;
+        if (!moved)
+        {
+            Notify($"Already at the sweet spot ({car:0} Hz)");
+            return;
+        }
+        QsyUndoSummary = canUndo ? prevSummary : "";
+        Notify(undo
+            ? $"QSY returned: dial {SimpleDigi.Protocol.Rf.Mhz(freq)} MHz, carrier {car:0} Hz"
+            : $"QSY: dial {SimpleDigi.Protocol.Rf.Mhz(freq)} MHz, carrier {car:0} Hz (right-click QSY to return)");
     }
 
     /// <summary>The dial: MHz as typed (14.070 or 14070000 both work).</summary>

@@ -5251,6 +5251,7 @@ def test_soundcard():
         check(c.must("state.get")["state"]["tx"]["levelDb"] == -33, "the TCI level set meanwhile is kept, not put in force")
         c.must("audio.close")
         c.pump(0.3)
+        check(err_of(c, "rig.qsy") == "bad_request", "rig.qsy with no sound card open: bad_request")
         st = c.must("state.get")["state"]
         check(st["tx"]["levelDb"] == -9 and st["audio"]["gainDb"] == 0, "with the sound card closed, txLevelDb and gainDb are in force again: %r %r" % (st["tx"]["levelDb"], st["audio"]["gainDb"]))
         c.must("audio.open", source="soundcard", input="test", output="test")
@@ -5260,6 +5261,7 @@ def test_soundcard():
         c.must("tx.set", levelDb=-30)
         c.must("audio.set", gainDb=0)
         check(err_of(c, "rig.set", frequencyHz=14070000) == "no_radio", "rig.set without rigctld: no_radio")
+        check(err_of(c, "rig.qsy") == "no_radio", "rig.qsy without rigctld: no_radio")
         c.must("mode.set", mode="BPSK31")
         c.must("rx.set", carrierHz=1500)
         c.must("tx.unlock")
@@ -5333,6 +5335,68 @@ def test_soundcard():
         wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7070000, 5, "the rig event after rig.set", n)
         check("F 7070000" in rig.since() and "M PKTUSB 0" in rig.since(), "rig.set became F and M for rigctld (digu as PKTUSB): %r" % rig.since()[-6:])
         c.must("mode.set", mode="BPSK31")
+        # ---- 4b. SweetSpot setting and rig.qsy (USB, LSB, no-op, undo, txLock)
+        ss_list = c.must("settings.list", prefix="modem.SweetSpot")["settings"]
+        check(len(ss_list) == 1 and ss_list[0].get("group") == "general" and ss_list[0].get("default") == 1500
+              and ss_list[0].get("min") == 200 and ss_list[0].get("max") == 3500 and ss_list[0].get("unit") == "Hz",
+              "settings.list exposes modem.SweetSpot on All modes (general): %r" % ss_list)
+        # USB forward QSY + no-op + undo
+        n_q = len(c.events)
+        c.must("rig.set", frequencyHz=14070000, modulation="digu")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000 and j.get("sideband") == "usb", 5, "rig at 14070000 USB", n_q)
+        c.must("rx.set", carrierHz=2500)
+        n_q = len(c.events)
+        t_q = time.monotonic()
+        r = c.must("rig.qsy")
+        check(r.get("moved") is True and r.get("frequencyHz") == 14071000 and r.get("carrierHz") == 1500 and r.get("canUndo") is True,
+              "USB rig.qsy 2500 -> 1500 shifts dial +1000: %r" % r)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14071000, 5, "rig event at 14071000", n_q)
+        check("F 14071000" in rig.since(t_q), "USB rig.qsy sent F 14071000 to rigctld")
+        check(c.must("state.get")["state"]["decoders"][0]["rx"]["carrierHz"] == 1500, "USB rig.qsy moved carrier to 1500")
+        r = c.must("rig.qsy")
+        check(r.get("moved") is False and r.get("canUndo") is True, "rig.qsy when already at sweet spot is a no-op and preserves undo: %r" % r)
+        r = c.must("rig.qsy", undo=True)
+        check(r.get("moved") is True and r.get("frequencyHz") == 14070000 and r.get("carrierHz") == 2500 and r.get("canUndo") is False,
+              "USB rig.qsy undo restores 14070000 / 2500: %r" % r)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000, 5, "rig event back at 14070000", n_q)
+        check(err_of(c, "rig.qsy", undo=True) == "failed", "second rig.qsy undo fails")
+        # LSB forward QSY + undo
+        n_q = len(c.events)
+        c.must("rig.set", frequencyHz=7070000, modulation="digl")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7070000 and j.get("sideband") == "lsb", 5, "rig at 7070000 LSB", n_q)
+        c.must("rx.set", carrierHz=2500)
+        r = c.must("rig.qsy")
+        check(r.get("moved") is True and r.get("frequencyHz") == 7069000 and r.get("carrierHz") == 1500 and r.get("canUndo") is True,
+              "LSB rig.qsy 2500 -> 1500 shifts dial -1000: %r" % r)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7069000, 5, "rig event at 7069000", n_q)
+        r = c.must("rig.qsy", undo=True)
+        check(r.get("moved") is True and r.get("frequencyHz") == 7070000 and r.get("carrierHz") == 2500,
+              "LSB rig.qsy undo restores 7070000 / 2500: %r" % r)
+        # HOLD TX (txLock) preservation and out-of-passband refusal
+        n_q = len(c.events)
+        c.must("rig.set", frequencyHz=14070000, modulation="digu")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000 and j.get("sideband") == "usb", 5, "rig at 14070000 USB for txLock", n_q)
+        c.must("rx.set", carrierHz=2200)
+        c.must("rx.set", txLock=True)
+        c.must("rx.set", carrierHz=2500)
+        r = c.must("rig.qsy")
+        check(r.get("moved") is True and r.get("frequencyHz") == 14071000 and r.get("carrierHz") == 1500 and r.get("txCarrierHz") == 1200,
+              "rig.qsy preserves held TX RF (2200 -> 1200): %r" % r)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14071000, 5, "rig event at 14071000 (txLock)", n_q)
+        r = c.must("rig.qsy", undo=True)
+        check(r.get("moved") is True and r.get("frequencyHz") == 14070000 and r.get("carrierHz") == 2500 and r.get("txCarrierHz") == 2200,
+              "rig.qsy undo restores held TX (1200 -> 2200): %r" % r)
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 14070000, 5, "rig event back at 14070000 (txLock)", n_q)
+        c.must("rx.set", txLock=False)
+        c.must("rx.set", carrierHz=500)
+        c.must("rx.set", txLock=True)
+        c.must("rx.set", carrierHz=2500)
+        check(err_of(c, "rig.qsy") == "out_of_range", "rig.qsy refused when held TX would move outside passband")
+        st_rx = c.must("state.get")["state"]["decoders"][0]["rx"]
+        check(st_rx["carrierHz"] == 2500 and st_rx["txCarrierHz"] == 500, "refused rig.qsy left RX and held TX unchanged: %r" % st_rx)
+        c.must("rx.set", txLock=False)
+        c.must("rig.set", frequencyHz=7070000, modulation="digu")
+        wait_for(c, lambda j: j.get("event") == "rig" and j.get("frequencyHz") == 7070000, 5, "rig back at 7070000", n_q)
         c.must("rx.set", carrierHz=1500)
         c.must("tx.unlock")
         n = len(c.events)
@@ -5354,6 +5418,7 @@ def test_soundcard():
         c.must("tx.send", text=long_text)
         c.must("tx.start")
         wait_for(c, lambda j: j.get("event") == "tx" and j.get("ptt") == "on", 10, "PTT on", n)
+        check(err_of(c, "rig.qsy") == "busy", "rig.qsy refused while transmitting: busy")
         c.pump(1.0)
         t1 = time.monotonic()
         c.must("tx.lock")

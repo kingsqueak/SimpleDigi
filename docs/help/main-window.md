@@ -98,7 +98,7 @@ in a line of words. See [The tuning scope](tuning.md#the-tuning-scope).
 ## The receive controls
 
 The row under the waterfall: the decoder's frequency, the search arrows,
-**AFC**, **HOLD TX**, **REV**, **SQL** and its slider, the signal quality meter, and at
+**QSY** (sound card mode only), **AFC**, **HOLD TX**, **REV**, **SQL** and its slider, the signal quality meter, and at
 the right **View** and **Contrast**, which change only the picture. In the
 middle, short reports from the modem appear now and then, such as the
 signal-to-noise ratio, or a CW station's speed. All described in

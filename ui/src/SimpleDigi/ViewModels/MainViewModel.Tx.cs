@@ -17,8 +17,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanUnlock), nameof(CanSend), nameof(LockText))] private bool _hasTxCapability;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsHolder), nameof(CanSend), nameof(LockText), nameof(CanUnlock), nameof(TxLine))] private bool _txLocked = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsHolder), nameof(CanSend), nameof(LockText), nameof(CanUnlock), nameof(TxLine))] private long? _txHolder;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(TxLine), nameof(CanTune), nameof(IsLive))] private string _txState = "rx";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(PttLost), nameof(TxLine))] private string _ptt = "off";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(TxLine), nameof(CanTune), nameof(IsLive), nameof(CanQsy), nameof(QsyToolTip))] private string _txState = "rx";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OnAir), nameof(PttLost), nameof(TxLine), nameof(CanQsy), nameof(QsyToolTip))] private string _ptt = "off";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private long _txQueued;
     /// <summary>The picture waiting to be sent ("160 × 120 grey"); empty: none.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private string _txPicture = "";

@@ -96,13 +96,14 @@ public sealed partial class MainViewModel
             case "modem.TransmitRSid": _engTxRsid = v?.GetValue<bool>() ?? false; TxIdOn = _engTxRsid; break;
             case "modem.rsid": _engRxRsid = v?.GetValue<bool>() ?? false; RxIdOn = _engRxRsid; break;
             case "modem.rsid_min_bw": _rsidNearHz = v?.GetValue<double>() ?? 200; break;
+            case "modem.SweetSpot": if (v is JsonValue sv && sv.TryGetValue<int>(out var hz)) SweetSpotHz = hz; break;
         }
     }
 
     /// <summary>After connecting: the engine's values macros read.</summary>
     private async Task LoadMacroSettings()
     {
-        foreach (var key in new[] { "modem.myCall", "modem.myQth", "modem.TransmitRSid", "modem.rsid", "modem.rsid_min_bw" })
+        foreach (var key in new[] { "modem.myCall", "modem.myQth", "modem.TransmitRSid", "modem.rsid", "modem.rsid_min_bw", "modem.SweetSpot" })
         {
             var r = await Ask("settings.get", new JsonObject { ["key"] = key });
             if (r is { Ok: true }) Ui(() => { _applying = true; try { NoteMacroSetting(key, r.Json["value"]); } finally { _applying = false; } });
@@ -355,8 +356,8 @@ public sealed partial class MainViewModel
         public MacroPlan Expand(string text, bool skipSked) => MacroExpander.Expand(text, vm.MacroContextNow(skipSked));
         public string Mode => vm.ModeName;
         public double CarrierHz => vm.CarrierHz;
-        // fldigi's sweet spots, all 1000 Hz by default.
-        public double HomeHz => 1000;
+        // Sweet spot (Settings → All modes, default 1500 Hz).
+        public double HomeHz => vm.SweetSpotHz;
 
         public bool Switch(MacroActionKind kind) => kind switch
         {

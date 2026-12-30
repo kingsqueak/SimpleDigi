@@ -111,6 +111,20 @@ Turn it off when:
 How fast AFC follows in RTTY is a setting on the RTTY page of
 [Settings](settings.md).
 
+## QSY: move a signal to the sweet spot (sound card)
+
+When using a sound card, a **QSY** button appears to the left of **AFC**.
+With CAT rig control connected (**Settings → Rig Control**), clicking
+**QSY** shifts the radio's dial and moves the decoder so the tuned signal
+lands on your **Sweet spot** audio frequency (**Settings → All modes**,
+1500 Hz by default) without changing its frequency on the air. Without CAT
+connected, the button stays visible but disabled.
+
+Right-click **QSY** to return to the previous dial frequency and carrier.
+If **HOLD TX** is on, the held transmit frequency shifts by the matching
+amount to stay on the same frequency on the air (or QSY refuses if that
+would move it outside the passband).
+
 ## HOLD TX: stay on your own frequency
 
 Normally you transmit where the decoder is, so when AFC follows a station

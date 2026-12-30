@@ -1,5 +1,6 @@
 // host.cxx -- see host.h and docs/INTERFACE.md sections 3 (receive, the adapter) and 4 (transmit).
 #include <config.h>
+#include <algorithm>
 #include <bitset>
 #include <chrono>
 #include <cmath>
@@ -1358,6 +1359,13 @@ struct Host::Impl : Shared {
 	// the receive carrier does).
 	bool tx_lock = false;
 	double tx_lock_carrier = 0, tx_lock_rf = 0;
+	struct QsySaved {
+		bool valid = false;
+		unsigned long long dial_hz = 0;
+		double carrier_hz = 0;
+		bool usb = true;
+		unsigned long long after_dial_hz = 0;
+	} qsy_saved;
 	// The carrier a transmission of decoder 0's mode uses with an audio source.
 	double tx_carrier() const { return tx_lock && !iq ? tx_lock_carrier : (double)mm()->get_freq(); }
 
@@ -2649,6 +2657,129 @@ bool Host::set_rx(int n, const Json &f, Err &err)
 	return true;
 }
 
+bool Host::qsy_plan(bool undo, QsyPlan &plan, Err &err)
+{
+	if (d->tx_active || d->pending) { err = { "busy", "not while transmitting" }; return false; }
+	if (!d->sound || d->iq) { err = { "bad_request", "QSY is only available in sound card mode" }; return false; }
+	if (d->radio.vfo_hz == 0) { err = { "no_radio", "no CAT radio connected" }; return false; }
+	if (!d->main || !d->main->modem || !d->main->cur) { err = { "failed", "no modem" }; return false; }
+
+	const trx_mode m = d->main->cur->mode;
+	if ((m == MODE_IFKP && S().get_bool("ifkp_freqlock")) ||
+	    (m >= MODE_MT63_FIRST && m <= MODE_MT63_LAST && (S().get_bool("mt63_at500") || S().get_bool("mt63_centered")))) {
+		err = { "failed", "QSY is unavailable while this mode's frequency is locked in Settings" };
+		return false;
+	}
+
+	const double bw = d->main->modem->get_bandwidth();
+	double pass_lo = std::max(0.0, (double)S().get_int("LowFreqCutoff") + bw / 2.0);
+	double pass_hi = std::min(4000.0, (double)S().get_int("HighFreqCutoff") - bw / 2.0);
+	if (pass_lo > pass_hi) { pass_lo = 0.0; pass_hi = 4000.0; }
+
+	const double cur_carrier = d->main->modem->get_freq();
+	const unsigned long long cur_dial = d->radio.vfo_hz;
+	const bool usb = d->radio.usb;
+
+	if (!undo) {
+		const double sweet = (double)S().get_int("SweetSpot");
+		const double target_carrier = std::clamp(sweet, pass_lo, pass_hi);
+		const long long shift_hz = llround(cur_carrier - target_carrier);
+		if (shift_hz == 0) {
+			plan = {};
+			plan.moved = false;
+			plan.new_dial = cur_dial;
+			plan.new_carrier = cur_carrier;
+			plan.can_undo = d->qsy_saved.valid;
+			return true;
+		}
+		const long long signed_dial = (long long)cur_dial + (usb ? shift_hz : -shift_hz);
+		if (signed_dial < 10000 || signed_dial > 25000000000LL) {
+			err = { "out_of_range", "QSY target dial frequency is out of range" };
+			return false;
+		}
+		const double new_carrier = std::clamp(cur_carrier - (double)shift_hz, pass_lo, pass_hi);
+		plan = {};
+		if (d->tx_lock) {
+			const double new_tx = d->tx_lock_carrier - (double)shift_hz;
+			if (new_tx < pass_lo || new_tx > pass_hi) {
+				char b[180];
+				snprintf(b, sizeof b, "QSY refused: held TX would move to %.0f Hz, outside the passband (%.0f to %.0f Hz); release HOLD TX first",
+					new_tx, pass_lo, pass_hi);
+				err = { "out_of_range", b };
+				return false;
+			}
+			plan.has_tx_lock = true;
+			plan.new_tx_lock_carrier = new_tx;
+		}
+		plan.moved = true;
+		plan.undo = false;
+		plan.can_undo = true;
+		plan.new_dial = (unsigned long long)signed_dial;
+		plan.new_carrier = new_carrier;
+		plan.save_dial = cur_dial;
+		plan.save_carrier = cur_carrier;
+		plan.save_usb = usb;
+		return true;
+	}
+
+	if (!d->qsy_saved.valid) { err = { "failed", "no previous QSY frequency to return to" }; return false; }
+	if (d->qsy_saved.usb != usb) { err = { "failed", "cannot return: radio sideband changed since QSY" }; return false; }
+	const unsigned long long target_dial = d->qsy_saved.dial_hz;
+	if (target_dial < 10000 || target_dial > 25000000000ULL) {
+		err = { "out_of_range", "saved dial frequency is out of range" };
+		return false;
+	}
+	const double target_carrier = std::clamp(d->qsy_saved.carrier_hz, pass_lo, pass_hi);
+	const unsigned long long eff_dial = (cur_dial == target_dial && d->qsy_saved.after_dial_hz != 0 && d->qsy_saved.after_dial_hz != cur_dial)
+		? d->qsy_saved.after_dial_hz : cur_dial;
+	const long long shift_hz = usb ? ((long long)target_dial - (long long)eff_dial) : ((long long)eff_dial - (long long)target_dial);
+	plan = {};
+	if (d->tx_lock) {
+		const double new_tx = d->tx_lock_carrier - (double)shift_hz;
+		if (new_tx < pass_lo || new_tx > pass_hi) {
+			char b[180];
+			snprintf(b, sizeof b, "QSY return refused: held TX would move to %.0f Hz, outside the passband (%.0f to %.0f Hz); release HOLD TX first",
+				new_tx, pass_lo, pass_hi);
+			err = { "out_of_range", b };
+			return false;
+		}
+		plan.has_tx_lock = true;
+		plan.new_tx_lock_carrier = new_tx;
+	}
+	plan.moved = true;
+	plan.undo = true;
+	plan.can_undo = false;
+	plan.new_dial = target_dial;
+	plan.new_carrier = target_carrier;
+	return true;
+}
+
+void Host::qsy_apply(const QsyPlan &plan, Json &reply)
+{
+	if (plan.undo) d->qsy_saved = {};
+	else d->qsy_saved = { true, plan.save_dial, plan.save_carrier, plan.save_usb, plan.new_dial };
+	Dec *dc = d->main;
+	EngineSettings &es = settings::engine;
+	dc->carrier = (int)lround(plan.new_carrier);
+	if (es.carrierHz != dc->carrier) {
+		es.carrierHz = dc->carrier;
+		engine_setting_changed("carrierHz");
+	}
+	if (dc->modem) {
+		dc->modem->set_freq(plan.new_carrier);
+		dc->freq = dc->modem->get_freq();
+	}
+	dc->fit_band();
+	if (d->tx_lock && plan.has_tx_lock) d->tx_lock_carrier = plan.new_tx_lock_carrier;
+	emit_rx(0);
+	dc->report(true);
+	reply["moved"] = true;
+	reply["frequencyHz"] = (double)plan.new_dial;
+	reply["carrierHz"] = dc->carrier;
+	reply["canUndo"] = d->qsy_saved.valid;
+	if (d->tx_lock) reply["txCarrierHz"] = d->tx_lock_carrier;
+}
+
 // ---- more decoders (docs/PROTOCOL.md, "Decoders") -----------------
 
 bool Host::decoder_create(const std::string &name, const Json &f, int &number, Err &err)
@@ -2781,6 +2912,7 @@ void Host::set_source_kind(bool iq_source, bool sound)
 {
 	d->iq = iq_source;
 	d->tx_lock = false;   // what it held (RF or audio) means nothing for another source
+	d->qsy_saved = {};
 	d->drop_scans();
 	if (d->sound != sound) { d->sound = sound; apply_levels(); }
 	d->center = 0;
@@ -2851,7 +2983,7 @@ bool Host::set_setting(const std::string &key, const Json &value, Err &err)
 			dc->modem->settings_changed();   // a modem holds its own copy of its settings
 			// The signal browser's squelch is read as it is used: no restart,
 			// which would empty the browser at every step of its slider.
-			if (key == "modem.VIEWER_psksquelch" || key == "modem.VIEWER_rttysquelch" || key == "modem.VIEWER_cwsquelch") continue;
+			if (key == "modem.VIEWER_psksquelch" || key == "modem.VIEWER_rttysquelch" || key == "modem.VIEWER_cwsquelch" || key == "modem.SweetSpot") continue;
 			dc->modem->restart();
 			dc->modem->set_freq(dc->carrier);
 			dc->freq = dc->modem->get_freq();

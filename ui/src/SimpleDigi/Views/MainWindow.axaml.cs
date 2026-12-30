@@ -22,6 +22,7 @@ public partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
         // Calls in capitals as they are typed (rewriting the text afterwards would move the caret).
         CallBox.AddHandler(TextInputEvent, (_, e) => { if (e.Text is { } t) e.Text = t.ToUpperInvariant(); }, RoutingStrategies.Tunnel);
+        QsyButton.AddHandler(PointerPressedEvent, OnQsyPointerPressed, RoutingStrategies.Tunnel);
         Picture.CaptionChanged += () => PictureCaption.Text = Picture.Caption;
         // The idle line follows its newest characters, as a ticker does.
         IdleScroll.ScrollChanged += (_, e) =>
@@ -157,6 +158,13 @@ public partial class MainWindow : Window
             if (e.Key == Key.T) Vm?.StartTxCommand.Execute(null); else Vm?.ReturnToRxCommand.Execute(null);
             e.Handled = true;
         }
+    }
+
+    private void OnQsyPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(QsyButton).Properties.IsRightButtonPressed) return;
+        e.Handled = true;
+        Vm?.QsyUndoCommand.Execute(null);
     }
 
     // The sound devices and the engine's sound card settings, fresh each time the panel opens.

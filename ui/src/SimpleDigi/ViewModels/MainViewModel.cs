@@ -76,7 +76,7 @@ public sealed partial class MainViewModel : ObservableObject
     // ---- connection ----
     [ObservableProperty] private string _connectionText = "Starting…";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TxLine))] private bool _connected;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsControl), nameof(RoleText))] private string _role = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsControl), nameof(RoleText), nameof(CanQsy), nameof(QsyToolTip))] private string _role = "";
     [ObservableProperty] private string _engineVersion = "";
     [ObservableProperty] private string _notice = "";
     [ObservableProperty] private bool _noticeIsError;
@@ -403,6 +403,7 @@ public sealed partial class MainViewModel : ObservableObject
             Recording = false;
             MonitorOn = false;      // _applying is set by OnEvent: nothing is sent
             MonitorError = "";
+            QsyUndoSummary = "";
         }
         Role = e["role"]?.GetValue<string>() ?? "";
         ClientId = e["clientId"]?.GetValue<long>();

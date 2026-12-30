@@ -110,6 +110,22 @@ public:
 		unsigned long long dds_hz = 0;      // IQ: the radio's DDC centre (the stream's centre); 0 not known
 	};
 	void set_rig(const RigInfo &ri);
+	// Sound-card QSY: shift the radio's dial via CAT so the tuned signal moves
+	// to modem.SweetSpot (or return to the pre-QSY dial and carrier when undo).
+	struct QsyPlan {
+		bool moved = false;
+		bool undo = false;
+		bool can_undo = false;
+		unsigned long long new_dial = 0;
+		double new_carrier = 0;
+		bool has_tx_lock = false;
+		double new_tx_lock_carrier = 0;
+		unsigned long long save_dial = 0;
+		double save_carrier = 0;
+		bool save_usb = true;
+	};
+	bool qsy_plan(bool undo, QsyPlan &plan, Err &err);
+	void qsy_apply(const QsyPlan &plan, Json &reply);
 	// The source is (iq) or is not a TCI IQ window; sound: a sound card, which
 	// has its own receive gain and transmit level (engine.soundGainDb,
 	// engine.soundTxLevelDb). Network thread, through post.
